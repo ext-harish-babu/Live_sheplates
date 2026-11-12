@@ -65,7 +65,6 @@ export async function requestAiImage(input: { apiKey: string; model: string; pro
 const BLOCKED_WORDS = /\b(fuck(?:ing|er|ed)?|shit(?:ty)?|bitch(?:es)?|asshole|bastard|cunt|dickhead|motherfucker|nigg(?:er|a)|porn(?:o|ography)?|whore|slut)\b/i;
 
 async function nameIsAllowed(apiKey: string, name: string, fetchImpl?: Fetch): Promise<boolean> {
-  if (BLOCKED_WORDS.test(name)) return false;
   try {
     const response = await (fetchImpl ?? fetch)(`${apiBase()}/moderations`, {
       method: "POST",
@@ -111,6 +110,7 @@ export async function ensureConceptImage(admin: SupabaseClient, input: { name: s
   const clean = sanitizeProductName(input.name);
   const key = conceptKey(input.name, input.category);
   if (!clean || !key) throw new ImageError(422, "Give the product a clear name first.");
+  if (BLOCKED_WORDS.test(clean)) throw new ImageError(422, "That name cannot be illustrated.");
 
   if (!input.force) {
     const cached = await admin.from("ai_product_images").select("url").eq("concept_key", key).maybeSingle();
