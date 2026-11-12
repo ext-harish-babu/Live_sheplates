@@ -60,7 +60,12 @@ export async function requestAiImage(input: { apiKey: string; model: string; pro
   throw new ImageError(502, "The image service returned no picture.");
 }
 
+// The moderation service flags threats and abuse but lets plain profanity through, so the clearest words are refused here
+// (whole words only, so a food name that merely contains letters of a word is never refused).
+const BLOCKED_WORDS = /\b(fuck(?:ing|er|ed)?|shit(?:ty)?|bitch(?:es)?|asshole|bastard|cunt|dickhead|motherfucker|nigg(?:er|a)|porn(?:o|ography)?|whore|slut)\b/i;
+
 async function nameIsAllowed(apiKey: string, name: string, fetchImpl?: Fetch): Promise<boolean> {
+  if (BLOCKED_WORDS.test(name)) return false;
   try {
     const response = await (fetchImpl ?? fetch)(`${apiBase()}/moderations`, {
       method: "POST",
