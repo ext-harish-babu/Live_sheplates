@@ -10,6 +10,10 @@ server {
   listen 80;
   listen [::]:80;
   server_name __DOMAIN__;
+  large_client_header_buffers 4 64k;              # the dashboards ask the database for hundreds of order ids in one address
+  proxy_buffer_size 32k;                          # the database API echoes the long address back in a response header
+  proxy_buffers 8 32k;
+  proxy_busy_buffers_size 64k;
   client_max_body_size 50m;                       # certificates, product images, short videos
   add_header X-Content-Type-Options nosniff always;
   add_header Referrer-Policy strict-origin-when-cross-origin always;

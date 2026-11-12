@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     const stored = await ctx.admin.from("signing_codes").insert({ user_id: ctx.user.id, vendor_id: vendor.id, code_hash: hashCode(code, ctx.user.id), expires_at: new Date(Date.now() + OTP_MINUTES * 60_000).toISOString() });
     if (stored.error) return NextResponse.json({ error: "Could not create a code. Please try again." }, { status: 500 });
     try { await getTransport().send({ to: email, ...renderEmail("signing_code", { code }) }); }
-    catch { return NextResponse.json({ error: "We could not send the email. Please try again in a minute." }, { status: 502 }); }
+    catch (error) { console.error("[vendor sign] code email failed", error instanceof Error ? `${error.name}: ${error.message}` : error); return NextResponse.json({ error: "We could not send the email. Please try again in a minute." }, { status: 502 }); }
     return NextResponse.json({ ok: true, sentTo: email.replace(/^(.).*(@.*)$/, "$1***$2"), expiresInMinutes: OTP_MINUTES });
   }
 
