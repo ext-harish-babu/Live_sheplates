@@ -211,7 +211,9 @@ function operationsTools(admin: boolean): ToolDefinition[] {
 }
 
 function toolsForRole(role: Role) {
-  return role === "customer" ? customerTools() : role === "vendor" ? vendorTools() : operationsTools(role === "admin");
+  const defined = role === "customer" ? customerTools() : role === "vendor" ? vendorTools() : operationsTools(role === "admin");
+  // The chat endpoint expects each tool as { type, function: { name, ... } }; the flat form is rejected with a 422.
+  return defined.map(normalizeTool);
 }
 
 function filterSearch(products: Record<string, unknown>[], args: Record<string, unknown>) {
