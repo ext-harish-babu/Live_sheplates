@@ -27,6 +27,8 @@ cd /opt/sheplates && sh supabase-setup.sh -y --project-dir supabase     # offici
 cd supabase
 cp /opt/sheplates/app/deploy/selfhost/docker-compose.local-bind.yml .
 sh run.sh config add local-bind                                          # keeps gateway + database off the public internet
+cp /opt/sheplates/app/deploy/selfhost/docker-compose.auth-policy.yml .
+sh run.sh config add auth-policy                                         # login service refuses passwords under 8 characters
 nano .env     # SUPABASE_PUBLIC_URL, API_EXTERNAL_URL (=<public url>/auth/v1), SITE_URL, SMTP_* (SES SMTP), DISABLE_SIGNUP=false
 sh run.sh start && sh run.sh status
 ```
@@ -50,6 +52,10 @@ cd /opt/sheplates/app/deploy/selfhost/migrate
 ./03-copy-storage.sh                                # every uploaded file, all buckets
 ./04-rewrite-file-links.sh                          # photo/video addresses in the database -> this site (needed before the old project is switched off)
 ```
+After the three steps, apply the repository SQL the old project never received (each file is additive and safe to repeat; the staging copy
+already has them): `supabase/V6_1_MOBILE_NUTRITION_FLOW.sql` (nutrition status columns the catalogue reads) and
+`supabase/V9_28_FOOD_DROP_SAME_DAY_ORDERS.sql` (lets a Food Drop order be placed for today). Run them with
+`docker exec -i supabase-db psql -U supabase_admin -d postgres < supabase/<file>.sql`.
 Step 2 ends with a row-count comparison for every table, login users and bucket settings. It must print `OK`.
 Step 3 prints old/new file counts per bucket. Step 4 prints how many rows it changed (144 in the rehearsal). Run all of them again at go-live, with the final address for step 4 (`./04-rewrite-file-links.sh https://app.sheplates.com`); `--reset` erases the self-hosted copy first.
 

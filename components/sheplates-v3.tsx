@@ -2076,10 +2076,10 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
     const vendor = state.vendors.find((v) => v.id === product.vendorId)!;
     const text = `${product.name} ${product.category} ${vendor.businessName} ${product.dietaryTags.join(" ")}`.toLowerCase();
     return groupMatches(category, product.category)
-      && (!query || text.includes(query.toLowerCase()))
-      && (!maxPrice || finalPrice(product, state) <= maxPrice)
-      && (!maxCalories || product.calories <= maxCalories)
-      && (!minProtein || product.protein >= minProtein)
+      && (!query.trim() || text.includes(query.trim().toLowerCase()))
+      && (!(maxPrice > 0) || finalPrice(product, state) <= maxPrice)
+      && (!(maxCalories > 0) || product.calories <= maxCalories)
+      && (!(minProtein > 0) || product.protein >= minProtein)
       && (dietary === "All" || matchesDietary(product, dietary))
       && (!vendorFilter || product.vendorId === vendorFilter);
   });

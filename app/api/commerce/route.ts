@@ -384,19 +384,45 @@ export async function POST(request: Request) {
         if (!mode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
         vendorFulfilments.set(vendorId, mode);
       }
+      // Take the basket: only one request can turn it into orders. A double click, or the same basket open in two tabs, would
+      // otherwise create every order twice. If anything below fails, the basket is handed back and nothing is left half done.
+      const taken = await admin.from("commerce_carts").update({ status: "converted", updated_at: new Date().toISOString() }).eq("id", cartId).eq("customer_id", profile.id).eq("status", "draft").select("id");
+      if (taken.error) throw taken.error;
+      if (!taken.data?.length) return NextResponse.json({ error: "This basket is already being checked out." }, { status: 409 });
+      const orderIds: string[] = [];
+      let claimedDrops: Array<{ id: string; quantity: number }> = [];
+      const handBack = async () => {
+        for (const orderId of orderIds) {
+          await admin.from("third_party_delivery_requests").delete().eq("order_id", orderId);
+          await admin.from("payments").delete().eq("order_id", orderId);
+          await admin.from("order_items").delete().eq("order_id", orderId);
+          await admin.from("notifications").delete().eq("recipient_id", profile.id).eq("entity_id", orderId);
+          await admin.from("orders").delete().eq("id", orderId);
+        }
+        for (const claimed of claimedDrops) {
+          const row = await admin.from("food_drops").select("remaining_quantity,total_quantity").eq("id", claimed.id).maybeSingle();
+          if (row.data) await admin.from("food_drops").update({ remaining_quantity: Math.min(Number(row.data.total_quantity), Number(row.data.remaining_quantity) + claimed.quantity) }).eq("id", claimed.id);
+          const claimRows = await admin.from("food_drop_claims").select("id").eq("drop_id", claimed.id).eq("customer_id", profile.id).order("created_at", { ascending: false }).limit(1);
+          if (claimRows.data?.length) await admin.from("food_drop_claims").delete().eq("id", claimRows.data[0].id);
+        }
+        claimedDrops = [];
+        await admin.from("commerce_carts").update({ status: "draft", updated_at: new Date().toISOString() }).eq("id", cartId).eq("customer_id", profile.id);
+      };
+      const refuse = async (message: string, status: number) => { await handBack(); return NextResponse.json({ error: message }, { status }); };
+      try {
       const foodDropItems = [...grouped.values()].flat().filter((item) => Boolean(item.food_drop_id));
       if (foodDropItems.length) {
         const claims = await ctx.caller.rpc("claim_food_drops", {
           p_drop_ids: foodDropItems.map((item) => String(item.food_drop_id)),
           p_quantities: foodDropItems.map((item) => Number(item.quantity)),
         });
-        if (claims.error) return NextResponse.json({ error: claims.error.message || "Food Drops could not be reserved." }, { status: 409 });
+        if (claims.error) return refuse(claims.error.message || "Food Drops could not be reserved.", 409);
+        claimedDrops = foodDropItems.map((item) => ({ id: String(item.food_drop_id), quantity: Number(item.quantity) }));
       }
-      const orderIds: string[] = [];
       for (const [vendorId, items] of grouped.entries()) {
         const isFoodDrop = items.some((item) => Boolean(item.food_drop_id));
         const fulfilmentMode = isFoodDrop ? "self_pickup" : vendorFulfilments.get(vendorId);
-        if (!fulfilmentMode) return NextResponse.json({ error: "This vendor's fulfilment settings could not be loaded." }, { status: 409 });
+        if (!fulfilmentMode) return refuse("This vendor's fulfilment settings could not be loaded.", 409);
 
         const customerCoords = await loadCustomerCoords(admin, profile.id, { latitude: body.customerLatitude, longitude: body.customerLongitude });
         const terms = await loadVendorBillingTerms(admin, vendorId);
@@ -430,7 +456,7 @@ export async function POST(request: Request) {
         });
 
         if (!billing.isWithinRadius && fulfilmentMode === "vendor_delivery") {
-          return NextResponse.json({ error: billing.warningMessage || "Delivery address is beyond the vendor's service radius." }, { status: 400 });
+          return refuse(billing.warningMessage || "Delivery address is beyond the vendor's service radius.", 400);
         }
 
         const baseOrder = {
@@ -475,6 +501,10 @@ export async function POST(request: Request) {
       }
       await admin.from("commerce_carts").update({ status: "converted", updated_at: new Date().toISOString() }).eq("id", cartId).eq("customer_id", profile.id);
       return NextResponse.json({ ok: true, orderIds, snapshot: await commerceSnapshot(ctx) });
+      } catch (error) {
+        await handBack();
+        throw error;
+      }
     }
 
     if (action === "create_schedule") {

@@ -170,6 +170,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The certificate is not stored in the owner's folder." }, { status: 400 });
     }
 
+    // A vendor who sends the application twice (a double click, or a retry after a slow answer) must not end up with two
+    // stores: the second request returns the application that is already in. A rejected application can be sent again.
+    if (profile.role === "vendor") {
+      const existing = await c.admin
+        .from("vendors")
+        .select("id,verification_status,terms_version,terms_accepted_at")
+        .eq("owner_id", targetUserId)
+        .eq("vendor_kind", "subscription")
+        .neq("verification_status", "rejected")
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (existing.data) {
+        return NextResponse.json(
+          {
+            ok: true,
+            vendorId: existing.data.id as string,
+            alreadySubmitted: true,
+            termsAccepted: true,
+            termsVersion: (existing.data.terms_version as string | null) ?? termsVersion,
+            termsAcceptedAt: (existing.data.terms_accepted_at as string | null) ?? serverTimestamp,
+          },
+          { status: 200 }
+        );
+      }
+    }
+
     // 2. Insert vendor record with verified terms acceptance & server-generated timestamp
     const vendorInsert = await c.admin
       .from("vendors")

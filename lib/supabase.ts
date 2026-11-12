@@ -991,7 +991,7 @@ export type OnboardingComplianceDocument = {
 
 const isPdfUpload = (file: Pick<File, "name" | "type">) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
-export async function submitLiveVendorApplication(input: {
+async function submitLiveVendorApplicationOnce(input: {
   userId: string; businessName: string; category: string; locality: string;
   fssaiNumber: string; expiryDate: string; certificate: File; address?: string;
   latitude?: number; longitude?: number; radiusKm?: number; delivery?: boolean; pickup?: boolean;
@@ -1087,6 +1087,27 @@ export async function submitLiveVendorApplication(input: {
   } catch {}
 
   return vendor.data.id as string;
+}
+
+const vendorApplicationsInFlight = new Map<string, Promise<string>>();
+
+/**
+ * Sends a vendor application once. A second click, or a retry while the first is still running, joins the first request;
+ * and an application that is already waiting for review is returned instead of creating a second store.
+ */
+export function submitLiveVendorApplication(input: Parameters<typeof submitLiveVendorApplicationOnce>[0]): Promise<string> {
+  const running = vendorApplicationsInFlight.get(input.userId);
+  if (running) return running;
+  const attempt = (async () => {
+    const supabase = getSupabaseBrowserClient();
+    if (supabase) {
+      const waiting = await supabase.from("vendors").select("id").eq("owner_id", input.userId).eq("vendor_kind", "subscription").in("verification_status", ["submitted", "under_review"]).limit(1).maybeSingle();
+      if (waiting.data?.id) return waiting.data.id as string;
+    }
+    return submitLiveVendorApplicationOnce(input);
+  })().finally(() => vendorApplicationsInFlight.delete(input.userId));
+  vendorApplicationsInFlight.set(input.userId, attempt);
+  return attempt;
 }
 
 /** A vendor accepts the Vendor Terms and Conditions. The database records the time, version and document reference. */

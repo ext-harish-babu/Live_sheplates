@@ -130,8 +130,8 @@ function customerTools(): ToolDefinition[] {
           query: { type: "string", description: "Optional product/vendor/category words to match. Use an empty string when filters alone express the request." },
           category: { type: "string", description: "Optional exact or partial category." },
           vendor: { type: "string", description: "Optional vendor name." },
-          max_price: { type: "number", description: "Maximum price for one item when the request implies one." },
-          max_calories: { type: "number", description: "Maximum calories per selling pack." },
+          max_price: { type: "number", description: "Maximum price for one item when the request implies one. Use 0 when there is no price limit." },
+          max_calories: { type: "number", description: "Maximum calories per selling pack. Use 0 when there is no limit." },
           min_protein: { type: "number", description: "Minimum protein grams per selling pack." },
           dietary_tags: { type: "array", items: { type: "string" }, description: "Dietary tags the item should match." },
           max_distance_km: { type: "number", description: "Optional maximum distance in kilometres." },
@@ -216,42 +216,53 @@ function toolsForRole(role: Role) {
   return defined.map(normalizeTool);
 }
 
+// Words that describe what the customer is doing, not what a product is called. A request such as "what products are available
+// near me" or "show me some lunch options" must not be turned into a name search for those words.
+const SEARCH_FILLER = new Set(["the", "and", "for", "with", "near", "nearby", "around", "close", "available", "availability", "product", "products", "item", "items", "food", "foods", "dish", "dishes", "some", "any", "show", "find", "get", "give", "list", "see", "options", "option", "something", "anything", "want", "need", "like", "looking", "please", "can", "you", "what", "whats", "which", "are", "there", "is", "me", "my", "i", "to", "of", "in", "on", "at", "a", "an", "today", "tomorrow", "now", "menu", "good", "best", "lunch", "dinner", "breakfast", "meal", "meals", "eat", "order", "buy", "cheap", "cheapest", "affordable", "rupees", "rupee", "rs", "under", "below", "within"]);
+
 function filterSearch(products: Record<string, unknown>[], args: Record<string, unknown>) {
   const query = text(args.query).toLowerCase();
-  const terms = query.split(/\s+/).filter((term) => term.length > 1);
+  const terms = query.split(/[^\p{L}\p{N}]+/u).filter((term) => term.length > 1 && !SEARCH_FILLER.has(term) && !/^\d+$/.test(term));
   const category = text(args.category).toLowerCase();
   const vendor = text(args.vendor).toLowerCase();
-  const maxPrice = number(args.max_price, -1);
-  const maxCalories = number(args.max_calories, -1);
-  const minProtein = number(args.min_protein, -1);
-  const maxDistance = number(args.max_distance_km, -1);
+  // The tool schema makes every field required, so the model writes 0 (or "") for a limit the customer did not ask for.
+  const maxPrice = number(args.max_price, 0);
+  const maxCalories = number(args.max_calories, 0);
+  const minProtein = number(args.min_protein, 0);
+  const maxDistance = number(args.max_distance_km, 0);
   const tags = Array.isArray(args.dietary_tags) ? args.dietary_tags.map((tag) => text(tag).toLowerCase()).filter(Boolean) : [];
   const sortBy = text(args.sort_by) || "relevance";
   const limit = Math.max(1, Math.min(12, Math.floor(number(args.limit, 8))));
-  const scored = products.map((row) => {
-    const compact = compactProduct(row);
-    const haystack = `${compact.name} ${compact.vendor_name} ${compact.category} ${compact.dietary_tags.join(" ")}`.toLowerCase();
-    const score = terms.reduce((sum, term) => sum + (haystack.includes(term) ? 1 : 0), 0);
-    return { row, compact, score, haystack };
-  }).filter(({ compact, score, haystack }) => {
-    if (terms.length && score === 0) return false;
-    if (category && !compact.category.toLowerCase().includes(category)) return false;
-    if (vendor && !compact.vendor_name.toLowerCase().includes(vendor)) return false;
-    if (maxPrice >= 0 && compact.price > maxPrice) return false;
-    if (maxCalories >= 0 && (!compact.nutrition_available || compact.calories > maxCalories)) return false;
-    if (minProtein >= 0 && compact.protein_g < minProtein) return false;
-    if (maxDistance >= 0 && compact.distance_km > maxDistance) return false;
-    if (tags.length && !tags.every((tag) => haystack.includes(tag))) return false;
-    return true;
-  });
-  scored.sort((a, b) => {
-    if (sortBy === "price_low") return a.compact.price - b.compact.price;
-    if (sortBy === "calories_low") return (a.compact.nutrition_available ? a.compact.calories : Number.POSITIVE_INFINITY) - (b.compact.nutrition_available ? b.compact.calories : Number.POSITIVE_INFINITY);
-    if (sortBy === "protein_high") return b.compact.protein_g - a.compact.protein_g;
-    if (sortBy === "distance_low") return a.compact.distance_km - b.compact.distance_km;
-    return b.score - a.score || a.compact.distance_km - b.compact.distance_km || a.compact.price - b.compact.price;
-  });
-  return scored.slice(0, limit).map(({ compact }) => compact);
+  const run = (useTerms: boolean) => {
+    const scored = products.map((row) => {
+      const compact = compactProduct(row);
+      const haystack = `${compact.name} ${compact.vendor_name} ${compact.category} ${compact.dietary_tags.join(" ")}`.toLowerCase();
+      const score = terms.reduce((sum, term) => sum + (haystack.includes(term) ? 1 : 0), 0);
+      return { row, compact, score, haystack };
+    }).filter(({ compact, score, haystack }) => {
+      if (useTerms && terms.length && score === 0) return false;
+      if (category && !compact.category.toLowerCase().includes(category)) return false;
+      if (vendor && !compact.vendor_name.toLowerCase().includes(vendor)) return false;
+      if (maxPrice > 0 && compact.price > maxPrice) return false;
+      if (maxCalories > 0 && (!compact.nutrition_available || compact.calories > maxCalories)) return false;
+      if (minProtein > 0 && compact.protein_g < minProtein) return false;
+      if (maxDistance > 0 && compact.distance_km > maxDistance) return false;
+      if (tags.length && !tags.every((tag) => haystack.includes(tag))) return false;
+      return true;
+    });
+    scored.sort((a, b) => {
+      if (sortBy === "price_low") return a.compact.price - b.compact.price;
+      if (sortBy === "calories_low") return (a.compact.nutrition_available ? a.compact.calories : Number.POSITIVE_INFINITY) - (b.compact.nutrition_available ? b.compact.calories : Number.POSITIVE_INFINITY);
+      if (sortBy === "protein_high") return b.compact.protein_g - a.compact.protein_g;
+      if (sortBy === "distance_low") return a.compact.distance_km - b.compact.distance_km;
+      return b.score - a.score || a.compact.distance_km - b.compact.distance_km || a.compact.price - b.compact.price;
+    });
+    return scored.slice(0, limit).map(({ compact }) => compact);
+  };
+  // Nothing is called what the customer typed: show what is nearby within their other limits (price, diet, distance)
+  // rather than telling them nothing is available.
+  const named = run(true);
+  return named.length || !terms.length ? named : run(false);
 }
 
 function executeTool(role: Role, context: Record<string, unknown>, name: string, args: Record<string, unknown>) {

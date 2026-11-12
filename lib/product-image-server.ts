@@ -48,6 +48,8 @@ export async function requestAiImage(input: { apiKey: string; model: string; pro
   let response = await call({ output_format: "webp", output_compression: 82 });
   if (response.status === 400) response = await call({});
   const json = await response.json() as { data?: Array<{ b64_json?: string; url?: string }>; error?: { message?: string } };
+  // Still refused after the retry without options: the image service will not draw this name (its own safety rules).
+  if (response.status === 400) throw new ImageError(422, "That name cannot be illustrated.");
   if (!response.ok) throw new ImageError(response.status === 429 ? 429 : 502, json.error?.message || "The image service could not draw this item.");
   const item = json.data?.[0];
   if (item?.b64_json) return new Uint8Array(Buffer.from(item.b64_json, "base64"));
