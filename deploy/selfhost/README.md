@@ -48,9 +48,10 @@ cd /opt/sheplates/app/deploy/selfhost/migrate
 ./01-dump-cloud.sh                                  # read-only on the old project; prints the dump folder
 ./02-restore-selfhosted.sh /opt/sheplates/dump/<folder> [--reset]
 ./03-copy-storage.sh                                # every uploaded file, all buckets
+./04-rewrite-file-links.sh                          # photo/video addresses in the database -> this site (needed before the old project is switched off)
 ```
 Step 2 ends with a row-count comparison for every table, login users and bucket settings. It must print `OK`.
-Step 3 prints old/new file counts per bucket. Run both again at go-live; `--reset` erases the self-hosted copy first.
+Step 3 prints old/new file counts per bucket. Step 4 prints how many rows it changed (144 in the rehearsal). Run all of them again at go-live, with the final address for step 4 (`./04-rewrite-file-links.sh https://app.sheplates.com`); `--reset` erases the self-hosted copy first.
 
 ## 5. Start the app
 ```bash
