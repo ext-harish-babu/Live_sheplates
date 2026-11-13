@@ -291,7 +291,8 @@ test.describe("Catalogue, marketplace and pricing", () => {
     const row = page.getByRole("row", { name: /QA Priced Item/ });
     const pct = row.locator("input[type='number']");
     await pct.fill("10");
-    await expect(row.getByText("₹110", { exact: true })).toBeVisible();
+    await expect(row.getByText("₹110.00", { exact: true })).toBeVisible();
+    await pct.press("Enter"); // the new pricing screen saves on Enter or on its Save button
     say("PRICING-001", "vendor 100 + 10% -> customer price ₹110 shown");
     await pct.fill("");
     await pct.pressSequentially("7.5");
@@ -302,11 +303,13 @@ test.describe("Catalogue, marketplace and pricing", () => {
     say("PRICING-003", `with 7.5% on ₹100 the row shows: ${(await row.innerText()).replace(/\s+/g, " ").trim()}`);
     expect(typedValue).toBe("7.5");
     await pct.fill("10");
+    await pct.press("Enter");
+    await page.waitForTimeout(500);
     await switchTo(page, "admin");
     await staffGo(page, /^Audit log/);
-    await expect(page.getByText(/Updated item percentage/).first()).toBeVisible();
-    await expect(page.getByText(/QA Priced Item → 10%/).first()).toBeVisible();
-    say("PRICING-001", "audit log has 'Updated item percentage: QA Priced Item → 10%' with the actor and time");
+    await expect(page.getByText(/Pricing change: item markup/).first()).toBeVisible();
+    await expect(page.getByText(/QA Priced Item · Base: ₹100\.00 \+ 10% markup → Customer: ₹110\.00/).first()).toBeVisible();
+    say("PRICING-001", "audit log has 'Pricing change: item markup' (QA Priced Item, base ₹100.00 + 10% → ₹110.00) with the actor and time");
   });
 
   test("DELIVERY-006 deleting a delivery person with an open order", async ({ page }) => {

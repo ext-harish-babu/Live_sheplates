@@ -5,6 +5,7 @@ import { generateDeliveryVerificationCode, hashDeliveryVerificationCode } from "
 import { calculateBillingSummary } from "@/lib/billing";
 import { loadCustomerCoords, loadVendorBillingTerms } from "@/lib/billing-server";
 import { validateSkuSelection } from "@/lib/sku-master";
+import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -49,6 +50,8 @@ async function identity(request: Request) {
   }
   return { ...c, user: authData.user, profile: { ...profile, vendor_id: vendorId } as { id: string; full_name: string; role: Role; vendor_id: string | null } };
 }
+
+const pickupAttempts = new Map<string, { count: number; since: number }>();
 
 function orderNumber() {
   return `SP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
@@ -236,7 +239,13 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
     deliverySlots = [];
   }
 
-  return { orders: orders.data || [], schedules: schedules.data || [], staff, assignments, cart, cartItems,
+  // The pick-up code of a Food Drop order belongs to the customer: the store and staff see the order, never the code.
+  const visibleOrders = role === "customer" ? (orders.data || []) : (orders.data || []).map((order) => {
+    const row = order as unknown as { payments?: Array<{ provider_reference?: string | null }> };
+    if (!Array.isArray(row.payments)) return order;
+    return { ...order, payments: row.payments.map((pay) => (pay.provider_reference?.startsWith("FOOD_DROP_CODE:") ? { ...pay, provider_reference: "FOOD_DROP_CODE:" } : pay)) } as typeof order;
+  });
+  return { orders: visibleOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems,
     thirdPartyDeliveries: deliveryRequests.data || [],
     thirdPartyDeliveryAvailable: !deliveryMigrationMissing,
     deliverySlots,
@@ -524,6 +533,8 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Enter delivery instructions (up to 1,000 characters) for third-party delivery." }, { status: 400 });
       }
       const quantity = Math.max(0.001, Number(body.quantity || 1));
+      // A plan is for whole packs: 1 or more, never a fraction or a negative.
+      if (!Number.isFinite(quantity) || quantity < 1 || quantity > 99 || !Number.isInteger(quantity)) return NextResponse.json({ error: "Choose a quantity from 1 to 99." }, { status: 400 });
       const startDate = String(body.startDate || "");
       const endDate = body.endDate ? String(body.endDate) : "";
       if (!isFutureDate(startDate)) return NextResponse.json({ error: "Choose a first delivery date after today." }, { status: 400 });
@@ -532,6 +543,11 @@ export async function POST(request: Request) {
       // The subscription is priced on the server, delivery by delivery, exactly like a cart order: product price (a home-food plan has
       // its own price per weekday), plus GST, plus the delivery fee. The browser's prices are never used.
       const weekdayNumbers: number[] = Array.isArray(body.weekdays) ? body.weekdays.map((d) => weekdayMap[String(d)]).filter((n) => Number.isInteger(n)) : [];
+      if (requestedRecurrence === "custom") {
+        if (!weekdayNumbers.length) return NextResponse.json({ error: "Choose at least one weekday." }, { status: 400 });
+        const probe = scheduleDates({ start_date: startDate, end_date: endDate || null, recurrence: "custom", weekdays: weekdayNumbers });
+        if (!weekdayNumbers.includes(new Date(`${probe[0]}T12:00:00Z`).getUTCDay())) return NextResponse.json({ error: "This schedule has no delivery dates. Adjust the dates or repeat pattern." }, { status: 400 });
+      }
       const priced = await priceSchedule(admin, { customerId: profile.id, vendorId: product.vendor_id, menuItem: { id: product.id, name: product.name, vendor_base_price: Number(product.vendor_base_price) }, quantity, fulfilmentMode, dates: scheduleDates({ start_date: startDate, end_date: endDate || null, recurrence: requestedRecurrence, weekdays: weekdayNumbers }) });
       if (priced.isPlan && (!priced.deliveries.length || priced.deliveries[0].date !== startDate)) return NextResponse.json({ error: "The kitchen is not cooking on that day. Choose a day shown on its weekly menu." }, { status: 409 });
       if (!priced.deliveries.length) return NextResponse.json({ error: "This schedule has no delivery dates." }, { status: 400 });
@@ -571,6 +587,112 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, scheduleId: scheduleInsert.data.id, orderId: orderInsert.data.id, orderNumber: orderInsert.data.order_number });
     }
 
+    if (action === "claim_food_drop") {
+      // A Food Drop is claimed on its own, not through the basket: the units are taken at once (so the count on every screen goes
+      // down), a pick-up order is created for today, and the customer gets a 6-digit pick-up code to show at the store.
+      if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      const dropId = String(body.dropId || "");
+      const quantity = Number(body.quantity ?? 1);
+      if (!dropId) return NextResponse.json({ error: "Choose a Food Drop to claim." }, { status: 400 });
+      if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 20) return NextResponse.json({ error: "Choose between 1 and 20 units." }, { status: 400 });
+      const dropResult = await admin.from("food_drops").select("id,product_id,vendor_id,title,drop_price,original_price,remaining_quantity,starts_at,ends_at,status").eq("id", dropId).maybeSingle();
+      if (dropResult.error) throw dropResult.error;
+      const drop = dropResult.data as Record<string, unknown> | null;
+      if (!drop || !isFoodDropAvailable(drop, quantity, Date.now(), false)) return NextResponse.json({ error: "This Food Drop is no longer available." }, { status: 409 });
+      const [productResult, vendorResult] = await Promise.all([
+        admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active").eq("id", String(drop.product_id)).maybeSingle(),
+        admin.from("vendors").select("id,owner_id,name,verification_status,operational_status").eq("id", String(drop.vendor_id)).maybeSingle(),
+      ]);
+      const product = productResult.data as Record<string, unknown> | null;
+      const vendor = vendorResult.data as Record<string, unknown> | null;
+      if (!product || product.active === false || String(product.vendor_id) !== String(drop.vendor_id)) return NextResponse.json({ error: "The product in this Food Drop is no longer available." }, { status: 409 });
+      if (!vendor || vendor.verification_status !== "verified" || vendor.operational_status !== "active") return NextResponse.json({ error: "This store is not taking claims right now." }, { status: 409 });
+      // The database takes the units in one conditional update, so two customers can never take the last one.
+      const claim = await ctx.caller.rpc("claim_food_drop", { p_drop_id: dropId, p_quantity: quantity });
+      if (claim.error) return NextResponse.json({ error: claim.error.message || "This Food Drop could not be claimed." }, { status: 409 });
+      const claimRow = (Array.isArray(claim.data) ? claim.data[0] : claim.data) as { id?: string } | null;
+      let createdOrderId = "";
+      try {
+        const terms = await loadVendorBillingTerms(admin, String(drop.vendor_id));
+        const customerCoords = await loadCustomerCoords(admin, profile.id, { latitude: body.customerLatitude, longitude: body.customerLongitude });
+        const price = Math.max(0, Number(drop.drop_price));
+        const base = Math.max(0, Number(product.vendor_base_price || 0));
+        const itemName = `Food Drop: ${String(drop.title)} — ${String(product.name || "Product")}`;
+        const billing = calculateBillingSummary({
+          items: [{ name: itemName, price, quantity }], mode: "self_pickup", customerCoords,
+          vendorCoords: { latitude: terms.latitude, longitude: terms.longitude }, serviceRadiusKm: terms.radiusKm, vendorCustomFee: terms.deliveryFeeOverride,
+          gstMode: terms.gstMode, vendorCategory: terms.category, vendorPlan: terms.plan, commissionPercentOverride: terms.commissionPercent,
+        });
+        const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+        const today = new Date().toISOString().slice(0, 10);
+        const baseOrder = {
+          order_number: orderNumber(), customer_id: profile.id, vendor_id: String(drop.vendor_id), vendor_base_total: base * quantity,
+          markup_total: Math.max(0, billing.subtotal - base * quantity), tax_amount: billing.gstAmount, delivery_fee: 0, customer_total: billing.totalAmount,
+          delivery_address: "Pick up at the store", fulfilment_mode: "self_pickup", scheduled_date: today, scheduled_slot: "Food Drop pick-up (12 PM to 6 PM)", status: "confirmed",
+        };
+        const breakdown = {
+          subtotal: billing.subtotal, gst_amount: billing.gstAmount, gst_rate: billing.gstRate, delivery_distance: 0,
+          commission_percent: billing.commissionPercent, commission_amount: billing.commissionAmount, vendor_payout: billing.vendorPayout,
+          invoice_type: billing.invoiceType, gst_mode: billing.gstMode, discount_amount: billing.discountAmount, total_amount: billing.totalAmount, currency: billing.currency,
+        };
+        let inserted = await admin.from("orders").insert({ ...baseOrder, ...breakdown }).select("id,order_number").single();
+        if (inserted.error && (inserted.error.code === "42703" || inserted.error.code === "PGRST204" || /column .* (does not exist|of relation)|schema cache/i.test(inserted.error.message || ""))) {
+          inserted = await admin.from("orders").insert(baseOrder).select("id,order_number").single();
+        }
+        if (inserted.error) throw inserted.error;
+        createdOrderId = String(inserted.data.id);
+        const itemInsert = await admin.from("order_items").insert({ order_id: createdOrderId, product_name: itemName, quantity, unit: String(product.unit || "pack"), vendor_base_price: base, markup_percent: base > 0 ? Math.max(0, ((price / base) - 1) * 100) : 0, customer_price: price });
+        if (itemInsert.error) throw itemInsert.error;
+        // The code is kept with the payment record. The customer's own copy shows it; the store's copy never does (see the snapshot).
+        const payment = await admin.from("payments").insert({ order_id: createdOrderId, customer_id: profile.id, amount: billing.totalAmount, status: "pending", provider: "food_drop_pickup", provider_reference: `FOOD_DROP_CODE:${code}` });
+        if (payment.error) throw payment.error;
+        await admin.from("notifications").insert([
+          { recipient_id: profile.id, kind: "order", title: "Food Drop claimed 🎉", body: `${inserted.data.order_number}: show pick-up code ${code} at ${String(vendor.name)} and pay there.`, entity_type: "order", entity_id: createdOrderId },
+          ...(vendor.owner_id ? [{ recipient_id: String(vendor.owner_id), kind: "order", title: "Food Drop claimed", body: `${quantity} × ${String(drop.title)} was claimed (${inserted.data.order_number}). Ask the customer for their 6-digit code at pick-up.`, entity_type: "order", entity_id: createdOrderId }] : []),
+        ]);
+        const after = await admin.from("food_drops").select("remaining_quantity").eq("id", dropId).maybeSingle();
+        return NextResponse.json({ success: true, orderId: createdOrderId, orderNumber: inserted.data.order_number, verificationCode: code, remainingQuantity: Number(after.data?.remaining_quantity ?? 0), snapshot: await commerceSnapshot(ctx) });
+      } catch (error) {
+        // Give the units back and remove anything half made, so a failed claim never costs the customer a unit or leaves a stray order.
+        if (createdOrderId) {
+          await admin.from("payments").delete().eq("order_id", createdOrderId);
+          await admin.from("order_items").delete().eq("order_id", createdOrderId);
+          await admin.from("notifications").delete().eq("entity_id", createdOrderId);
+          await admin.from("orders").delete().eq("id", createdOrderId);
+        }
+        const row = await admin.from("food_drops").select("remaining_quantity,total_quantity").eq("id", dropId).maybeSingle();
+        if (row.data) await admin.from("food_drops").update({ remaining_quantity: Math.min(Number(row.data.total_quantity), Number(row.data.remaining_quantity) + quantity) }).eq("id", dropId);
+        if (claimRow?.id) await admin.from("food_drop_claims").delete().eq("id", claimRow.id);
+        throw error;
+      }
+    }
+    if (action === "verify_food_drop_pickup") {
+      // The store types the 6-digit code the customer shows. A right code hands the order over and records the cash taken at pick-up.
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const orderId = String(body.orderId || "");
+      const code = String(body.code || "").trim();
+      if (!/^\d{6}$/.test(code)) return NextResponse.json({ error: "Enter the 6-digit pick-up code." }, { status: 400 });
+      const orderResult = await admin.from("orders").select("id,vendor_id,customer_id,order_number,status,payments(id,provider,provider_reference,status)").eq("id", orderId).maybeSingle();
+      const order = orderResult.data as { id: string; vendor_id: string; customer_id: string; order_number: string; status: string; payments?: Array<{ id: string; provider?: string; provider_reference?: string; status?: string }> } | null;
+      if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      if (order.vendor_id !== profile.vendor_id) return NextResponse.json({ error: "This order belongs to another store." }, { status: 403 });
+      const pay = (order.payments || []).find((row) => row.provider === "food_drop_pickup");
+      if (!pay?.provider_reference?.startsWith("FOOD_DROP_CODE:")) return NextResponse.json({ error: "This is not a Food Drop order." }, { status: 400 });
+      if (["completed", "delivered", "cancelled"].includes(order.status)) return NextResponse.json({ error: "This order has already been closed." }, { status: 409 });
+      const tries = pickupAttempts.get(orderId) || { count: 0, since: Date.now() };
+      if (Date.now() - tries.since > 30 * 60_000) { tries.count = 0; tries.since = Date.now(); }
+      if (tries.count >= 5) return NextResponse.json({ error: "Too many wrong codes. Try again in 30 minutes or contact Operations." }, { status: 429 });
+      if (pay.provider_reference.replace("FOOD_DROP_CODE:", "") !== code) {
+        tries.count += 1; pickupAttempts.set(orderId, tries);
+        return NextResponse.json({ error: `That code is not correct. ${Math.max(0, 5 - tries.count)} tries left.` }, { status: 400 });
+      }
+      pickupAttempts.delete(orderId);
+      const done = await admin.from("orders").update({ status: "completed", updated_at: new Date().toISOString() }).eq("id", orderId);
+      if (done.error) throw done.error;
+      await admin.from("payments").update({ status: "paid" }).eq("id", pay.id);
+      await admin.from("notifications").insert({ recipient_id: order.customer_id, kind: "order", title: "Food Drop collected", body: `${order.order_number} was handed over. Enjoy your meal!`, entity_type: "order", entity_id: orderId });
+      return NextResponse.json({ ok: true, snapshot: await commerceSnapshot(ctx) });
+    }
     if (action === "mark_paid") {
       if (process.env.NEXT_PUBLIC_DEMO_MODE === "false") {
         if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
@@ -777,6 +899,8 @@ export async function POST(request: Request) {
       const staffId = body.staffId ? String(body.staffId) : "";
       const row = { vendor_id: profile.vendor_id, full_name: String(body.name || "").trim(), phone: String(body.phone || "").trim(), active: body.active !== false, updated_at: new Date().toISOString() };
       if (!row.full_name || !row.phone) return NextResponse.json({ error: "Name and phone are required." }, { status: 400 });
+      const staffProblem = nameProblem(row.full_name, "Staff name", LIMITS.person) || phoneProblem(row.phone);
+      if (staffProblem) return NextResponse.json({ error: staffProblem }, { status: 400 });
       const result = staffId ? await admin.from("vendor_delivery_staff").update(row).eq("id", staffId).eq("vendor_id", profile.vendor_id).select("id").single() : await admin.from("vendor_delivery_staff").insert(row).select("id").single();
       if (result.error) throw result.error;
       return NextResponse.json({ ok: true, id: result.data.id });

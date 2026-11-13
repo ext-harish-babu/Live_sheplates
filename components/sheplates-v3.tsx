@@ -24,6 +24,8 @@ import { createStaffUser } from "@/lib/supabase";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ProductImageBackfill } from "@/components/admin/product-image-backfill";
+import { NutritionFill } from "@/components/admin/nutrition-fill";
+import { LIMITS, emailProblem, nameProblem, phoneProblem } from "@/lib/field-rules";
 import { FoodTypeMark } from "@/components/food-type-mark";
 import { FOOD_TYPES, normalizeFoodType, type FoodType } from "@/lib/food-type";
 import { fetchWithDeadline } from "@/lib/fetch-deadline";
@@ -32,7 +34,7 @@ import { CommercialTermsPanel } from "@/components/vendor-commercial";
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
 import { WeeklyMenuManager, type PlanPreset } from "@/components/weekly-menu";
 import { dayPrice, isOrderable, orderItemLabel, parsePlanName, weekdayOfDate, withMarkup, type MenuCell } from "@/lib/weekly-menu";
-import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, pdfProblem, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
+import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, pdfProblem, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
 import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, readCatalogueText, rowProblems, type CatalogueDraftRow } from "@/lib/catalogue-import";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -56,9 +58,9 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, setLiveProductActive, submitLiveVendorApplication, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, setLiveProductActive, submitLiveVendorApplication, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
-  loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop,
+  loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup,
   type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type MarketplaceDiagnostics,
  subscribeLiveNotifications,} from "@/lib/supabase";
 import {
@@ -462,7 +464,7 @@ const nav: Record<Role, string[]> = {
   customer: ["Marketplace", "Maps", "Schedules", "Food Drops", "Stories", "Profile", "Cart", "Wishlist", "My schedule", "Monthly requirement", "My quotations", "Orders", "Profile & food", "Ticket centre"],
   vendor: ["Dashboard", "AI insights", "Online shop & POS", "Store & radius", "Verification", "Catalog", "Food Drops", "Food Shorts", "Quote opportunities", "Orders", "Delivery team", "People followers", "Settlements", "Ticket centre"],
   operations: ["Command centre", "AI insights", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
-  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendors", "Vendor plans", "Pricing policies", "Orders", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log"],
+  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendors", "Vendor plans", "Item pricing", "Pricing policies", "Orders", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log"],
 };
 const navIcons: Record<string, typeof Store> = {
   "Stories monitor": Play,
@@ -516,6 +518,15 @@ function id(prefix: string) {
 /** Household size is a whole number from 1 to 20. */
 const HOUSEHOLD_MESSAGE = "Household size must be a whole number from 1 to 20.";
 const validHousehold = (value: number) => Number.isInteger(value) && value >= 1 && value <= 20;
+function householdProblem(value: unknown): string | null {
+  if (value === "" || value === undefined || value === null) return "Household size is required.";
+  const num = typeof value === "string" ? Number(value.trim()) : Number(value);
+  if (!Number.isFinite(num)) return "Household size must be a valid number.";
+  if (!Number.isInteger(num)) return "Household size must be a whole number.";
+  if (num < 1) return "Household size must be at least 1.";
+  if (num > 20) return "Household size must be at most 20.";
+  return null;
+}
 function sixDigitCode() { return String(100000 + randomBelow(900000)); }
 function now() { return new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); }
 function localDateISO(date = new Date()) { const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000); return shifted.toISOString().slice(0, 10); }
@@ -523,8 +534,8 @@ function tomorrow() { const date = new Date(); date.setDate(date.getDate() + 1);
 /** Orders and schedules can be planned from tomorrow up to 15 days ahead (the database enforces the same window). */
 const ORDER_WINDOW_DAYS = 15;
 function latestOrderDate() { return addDaysISO(todayISO(), ORDER_WINDOW_DAYS); }
-/** Rupees: whole rupees show without decimals, any paise show as two decimals (₹35.48, ₹77.50), so a bill never rounds away what is charged. */
-function money(value: number) { const whole = Math.abs(value - Math.round(value)) < 0.005; return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(value); }
+/** Rupees: consistent two-decimal display across cart, orders, invoices and marketplace. */
+function money(value: number) { const safe = Number.isFinite(value) ? value : 0; return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(safe); }
 function finalPrice(product: Product, state: V3State) { return Math.round(product.vendorPrice * (1 + (state.markups[product.id] || 0) / 100) * 100) / 100; }
 function vendorFor(state: V3State, session: DemoSession) { return state.vendors.find((v) => (session.vendorId && (v.id === session.vendorId || String(v.id).toLowerCase() === String(session.vendorId).toLowerCase())) || (session.email && v.ownerEmail && v.ownerEmail.toLowerCase() === session.email.toLowerCase())); }
 function notificationBelongsToSession(item: Notification, session: DemoSession) {
@@ -736,6 +747,8 @@ out_for_delivery: "Out for delivery", ready_for_pickup: "Ready for pickup", comp
   };
   return map[String(value || "")] || "Scheduled";
 }
+/** A Food Drop order is claimed and collected at the store, so it belongs in Orders from the moment it is claimed (it is paid at pick-up). */
+function isFoodDropOrderRow(order: Order) { return Boolean(order.foodDropId || order.verificationCode || order.paymentProvider === "food_drop_pickup" || /^food drop/i.test(order.description)); }
 function livePaymentStatus(payments: unknown, orderStatus?: unknown): Order["payment"] {
   const rows = Array.isArray(payments) ? payments as Array<Record<string, unknown>> : [];
   const statuses = rows.map((row) => String(row.status || "").toLowerCase()).filter(Boolean);
@@ -767,7 +780,8 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
       deliveryAddress: typeof row.delivery_address === "string" ? row.delivery_address : undefined,
       mode: isThirdParty ? "Third-party delivery" : (fulfilmentMode === "self_pickup" || isFoodDropOrder) ? "Self pickup" : "Vendor delivery",
       status: isFoodDropOrder && liveOrderStatus(row.status) === "Scheduled" ? "Confirmed" : liveOrderStatus(row.status),
-      payment: isFoodDropOrder ? "Paid" : livePaymentStatus(row.payments, row.status),
+      // A Food Drop is paid at the store, so it shows Pending until the store has handed the order over.
+      payment: isFoodDropOrder ? livePaymentStatus(row.payments) : livePaymentStatus(row.payments, row.status),
       trackingLatitude: row.tracking_latitude == null ? undefined : Number(row.tracking_latitude),
       trackingLongitude: row.tracking_longitude == null ? undefined : Number(row.tracking_longitude),
       cancellationFee: Number(row.cancellation_fee || 0),
@@ -1317,10 +1331,10 @@ export function SheplatesV3() {
           if (row.memory_key === "dietary_preference") liveMemory.preferredDietaryTags = row.memory_value.split(",").map((item) => item.trim()).filter(Boolean);
           if (row.memory_key === "delivery_window") liveMemory.preferredDeliveryPeriod = row.memory_value;
         }
-        let products: Product[] = []; let vendors: Vendor[] = []; let merchandising = { featuredProductIds: [] as string[], recommendationPopupEnabled: true, maxFeatured: 6 }; let merchandisingError: string | null = null;
+        let products: Product[] = []; let vendors: Vendor[] = []; let liveMarketplaceMarkups: Record<string, number> = {}; let merchandising = { featuredProductIds: [] as string[], recommendationPopupEnabled: true, maxFeatured: 6 }; let merchandisingError: string | null = null;
         if (preference && Number.isFinite(Number(preference.latitude)) && Number.isFinite(Number(preference.longitude))) {
           const marketplace = await loadLiveMarketplace(Number(preference.latitude), Number(preference.longitude));
-          products = marketplace.items.map(marketplaceProductFromLive); merchandising = marketplace.merchandising; merchandisingError = marketplace.merchandisingError || null;
+          products = marketplace.items.map(marketplaceProductFromLive); liveMarketplaceMarkups = marketplace.markups || {}; merchandising = marketplace.merchandising; merchandisingError = marketplace.merchandisingError || null;
           const unique = new Map<string, Vendor>();
           const brandMap = new Map((marketplace.vendorBranding || []).map((b) => [b.id, b]));
           const commercialMap = new Map((marketplace.vendorCommercial || []).map((c) => [c.id, c]));
@@ -1374,7 +1388,7 @@ export function SheplatesV3() {
               bannerUrl: v.bannerUrl || existing?.bannerUrl,
               bio: v.bio || existing?.bio,
             };
-          }), products, markups: {}, merchandising, merchandisingError,
+          }), products, markups: { ...current.markups, ...liveMarketplaceMarkups }, merchandising, merchandisingError,
         }));
       } else if (syncSession.role === "vendor" && syncSession.vendorId) {
         const workspace = await loadLiveVendorWorkspace(syncSession.vendorId);
@@ -1392,6 +1406,11 @@ export function SheplatesV3() {
             products: workspace.products.map(productFromLive),
           };
         });
+      } else if (syncSession.role === "vendor") {
+        // A vendor who has not sent an application yet has no store to load. (This used to fall through to the Operations workspace.)
+        window.clearTimeout(syncTimeout);
+        if (!cancelled) setLiveSync("ready");
+        return;
       } else {
         const workspace = await loadLiveOperationsWorkspace();
         if (!cancelled) setState((current) => ({ ...current,
@@ -1401,6 +1420,7 @@ export function SheplatesV3() {
             return vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate") || own[0], own as Array<Record<string, unknown>>);
           }),
           products: workspace.products.map(productFromLive),
+          markups: { ...current.markups, ...(workspace.markups || {}) },
           merchandising: workspace.merchandising || current.merchandising,
           merchandisingError: workspace.merchandisingError || null,
           campaigns: (workspace.campaigns || []).map((row: Record<string, unknown>) => ({
@@ -1452,33 +1472,49 @@ export function SheplatesV3() {
   if (role === "vendor" && !vendor && session.p0UpgradeInvitationId) {
     return <P0UpgradeAcceptance invitationId={session.p0UpgradeInvitationId} />;
   }
-  if (role === "vendor" && !vendor) return <><Toaster position="top-center" richColors /><VendorOnboarding session={session} setState={setState} onLogout={signOut} /></>;
+  if (role === "vendor" && !vendor) return <><Toaster position="top-center" richColors /><VendorOnboarding session={session} setState={setState} onLogout={signOut} onSubmitted={(vendorId) => setSession((current) => (current ? { ...current, vendorId } : current))} /></>;
 
   const unread = state.notifications.filter((item) => notificationBelongsToSession(item, session) && !item.read).length;
   const hasPin = Boolean(customer && Number.isFinite(customer.latitude) && Number.isFinite(customer.longitude));
+  // A Food Drop is claimed on its own, not through the basket: the units are taken at once, a pick-up order is made for today,
+  // and the customer gets a 6-digit code to show at the store (it appears in Orders). Payment is made at the store at pick-up.
   async function claimDrop(drop: FoodDrop, quantity: number) {
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity > drop.remainingQuantity || dropDisplayStatus(drop) !== "live") {
       toast.error("This Food Drop is no longer available.");
       void refreshDrops();
       return;
     }
-    const ownCart = state.cart.filter((item) => item.customerEmail === session!.email);
-    const existing = ownCart.find((item) => item.productId === drop.productId && item.foodDropId === drop.id);
-    const nextOwn = existing
-      ? ownCart.map((item) => item.id === existing.id ? { ...item, quantity: item.quantity + quantity, unitPrice: drop.dropPrice } : item)
-      : [{ id: id("CART"), customerEmail: session!.email, productId: drop.productId, quantity, foodDropId: drop.id, unitPrice: drop.dropPrice }, ...ownCart];
-    setState((current) => ({ ...current, cart: [...current.cart.filter((item) => item.customerEmail !== session!.email), ...nextOwn] }));
     try {
+      let code = "";
+      let remaining = Math.max(0, drop.remainingQuantity - quantity);
       if (isLiveSupabaseMode()) {
-        const saved = await syncLiveCart({ items: nextOwn.map((item) => ({
-          productId: item.productId, quantity: item.quantity, foodDropId: item.foodDropId,
-        })) });
-        if (saved.snapshot) setState((current) => mergeLiveCommerce(current, saved.snapshot as LiveCommerceStateSnapshot, session!));
+        const claim = await claimLiveFoodDrop(drop.id, quantity);
+        code = claim.verificationCode || "";
+        if (typeof claim.remainingQuantity === "number") remaining = claim.remainingQuantity;
+        if (claim.snapshot) setState((current) => mergeLiveCommerce(current, claim.snapshot as LiveCommerceStateSnapshot, session!));
+      } else {
+        code = sixDigitCode();
+        const product = state.products.find((item) => item.id === drop.productId);
+        const total = Math.round(drop.dropPrice * quantity * 100) / 100;
+        const order: Order = {
+          id: id("ORD"), orderNumber: sixDigitCode(), customerEmail: session!.email, vendorId: drop.vendorId, description: `Food Drop: ${drop.title}`,
+          quantity, unit: product?.baseUnit || "packs", subtotal: total, total, totalAmount: total, currency: "INR", date: todayISO(), slot: "Food Drop pick-up (12 PM to 6 PM)",
+          deliveryAddress: "Pick up at the store", mode: "Self pickup", status: "Confirmed", payment: "Pending", cancellationFee: 0, createdAt: new Date().toISOString(),
+          items: [{ name: drop.title, quantity, unit: product?.baseUnit, price: drop.dropPrice }], verificationCode: code, verificationStatus: "pending", foodDropId: drop.id,
+        };
+        setState((current) => ({
+          ...current,
+          orders: [order, ...current.orders],
+          notifications: [notice(session!.email, "customer", "Food Drop claimed 🎉", `Show pick-up code ${code} at the store and pay there.`), ...current.notifications],
+        }));
       }
-      toast.success(`Added ${quantity} × ${drop.title} to your cart`);
+      setState((current) => ({ ...current, foodDrops: current.foodDrops.map((item) => (item.id === drop.id ? { ...item, remainingQuantity: remaining } : item)) }));
+      void refreshDrops();
+      toast.success(`Claimed ${quantity} × ${drop.title}. Your pick-up code is ${code}.`, { description: "Show it at the store and pay there. It is also in Orders." });
+      setActive("Orders");
     } catch (error) {
-      setState((current) => ({ ...current, cart: [...current.cart.filter((item) => item.customerEmail !== session!.email), ...ownCart] }));
-      toast.error(errorMessage(error, "This drop could not be added to your cart"));
+      toast.error(errorMessage(error, "This Food Drop could not be claimed"));
+      void refreshDrops();
     }
   }
   function renderCustomerPage() {
@@ -1490,7 +1526,7 @@ export function SheplatesV3() {
     if (active === "Stories") return <StoriesTab state={state} social={social} shorts={shorts} people={people} statuses={statuses} peopleRadius={peopleRadius} onPeopleRadius={setPeopleRadius} shortsRadius={shortsRadius} onShortsRadius={setShortsRadius} onOpenShorts={openShorts} hasPin={hasPin} onSetLocation={() => setActive("Marketplace")} userName={session!.name} onOpenVendor={handleOpenVendor} />;
     if (active === "Profile") return <ProfileTab session={session!} state={state} setState={setState} social={social} people={people} statuses={statuses} onSetLocation={() => setActive("Marketplace")} onOpenVendor={handleOpenVendor} onNavigate={setActive} onReplayTour={replayTour} onSignOut={signOut} />;
     if (active === "Schedules" || active === "Orders" || active === "My schedule") return <SchedulesTab initial={active === "My schedule" ? "Subscriptions" : "Orders"} orders={<OrdersV4 session={session!} state={state} setState={setState} scope="customer" />} subscriptions={<SchedulesV4 session={session!} state={state} setState={setState} navigate={setActive} />} />;
-    return <CustomerArea active={active} session={session!} state={state} setState={setState} navigate={setActive} openAgent={() => setAgentOpen(true)} openVendor={handleOpenVendor} locationSignal={locationSignal} shorts={shorts} shortsRadius={shortsRadius} onShortsRadius={setShortsRadius} openShorts={openShorts} onSeeAllShorts={() => setActive("Stories")} />;
+    return <CustomerArea active={active} session={session!} state={state} setState={setState} navigate={setActive} openAgent={() => setAgentOpen(true)} openVendor={handleOpenVendor} locationSignal={locationSignal} shorts={shorts} shortsRadius={shortsRadius} onShortsRadius={setShortsRadius} openShorts={openShorts} onSeeAllShorts={() => setActive("Stories")} onClaimDrop={claimDrop} />;
   }
   const openTicketCount = state.tickets.filter((t) => t.status !== "Resolved").length;
   const staffCounts: Record<string, number> = role === "vendor"
@@ -1561,28 +1597,30 @@ type TourStep = { selectors: string[]; title: string; body: string };
 const CUSTOMER_TOUR_KEY = "customer_v1";
 const VENDOR_TOUR_KEY = "vendor_v1";
 
+// The steps follow the screen from top to bottom: the bar across the top (She Agent, cart, account), the tabs under it, then the page itself.
 const CUSTOMER_TOUR_STEPS: TourStep[] = [
-  { selectors: ['[data-tour="location"]', '[data-tour="location-mobile"]'], title: "Your delivery location", body: "Set your delivery pin here — by GPS or by typing an address. Every product you see is matched to this exact location, not just the text." },
-  { selectors: ['[data-tour="search"]'], title: "Search the marketplace", body: "Look up a product, vendor, category or dietary tag directly." },
-  { selectors: ['[data-tour="categories"]'], title: "Browse categories", body: "Jump straight to milk, home food, vegetables, groceries and more." },
-  { selectors: ['[data-tour="filters"]'], title: "Filters", body: "Narrow by budget, calories, protein and dietary preference." },
-  { selectors: ['[data-tour="products"]'], title: "Add to Cart or Schedule", body: "Every product has two independent actions: Add puts it straight in your cart; Plan opens a one-off or recurring delivery schedule for it." },
-  { selectors: ['[data-tour="agent-desktop"]', '[data-tour="agent-mobile"]'], title: "She Agent", body: "Ask in plain language — \"add milk to my cart\" or \"what did I order last week\" — and She Agent uses the same cart and order history you see here." },
-  { selectors: ['[data-tour="cart"]', '[data-tour="cart-mobile"]'], title: "Cart", body: "Your saved basket — it persists across refresh, logout and devices, and is shared with She Agent." },
-  { selectors: ['[data-tour="nav-tabs"]', '[data-tour="nav-tabs-mobile"]'], title: "Six tabs, one app", body: "Maps for vendors near you, Marketplace to shop, Schedules for orders and subscriptions, Food Drops for limited offers, Stories for what neighbours are eating, and your Profile." },
-  { selectors: ['[data-tour="account"]', '[data-tour="account-mobile"]'], title: "Profile & food, and more", body: "Your profile holds Profile & Food, Wishlist, Orders, My Quotations, Monthly Requirement and Ticket Centre." },
+  { selectors: ['[data-tour="agent-desktop"]', '[data-tour="agent"]', '[data-tour="agent-mobile"]'], title: "She Agent", body: "Ask in plain language — \"show me lunch under 150 rupees\" or \"where is my order\" — and She Agent searches what is near you. It never pays for you." },
+  { selectors: ['[data-tour="cart"]', '[data-tour="cart-mobile"]'], title: "Cart", body: "Your saved basket. It stays after refresh, sign-out and on other devices, and She Agent uses the same one." },
+  { selectors: ['[data-tour="account"]', '[data-tour="account-mobile"]'], title: "Your account", body: "Profile & Food, Wishlist, Orders, My Quotations, Monthly Requirement and Ticket Centre are all here." },
+  { selectors: ['[data-tour="nav-tabs"]', '[data-tour="nav-tabs-mobile"]'], title: "The tabs", body: "Marketplace to shop, Food Drops to claim a limited offer (you get a pick-up code in Orders), Stories and Maps for what is near you, Schedules for plans, and Orders to follow everything." },
+  { selectors: ['[data-tour="location"]', '[data-tour="location-mobile"]'], title: "Your delivery location", body: "Set your pin by GPS or by typing an address. Every product you see is matched to this exact location, not just the text." },
+  { selectors: ['[data-tour="search"]'], title: "Search everything", body: "One search for products, kitchens and Food Drops. Type a dish, a kitchen name or a dietary word." },
+  { selectors: ['[data-tour="filters"]'], title: "Filters", body: "Narrow by budget, calories, protein and dietary preference (vegetarian, non-vegetarian, egg)." },
+  { selectors: ['[data-tour="categories"]', '[data-tour="products"]'], title: "Categories and products", body: "Pick a category to see its products. Every product has two actions: Add puts it in your cart, Plan sets up a one-off or repeating delivery." },
 ];
 
+// The steps follow the menu on the left, from top to bottom.
 const VENDOR_TOUR_STEPS: TourStep[] = [
-  { selectors: ['[data-tour-nav="Dashboard"]'], title: "Dashboard", body: "Your daily fulfilment load, GMV and store health at a glance." },
+  { selectors: ['[data-tour-nav="Dashboard"]'], title: "Dashboard", body: "Your daily fulfilment load, sales and store health at a glance." },
+  { selectors: ['[data-tour-nav="AI insights"]'], title: "AI insights", body: "Explainable signals about stock risk and fulfilment load, with an Ask She Agent summary." },
   { selectors: ['[data-tour="store-open"]', '[data-tour-nav="Store & radius"]'], title: "Store open/close & radius", body: "Open or close for the day, and set your exact store pin and service radius — customer matching uses this coordinate, not your address text." },
-  { selectors: ['[data-tour-nav="Verification"]'], title: "Verification", body: "Submit your food certification here. Operations must verify you before customers can see your products." },
-  { selectors: ['[data-tour-nav="Catalog"]'], title: "Catalog", body: "Create products with an exact pack size, price and stock count." },
-  { selectors: ['[data-tour-nav="Quote opportunities"]'], title: "Quote opportunities", body: "Respond to monthly requirement RFQs from eligible customers." },
-  { selectors: ['[data-tour-nav="Orders"]'], title: "Orders", body: "Fulfil scheduled and one-off orders, and update their status." },
+  { selectors: ['[data-tour-nav="Verification"]'], title: "Verification", body: "Submit your food certification and accept the Vendor Terms here. Operations must verify you before customers can see your products." },
+  { selectors: ['[data-tour-nav="Catalog"]'], title: "Catalog", body: "Create products with an exact pack size, price, stock, food type and nutrition. Upload a photo or let AI improve it." },
+  { selectors: ['[data-tour-nav="Food Drops"]'], title: "Food Drops", body: "On Thrive and Crown: put surplus at a better price between 12 PM and 6 PM. Customers claim it and show you a 6-digit code at pick-up." },
+  { selectors: ['[data-tour-nav="Quote opportunities"]'], title: "Quote opportunities", body: "Crown plan: respond to monthly requirement RFQs from customers near you." },
+  { selectors: ['[data-tour-nav="Orders"]'], title: "Orders", body: "Fulfil scheduled and one-off orders, update their status, and verify Food Drop pick-up codes." },
   { selectors: ['[data-tour-nav="Delivery team"]'], title: "Delivery team", body: "Add your delivery staff and assign them to orders." },
   { selectors: ['[data-tour-nav="Settlements"]'], title: "Settlements", body: "See your collected payments, commission and payout schedule." },
-  { selectors: ['[data-tour-nav="AI insights"]'], title: "AI insights", body: "Explainable, data-grounded signals about stock risk and fulfilment load." },
   { selectors: ['[data-tour-nav="Ticket centre"]'], title: "Tickets", body: "Raise and track support tickets with Operations." },
 ];
 
@@ -1697,26 +1735,49 @@ function CustomerOnboarding({ session, onSave, onLogout }: { session: DemoSessio
   const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
   const [address, setAddress] = useState(""), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({});
   const pinLookup = useRef(0);
-  const [household, setHousehold] = useState(2), [diet, setDiet] = useState("No preference"), [allergies, setAllergies] = useState<string[]>([]), [goals, setGoals] = useState<string[]>([]), [dislikes, setDislikes] = useState("");
+  const householdRef = useRef<HTMLInputElement>(null);
+  const householdStep2Ref = useRef<HTMLInputElement>(null);
+  const [household, setHousehold] = useState(2), [householdError, setHouseholdError] = useState("");
+  const [diet, setDiet] = useState("No preference"), [allergies, setAllergies] = useState<string[]>([]), [goals, setGoals] = useState<string[]>([]), [dislikes, setDislikes] = useState("");
   const [privateAccount, setPrivateAccount] = useState(session.privateAccount ?? false);
   const roundPoint = (point: { lat: number; lng: number }) => ({ lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) });
   function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable in this browser"); const request = ++pinLookup.current; setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = roundPoint({ lat: position.coords.latitude, lng: position.coords.longitude }); setCoords(point); setAddress(`GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add flat/street details`); try { const place = await findLocation(point); const next = roundPoint({ lat: place.latitude, lng: place.longitude }); if (request === pinLookup.current) { setCoords(next); setAddress(place.address); } toast.success(`Actual GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { if (request === pinLookup.current) toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the street details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search your full address manually"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function locateAddress() { if (!address.trim()) return toast.error("Enter the delivery address first"); const request = ++pinLookup.current; setMapBusy(true); try { const place = await findLocation({ address }); const next = roundPoint({ lat: place.latitude, lng: place.longitude }); if (request === pinLookup.current) { setCoords(next); setAddress(place.address); toast.success("Address pinned on the map"); } } catch (error) { if (request === pinLookup.current) toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
-  function movePin(point: { lat: number; lng: number }) {
+  async function movePin(point: { lat: number; lng: number }) {
     const next = roundPoint(point);
     setCoords(next);
-    setAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`);
+    const request = ++pinLookup.current;
+    try {
+      const place = await findLocation(next);
+      if (request === pinLookup.current && place?.address) {
+        setAddress(place.address);
+      }
+    } catch {
+      if (request === pinLookup.current) {
+        setAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`);
+      }
+    }
   }
   function continueSetup() {
     if (step === 1 && !address.trim()) return toast.error("Enter your delivery address first");
     if (step === 1 && (!Number.isFinite(coords.lat) || !Number.isFinite(coords.lng))) return toast.error("Confirm your delivery pin with GPS, an address suggestion, or the map before continuing");
-    if (step === 1 && !validHousehold(household)) return toast.error(HOUSEHOLD_MESSAGE);
+    const hhErr = householdProblem(household);
+    if (hhErr) {
+      setHouseholdError(hhErr);
+      (step === 2 ? householdStep2Ref.current : householdRef.current)?.focus();
+      return toast.error(hhErr);
+    }
     setStep((current) => current + 1);
   }
   async function finish() {
     if (!address.trim()) return toast.error("Enter your delivery address first");
     if (!Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) return toast.error("Confirm your delivery pin with GPS, an address suggestion, or the map before saving");
-    if (!validHousehold(household)) { setStep(1); return toast.error(HOUSEHOLD_MESSAGE); }
+    const hhErr = householdProblem(household);
+    if (hhErr) {
+      setHouseholdError(hhErr);
+      (householdStep2Ref.current || householdRef.current)?.focus();
+      return toast.error(hhErr);
+    }
     const latitude = Number(coords.lat?.toFixed(6));
     const longitude = Number(coords.lng?.toFixed(6));
     try {
@@ -1757,8 +1818,8 @@ function CustomerOnboarding({ session, onSave, onLogout }: { session: DemoSessio
       toast.success("Your food profile and exact service pin are ready");
     } catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); }
   }
-  return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[#155F65]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input type="number" min="1" max="20" value={household} onChange={(e) => setHousehold(Number(e.target.value))} className={inputClass} /></Field></div>}
-  {step === 2 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Food preferences</h2><Field label="Diet"><Select value={diet} onValueChange={setDiet}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STANDARD_DIETS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><ChoiceGroup label="Allergies" options={STANDARD_ALLERGIES as unknown as string[]} value={allergies} setValue={setAllergies} /><ChoiceGroup label="Health goals" options={STANDARD_GOALS as unknown as string[]} value={goals} setValue={setGoals} /><Field label="Dislikes or instructions"><input value={dislikes} onChange={(e) => setDislikes(e.target.value)} className={inputClass} placeholder="Example: no coriander, mild spice" /></Field></div>}
+  return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[#155F65]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input ref={householdRef} id="customer-household-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field></div>}
+  {step === 2 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Food preferences</h2><Field label="Diet"><Select value={diet} onValueChange={setDiet}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STANDARD_DIETS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><ChoiceGroup label="Allergies" options={STANDARD_ALLERGIES as unknown as string[]} value={allergies} setValue={setAllergies} /><ChoiceGroup label="Health goals" options={STANDARD_GOALS as unknown as string[]} value={goals} setValue={setGoals} /><Field label="Household size"><input ref={householdStep2Ref} id="customer-household-step2-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field><Field label="Dislikes or instructions"><input value={dislikes} onChange={(e) => setDislikes(e.target.value)} className={inputClass} placeholder="Example: no coriander, mild spice" /></Field></div>}
   {step === 3 && <div className="mt-5"><h2 className="text-lg font-black">Review your food profile</h2><div className="mt-5 space-y-3 rounded-2xl bg-[#EEF2F2] p-5 text-sm"><Review label="Address" value={address} /><Review label="Household" value={`${household} people`} /><Review label="Diet" value={diet} /><Review label="Allergies" value={allergies.join(", ") || "None selected"} /><Review label="Goals" value={goals.join(", ") || "None selected"} /></div><div className="mt-4 space-y-3 rounded-2xl border border-stone-200 bg-white p-4"><div><h3 className="text-sm font-black">Customer account privacy</h3><p className="mt-1 text-xs leading-5 text-stone-500">Choose whether other customers can follow you directly or need your approval first.</p></div><div className="grid gap-2 sm:grid-cols-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><b className="block text-sm">Public</b><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><b className="block text-sm">Private</b><span className="mt-1 block text-xs text-stone-500">Approve follow requests before they follow you.</span></button></div></div><div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900"><b>Important:</b> calorie and nutrition values are estimates, not medical advice. Verify labels and allergens with the vendor.</div></div>}
   <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 3 ? <Button onClick={continueSetup} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : <Button onClick={finish} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><Check />Save profile</Button>}</div></div></div></div>;
 }
@@ -1767,7 +1828,7 @@ function ChoiceGroup({ label, options, value, setValue }: { label: string; optio
 function Review({ label, value }: { label: string; value: string }) { return <div className="sp-review flex min-w-0 justify-between gap-4 border-b border-stone-200/70 pb-3 last:border-0 last:pb-0"><span className="shrink-0 text-stone-500">{label}</span><b className="min-w-0 wrap-break-word text-right">{value}</b></div>; }
 function OrderDetail({ label, value }: { label: string; value: React.ReactNode }) { return <div className="flex h-full min-h-20 min-w-0 flex-col items-start gap-2 rounded-2xl border border-stone-100 bg-stone-50/80 px-3.5 py-3"><span className="text-[11px] font-black uppercase tracking-wide text-stone-500">{label}</span><b className="min-w-0 w-full wrap-break-word text-left text-sm leading-5 text-stone-800">{value}</b></div>; }
 
-function VendorOnboarding({ session, setState, onLogout, operationsCreated = false, close }: { session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void }) {
+function VendorOnboarding({ session, setState, onLogout, operationsCreated = false, close, onSubmitted }: { session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void; onSubmitted?: (vendorId: string) => void }) {
   const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
   const [docFields, setDocFields] = useState<ComplianceFields>(EMPTY_COMPLIANCE_FIELDS);
   const [docFiles, setDocFiles] = useState<Partial<Record<OptionalComplianceKey, File | null>>>({});
@@ -1775,31 +1836,43 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   const [form, setForm] = useState({ businessName: "", ownerName: operationsCreated ? firstVendorAccount.name : session.name, ownerEmail: operationsCreated ? firstVendorAccount.email : session.email, category: "Groceries", address: "", lat: undefined as number | undefined, lng: undefined as number | undefined, radius: 5, delivery: true, pickup: true, fssai: "", expiry: "", ownerRole: "Proprietor", phone: "", bio: "" });
   const [otherCategory, setOtherCategory] = useState("");
   const [invite, setInvite] = useState(false), [inviteEmail, setInviteEmail] = useState(""), [termsAccepted, setTermsAccepted] = useState(false);
+
+  const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
+  const [businessNameError, setBusinessNameError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
   function set<K extends keyof typeof form>(key: K, value: typeof form[K]) { setForm((f) => ({ ...f, [key]: value })); }
-  function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
-  async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
-  function continueOnboarding() {
-    if (step === 1 && !form.businessName.trim()) return toast.error("Please enter your business name");
-    if (step === 1 && form.category === "Other" && !otherCategory.trim()) return toast.error("Enter your business category");
-    if (step === 2 && !form.address.trim()) return toast.error("Please enter the store address");
-    if (step === 3 && !form.delivery && !form.pickup) return toast.error("Enable delivery or pickup.");
-    setStep((current) => current + 1);
+  // Business details checked the same way when the form moves on and when it is submitted: a name of at most 60 characters, a valid phone and email when given.
+  function businessStepProblem(): { message: string; field: "business" | "owner" | "phone" | "email" } | null {
+    const business = nameProblem(form.businessName, "Business name");
+    if (business && form.businessName.trim()) return { message: business, field: "business" };
+    const owner = form.ownerName.trim() ? nameProblem(form.ownerName, "Owner name", LIMITS.person) : null;
+    if (owner) return { message: owner, field: "owner" };
+    const phone = phoneProblem(form.phone || "", false);
+    if (phone) return { message: phone, field: "phone" };
+    const email = emailProblem(form.ownerEmail || "", false);
+    if (email) return { message: email, field: "email" };
+    return null;
   }
   async function submit() {
-    if (!form.businessName.trim()) { setStep(1); return toast.error("Please enter your business name in Step 1."); }
-    if (!form.address.trim()) { setStep(2); return toast.error("Please enter your store address in Step 2."); }
+    const focus = (ref?: { current: HTMLElement | null } | null, id?: string) => setTimeout(() => (ref?.current || (id ? document.getElementById(id) : null))?.focus(), 50);
+    if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your business name."); focus(businessNameRef, "vendor-business-name-input"); return toast.error("Please enter your business name in Step 1."); }
+    { const problem = businessStepProblem(); if (problem) { setStep(1); if (problem.field === "business") { setBusinessNameError(problem.message); focus(businessNameRef, "vendor-business-name-input"); } return toast.error(problem.message); } }
+    if (form.category === "Other" && !otherCategory.trim()) { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); return toast.error("Enter your business category"); }
+    if (!form.address.trim()) { setStep(2); setAddressError("Please enter the store address."); focus(addressRef, "vendor-store-address-input"); return toast.error("Please enter your store address in Step 2."); }
     if (!form.delivery && !form.pickup) { setStep(3); return toast.error("Enable delivery or pickup."); }
-    if (!form.fssai.trim()) { setStep(4); return toast.error("Please enter your 14-digit FSSAI licence number in Step 4."); }
-    if (!form.expiry) { setStep(4); return toast.error("Please choose the FSSAI certificate expiry date in Step 4."); }
+    const fssaiErr = fssaiFieldProblem(form.fssai, true);
+    if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); focus(fssaiRef, "fssai-number-input"); return toast.error(fssaiErr); }
+    if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); focus(expiryRef, "fssai-expiry-input"); return toast.error("Please choose the FSSAI certificate expiry date in Step 4."); }
     const certFile = file || Object.values(docFiles).find((f): f is File => Boolean(f));
-    if (!certFile) { setStep(4); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
-    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate"); if (certificateProblem) return toast.error(certificateProblem);
+    if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); focus(null, "fssai-file-input"); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
+    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
+    if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); focus(null, "fssai-file-input"); return toast.error(certificateProblem); }
     const fieldProblems = complianceFieldProblems(docFields); if (fieldProblems.length) return toast.error(fieldProblems[0]);
-    if (form.category === "Other" && !otherCategory.trim()) { setStep(1); return toast.error("Enter your business category"); }
+    if (form.category === "Other" && !otherCategory.trim()) { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); return toast.error("Enter your business category"); }
     const lat = Number.isFinite(form.lat) ? form.lat! : 13.0827;
     const lng = Number.isFinite(form.lng) ? form.lng! : 80.2707;
     const delivery = form.delivery || (!form.delivery && !form.pickup);
     const pickup = form.pickup;
+    if (!termsAccepted) { setStep(4); focus(null, "vendor-terms-checkbox"); }
     if (!termsAccepted) return toast.error("Accept the Vendor Terms and Conditions to submit");
     if (operationsCreated && invite && !/^\S+@\S+\.\S+$/.test(inviteEmail.trim())) return toast.error("Enter the email address the invitation should go to.");
     setBusy(true);
@@ -1816,6 +1889,8 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const vendor: Vendor = { id: vendorId, ownerEmail: form.ownerEmail, ownerName: form.ownerName, ownerRole: form.ownerRole || "Proprietor", phone: form.phone, bio: form.bio, businessName: form.businessName, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry, verification: "Submitted", operational: "Inactive", plan: "Crave", termsAccepted: true, termsVersion: VENDOR_TERMS_VERSION, termsAcceptedAt: new Date().toISOString(), termsDocumentReference: VENDOR_TERMS_PDF, documents };
       setState((s) => ({ ...s, vendors: [vendor, ...s.vendors.filter((v) => v.ownerEmail !== vendor.ownerEmail)], notifications: [notice(form.ownerEmail, "vendor", "Application submitted", "Operations will verify your certificate and business details."), ...s.notifications], audit: [audit(session, operationsCreated ? "Operations onboarded vendor" : "Submitted vendor application", form.businessName), ...s.audit] }));
       toast.success("Vendor application sent to Operations");
+      // The new store id goes into the signed-in session. Without it the next refresh could not find the store for this owner and sent the vendor back to this form.
+      if (!operationsCreated) onSubmitted?.(vendorId);
       if (operationsCreated && invite) {
         if (isLiveSupabaseMode()) {
           try { const token = await getAccessToken(); if (!token) throw new Error("Sign in again to send invitations"); await inviteVendorByEmail({ email: inviteEmail.trim(), name: form.ownerName, businessName: form.businessName }, token); toast.success(`Invitation email sent to ${inviteEmail.trim()}`); }
@@ -1825,11 +1900,33 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       close?.();
     } catch (caught) { toast.error(errorMessage(caught, "Application could not be submitted")); } finally { setBusy(false); }
   }
+  function continueOnboarding() {
+    if (step === 1 && !form.businessName.trim()) { setBusinessNameError("Please enter your business name."); businessNameRef.current?.focus(); return toast.error("Please enter your business name"); }
+    if (step === 1) { const problem = businessStepProblem(); if (problem) { if (problem.field === "business") { setBusinessNameError(problem.message); businessNameRef.current?.focus(); } return toast.error(problem.message); } }
+    if (step === 1 && form.category === "Other" && !otherCategory.trim()) { otherCategoryRef.current?.focus(); return toast.error("Enter your business category"); }
+    if (step === 2 && !form.address.trim()) { setAddressError("Please enter the store address."); addressRef.current?.focus(); return toast.error("Please enter the store address"); }
+    if (step === 3 && !form.delivery && !form.pickup) return toast.error("Enable delivery or pickup.");
+    setStep((current) => current + 1);
+  }
+  function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
+  async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
   return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[#EEF2F2] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}<div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Food certification"][step - 1]}</h1></div>
-  {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2"><Field label="Business name"><input value={form.businessName} onChange={(e) => set("businessName", e.target.value)} className={inputClass} /></Field><Field label="Category"><Select value={form.category} onValueChange={(value) => set("category", value)}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>{form.category === "Other" && <Field label="Your category"><input value={otherCategory} onChange={(e) => setOtherCategory(e.target.value)} className={inputClass} placeholder="Enter your business category" /></Field>}<Field label="Designation" hint="Proprietor, Director, Partner, etc."><Select value={form.ownerRole || "Proprietor"} onValueChange={(val) => set("ownerRole", val)}><SelectTrigger className="h-11 rounded-xl font-bold"><SelectValue /></SelectTrigger><SelectContent>{VENDOR_DESIGNATION_OPTIONS.map((role) => <SelectItem key={role} value={role}>{role}</SelectItem>)}</SelectContent></Select></Field><Field label="Representative / Owner name"><input value={form.ownerName} disabled={operationsCreated} onChange={(e) => set("ownerName", e.target.value)} className={inputClass} placeholder="Full legal name" /></Field><Field label="Contact Phone / WhatsApp"><input value={form.phone} onChange={(e) => set("phone", e.target.value)} className={inputClass} placeholder="+91 98765 43210" /></Field>{operationsCreated ? <Field label="Assign to vendor login" hint="The vendor will appear when this exact account signs in."><Select value={form.ownerEmail} onValueChange={(email) => { const account = demoAccounts.find((item) => item.email === email)!; set("ownerEmail", email); set("ownerName", account.name); }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{demoAccounts.filter((account) => account.role === "vendor").map((account) => <SelectItem key={account.email} value={account.email}>{account.name} · {account.email}</SelectItem>)}</SelectContent></Select></Field> : <Field label="Owner email"><input type="email" value={form.ownerEmail} disabled className={inputClass} /></Field>}{operationsCreated && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
-  {step === 2 && <div className="mt-7 grid gap-6 lg:grid-cols-[.85fr_1.15fr]"><div className="space-y-4"><Field label="Full store address"><Textarea value={form.address} onChange={(e) => set("address", e.target.value)} className="min-h-28 rounded-xl" placeholder="Street, landmark, area, city and PIN" /></Field><LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+  {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2">
+    <Field label="Business name">
+      <input ref={businessNameRef} id="vendor-business-name-input" maxLength={LIMITS.name} value={form.businessName} onChange={(e) => { set("businessName", e.target.value); if (businessNameError) setBusinessNameError(""); }} className={inputClass} />
+      {businessNameError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{businessNameError}</p>}
+    </Field>
+    <Field label="Category"><Select value={form.category} onValueChange={(value) => set("category", value)}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
+    {form.category === "Other" && <Field label="Your category"><input ref={otherCategoryRef} id="vendor-other-category-input" value={otherCategory} onChange={(e) => setOtherCategory(e.target.value)} className={inputClass} placeholder="Enter your business category" /></Field>}
+    <Field label="Designation" hint="Proprietor, Director, Partner, etc."><Select value={form.ownerRole || "Proprietor"} onValueChange={(val) => set("ownerRole", val)}><SelectTrigger className="h-11 rounded-xl font-bold"><SelectValue /></SelectTrigger><SelectContent>{VENDOR_DESIGNATION_OPTIONS.map((role) => <SelectItem key={role} value={role}>{role}</SelectItem>)}</SelectContent></Select></Field><Field label="Representative / Owner name"><input maxLength={LIMITS.person} value={form.ownerName} disabled={operationsCreated} onChange={(e) => set("ownerName", e.target.value)} className={inputClass} placeholder="Full legal name" /></Field><Field label="Contact Phone / WhatsApp"><input value={form.phone} onChange={(e) => set("phone", e.target.value)} className={inputClass} placeholder="+91 98765 43210" /></Field>{operationsCreated ? <Field label="Assign to vendor login" hint="The vendor will appear when this exact account signs in."><Select value={form.ownerEmail} onValueChange={(email) => { const account = demoAccounts.find((item) => item.email === email)!; set("ownerEmail", email); set("ownerName", account.name); }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{demoAccounts.filter((account) => account.role === "vendor").map((account) => <SelectItem key={account.email} value={account.email}>{account.name} · {account.email}</SelectItem>)}</SelectContent></Select></Field> : <Field label="Owner email"><input type="email" value={form.ownerEmail} disabled className={inputClass} /></Field>}{operationsCreated && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
+  {step === 2 && <div className="mt-7 grid gap-6 lg:grid-cols-[.85fr_1.15fr]"><div className="space-y-4">
+    <Field label="Full store address">
+      <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-28 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
+      {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
+    </Field>
+    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
   {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-3"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /><div className="surface-card-muted rounded-3xl p-5"><Store className="text-[#155F65]" /><h3 className="mt-4 font-black">Operating duration: 7 hours</h3><p className="mt-2 text-sm leading-6 text-stone-500">No fixed opening or closing time was provided. You can set a schedule later.</p><p className="mt-3 text-xs font-bold text-stone-500">Closed until verified. After approval, you can open or close for the day without changing your profile.</p></div></div>}
-  {step === 4 && <ComplianceStep fssai={form.fssai} setFssai={(value) => set("fssai", value)} expiry={form.expiry} setExpiry={(value) => set("expiry", value)} minExpiry={tomorrow()} certificate={file} setCertificate={setFile} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} termsAccepted={termsAccepted} setTermsAccepted={setTermsAccepted} />}
+  {step === 4 && <ComplianceStep fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} termsAccepted={termsAccepted} setTermsAccepted={setTermsAccepted} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : <Button onClick={submit} disabled={busy || !termsAccepted} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["GST (if applicable)", false]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until the FSSAI licence is valid and Operations has verified every required document.</p></aside>}</div></div>;
 }
 
@@ -1849,7 +1946,7 @@ function MapPreview({ lat, lng, radius, label = "Selected location", onPinChange
 }
 function ToggleCard({ icon: Icon, title, body, checked, setChecked }: { icon: typeof Store; title: string; body: string; checked: boolean; setChecked: (v: boolean) => void }) { return <div className={`rounded-2xl border p-5 ${checked ? "border-[#155F65] bg-[#EAF4F2]" : "bg-white"}`}><div className="flex items-center justify-between"><Icon className="text-[#155F65]" /><Switch checked={checked} onCheckedChange={setChecked} /></div><h3 className="mt-4 font-black">{title}</h3><p className="mt-2 text-sm text-stone-500">{body}</p></div>; }
 
-function CustomerArea({ active, session, state, setState, navigate, openAgent, openVendor, locationSignal, shorts, shortsRadius, onShortsRadius, openShorts, onSeeAllShorts }: { onSeeAllShorts: () => void; shorts: ShortsApi; shortsRadius: number; onShortsRadius: (km: number) => void; openShorts: (list: FoodShort[], index: number) => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; navigate: (page: string) => void; openAgent: () => void; openVendor: (vendorId: string) => void; locationSignal?: number }) {
+function CustomerArea({ active, session, state, setState, navigate, openAgent, openVendor, locationSignal, shorts, shortsRadius, onShortsRadius, openShorts, onSeeAllShorts, onClaimDrop }: { onClaimDrop: (drop: FoodDrop, quantity: number) => Promise<void>; onSeeAllShorts: () => void; shorts: ShortsApi; shortsRadius: number; onShortsRadius: (km: number) => void; openShorts: (list: FoodShort[], index: number) => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; navigate: (page: string) => void; openAgent: () => void; openVendor: (vendorId: string) => void; locationSignal?: number }) {
   if (active === "Cart") return <CartView session={session} state={state} setState={setState} navigate={navigate}  />;
   if (active === "My schedule") return <SchedulesV4 session={session} state={state} setState={setState} navigate={navigate} />;
   if (active === "Monthly requirement") return <RequirementsV4 session={session} state={state} setState={setState} />;
@@ -1858,7 +1955,7 @@ function CustomerArea({ active, session, state, setState, navigate, openAgent, o
   if (active === "Profile & food") return <CustomerProfileV4 session={session} state={state} setState={setState} />;
   if (active === "Ticket centre") return <TicketCentre session={session} state={state} setState={setState} />;
   if (active === "Wishlist") return <WishlistView session={session} state={state} setState={setState} />;
-  return <Marketplace view={active === "Search" ? "search" : "home"} session={session} state={state} setState={setState} navigate={navigate} openAgent={openAgent} openVendor={openVendor} locationSignal={locationSignal} shorts={shorts} shortsRadius={shortsRadius} openShorts={openShorts} onSeeAllShorts={onSeeAllShorts} />;
+  return <Marketplace view={active === "Search" ? "search" : "home"} session={session} state={state} setState={setState} navigate={navigate} openAgent={openAgent} openVendor={openVendor} locationSignal={locationSignal} onClaimDrop={onClaimDrop} shorts={shorts} shortsRadius={shortsRadius} openShorts={openShorts} onSeeAllShorts={onSeeAllShorts} />;
 }
 
 /** Add one pack of a product to the signed-in customer's saved basket (optimistic locally, then synced). */
@@ -1880,7 +1977,7 @@ async function addProductToCart(state: V3State, setState: React.Dispatch<React.S
   }
 }
 
-function Marketplace({ session, state, setState, navigate, openAgent, openVendor, locationSignal = 0, shorts, shortsRadius, openShorts, onSeeAllShorts, view = "home" }: { view?: "home" | "search"; onSeeAllShorts: () => void; shorts: ShortsApi; shortsRadius: number; openShorts: (list: FoodShort[], index: number) => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; navigate: (page: string) => void; openAgent: () => void; openVendor: (vendorId: string) => void; locationSignal?: number }) {
+function Marketplace({ session, state, setState, navigate, openAgent, openVendor, locationSignal = 0, shorts, shortsRadius, openShorts, onSeeAllShorts, onClaimDrop, view = "home" }: { onClaimDrop?: (drop: FoodDrop, quantity: number) => Promise<void>; view?: "home" | "search"; onSeeAllShorts: () => void; shorts: ShortsApi; shortsRadius: number; openShorts: (list: FoodShort[], index: number) => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; navigate: (page: string) => void; openAgent: () => void; openVendor: (vendorId: string) => void; locationSignal?: number }) {
   const profile = state.customers.find((x) => x.email === session.email)!;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
@@ -1994,7 +2091,7 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
             bio: v.bio || existing?.bio,
           };
         }),
-        markups: {},
+        markups: { ...current.markups, ...(live.markups || {}) },
         merchandising: live.merchandising || current.merchandising,
         merchandisingError: live.merchandisingError || null,
       }));
@@ -2063,7 +2160,7 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
   // The Vegetarian / Non-vegetarian / Contains egg choices come from the mark each vendor set on the product (never guessed), so a product with
   // no mark is never listed as vegetarian. Other dietary tags (for example "High protein") still filter by tag.
   const foodTypeOptions = FOOD_TYPES.filter((type) => serviceable.some((product) => product.foodType === type.value));
-  const tagOptions = Array.from(new Set(serviceable.flatMap((product) => product.dietaryTags))).filter((tag) => tag && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
+  const tagOptions = Array.from(new Set(serviceable.flatMap((product) => product.dietaryTags))).filter((tag) => tag && tag !== "ai-estimate" && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
   const dietaryOptions = [...foodTypeOptions.map((type) => type.label), ...tagOptions];
   const matchesDietary = (product: Product, choice: string) => {
     const type = FOOD_TYPES.find((item) => item.label === choice);
@@ -2083,6 +2180,17 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
       && (dietary === "All" || matchesDietary(product, dietary))
       && (!vendorFilter || product.vendorId === vendorFilter);
   });
+
+  // Search is global: the same words also find kitchens and live or coming Food Drops, not only products.
+  const searchWords = query.trim().toLowerCase();
+  const kitchenHits = searchWords ? popularVendors.filter((vendor) => `${vendor.businessName} ${vendor.category} ${vendor.address || ""} ${vendor.bio || ""}`.toLowerCase().includes(searchWords)).slice(0, 8) : [];
+  const dropHits = searchWords ? state.foodDrops.filter((drop) => {
+    if (!["live", "scheduled"].includes(dropDisplayStatus(drop))) return false;
+    const vendor = state.vendors.find((item) => item.id === drop.vendorId);
+    if (!vendor || !popularVendors.some((item) => item.id === vendor.id)) return false;
+    const product = state.products.find((item) => item.id === drop.productId);
+    return `${drop.title} ${drop.description || ""} ${vendor.businessName} ${product?.name || ""} ${product?.category || ""}`.toLowerCase().includes(searchWords);
+  }).slice(0, 8) : [];
 
   const preferenceScore = (product: Product) => {
     let score = 0;
@@ -2129,8 +2237,8 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
         <h3><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</h3>
         <p className="s m">{vendor.businessName} · {product.baseUnit} · {distance?.toFixed(1)} km {vendor.pickup && !vendor.delivery ? "to pick up" : "away"} · {fulfilmentLabel}</p>
         <div className="k-pr-tags">
-          {product.nutritionStatus === "Pending review" || product.calories <= 0 ? <span className="pill warn">Nutrition pending</span> : <><span className="pill">{product.calories} kcal</span><span className="pill">{product.protein}g protein</span></>}
-          {product.dietaryTags.slice(0, 2).map((tag) => <span key={tag} className="pill ok"><span className="dot ok" />{tag}</span>)}
+          {product.nutritionStatus === "Pending review" || product.calories <= 0 ? <span className="pill warn">Nutrition pending</span> : <><span className="pill">{product.calories} kcal</span><span className="pill">{product.protein}g protein</span>{product.dietaryTags.includes("ai-estimate") && <span className="pill warn" title="Typical values estimated by AI, not yet verified by the store">AI estimate</span>}</>}
+          {product.dietaryTags.filter((tag) => tag !== "ai-estimate").slice(0, 2).map((tag) => <span key={tag} className="pill ok"><span className="dot ok" />{tag}</span>)}
           {rating && <span className="rate"><Star className="size-4" />{rating.average.toFixed(1)} ({rating.count})</span>}
           {personalized && <span className="pill o"><Sparkles className="size-4" />For you</span>}
           <TasteMatchBadge state={state} setState={setState} session={session} product={product} />
@@ -2175,9 +2283,12 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
         <div className=" flex flex-wrap items-center gap-2"><span className="text-xs font-black text-stone-500">Quick:</span>{[150, 300, 500, 1000].map((budget) => <button key={budget} onClick={() => setMaxPrice(budget)} className="rounded-full border bg-white px-3 py-1.5 text-xs font-black">Under ₹{budget}</button>)}<button onClick={() => { setMaxPrice(0); setMaxCalories(0); setMinProtein(0); setDietary("All"); setCategory("All"); setDeliveryDate(tomorrow()); setPeriodDays(1); setSortBy("Recommended"); }} className="ml-auto rounded-full px-3 py-1.5 text-xs font-black text-red-600">Clear filters</button></div>
       </div>
       </aside>
-    <div className="k-results"><div className="flex flex-wrap items-end justify-between gap-3"><Heading eyebrow="MARKETPLACE" title={query ? `“${query}”` : category !== "All" ? category : "Food near you"} body={`${visible.length} result${visible.length === 1 ? "" : "s"} near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="rounded-xl"><RefreshCcw className={refreshing ? "animate-spin" : ""} />Refresh</Button></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
+    <div className="k-results"><div className="flex flex-wrap items-end justify-between gap-3"><Heading eyebrow="MARKETPLACE" title={query ? `“${query}”` : category !== "All" ? category : "Food near you"} body={`${visible.length + kitchenHits.length + dropHits.length} result${visible.length + kitchenHits.length + dropHits.length === 1 ? "" : "s"} (${visible.length} product${visible.length === 1 ? "" : "s"}${searchWords ? `, ${kitchenHits.length} kitchen${kitchenHits.length === 1 ? "" : "s"}, ${dropHits.length} Food Drop${dropHits.length === 1 ? "" : "s"}` : ""}) near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="rounded-xl"><RefreshCcw className={refreshing ? "animate-spin" : ""} />Refresh</Button></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
+      {searchWords && kitchenHits.length > 0 && <section aria-label="Kitchens matching your search" className="mt-4"><h2 className="mb-2 text-sm font-black uppercase tracking-wider text-stone-500">Kitchens</h2><div className="grid gap-2 sm:grid-cols-2">{kitchenHits.map((vendor) => { const km = distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude); return <button key={vendor.id} type="button" onClick={() => openVendor(vendor.id)} className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3 text-left hover:border-[#155F65]"><span className="min-w-0"><b className="block truncate">{vendor.businessName}</b><span className="block truncate text-xs text-stone-500">{vendor.category}{km !== null ? ` · ${km.toFixed(1)} km` : ""}</span></span><span className="shrink-0 text-xs font-black text-[#155F65]">View kitchen</span></button>; })}</div></section>}
+      {searchWords && dropHits.length > 0 && <section aria-label="Food Drops matching your search" className="mt-4"><h2 className="mb-2 text-sm font-black uppercase tracking-wider text-stone-500">Food Drops</h2><div className="grid gap-2 sm:grid-cols-2">{dropHits.map((drop) => { const vendor = state.vendors.find((item) => item.id === drop.vendorId); const live = dropDisplayStatus(drop) === "live"; return <div key={drop.id} className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3"><span className="min-w-0"><b className="block truncate">{drop.title}</b><span className="block truncate text-xs text-stone-500">{vendor?.businessName} · {money(drop.dropPrice)} <s>{money(drop.originalPrice)}</s> · {drop.remainingQuantity} left</span></span><button type="button" disabled={!live || drop.remainingQuantity <= 0 || !onClaimDrop} onClick={() => void onClaimDrop?.(drop, 1)} className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-black text-white ${live ? "bg-[#155F65]" : "bg-[#E1AE9B]"}`}>{live ? "Claim now" : "Available at 12 PM"}</button></div>; })}</div></section>}
+      {searchWords && visible.length > 0 && <h2 className="mb-2 mt-4 text-sm font-black uppercase tracking-wider text-stone-500">Products</h2>}
       <div data-tour="products" className="k-plist">{visible.map(renderRow)}</div>
-      {!visible.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => { setMaxPrice(0); setMaxCalories(0); setMinProtein(0); setDietary("All"); setCategory("All"); setQuery(""); }} variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[#155F65]"><LocateFixed />Detect my location</Button>} />)}
+      {!visible.length && !kitchenHits.length && !dropHits.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => { setMaxPrice(0); setMaxCalories(0); setMinProtein(0); setDietary("All"); setCategory("All"); setQuery(""); }} variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[#155F65]"><LocateFixed />Detect my location</Button>} />)}
     </div></div> : <>
     <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); if (key !== "All") navigate("Search"); }} />
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<PromoBanner onShop={() => navigate("Food Drops")} />} />
@@ -2201,7 +2312,7 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
     </>}
 
     <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} initialStartDate={deliveryDate} onCreated={() => navigate("Cart")} />
-<Dialog open={locationOpen} onOpenChange={setLocationOpen}><DialogContent className="max-h-[92vh] overflow-x-hidden overflow-y-auto rounded-[28px] sm:max-w-5xl *:min-w-0"><DialogHeader><DialogTitle className="text-2xl font-bold">Confirm your delivery location</DialogTitle><DialogDescription>Use fresh GPS for your actual position, or search a complete address. Products are matched using the saved coordinates—not the address text.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-3"><Field label="Full delivery address"><Textarea value={draftAddress} onChange={(event) => setDraftAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" /></Field><LocationSuggestions query={draftAddress} onSelect={(place) => { setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detectLocation} disabled={locating} className="rounded-xl bg-[#155F65]"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Getting fresh GPS…" : "Use my actual GPS location"}</Button><Button onClick={findTypedLocation} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Searching…" : "Find typed address"}</Button></div><Button onClick={saveLocation} className="h-12 w-full"><Check />Save this delivery pin</Button></div><div className="min-w-0"><MapPreview lat={draftCoords.lat} lng={draftCoords.lng} radius={2} label="Customer delivery pin" /></div></div></DialogContent></Dialog>  </div>;
+<Dialog open={locationOpen} onOpenChange={setLocationOpen}><DialogContent className="max-h-[92vh] overflow-x-hidden overflow-y-auto rounded-[28px] sm:max-w-5xl *:min-w-0"><DialogHeader><DialogTitle className="text-2xl font-bold">Confirm your delivery location</DialogTitle><DialogDescription>Use fresh GPS for your actual position, or search a complete address. Products are matched using the saved coordinates—not the address text.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-3"><Field label="Full delivery address"><Textarea value={draftAddress} onChange={(event) => setDraftAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" /></Field><LocationSuggestions query={draftAddress} onSelect={(place) => { setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detectLocation} disabled={locating} className="rounded-xl bg-[#155F65]"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Getting fresh GPS…" : "Use my actual GPS location"}</Button><Button onClick={findTypedLocation} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Searching…" : "Find typed address"}</Button></div><Button onClick={saveLocation} className="h-12 w-full"><Check />Save this delivery pin</Button></div><div className="min-w-0"><MapPreview lat={draftCoords.lat} lng={draftCoords.lng} radius={2} label="Customer delivery pin" onPinChange={async (point) => { const next = { lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) }; setDraftCoords(next); try { const place = await findLocation(next); if (place?.address) setDraftAddress(place.address); } catch { setDraftAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`); } }} /></div></div></DialogContent></Dialog>  </div>;
 }
 
 function ScheduleDialog({ product, preset, close, session, state, setState, initialStartDate, onCreated }: { product: Product | null; preset?: PlanPreset; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialStartDate?: string; onCreated?: () => void }) {
@@ -2282,8 +2393,32 @@ const modes: DeliveryMode[] = ["Vendor delivery", "Self pickup", "Third-party de
       if (isLiveSupabaseMode()) {
 const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : finalPrice(scheduledProduct, state), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true });        scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
       }
+      const frozenUnitPrice = deliveryDates[0] ? unitOn(deliveryDates[0]) : finalPrice(scheduledProduct, state);
       const schedule: Schedule = { id: scheduleId, customerEmail: session.email, productId: scheduledProduct.id, vendorId: scheduledProduct.vendorId, startDate, endDate, recurrence, weekdays: days, timeSlot: slot, quantity, unit: scheduledProduct.baseUnit, mode, estimatedOccurrences: occurrences, status: "Active", nextDeliveryAt: deliveryDates[0], whatsappReminder: true };
-      const order: Order = { id: orderId, scheduleId, customerEmail: session.email, vendorId: scheduledProduct.vendorId, productId: scheduledProduct.id, description: firstDishes.length ? `${scheduledProduct.name} · ${weekdayOfDate(deliveryDates[0])}: ${firstDishes.join(", ")}` : scheduledProduct.name, quantity, unit: scheduledProduct.baseUnit, total: price, date: deliveryDates[0], slot: effectiveSlot, mode, status: "Scheduled", payment: "Pending" };
+      const order: Order = {
+        id: orderId,
+        scheduleId,
+        customerEmail: session.email,
+        vendorId: scheduledProduct.vendorId,
+        productId: scheduledProduct.id,
+        description: firstDishes.length ? `${scheduledProduct.name} · ${weekdayOfDate(deliveryDates[0])}: ${firstDishes.join(", ")}` : scheduledProduct.name,
+        quantity,
+        unit: scheduledProduct.baseUnit,
+        subtotal: price,
+        total: price,
+        totalAmount: price,
+        date: deliveryDates[0],
+        slot: effectiveSlot,
+        mode,
+        status: "Scheduled",
+        payment: "Pending",
+        items: [{
+          name: scheduledProduct.name,
+          quantity,
+          unit: scheduledProduct.baseUnit,
+          price: frozenUnitPrice,
+        }],
+      };
       setState((s) => ({ ...s, schedules: [schedule, ...s.schedules.filter((x) => x.id !== schedule.id)], orders: [order, ...s.orders.filter((x) => x.id !== order.id)], notifications: [notice(session.email, "customer", "Schedule ready for payment", `${scheduledProduct.name} has ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}. Complete payment to activate it.`), ...s.notifications], audit: [audit(session, "Created product schedule", `${scheduledProduct.name} · ${recurrence} · ${occurrences} deliveries`), ...s.audit] }));
       showDeviceNotification("Schedule ready for payment", `${scheduledProduct.name} · ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}`);
       toast.success("Schedule saved. Complete payment to activate it."); close(); onCreated?.();
@@ -2660,7 +2795,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
               Delivery fee {billingSummary.deliveryDistanceKm != null ? `(${billingSummary.deliveryDistanceKm} km)` : ""}
             </span>
             <b className="tabular-nums">
-              {billingSummary.isPickup ? "₹0 (Store Pickup)" : billingSummary.isThirdParty ? "₹0 (3rd Party)" : money(billingSummary.deliveryFee)}
+              {billingSummary.isPickup ? `${money(0)} (Store Pickup)` : billingSummary.isThirdParty ? `${money(0)} (3rd Party)` : money(billingSummary.deliveryFee)}
             </b>
           </div>
           <div className="flex justify-between">
@@ -2793,7 +2928,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
             <div className="flex justify-between text-stone-600">
               <span>Delivery fee {billingSummary.deliveryDistanceKm != null ? `(${billingSummary.deliveryDistanceKm} km)` : ""}:</span>
               <span className="font-mono font-semibold">
-                {billingSummary.isPickup ? "₹0 (Store Pickup)" : billingSummary.isThirdParty ? "₹0 (3rd Party)" : money(billingSummary.deliveryFee)}
+                {billingSummary.isPickup ? `${money(0)} (Store Pickup)` : billingSummary.isThirdParty ? `${money(0)} (3rd Party)` : money(billingSummary.deliveryFee)}
               </span>
             </div>
             <div className="flex justify-between text-stone-600">
@@ -3003,6 +3138,7 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
   const [coords, setCoords] = useState({ lat: profile.latitude, lng: profile.longitude });
   const [saving, setSaving] = useState(false);
   const [clearingMemory, setClearingMemory] = useState(false);
+  const [profileHouseholdError, setProfileHouseholdError] = useState("");
 
   // Synchronize component form state whenever profile updates from live sync or external state
   useEffect(() => {
@@ -3079,6 +3215,11 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
   }
 
   async function save() {
+    const hhErr = householdProblem(household);
+    if (hhErr) {
+      setProfileHouseholdError(hhErr);
+      return toast.error(hhErr);
+    }
     setSaving(true);
     const parsedCustomAllergies = customAllergies.split(",").map((x) => x.trim()).filter(Boolean);
     const finalAllergies = Array.from(new Set([...selectedAllergies, ...parsedCustomAllergies]));
@@ -3202,10 +3343,15 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
             lng={coords.lng}
             radius={0}
             label="Default delivery address"
-            onPinChange={(point) => {
+            onPinChange={async (point) => {
               const next = { lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) };
               setCoords(next);
-              setAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`);
+              try {
+                const place = await findLocation(next);
+                if (place?.address) setAddress(place.address);
+              } catch {
+                setAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`);
+              }
             }}
           />
           <div className="space-y-2">
@@ -3300,10 +3446,22 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
               type="number"
               min="1"
               max="20"
+              step="1"
               value={household}
-              onChange={(e) => setHousehold(Number(e.target.value))}
+              onChange={(e) => {
+                const val = e.target.value;
+                const num = Number(val);
+                setHousehold(num);
+                const prob = householdProblem(val === "" ? "" : num);
+                setProfileHouseholdError(prob || "");
+              }}
               className={inputClass}
             />
+            {profileHouseholdError && (
+              <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">
+                {profileHouseholdError}
+              </p>
+            )}
           </Field>
 
           <Field label="Instructions for She Agent">
@@ -3966,9 +4124,9 @@ function OrderDetailsDialog({
                     <div className="font-bold text-stone-900">
                       {it.quantity} × {it.name} {it.unit ? `(${it.unit})` : ""}
                     </div>
-                    {it.price != null && (
-                      <div className="font-mono text-stone-700 font-semibold">{money(it.price * it.quantity)}</div>
-                    )}
+                    <div className="font-mono text-stone-700 font-semibold">
+                      {money(((it.price != null ? it.price : (order.subtotal != null ? order.subtotal / Math.max(1, order.quantity) : (order.totalAmount ?? order.total) / Math.max(1, order.quantity)))) * it.quantity)}
+                    </div>
                   </div>
                 ))
               ) : (
@@ -3976,7 +4134,7 @@ function OrderDetailsDialog({
                   <div className="font-bold text-stone-900">
                     {order.quantity} × {orderItemLabel(product?.name, order.description)} {order.unit ? `(${order.unit})` : ""}
                   </div>
-                  <div className="font-mono text-stone-700 font-semibold">{money(order.total)}</div>
+                  <div className="font-mono text-stone-700 font-semibold">{money(order.totalAmount ?? order.total)}</div>
                 </div>
               )}
             </div>
@@ -3991,7 +4149,7 @@ function OrderDetailsDialog({
                 <div className="flex justify-between text-stone-600">
                   <span>Delivery Fee {order.deliveryDistanceKm != null ? `(${order.deliveryDistanceKm} km)` : ""}</span>
                   <span className="font-mono font-semibold">
-                    {order.mode === "Self pickup" ? "₹0 (Store Pickup)" : order.mode === "Third-party delivery" ? "₹0 (3rd Party)" : money(order.deliveryFee)}
+                    {order.mode === "Self pickup" ? `${money(0)} (Store Pickup)` : order.mode === "Third-party delivery" ? `${money(0)} (3rd Party)` : money(order.deliveryFee)}
                   </span>
                 </div>
               )}
@@ -4302,7 +4460,7 @@ function CustomerOrderCard({
           <div className="text-xl sm:text-2xl font-black text-stone-900">{money(order.totalAmount ?? order.total)}</div>
           {order.deliveryFee != null && (
             <div className="text-[11px] text-stone-500 font-medium">
-              Delivery: {order.deliveryFee === 0 ? "₹0" : money(order.deliveryFee)}
+              Delivery: {money(order.deliveryFee)}
               {order.gstAmount != null ? ` · GST: ${money(order.gstAmount)}` : ""}
             </div>
           )}
@@ -4381,19 +4539,9 @@ function CustomerOrderCard({
                 {order.verificationCode}
               </div>
             </div>
-            {order.verificationStatus !== "verified" && order.status !== "Delivered" && onVerifyPickup && (
-              <Button
-                size="sm"
-                onClick={() => onVerifyPickup(order)}
-                className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F] text-white font-bold"
-              >
-                <CheckCircle2 className="size-4 mr-1.5" />
-                Verify Food Received
-              </Button>
-            )}
           </div>
           <p className="mt-2 text-xs text-stone-500">
-            Show this verification code to the vendor when collecting your food. Once verified, the order is marked Delivered.
+            Show this code to the store when you collect your food and pay the store there. The store types the code to hand the order over; it is then marked collected.
           </p>
         </div>
       )}
@@ -4449,9 +4597,9 @@ function CustomerOrderCard({
 
 function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; scope: "customer" | "vendor" | "operations"; vendor?: Vendor }) {
   const baseOrders = scope === "customer"
-    ? state.orders.filter((x) => x.customerEmail === session.email && x.payment !== "Pending")
+    ? state.orders.filter((x) => x.customerEmail === session.email && (x.payment !== "Pending" || isFoodDropOrderRow(x)))
     : scope === "vendor"
-      ? state.orders.filter((x) => x.vendorId === vendor?.id && x.payment === "Paid")
+      ? state.orders.filter((x) => x.vendorId === vendor?.id && (x.payment === "Paid" || isFoodDropOrderRow(x)))
       : state.orders;
   const [rescheduling, setRescheduling] = useState<Order | null>(null);
   const [paying, setPaying] = useState<Order | null>(null);
@@ -4489,32 +4637,23 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
       toast.error(errorMessage(error, "The delivery request could not be accepted"));
     } finally { setDeliveryActionId(null); }
   }
-  async function handleVerifyFoodDropPickup(order: Order) {
+  async function verifyFoodDropCode(order: Order) {
+    const code = (verificationInputs[order.id] || "").trim();
+    if (!/^\d{6}$/.test(code)) return toast.error("Enter the 6-digit pick-up code.");
+    setDeliveryActionId(order.id);
     try {
       if (isLiveSupabaseMode()) {
-        await updateLiveOrderStatus(order.id, "Delivered");
+        const result = await verifyLiveFoodDropPickup(order.id, code);
+        if (result.snapshot) setState((current) => mergeLiveCommerce(current, result.snapshot as LiveCommerceStateSnapshot, session));
+      } else if (order.verificationCode !== code) {
+        throw new Error("That code is not correct.");
       }
-      setState((current) => ({
-        ...current,
-        orders: current.orders.map((o) =>
-          o.id === order.id
-            ? { ...o, status: "Delivered", verificationStatus: "verified" as const }
-            : o
-        ),
-        notifications: [
-          notice(
-            session.email,
-            "customer",
-            "Food Drop Collected",
-            `Pickup verified for ${order.description}. Enjoy your meal!`
-          ),
-          ...current.notifications,
-        ],
-      }));
-      toast.success("Food Drop pickup verified! Order marked as Delivered.");
+      setState((current) => ({ ...current, orders: current.orders.map((item) => (item.id === order.id ? { ...item, status: "Completed" as Order["status"], payment: "Paid" as Order["payment"], verificationStatus: "verified" as const } : item)) }));
+      setVerificationInputs((current) => { const next = { ...current }; delete next[order.id]; return next; });
+      toast.success("Pick-up verified. The order is handed over.");
     } catch (error) {
-      toast.error(errorMessage(error, "Could not verify pickup"));
-    }
+      toast.error(errorMessage(error, "The pick-up code could not be verified"));
+    } finally { setDeliveryActionId(null); }
   }
   async function issueThirdPartyCode(order: Order) {
     setDeliveryActionId(order.id);
@@ -4596,7 +4735,6 @@ return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope 
               onReschedule={(ord) => setRescheduling(ord)}
               onRateOrder={(ord) => setRatingOrder(ord)}
               onIssueThirdPartyCode={(ord) => void issueThirdPartyCode(ord)}
-              onVerifyPickup={(ord) => void handleVerifyFoodDropPickup(ord)}
               deliveryCodes={deliveryCodes}
               deliveryActionId={deliveryActionId}
             />
@@ -4614,7 +4752,7 @@ return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope 
           ["Total", money(order.totalAmount ?? order.total)],
           ["Mode", order.mode],
           ...(order.subtotal != null ? [["Subtotal", money(order.subtotal)] as const] : []),
-          ...(order.deliveryFee != null ? [["Delivery Fee", order.deliveryFee === 0 ? "₹0" : money(order.deliveryFee)] as const] : []),
+          ...(order.deliveryFee != null ? [["Delivery Fee", money(order.deliveryFee)] as const] : []),
           ...(order.gstAmount != null ? [["GST", `${money(order.gstAmount)} (${order.gstRate ?? 5}%)`] as const] : []),
           ["Delivery person", person ? <Fragment key="delivery-person"><span className="block">{person.name}</span><span className="mt-1 block break-all text-xs font-semibold text-stone-600">{person.phone}</span></Fragment> : "Not assigned"],
         ] as const;
@@ -4623,15 +4761,15 @@ return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2"><b>{order.description}</b><Status>{order.status}</Status><Status className={order.payment === "Paid" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : ""}>{order.payment}</Status><span className="font-mono text-xs text-stone-400">{order.id}</span></div>
               <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-5">{details.map(([label, value]) => <OrderDetail key={label} label={label} value={value} />)}</div>
-              {order.verificationCode && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs text-emerald-950">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="size-4 text-[#155F65]" />
-                    <span><b>Pickup Code:</b> <span className="font-mono text-base font-black tracking-widest">{order.verificationCode}</span></span>
-                  </div>
-                  <Status className={order.verificationStatus === "verified" || order.status === "Delivered" ? "border-emerald-300 bg-emerald-100 text-emerald-800 font-bold" : "border-amber-300 bg-amber-50 text-amber-800 font-bold"}>
-                    {order.verificationStatus === "verified" || order.status === "Delivered" ? "Verified" : "Pending pickup"}
-                  </Status>
+              {isFoodDrop && (
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs text-emerald-950">
+                  <div className="flex items-center gap-2"><KeyRound className="size-4 text-[#155F65]" /><span><b>Food Drop pick-up.</b> Ask the customer for their 6-digit code, take the payment, then enter the code.</span></div>
+                  {order.verificationStatus === "verified" || order.status === "Delivered" || order.status === "Completed"
+                    ? <Status className="border-emerald-300 bg-emerald-100 text-emerald-800 font-bold">Collected</Status>
+                    : <div className="flex items-end gap-2">
+                      <input aria-label={`Pick-up code for ${order.description}`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6-digit code" value={verificationInputs[order.id] || ""} onChange={(event) => setVerificationInputs((current) => ({ ...current, [order.id]: event.target.value.replace(/\D/g, "").slice(0, 6) }))} className="h-9 w-32 rounded-xl border border-emerald-300 bg-white px-3 font-mono text-sm font-black tracking-widest" />
+                      <Button size="sm" disabled={deliveryActionId === order.id || (verificationInputs[order.id] || "").length !== 6} onClick={() => void verifyFoodDropCode(order)} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">{deliveryActionId === order.id ? "Checking…" : "Verify pick-up"}</Button>
+                    </div>}
                 </div>
               )}
               {order.status === "Out for delivery" && <div className="mt-4"><MapPreview lat={order.trackingLatitude || vendor?.latitude} lng={order.trackingLongitude || vendor?.longitude} radius={0} label="Live delivery position" /></div>}
@@ -4901,7 +5039,7 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
       <div className="flex justify-between gap-4"><span className="text-[#55656A]">Delivery</span><b className="text-right">{order.date} · {order.slot}</b></div>
       <div className="flex justify-between gap-4"><span className="text-[#55656A]">Items</span><b className="text-right">{order.description}</b></div>
       {order.subtotal != null && <div className="flex justify-between gap-4"><span className="text-[#55656A]">Item subtotal</span><b className="tabular-nums">{money(order.subtotal)}</b></div>}
-      {order.deliveryFee != null && <div className="flex justify-between gap-4"><span className="text-[#55656A]">Delivery fee</span><b className="tabular-nums">{order.deliveryFee === 0 ? "₹0" : money(order.deliveryFee)}</b></div>}
+      {order.deliveryFee != null && <div className="flex justify-between gap-4"><span className="text-[#55656A]">Delivery fee</span><b className="tabular-nums">{money(order.deliveryFee)}</b></div>}
       {order.gstAmount != null && <div className="flex justify-between gap-4"><span className="text-[#55656A]">GST ({order.gstRate ?? 5}%)</span><b className="tabular-nums">{money(order.gstAmount)}</b></div>}
       <div className="flex justify-between gap-4"><span className="text-[#55656A]">Paid {isLive ? "with Razorpay" : `with ${method}`}</span><b className="tabular-nums">{money(order.totalAmount ?? order.total)}</b></div>
     </div>
@@ -4918,7 +5056,7 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         {order.deliveryFee != null && (
           <Review
             label={`Delivery fee${order.deliveryDistanceKm != null ? ` (${order.deliveryDistanceKm} km)` : ""}`}
-            value={order.mode === "Self pickup" ? "₹0 (Store Pickup)" : order.mode === "Third-party delivery" ? "₹0 (3rd Party)" : money(order.deliveryFee)}
+            value={order.mode === "Self pickup" ? `${money(0)} (Store Pickup)` : order.mode === "Third-party delivery" ? `${money(0)} (3rd Party)` : money(order.deliveryFee)}
           />
         )}
         {order.gstAmount != null && (
@@ -6045,8 +6183,23 @@ function FoodTypeSelect({ product, setState }: { product: Product; setState: Rea
     }
   }
   return <Select value={product.foodType ?? "unset"} onValueChange={(value) => void choose(value === "unset" ? "" : value)}>
-    <SelectTrigger aria-label={`Food type of ${product.name}`} className="h-10 w-44 rounded-xl"><SelectValue placeholder="Set food type" /></SelectTrigger>
-    <SelectContent>{!product.foodType && <SelectItem value="unset">Not set</SelectItem>}{FOOD_TYPES.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
+    <SelectTrigger aria-label={`Food type of ${product.name}`} className="h-10 w-48 rounded-xl">
+      <div className="flex items-center gap-1.5 truncate">
+        {product.foodType ? <FoodTypeMark type={product.foodType} /> : null}
+        <SelectValue placeholder="Set food type" />
+      </div>
+    </SelectTrigger>
+    <SelectContent>
+      {!product.foodType && <SelectItem value="unset">Not set</SelectItem>}
+      {FOOD_TYPES.map((type) => (
+        <SelectItem key={type.value} value={type.value}>
+          <div className="flex items-center gap-2">
+            <span aria-hidden="true"><FoodTypeMark type={type.value} hideLabel /></span>
+            <span>{type.label}</span>
+          </div>
+        </SelectItem>
+      ))}
+    </SelectContent>
   </Select>;
 }
 
@@ -6077,7 +6230,7 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
   }
   const unsetFoodType = items.filter((item) => !item.foodType).length;
   const readiness = [{ label: "Exact store pin", ready: Number.isFinite(vendor.latitude) && Number.isFinite(vendor.longitude) }, { label: "Operations verified", ready: vendor.verification === "Verified" }, { label: "Store open today", ready: vendor.openToday && vendor.operational === "Active" }, { label: "Active product with stock", ready: items.some((item) => item.active && item.stock > 0) }];
-  return <div className="space-y-6"><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#EAF4F2] text-[#202827]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id}><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}</div></div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#155F65]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={vendor.verification !== "Verified" || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add first product pack</Button>} />}<Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
+  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#EAF4F2] text-[#202827]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id}><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}</div></div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#155F65]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={vendor.verification !== "Verified" || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add first product pack</Button>} />}<Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
 }
 
 
@@ -6139,7 +6292,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
   }
   async function generateImage(row: BulkCatalogDraft) {
     setRows((current) => current.map((item) => item.id === row.id ? { ...item, generating: true } : item));
-    try { const token = await getAccessToken(); const response = await fetch("/api/product-image-generate", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ productName: row.name, category: row.category, pack: row.pack }) }); const json = await response.json() as { imageDataUrl?: string; imageUrl?: string; error?: string }; if (!response.ok) throw new Error(json.error || "Image creation failed"); setRows((current) => current.map((item) => item.id === row.id ? { ...item, imageUrl: json.imageDataUrl || json.imageUrl, generating: false } : item)); } catch (error) { setRows((current) => current.map((item) => item.id === row.id ? { ...item, generating: false } : item)); toast.error(errorMessage(error, "Image creation failed")); }
+    try { const token = await getAccessToken(); const response = await fetch("/api/product-image-generate", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ name: row.name.slice(0, 60), productName: row.name.slice(0, 60), category: row.category, pack: row.pack }) }); const json = await response.json() as { imageDataUrl?: string; imageUrl?: string; error?: string }; if (!response.ok) throw new Error(json.error || "Image creation failed"); setRows((current) => current.map((item) => item.id === row.id ? { ...item, imageUrl: json.imageDataUrl || json.imageUrl, generating: false } : item)); } catch (error) { setRows((current) => current.map((item) => item.id === row.id ? { ...item, generating: false } : item)); toast.error(errorMessage(error, "Image creation failed")); }
   }
   async function publishAll() {
     const valid = rows.filter((row) => rowProblems(row).length === 0);
@@ -6349,7 +6502,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct 
     if (!isLiveSupabaseMode()) return toast.info("Sample images are created on the live site.");
     setImageBusy(true);
     try {
-      setImageUrl(await generateLiveProductImage({ name, category }));
+      setImageUrl(await generateLiveProductImage({ name: name.trim().slice(0, 60), category }));
       toast.success("A sample image is ready. Replace it any time with a real photo.");
     } catch (error) { toast.error(errorMessage(error, "The image could not be created")); }
     finally { setImageBusy(false); }
@@ -6430,7 +6583,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct 
     try {
       const active = vendor.verification === "Verified";
       let publishedImage = imageUrl || undefined;
-      if (publishedImage && isLiveSupabaseMode()) publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
+      // Only a picture picked from the phone/computer (a data address) needs uploading. A picture the AI drew or improved already has a web address and is kept as it is.
+      if (publishedImage?.startsWith("data:") && isLiveSupabaseMode()) publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
       const statusForDb = nutritionStatus === "Verified" ? "verified" : nutritionStatus === "Estimated" ? "estimated" : "pending_review";
       const note = nutritionStatus === "Pending review" ? (nutritionNote || (nutritionPresent ? "Entered nutrition needs review." : "Nutrition was not supplied or could not be estimated reliably.")) : (nutritionNote || "Nutrition supplied for this selling pack.");
 
@@ -6519,6 +6673,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct 
         audit: [audit(session, "Published product pack", `${name.trim()} · ${effectivePack} · nutrition ${nutritionStatus?.toLowerCase()}${publishedImage ? " · image attached" : ""}`), ...current.audit],
       }));
       if (!publishedImage && isLiveSupabaseMode()) void drawSampleImages([productId], setState);
+      // No nutrition entered: ask the AI for a typical estimate in the background. Customers see it marked "AI estimate" and it appears at the next refresh.
+      if (!nutritionPresent && isLiveSupabaseMode()) void getAccessToken().then((token) => fetch("/api/nutrition-fill", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ productIds: [productId], limit: 1 }) })).catch(() => undefined);
       if (nutritionStatus === "Pending review") {
         if (isLiveSupabaseMode()) {
           try { await notifyLiveNutritionReview({ productId, productName: name, reason: note }); } catch (error) { console.error("Nutrition review notification", error); }
@@ -6533,7 +6689,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct 
   const metrics: Array<[keyof Nutrition, string]> = [["calories","Calories"],["protein","Protein g"],["carbs","Carbs g"],["fat","Fat g"],["fibre","Fibre g"]];
   return <Dialog open={open} onOpenChange={(value) => !value && close()}><DialogContent className="sp-product-dialog max-h-[94vh] overflow-y-auto rounded-[26px] sm:max-w-4xl"><DialogHeader><DialogTitle className="text-lg font-black">{editingProduct ? "Edit product pack" : "Add a sellable product pack"}</DialogTitle><DialogDescription>Select Category, Product / SKU Group and Pack Size from the Sheplates SKU Master, or choose Other for custom options.</DialogDescription></DialogHeader>
     <div className="grid gap-5 lg:grid-cols-[1.15fr_.85fr]">
-      <div className="space-y-4"><fieldset className="rounded-2xl bg-[#EEF2F2] p-4"><legend className="px-1 text-sm font-semibold text-[#202827]">Food type <span className="text-[#b42332]">*</span></legend><p className="mb-3 text-xs text-[#55656A]">Customers see this mark on the product. Choose it yourself: Sheplates never guesses it from the category.</p><div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Food type">{FOOD_TYPES.map((type) => <button key={type.value} type="button" role="radio" aria-checked={foodType === type.value} onClick={() => setFoodType(type.value)} className={`inline-flex h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold ${foodType === type.value ? "bg-[#155F65] text-white" : "bg-white text-[#202827] ring-1 ring-[#DDE3E4]"}`}><span className="grid size-5 place-items-center rounded-sm bg-white"><FoodTypeMark type={type.value} /></span>{type.label}</button>)}</div></fieldset>
+      <div className="space-y-4"><fieldset className="rounded-2xl bg-[#EEF2F2] p-4"><legend className="px-1 text-sm font-semibold text-[#202827]">Food type <span className="text-[#b42332]">*</span></legend><p className="mb-3 text-xs text-[#55656A]">Customers see this mark on the product. Choose it yourself: Sheplates never guesses it from the category.</p><div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Food type">{FOOD_TYPES.map((type) => <button key={type.value} type="button" role="radio" aria-checked={foodType === type.value} onClick={() => setFoodType(type.value)} className={`inline-flex h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold ${foodType === type.value ? "bg-[#155F65] text-white" : "bg-white text-[#202827] ring-1 ring-[#DDE3E4]"}`}><span className="grid size-5 place-items-center rounded-sm bg-white"><FoodTypeMark type={type.value} hideLabel /></span>{type.label}</button>)}</div></fieldset>
         
         {/* SKU Master Cascading Selection */}
         <div className="grid gap-4 sm:grid-cols-2 rounded-2xl bg-[#F7FAFA] border border-stone-200/80 p-4">
@@ -6623,7 +6779,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct 
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Product display name" hint="Appears on customer menu">
-            <input value={name} onChange={(e) => { setName(e.target.value); setConfirmed(false); }} className={inputClass} placeholder="Example: Fresh Cow Milk (500 ml)" />
+            <input value={name} maxLength={LIMITS.name} onChange={(e) => { setName(e.target.value); setConfirmed(false); }} className={inputClass} placeholder="Example: Fresh Cow Milk (500 ml)" />
           </Field>
           <Field label={`Your price for one ${packSize || "pack"}`}>
             <input type="number" min="1" value={price || ""} onChange={(e) => setPrice(Number(e.target.value))} className={inputClass} placeholder="₹" />
@@ -7017,7 +7173,222 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     )}
   </div>;
 }
-function ItemPricing({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) { const [vendorId, setVendorId] = useState(state.vendors[0]?.id || ""); const [q, setQ] = useState(""); const [onlyCustom, setOnlyCustom] = useState(false); const products = state.products.filter((x) => x.vendorId === vendorId).filter((x) => !q.trim() || x.name.toLowerCase().includes(q.trim().toLowerCase())).filter((x) => !onlyCustom || (state.markups[x.id] || 0) > 0); const customCount = state.products.filter((x) => (state.markups[x.id] || 0) > 0).length; return <div className="space-y-6"><Heading eyebrow="ITEM-LEVEL PRICING" title="Operational percentage by vendor item" body="Select a vendor, inspect its menu and add a percentage on top of each vendor base price. Customer prices update only for future schedules." /><div className="grid gap-4 sm:grid-cols-3"><Metric label="Items on the platform" value={String(state.products.length)} icon={Package} /><Metric label="Items with their own %" value={String(customCount)} icon={Percent} /><Metric label="Vendors" value={String(state.vendors.length)} icon={Store} /></div><div className="surface-card flex flex-wrap items-center gap-3 rounded-3xl p-4"><Select value={vendorId} onValueChange={setVendorId}><SelectTrigger className="w-full max-w-sm rounded-xl"><SelectValue placeholder="Select vendor" /></SelectTrigger><SelectContent>{state.vendors.map((x) => <SelectItem key={x.id} value={x.id}>{x.businessName}</SelectItem>)}</SelectContent></Select><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search item" aria-label="Search item" className="h-11 min-w-0 flex-1 rounded-full bg-white px-4 text-sm" /><button type="button" onClick={() => setOnlyCustom(false)} className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyCustom ? "bg-[#155F65] text-white" : "bg-white"}`}>All</button><button type="button" onClick={() => setOnlyCustom(true)} className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyCustom ? "bg-[#155F65] text-white" : "bg-white"}`}>Custom %</button></div>{products.length ? <div className="surface-card overflow-x-auto rounded-[28px]"><Table><TableHeader><TableRow><TableHead>Item</TableHead><TableHead>Vendor base</TableHead><TableHead>Operations %</TableHead><TableHead>Customer price</TableHead></TableRow></TableHeader><TableBody>{products.map((product) => <TableRow key={product.id}><TableCell><b>{product.name}</b><div className="text-xs text-stone-500">per {product.baseUnit}</div></TableCell><TableCell>{money(product.vendorPrice)}</TableCell><TableCell><div className="flex items-center gap-2"><input type="number" min="0" max="100" step=".5" placeholder="0" aria-label={`Operations percentage for ${product.name}`} value={state.markups[product.id] || ""} onChange={(e) => { const value = Number(e.target.value); setState((s) => ({ ...s, markups: { ...s.markups, [product.id]: value }, audit: [audit(session, "Updated item percentage", `${product.name} → ${value}%`), ...s.audit] })); }} className="h-10 w-24 rounded-xl border px-3 font-black" />%</div></TableCell><TableCell className="text-lg font-bold">{money(finalPrice(product, state))}</TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={Percent} title="No vendor products selected" body="Choose a vendor with products, or wait for a vendor to add their catalogue." />}</div>; }
+/** A markup is a percentage from 0 to 100 (the database refuses anything else); an empty or invalid box counts as 0. */
+function safeMarkup(value: number) { return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 0; }
+function ItemPricing({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+  const [vendorId, setVendorId] = useState(state.vendors[0]?.id || "");
+  const [q, setQ] = useState("");
+  const [onlyCustom, setOnlyCustom] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, number>>({});
+  const [saving, setSaving] = useState(false);
+
+  const products = state.products
+    .filter((x) => x.vendorId === vendorId)
+    .filter((x) => !q.trim() || x.name.toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((x) => !onlyCustom || (state.markups[x.id] || 0) > 0);
+
+  const customCount = state.products.filter((x) => (state.markups[x.id] || 0) > 0).length;
+  const hasDraftChanges = Object.keys(drafts).length > 0;
+
+  async function saveSingleMarkup(product: Product, markupVal: number) {
+    setSaving(true);
+    try {
+      const safeVal = safeMarkup(markupVal);
+      if (isLiveSupabaseMode()) {
+        await saveLiveItemMarkup(product.id, safeVal);
+      }
+      const newCustomerPrice = Math.round(product.vendorPrice * (1 + safeVal / 100) * 100) / 100;
+      setState((s) => ({
+        ...s,
+        markups: { ...s.markups, [product.id]: safeVal },
+        audit: [
+          audit(
+            session,
+            "Pricing change: item markup",
+            `${product.name} · Base: ${money(product.vendorPrice)} + ${safeVal}% markup → Customer: ${money(newCustomerPrice)}`
+          ),
+          ...s.audit,
+        ],
+      }));
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[product.id];
+        return next;
+      });
+      toast.success("Pricing changes saved successfully");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not save pricing changes"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveAllPricingChanges() {
+    setSaving(true);
+    try {
+      const changedProducts = state.products.filter((p) => p.id in drafts);
+      if (!changedProducts.length) {
+        toast.info("No pricing changes to save");
+        return;
+      }
+      for (const p of changedProducts) {
+        if (isLiveSupabaseMode()) {
+          await saveLiveItemMarkup(p.id, safeMarkup(drafts[p.id]));
+        }
+      }
+      const newAudits = changedProducts.map((p) => {
+        const val = safeMarkup(drafts[p.id]);
+        const custPrice = Math.round(p.vendorPrice * (1 + val / 100) * 100) / 100;
+        return audit(
+          session,
+          "Pricing change: item markup",
+          `${p.name} · Base: ${money(p.vendorPrice)} + ${val}% markup → Customer: ${money(custPrice)}`
+        );
+      });
+      setState((s) => ({
+        ...s,
+        markups: { ...s.markups, ...Object.fromEntries(Object.entries(drafts).map(([key, value]) => [key, safeMarkup(value)])) },
+        audit: [...newAudits, ...s.audit],
+      }));
+      setDrafts({});
+      toast.success("Pricing changes saved successfully");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not save pricing changes"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Heading
+        eyebrow="ITEM-LEVEL PRICING"
+        title="Operational percentage by vendor item"
+        body="Select a vendor, inspect its menu and apply a markup percentage on top of each vendor base price. Customer prices update only for future schedules."
+        action={
+          <Button
+            onClick={() => void saveAllPricingChanges()}
+            disabled={!hasDraftChanges || saving}
+            className="rounded-xl bg-[#155F65]"
+          >
+            <Check className="size-4 mr-1.5" />
+            Save pricing changes
+          </Button>
+        }
+      />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Metric label="Items on the platform" value={String(state.products.length)} icon={Package} />
+        <Metric label="Items with their own %" value={String(customCount)} icon={Percent} />
+        <Metric label="Vendors" value={String(state.vendors.length)} icon={Store} />
+      </div>
+      <div className="surface-card flex flex-wrap items-center gap-3 rounded-3xl p-4">
+        <Select value={vendorId} onValueChange={setVendorId}>
+          <SelectTrigger className="w-full max-w-sm rounded-xl">
+            <SelectValue placeholder="Select vendor" />
+          </SelectTrigger>
+          <SelectContent>
+            {state.vendors.map((x) => (
+              <SelectItem key={x.id} value={x.id}>{x.businessName}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search item"
+          aria-label="Search item"
+          className="h-11 min-w-0 flex-1 rounded-full bg-white px-4 text-sm"
+        />
+        <button
+          type="button"
+          onClick={() => setOnlyCustom(false)}
+          className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyCustom ? "bg-[#155F65] text-white" : "bg-white"}`}
+        >
+          All
+        </button>
+        <button
+          type="button"
+          onClick={() => setOnlyCustom(true)}
+          className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyCustom ? "bg-[#155F65] text-white" : "bg-white"}`}
+        >
+          Custom %
+        </button>
+      </div>
+      {products.length ? (
+        <div className="surface-card overflow-x-auto rounded-[28px]">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Item</TableHead>
+                <TableHead>Vendor base</TableHead>
+                <TableHead>Operations %</TableHead>
+                <TableHead>Customer price</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {products.map((product) => {
+                const markupVal = product.id in drafts ? drafts[product.id] : (state.markups[product.id] || 0);
+                const shownVal = Number.isNaN(markupVal) ? "" : markupVal; // a cleared box stays empty so a new number is typed from scratch
+                const isDraftModified = product.id in drafts && drafts[product.id] !== (state.markups[product.id] || 0);
+                const previewPrice = Math.round(product.vendorPrice * (1 + safeMarkup(markupVal) / 100) * 100) / 100;
+                return (
+                  <TableRow key={product.id}>
+                    <TableCell>
+                      <b>{product.name}</b>
+                      <div className="text-xs text-stone-500">per {product.baseUnit}</div>
+                    </TableCell>
+                    <TableCell>{money(product.vendorPrice)}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step=".5"
+                          value={shownVal}
+                          onChange={(e) => {
+                            const val = e.target.value === "" ? Number.NaN : Number(e.target.value);
+                            setDrafts((prev) => ({ ...prev, [product.id]: val }));
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              const val = product.id in drafts ? drafts[product.id] : (state.markups[product.id] || 0);
+                              void saveSingleMarkup(product, val);
+                            }
+                          }}
+                          className="h-10 w-24 rounded-xl border px-3 font-black"
+                          aria-label={`Markup for ${product.name}`}
+                        />
+                        <span>%</span>
+                        {isDraftModified && (
+                          <Button
+                            size="sm"
+                            onClick={() => void saveSingleMarkup(product, drafts[product.id])}
+                            disabled={saving}
+                            className="h-8 rounded-lg bg-[#155F65] px-2.5 text-xs text-white"
+                          >
+                            Save
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-lg font-bold">{money(previewPrice)}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
+        <Empty
+          icon={Percent}
+          title="No vendor products selected"
+          body="Choose a vendor with products, or wait for a vendor to add their catalogue."
+        />
+      )}
+    </div>
+  );
+}
 function RFQDesk({ state }: { state: V3State }) {
   const open = state.requirements.filter((x) => x.status === "Quoting" || x.status === "Quotes received");
   const awarded = state.requirements.filter((x) => x.status === "Awarded");
@@ -7117,6 +7488,7 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile }: { 
   if (active === "Users") return <UsersView session={session} state={state} setState={setState} />;
   if (active === "Vendors") return <AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
   if (active === "Vendor plans") return <Plans session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
+  if (active === "Item pricing") return <ItemPricing session={session} state={state} setState={setState} />;
   if (active === "Pricing policies") return <AdminPricing state={state} />;
   if (active === "Stories monitor") return <StoriesMonitor />;
   if (active === "Ticket centre") return <TicketCentre session={session} state={state} setState={setState} mode="oversight" />;
@@ -7305,6 +7677,7 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile }: { sessi
   return <div className="space-y-6">
     <Heading eyebrow="VENDOR GOVERNANCE" title="All vendors" body="Inspect verification, operating mode, radius, product count and subscription plan." />
     <ProductImageBackfill />
+    <NutritionFill who="all" />
     <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Vendor status">
       {(["All", "Verified", "Under review", "Paused"] as const).map((name) => <button key={name} type="button" role="tab" aria-selected={vTab === name} onClick={() => setVTab(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${vTab === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {allVendors.filter((vendor) => name === "All" || (name === "Verified" ? vendor.verification === "Verified" : name === "Under review" ? ["Submitted", "Under review", "Changes required"].includes(vendor.verification) : vendor.operational === "Paused" || !vendor.openToday)).length}</button>)}
       <input value={vQuery} onChange={(e) => setVQuery(e.target.value)} placeholder="Search vendor or owner" aria-label="Search vendor or owner" className="ml-auto h-10 w-full max-w-xs rounded-full bg-white px-4 text-sm" />
@@ -7380,7 +7753,7 @@ function AuditLog({ items }: { items: Audit[] }) {
   const [trailError, setTrailError] = useState("");
   useEffect(() => { if (!isLiveSupabaseMode()) return; let alive = true; loadAuditTrail().then((rows) => { if (alive) setDbTrail(rows); }).catch((e) => { if (alive) setTrailError(errorMessage(e, "The audit trail could not be loaded")); }); return () => { alive = false; }; }, []);
   const allItems = [...dbTrail, ...items];
-  const kindOf = (item: Audit) => /permission|access|user/i.test(item.action) ? "Permissions" : /plan|price|percentage|markup/i.test(item.action) ? "Plans and pricing" : /vendor|verif|certificate|store/i.test(item.action + item.detail) ? "Vendors" : "Other";
+  const kindOf = (item: Audit) => /permission|access|user/i.test(item.action) ? "Permissions" : /plan|price|pricing|percentage|markup/i.test(item.action) ? "Plans and pricing" : /vendor|verif|certificate|store/i.test(item.action + item.detail) ? "Vendors" : "Other";
   const shown = allItems.filter((item) => (kind === "All" || kindOf(item) === kind) && (!auditQuery.trim() || `${item.actor} ${item.action} ${item.detail}`.toLowerCase().includes(auditQuery.trim().toLowerCase())));
   return <div className="space-y-5"><Heading eyebrow="AUDITABILITY" title="Platform activity trail" body="Who did what, and when. Verification, pricing, catalogue, schedule and order actions are recorded." action={<Button variant="outline" onClick={download} disabled={!allItems.length}><Download />Download Excel</Button>} />{trailError && <p role="alert" className="rounded-3xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{trailError}</p>}
     <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Kind of action">{(["All", "Permissions", "Vendors", "Plans and pricing"] as const).map((name) => <button key={name} type="button" role="tab" aria-selected={kind === name} onClick={() => setKind(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${kind === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name}</button>)}<input value={auditQuery} onChange={(e) => setAuditQuery(e.target.value)} placeholder="Search actor or action" aria-label="Search actor or action" className="ml-auto h-10 w-full max-w-xs rounded-full bg-white px-4 text-sm" /></div>

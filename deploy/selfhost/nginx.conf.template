@@ -48,6 +48,6 @@ server {
     proxy_set_header X-Real-IP $remote_addr;      # the real visitor address is recorded on signatures
     proxy_set_header X-Forwarded-For $remote_addr; # overwrite, so visitors cannot fake it
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 60s;
+    proxy_read_timeout 180s;   # AI pictures and She Agent answers can take over a minute
   }
 }

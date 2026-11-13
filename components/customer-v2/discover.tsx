@@ -509,7 +509,7 @@ function DropCard({ drop, state, profile, onClaim }: { drop: FoodDrop; state: V3
           )}
           <button
             type="button"
-            aria-label="Add to cart"
+            aria-label="Claim Food Drop"
             disabled={busy || left <= 0 || status !== "live"}
             onClick={async () => {
               setBusy(true);
@@ -523,7 +523,7 @@ function DropCard({ drop, state, profile, onClaim }: { drop: FoodDrop; state: V3
               status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#E1AE9B]"
             }`}
           >
-            {busy ? "Adding…" : status === "live" ? "Add to orders" : "Available at 12 PM"}
+            {busy ? "Claiming…" : status === "live" ? "Claim now" : "Available at 12 PM"}
           </button>
         </div>
       </div>
