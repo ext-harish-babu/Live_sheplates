@@ -565,7 +565,7 @@ export async function POST(request: Request) {
       if (scheduleInsert.error) throw scheduleInsert.error;
       const orderInsert = await insertOrderWithBilling(admin, {
         order_number: orderNumber(), schedule_id: scheduleInsert.data.id, customer_id: profile.id, vendor_id: product.vendor_id,
-        fulfilment_mode: fulfilmentMode, scheduled_date: startDate,
+        fulfilment_mode: fulfilmentMode, scheduled_date: firstDelivery.date || startDate, // the first date that fits the pattern (a Mon/Wed/Fri plan that starts on a Saturday begins on Monday)
         scheduled_slot: String(body.slot || "Vendor to confirm"), status: "awarded",
       }, firstDelivery);
       if (orderInsert.error) throw orderInsert.error;
@@ -582,7 +582,7 @@ export async function POST(request: Request) {
       });
       if (itemInsert.error) throw itemInsert.error;
       await admin.from("payments").insert({ order_id: orderInsert.data.id, customer_id: profile.id, amount: priced.total, status: "pending", provider: "checkout" });
-      await admin.from("notifications").insert({ recipient_id: profile.id, kind: "payment", title: "Complete payment", body: `${product.name} is reserved for ${startDate}. Complete payment to send the order to the vendor.`, entity_type: "order", entity_id: orderInsert.data.id });
+      await admin.from("notifications").insert({ recipient_id: profile.id, kind: "payment", title: "Complete payment", body: `${product.name} is reserved for ${firstDelivery.date || startDate}. Complete payment to send the order to the vendor.`, entity_type: "order", entity_id: orderInsert.data.id });
       await admin.from("communication_outbox").insert({ recipient_id: profile.id, channel: "in_app", template_key: "payment_reminder", payload: { orderId: orderInsert.data.id, orderNumber: orderInsert.data.order_number }, scheduled_for: new Date(Date.now() + 30 * 60 * 1000).toISOString() });
       return NextResponse.json({ ok: true, scheduleId: scheduleInsert.data.id, orderId: orderInsert.data.id, orderNumber: orderInsert.data.order_number });
     }
