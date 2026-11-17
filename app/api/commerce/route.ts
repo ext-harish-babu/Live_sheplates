@@ -6,6 +6,7 @@ import { calculateBillingSummary } from "@/lib/billing";
 import { loadCustomerCoords, loadVendorBillingTerms } from "@/lib/billing-server";
 import { validateSkuSelection } from "@/lib/sku-master";
 import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
+import { getPlanLimits, canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -897,6 +898,13 @@ export async function POST(request: Request) {
     if (action === "save_staff") {
       if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
       const staffId = body.staffId ? String(body.staffId) : "";
+      if (!staffId) {
+        const { data: vendorRow } = await admin.from("vendors").select("plan_id,vendor_plans(code)").eq("id", profile.vendor_id).maybeSingle();
+        const planCode = extractPlanCode(vendorRow?.vendor_plans) || "crave";
+        const { count: currentStaffCount } = await admin.from("vendor_delivery_staff").select("id", { count: "exact", head: true }).eq("vendor_id", profile.vendor_id);
+        const planCheck = canAddDeliveryStaff(planCode || "crave", currentStaffCount ?? 0);
+        if (!planCheck.allowed) return NextResponse.json({ error: planCheck.message }, { status: 403 });
+      }
       const row = { vendor_id: profile.vendor_id, full_name: String(body.name || "").trim(), phone: String(body.phone || "").trim(), active: body.active !== false, updated_at: new Date().toISOString() };
       if (!row.full_name || !row.phone) return NextResponse.json({ error: "Name and phone are required." }, { status: 400 });
       const staffProblem = nameProblem(row.full_name, "Staff name", LIMITS.person) || phoneProblem(row.phone);
@@ -938,8 +946,11 @@ export async function POST(request: Request) {
       const documentNumber = String(body.documentNumber || "").trim();
       const expiryDate = body.expiryDate ? String(body.expiryDate) : null;
       const { data: existing } = await admin.from("vendor_documents").select("id").eq("vendor_id", profile.vendor_id).in("document_type", ["food_certificate", "fssai"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
-      if (existing?.id) await admin.from("vendor_documents").update({ document_number: documentNumber, expiry_date: expiryDate, verification_status: "submitted", updated_at: new Date().toISOString() }).eq("id", existing.id);
-      else await admin.from("vendor_documents").insert({ vendor_id: profile.vendor_id, document_type: "fssai", document_number: documentNumber, storage_path: "pending-upload", expiry_date: expiryDate, verification_status: "submitted" });
+      if (existing?.id) {
+        await admin.from("vendor_documents").update({ document_number: documentNumber, expiry_date: expiryDate, verification_status: "submitted", updated_at: new Date().toISOString() }).eq("vendor_id", profile.vendor_id).in("document_type", ["food_certificate", "fssai"]);
+      } else {
+        await admin.from("vendor_documents").insert({ vendor_id: profile.vendor_id, document_type: "food_certificate", document_number: documentNumber, storage_path: "pending-upload", expiry_date: expiryDate, verification_status: "submitted" });
+      }
       await admin.from("vendors").update({ verification_status: "submitted", operational_status: "inactive", marketplace_visible: false, updated_at: new Date().toISOString() }).eq("id", profile.vendor_id);
       const { data: ops } = await admin.from("profiles").select("id").in("role", ["operations", "admin"]);
       if (ops?.length) await admin.from("notifications").insert(ops.map((p) => ({ recipient_id: p.id, kind: "verification", title: "Vendor resubmitted verification", body: `${profile.full_name || "A vendor"} updated certification details for review.`, entity_type: "vendor", entity_id: profile.vendor_id })));
@@ -992,6 +1003,12 @@ export async function POST(request: Request) {
         .eq("vendor_id", targetVendorId);
 
       const allSlots = existingSlots || [];
+      if (!slotId) {
+        const { data: vendorRow } = await admin.from("vendors").select("plan_id,vendor_plans(code)").eq("id", targetVendorId).maybeSingle();
+        const planCode = extractPlanCode(vendorRow?.vendor_plans) || "crave";
+        const planCheck = canAddDeliverySlot(planCode, allSlots.length);
+        if (!planCheck.allowed) return NextResponse.json({ error: planCheck.message }, { status: 403 });
+      }
       const duplicateName = allSlots.find(
         (s) => s.id !== slotId && String(s.slot_name).trim().toLowerCase() === slotName.toLowerCase()
       );

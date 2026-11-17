@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { uniqueById } from "./connect-map";
 import type { Role } from "./sheplates-data";
 import { nextFoodDropWindow, normalizeDropWindow } from "./food-drops";
+import { canAddProduct, canCreateFoodDrop, getPlanLimits, extractPlanCode, getIstMidnightDate, canAccessWhatsAppLeads } from "./plans";
 
 let browserClient: SupabaseClient | null = null;
 
@@ -413,7 +414,14 @@ export type WhatsAppClickSource = "map" | "vendor_profile" | "search";
 export async function trackLiveVendorWhatsAppClick(
   vendorId: string,
   source: WhatsAppClickSource,
+  vendorPlan?: string,
 ) {
+  if (vendorPlan) {
+    const access = canAccessWhatsAppLeads(vendorPlan);
+    if (!access.allowed) {
+      throw new Error(access.message || "WhatsApp contact buttons and lead tracking are exclusive to the Taster plan.");
+    }
+  }
   const supabase = getSupabaseBrowserClient();
   if (!supabase || !isLiveSupabaseMode()) {
     throw new Error("Live WhatsApp click tracking is not available.");
@@ -487,7 +495,7 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
   const ownRows = productRows || [];
   await attachFoodTypes(supabase, ownRows, (row) => row.id);
   // The certificate is the vendor's FSSAI document; newer rows can be PAN, bank and so on.
-  const certificate = (documents.data || []).find((item) => item.document_type === "food_certificate") || documents.data?.[0] || null;
+  const certificate = (documents.data || []).find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || documents.data?.[0] || null;
   let vendorRow = vendor.data as LiveVendorRow;
   try {
     const res = await brandingFetch(`?vendorId=${encodeURIComponent(vendorId)}`).catch(() => null);
@@ -523,7 +531,7 @@ export async function loadLiveOperationsWorkspace() {
     supabase.from("vendors").select("id,owner_id,vendor_kind,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
     supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
-    supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,expiry_date,verification_status").order("created_at", { ascending: false }),
+    supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,metadata").order("created_at", { ascending: false }),
     supabase.from("platform_settings").select("config").eq("setting_key", "marketplace_home").maybeSingle(),
     supabase.from("marketing_campaigns").select("*").order("created_at", { ascending: false }).limit(100),
   ]);
@@ -715,6 +723,13 @@ export async function saveLiveVendorProduct(input: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { count: currentProductCount } = await supabase.from("vendor_menu_items").select("id", { count: "exact", head: true }).eq("vendor_id", input.vendorId);
+  const { data: vendorData } = await supabase.from("vendors").select("plan_id,vendor_plans(code)").eq("id", input.vendorId).maybeSingle();
+  const planCode = extractPlanCode(vendorData?.vendor_plans) || "crave";
+  const limitCheck = canAddProduct(planCode, currentProductCount ?? 0);
+  if (!limitCheck.allowed) {
+    throw new Error(limitCheck.message);
+  }
   const basePayload = {
     vendor_id: input.vendorId, name: input.name, category: input.category, unit: input.unit,
     quantity_step: 1, vendor_base_price: input.price, stock_quantity: input.stock, active: input.active,
@@ -815,6 +830,36 @@ export async function deleteLiveVendorProduct(productId: string): Promise<{ dele
   throw direct.error;
 }
 
+export async function clearLiveVendorProducts(productIds: string[]): Promise<{ deletedCount: number; deactivatedCount: number; removedFromBaskets: number }> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  let deletedCount = 0;
+  let deactivatedCount = 0;
+  let removedFromBaskets = 0;
+
+  const chunkSize = 5;
+  for (let i = 0; i < productIds.length; i += chunkSize) {
+    const chunk = productIds.slice(i, i + chunkSize);
+    const results = await Promise.all(
+      chunk.map((id) =>
+        deleteLiveVendorProduct(id).catch((err) => {
+          console.error(`Failed to delete product ${id}:`, err);
+          return { deleted: false, removedFromBaskets: 0 };
+        })
+      )
+    );
+    for (const res of results) {
+      if (res.deleted) {
+        deletedCount++;
+        removedFromBaskets += res.removedFromBaskets;
+      } else {
+        deactivatedCount++;
+      }
+    }
+  }
+  return { deletedCount, deactivatedCount, removedFromBaskets };
+}
+
 export async function setLiveProductActive(productId: string, active: boolean) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
@@ -839,10 +884,69 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 export async function saveLiveVendorPlan(vendorId: string, planCode: "taster" | "crave" | "thrive" | "crown") {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const plan = await supabase.from("vendor_plans").select("id").eq("code", planCode).single();
+  const plan = await supabase.from("vendor_plans").select("id,code,name").eq("code", planCode).single();
   if (plan.error) throw plan.error;
   const result = await supabase.from("vendors").update({ plan_id: plan.data.id, updated_at: new Date().toISOString() }).eq("id", vendorId);
   if (result.error) throw result.error;
+
+  const limits = getPlanLimits(planCode);
+
+  // Downgrade enforcement:
+  // 1. Deactivate excess active products (newest first, never delete)
+  const { data: activeProducts } = await supabase
+    .from("vendor_menu_items")
+    .select("id,created_at")
+    .eq("vendor_id", vendorId)
+    .eq("active", true)
+    .order("created_at", { ascending: false });
+  if (activeProducts && activeProducts.length > limits.maxProducts) {
+    const excess = activeProducts.slice(0, activeProducts.length - limits.maxProducts);
+    const excessIds = excess.map((p) => p.id);
+    await supabase.from("vendor_menu_items").update({ active: false, updated_at: new Date().toISOString() }).in("id", excessIds);
+  }
+
+  // 2. Deactivate excess active delivery staff (newest first)
+  const { data: activeStaff } = await supabase
+    .from("vendor_delivery_staff")
+    .select("id,created_at")
+    .eq("vendor_id", vendorId)
+    .eq("active", true)
+    .order("created_at", { ascending: false });
+  if (activeStaff && activeStaff.length > limits.maxDeliveryStaff) {
+    const excess = activeStaff.slice(0, activeStaff.length - limits.maxDeliveryStaff);
+    const excessIds = excess.map((s) => s.id);
+    await supabase.from("vendor_delivery_staff").update({ active: false, updated_at: new Date().toISOString() }).in("id", excessIds);
+  }
+
+  // 3. Deactivate excess active delivery slots (newest first)
+  const { data: activeSlots } = await supabase
+    .from("vendor_delivery_slots")
+    .select("id,created_at")
+    .eq("vendor_id", vendorId)
+    .eq("is_active", true)
+    .order("created_at", { ascending: false });
+  if (activeSlots && activeSlots.length > limits.maxDeliverySlots) {
+    const excess = activeSlots.slice(0, activeSlots.length - limits.maxDeliverySlots);
+    const excessIds = excess.map((s) => s.id);
+    await supabase.from("vendor_delivery_slots").update({ is_active: false, updated_at: new Date().toISOString() }).in("id", excessIds);
+  }
+
+  // 4. Record audit log entry
+  try {
+    const userRes = await supabase.auth.getUser();
+    const user = userRes?.data?.user;
+    if (user) {
+      await supabase.from("audit_logs").insert({
+        actor_id: user.id,
+        action: "Vendor plan changed",
+        entity_type: "vendor",
+        entity_id: vendorId,
+        after_data: { plan: planCode, limits, changed_at: new Date().toISOString() },
+      });
+    }
+  } catch (err) {
+    console.error("Audit log error in saveLiveVendorPlan:", err);
+  }
 }
 
 export async function decideLiveVendorVerification(vendorId: string, verification: string) {
@@ -1480,6 +1584,18 @@ export async function createLiveFoodDrop(input: {
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { data: vRow } = await supabase.from("vendors").select("plan_id,vendor_plans(code)").eq("id", input.vendorId).maybeSingle();
+  const planCode = extractPlanCode(vRow?.vendor_plans) || "crave";
+  const dropCheck = canCreateFoodDrop(planCode);
+  if (!dropCheck.allowed) {
+    throw new Error(dropCheck.message);
+  }
+  const istMidnight = getIstMidnightDate();
+  const { count } = await supabase.from("food_drops").select("id", { count: "exact", head: true }).eq("vendor_id", input.vendorId).gte("created_at", istMidnight.toISOString());
+  const dailyCheck = canCreateFoodDrop(planCode, count || 0);
+  if (!dailyCheck.allowed) {
+    throw new Error(dailyCheck.message);
+  }
   const { startsAt, endsAt } = nextFoodDropWindow();
   const result = await supabase.from("food_drops").insert({
     vendor_id: input.vendorId, product_id: input.productId, title: input.title, description: input.description || null,
