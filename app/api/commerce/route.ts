@@ -6,7 +6,7 @@ import { calculateBillingSummary } from "@/lib/billing";
 import { loadCustomerCoords, loadVendorBillingTerms } from "@/lib/billing-server";
 import { validateSkuSelection } from "@/lib/sku-master";
 import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
-import { getPlanLimits, canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
+import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 

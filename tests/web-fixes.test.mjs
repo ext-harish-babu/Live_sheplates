@@ -74,7 +74,7 @@ test("Food Drops: a database refusal is explained, whole units only, and the dem
   assert.match(lib, /vendor_has_entitlement/);
   assert.match(lib, /does not include Food Drops/);
   const app = await read("components/sheplates-v3.tsx");
-  assert.match(app, /Enter a whole number of units available/);
+  assert.match(await read("lib/food-drops.ts"), /Please enter a whole number of units/);
   assert.match(app, /isLiveSupabaseMode\(\)\s*\?\s*await createLiveFoodDrop/);
   assert.match(app, /if \(isLiveSupabaseMode\(\)\) await cancelLiveFoodDrop/);
 });
