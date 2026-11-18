@@ -9,7 +9,7 @@ import {
   type CreditPack,
   type PlanCode,
 } from "./ai-credits-config.ts";
-import { normalizePlanCode } from "./plans.ts";
+import { getIstDateKey, normalizePlanCode } from "./plans.ts";
 
 export type VendorCreditBalance = {
   vendorId: string;
@@ -43,11 +43,19 @@ export async function getVendorAiCredits(
   admin: SupabaseClient,
   vendorId: string
 ): Promise<VendorCreditBalance> {
-  const { data: existing, error } = await admin
+  let { data: existing, error } = await admin
     .from("vendor_ai_credits")
-    .select("vendor_id, plan_credits, purchased_credits, updated_at")
+    .select("vendor_id, plan_credits, purchased_credits, updated_at, cycle_month")
     .eq("vendor_id", vendorId)
     .maybeSingle();
+  if (error && /cycle_month/i.test(error.message)) {
+    // The monthly-renewal column is not in this database yet: read the balance without it (no renewal until it is added).
+    ({ data: existing, error } = await admin
+      .from("vendor_ai_credits")
+      .select("vendor_id, plan_credits, purchased_credits, updated_at")
+      .eq("vendor_id", vendorId)
+      .maybeSingle());
+  }
 
   if (error && error.code !== "PGRST116" && !/does not exist|42P01/i.test(error.message)) {
     console.error("Error reading vendor_ai_credits:", error);
@@ -69,8 +77,41 @@ export async function getVendorAiCredits(
   const includedAllowance = PLAN_INCLUDED_CREDITS[planCode] ?? 200;
 
   if (existing) {
-    const planCredits = Number(existing.plan_credits ?? 0);
+    let planCredits = Number(existing.plan_credits ?? 0);
     const purchasedCredits = Number(existing.purchased_credits ?? 0);
+
+    // New month (India time): plan credits go back to the plan's allowance. Unused plan credits do not carry over;
+    // purchased credits are never touched. The update only succeeds for the first request of the month.
+    const thisMonth = getIstDateKey().slice(0, 7);
+    const storedMonth = (existing as { cycle_month?: string | null }).cycle_month;
+    if (storedMonth !== undefined && storedMonth !== thisMonth) {
+      const renewed = await admin
+        .from("vendor_ai_credits")
+        .update({ plan_credits: includedAllowance, cycle_month: thisMonth, updated_at: new Date().toISOString() })
+        .eq("vendor_id", vendorId)
+        .eq("cycle_month", storedMonth ?? "")
+        .select("vendor_id");
+      if (renewed?.error) {
+        console.error("Could not renew the monthly AI credits:", renewed.error);
+      } else if (Array.isArray(renewed?.data) && renewed.data.length > 0) {
+        const logged = await admin.from("vendor_ai_credit_ledger").insert({
+          vendor_id: vendorId,
+          entry_type: "grant",
+          action: "monthly_plan_grant",
+          credits_change: includedAllowance - planCredits,
+          plan_credits_after: includedAllowance,
+          purchased_credits_after: purchasedCredits,
+          balance_after: includedAllowance + purchasedCredits,
+          notes: `Monthly ${planCode} plan credits for ${thisMonth}: set to ${includedAllowance} (was ${planCredits}; unused plan credits do not carry over)`,
+        });
+        if (logged?.error) console.error("Failed to write the monthly credit ledger entry:", logged.error);
+        planCredits = includedAllowance;
+      } else {
+        // Another request renewed it first: read the balance it set.
+        const fresh = await admin.from("vendor_ai_credits").select("plan_credits").eq("vendor_id", vendorId).maybeSingle();
+        if (fresh?.data) planCredits = Number(fresh.data.plan_credits ?? planCredits);
+      }
+    }
     const totalCredits = planCredits + purchasedCredits;
     return {
       vendorId,
@@ -94,6 +135,7 @@ export async function getVendorAiCredits(
         vendor_id: vendorId,
         plan_credits: initialPlanCredits,
         purchased_credits: initialPurchasedCredits,
+        cycle_month: getIstDateKey().slice(0, 7),
         updated_at: new Date().toISOString(),
       },
       { onConflict: "vendor_id" }

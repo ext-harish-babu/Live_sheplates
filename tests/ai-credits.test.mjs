@@ -18,7 +18,7 @@ import {
   addPurchasedAiCredits,
   adjustVendorAiCreditsAdmin,
 } from "../lib/ai-credits-server.ts";
-import { PLAN_LIMITS } from "../lib/plans.ts";
+import { PLAN_LIMITS, getIstDateKey } from "../lib/plans.ts";
 
 // Helper to mock Supabase admin client with in-memory state
 function createMockSupabase(initialCredits = { plan_credits: 200, purchased_credits: 0, plan: "crave" }) {
@@ -41,6 +41,7 @@ function createMockSupabase(initialCredits = { plan_credits: 200, purchased_cred
                       plan_credits: credits.plan_credits,
                       purchased_credits: credits.purchased_credits,
                       updated_at: new Date().toISOString(),
+                      ...(credits.cycle_month !== undefined ? { cycle_month: credits.cycle_month } : {}),
                     },
                     error: null,
                   }),
@@ -59,6 +60,7 @@ function createMockSupabase(initialCredits = { plan_credits: 200, purchased_cred
                 if (matches) {
                   if (fields.plan_credits !== undefined) credits.plan_credits = fields.plan_credits;
                   if (fields.purchased_credits !== undefined) credits.purchased_credits = fields.purchased_credits;
+                  if (fields.cycle_month !== undefined) credits.cycle_month = fields.cycle_month;
                 }
                 return Promise.resolve({ data: matches ? [credits] : [], error: null }).then(resolve, reject);
               },
@@ -351,6 +353,37 @@ test("AI Credits Feature Verification", async (t) => {
     assert.equal(admin._state.ledger.length, 1);
     assert.equal(admin._state.ledger[0].entry_type, "purchase");
     assert.equal(admin._state.ledger[0].credits_change, 200);
+  });
+
+  await t.test("9d. A new month sets plan credits back to the allowance and keeps purchased credits", async () => {
+    const thisMonth = getIstDateKey().slice(0, 7);
+    const admin = createMockSupabase({ plan_credits: 37, purchased_credits: 50, plan: "crave", cycle_month: "2020-01" });
+    const first = await checkVendorAiCredits(admin, "VND-RENEW-1", "product_image_generate");
+    assert.equal(first.planCredits, 200, "plan credits are back to the Crave allowance");
+    assert.equal(first.purchasedCredits, 50, "purchased credits are untouched");
+    assert.equal(admin._state.credits.cycle_month, thisMonth);
+    const renewals = admin._state.ledger.filter((row) => row.action === "monthly_plan_grant");
+    assert.equal(renewals.length, 1);
+    assert.equal(renewals[0].credits_change, 163);
+    // Reading again in the same month changes nothing and writes no second entry.
+    await checkVendorAiCredits(admin, "VND-RENEW-1", "product_image_generate");
+    assert.equal(admin._state.ledger.filter((row) => row.action === "monthly_plan_grant").length, 1);
+  });
+
+  await t.test("9e. Within the same month the balance is left alone, and a missing month column does not reset anything", async () => {
+    const thisMonth = getIstDateKey().slice(0, 7);
+    const same = createMockSupabase({ plan_credits: 12, purchased_credits: 0, plan: "crave", cycle_month: thisMonth });
+    assert.equal((await checkVendorAiCredits(same, "VND-RENEW-2", "nutrition_estimate")).planCredits, 12);
+    const noColumn = createMockSupabase({ plan_credits: 12, purchased_credits: 0, plan: "crave" });
+    assert.equal((await checkVendorAiCredits(noColumn, "VND-RENEW-3", "nutrition_estimate")).planCredits, 12);
+    assert.equal(noColumn._state.ledger.length, 0);
+  });
+
+  await t.test("9f. Taster stays at zero plan credits after a new month", async () => {
+    const admin = createMockSupabase({ plan_credits: 0, purchased_credits: 0, plan: "taster", cycle_month: "2020-01" });
+    const result = await checkVendorAiCredits(admin, "VND-RENEW-4", "nutrition_estimate");
+    assert.equal(result.planCredits, 0);
+    assert.equal(result.allowed, false);
   });
 
   await t.test("10. Direct API calls skipping credit check or without auth are rejected", async () => {
