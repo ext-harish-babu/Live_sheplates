@@ -15,9 +15,9 @@ export const CUSTOMER_MENU: { key: string; label: string; icon: Icon }[] = [
   { key: "Food Drops", label: "Food Drops", icon: Zap },
   { key: "Stories", label: "Stories", icon: Play },
   { key: "Maps", label: "Maps", icon: MapPinned },
+  { key: "My quotations", label: "Quotations", icon: ClipboardCheck },
   { key: "My schedule", label: "Schedules", icon: CalendarDays },
   { key: "Orders", label: "Orders", icon: ReceiptText },
-  { key: "My quotations", label: "Quotations", icon: ClipboardCheck },
 ];
 
 /** Bottom pill (phones): the five places used every day. */

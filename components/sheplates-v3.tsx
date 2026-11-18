@@ -108,6 +108,8 @@ import { StaffShell } from "@/components/staff/shell";
 import { StoriesMonitor } from "@/components/staff/stories-monitor";
 import { inviteVendorByEmail, loadAuditTrail, logCustomerView, sendVendorNote, type TrailEvent } from "@/lib/audit-trail";
 import { CategoryGrid, FoodDropsTab, MapsTab, PromoBanner, SchedulesTab, VendorRow } from "@/components/customer-v2/discover";
+import { MarketBanner, ResultsToggle, SubCategoryChips, VendorResultList, type VendorResult } from "@/components/customer-v2/market-vendors";
+import { matchesSub, realVendorRating, subCategoriesOf } from "@/lib/market-vendors";
 import { StoriesTab } from "@/components/customer-v2/stories";
 import { ShortsRail, ShortsViewer, useShortsViewer } from "@/components/customer-v2/shorts";
 import { VendorShortsManager } from "@/components/vendor/shorts-manager";
@@ -2124,6 +2126,14 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
   const profile = state.customers.find((x) => x.email === session.email)!;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
+  // Sub-category (the SKU group, e.g. Milk or Paneer) belongs to the category it was picked under, so it resets by itself when the category changes.
+  const [subPick, setSubPick] = useState({ category: "All", sub: "All" });
+  const sub = subPick.category === category ? subPick.sub : "All";
+  const [resultsMode, setResultsMode] = useState<"vendors" | "products">("vendors");
+  const [radiusKm, setRadiusKm] = useState(0);
+  const [wantDelivery, setWantDelivery] = useState(false);
+  const [wantPickup, setWantPickup] = useState(false);
+  const [minRating, setMinRating] = useState(0);
   // Live campaigns set by the Super Admin: shown to this customer only when live and inside their audience
   const hasOrdered = state.orders.some((o) => o.customerEmail === session.email);
   const campaigns = useCustomerCampaigns(state.campaigns, hasOrdered);
@@ -2315,7 +2325,14 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
   const filtered = serviceable.filter((product) => {
     const vendor = state.vendors.find((v) => v.id === product.vendorId)!;
     const text = `${product.name} ${product.category} ${product.description || ""} ${vendor.businessName} ${product.dietaryTags.join(" ")}`.toLowerCase();
+    const productKm = product.liveDistanceKm ?? distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude);
+    const vendorStars = minRating > 0 ? realVendorRating(state, vendor.id) : null;
     return groupMatches(category, product.category)
+      && matchesSub(product, sub)
+      && (!(radiusKm > 0) || (productKm !== null && productKm <= radiusKm))
+      && (!wantDelivery || vendor.delivery)
+      && (!wantPickup || vendor.pickup)
+      && (!(minRating > 0) || (vendorStars !== null && vendorStars.average >= minRating))
       && (!query.trim() || text.includes(query.trim().toLowerCase()))
       && (!(maxPrice > 0) || finalPrice(product, state) <= maxPrice)
       && (!(maxCalories > 0) || product.calories <= maxCalories)
@@ -2353,11 +2370,29 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
     if (sortBy === "Nearest") return (a.liveDistanceKm || 999) - (b.liveDistanceKm || 999);
     return preferenceScore(b) - preferenceScore(a);
   });
+  // One result per vendor who supplies what is in view, nearest and best-matching first.
+  const vendorResults: VendorResult[] = (() => {
+    const byVendor = new Map<string, Product[]>();
+    for (const product of visible) byVendor.set(product.vendorId, [...(byVendor.get(product.vendorId) ?? []), product]);
+    const rows = [...byVendor.entries()].flatMap(([vendorId, products]) => {
+      const vendor = state.vendors.find((item) => item.id === vendorId);
+      if (!vendor) return [];
+      const distance = distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude) ?? products[0]?.liveDistanceKm ?? null;
+      return [{ vendor, products, distance, score: products.reduce((sum, product) => sum + preferenceScore(product), 0) / products.length }];
+    });
+    return rows.sort((a, b) => {
+      if (sortBy === "Top rated") return (realVendorRating(state, b.vendor.id)?.average ?? 0) - (realVendorRating(state, a.vendor.id)?.average ?? 0);
+      if (sortBy === "Nearest") return (a.distance ?? 999) - (b.distance ?? 999);
+      return b.score - a.score || (a.distance ?? 999) - (b.distance ?? 999);
+    });
+  })();
+  const subOptions = subCategoriesOf(serviceable.filter((product) => groupMatches(category, product.category)));
+  const subTotal = subOptions.reduce((sum, item) => sum + item.count, 0);
   const groundedAiPicks = aiPickIds.map((productId) => serviceable.find((product) => product.id === productId)).filter(Boolean) as Product[];
   const aiPicks = groundedAiPicks.length ? groundedAiPicks : [...serviceable].sort((a, b) => preferenceScore(b) - preferenceScore(a) || finalPrice(a, state) - finalPrice(b, state)).slice(0, 3);
   const featured = state.merchandising.featuredProductIds.map((productId) => serviceable.find((product) => product.id === productId)).filter(Boolean) as Product[];
   const periodEndDate = addDaysISO(deliveryDate, Math.max(0, periodDays - 1));
-  const activeFilterCount = [category !== "All", maxPrice > 0, maxCalories > 0, minProtein > 0, dietary !== "All", deliveryDate !== tomorrow(), periodDays !== 1].filter(Boolean).length;
+  const activeFilterCount = [category !== "All", maxPrice > 0, maxCalories > 0, minProtein > 0, dietary !== "All", deliveryDate !== tomorrow(), periodDays !== 1, sub !== "All", radiusKm > 0, wantDelivery, wantPickup, minRating > 0].filter(Boolean).length;
   const emptyReason = !diagnostics ? "Refresh to check verification, store status, stock and service radius from the live marketplace."
     : diagnostics.verified_vendors === 0 ? "No vendor has been verified by Operations yet."
       : diagnostics.open_vendors === 0 ? "A verified vendor exists, but its store is closed or marketplace access is not enabled."
@@ -2414,27 +2449,39 @@ function Marketplace({ session, state, setState, navigate, openAgent, openVendor
       )}
     </div>
 
+    {view === "search" && <>
+      <MarketBanner category={category} vendorCount={vendorResults.length} />
+      <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); }} />
+      <SubCategoryChips category={category} subs={subOptions} sub={sub} total={subTotal} onSelect={(key) => setSubPick({ category, sub: key })} />
+    </>}
     {view === "search" ? <div className="k-search-layout">
       <aside className={`k-filters sh${filtersOpen ? " open" : ""}`} aria-label="Filters"><div className="k-filters-head"><h2>Filters</h2><button type="button" className="k-filters-x" onClick={() => setFiltersOpen(false)} aria-label="Close filters"><X className="size-5" /></button></div>
       <div className="grid gap-3">
+        <Field label="Radius"><Select value={String(radiusKm)} onValueChange={(value) => setRadiusKm(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">Any distance</SelectItem>{[1, 2, 5, 10].map((km) => <SelectItem key={km} value={String(km)}>Within {km} km</SelectItem>)}</SelectContent></Select></Field>
+        <fieldset className="grid gap-2"><legend className="mb-1 text-xs font-black uppercase tracking-wider text-stone-500">Delivery / fulfilment</legend>
+          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={wantDelivery} onChange={(e) => setWantDelivery(e.target.checked)} className="size-4 accent-[#155F65]" />Home delivery</label>
+          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={wantPickup} onChange={(e) => setWantPickup(e.target.checked)} className="size-4 accent-[#155F65]" />Self pickup</label>
+        </fieldset>
+        <Field label="Rating"><Select value={String(minRating)} onValueChange={(value) => setMinRating(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">Any rating</SelectItem>{[3.5, 4, 4.5].map((stars) => <SelectItem key={stars} value={String(stars)}>{stars} &amp; above</SelectItem>)}</SelectContent></Select></Field>
         <Field label="Planning from"><input type="date" min={tomorrow()} max={latestOrderDate()} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={inputClass} /></Field>
         <Field label="Planning period"><Select value={String(periodDays)} onValueChange={(value) => setPeriodDays(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">This date</SelectItem><SelectItem value="7">Next 7 days</SelectItem><SelectItem value="14">Next 14 days</SelectItem><SelectItem value="30">Next 30 days</SelectItem></SelectContent></Select></Field>
         <Field label="Max budget"><input type="number" min="0" value={maxPrice || ""} onChange={(e) => setMaxPrice(Number(e.target.value))} placeholder="Any ₹" className={inputClass} /></Field>
         <Field label="Max calories / pack"><input type="number" min="0" value={maxCalories || ""} onChange={(e) => setMaxCalories(Number(e.target.value))} placeholder="Any kcal" className={inputClass} /></Field>
         <Field label="Min protein"><input type="number" min="0" value={minProtein || ""} onChange={(e) => setMinProtein(Number(e.target.value))} placeholder="Any grams" className={inputClass} /></Field>
         <Field label="Dietary tag"><Select value={dietary} onValueChange={setDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></Field>
-        <Field label="Sort"><Select value={sortBy} onValueChange={setSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{["Recommended", "Price low", "Protein high", "Calories low", "Nearest"].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
+        <Field label="Sort"><Select value={sortBy} onValueChange={setSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{["Recommended", "Nearest", "Top rated", "Price low", "Protein high", "Calories low"].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
         <div className=" flex flex-wrap items-center gap-2"><span className="text-xs font-black text-stone-500">Quick:</span>{[150, 300, 500, 1000].map((budget) => <button key={budget} onClick={() => setMaxPrice(budget)} className="rounded-full border bg-white px-3 py-1.5 text-xs font-black">Under ₹{budget}</button>)}<button onClick={() => { setMaxPrice(0); setMaxCalories(0); setMinProtein(0); setDietary("All"); setCategory("All"); setDeliveryDate(tomorrow()); setPeriodDays(1); setSortBy("Recommended"); }} className="ml-auto rounded-full px-3 py-1.5 text-xs font-black text-red-600">Clear filters</button></div>
       </div>
       </aside>
-    <div className="k-results"><div className="flex flex-wrap items-end justify-between gap-3"><Heading eyebrow="MARKETPLACE" title={query ? "Search results" : category !== "All" ? category : "Food near you"} body={`${visible.length + kitchenHits.length + dropHits.length} result${visible.length + kitchenHits.length + dropHits.length === 1 ? "" : "s"} (${visible.length} product${visible.length === 1 ? "" : "s"}${searchWords ? `, ${kitchenHits.length} kitchen${kitchenHits.length === 1 ? "" : "s"}, ${dropHits.length} Food Drop${dropHits.length === 1 ? "" : "s"}` : ""}) near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="rounded-xl"><RefreshCcw className={refreshing ? "animate-spin" : ""} />Refresh</Button></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
+    <div className="k-results"><div className="flex flex-wrap items-end justify-between gap-3"><Heading eyebrow="MARKETPLACE" title={query ? "Search results" : "Browse the marketplace"} body={`${visible.length + kitchenHits.length + dropHits.length} result${visible.length + kitchenHits.length + dropHits.length === 1 ? "" : "s"} (${visible.length} product${visible.length === 1 ? "" : "s"}${searchWords ? `, ${kitchenHits.length} kitchen${kitchenHits.length === 1 ? "" : "s"}, ${dropHits.length} Food Drop${dropHits.length === 1 ? "" : "s"}` : ""}) near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="rounded-xl"><RefreshCcw className={refreshing ? "animate-spin" : ""} />Refresh</Button></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
       {searchWords && kitchenHits.length > 0 && <section aria-label="Kitchens matching your search" className="mt-4"><h2 className="mb-2 text-sm font-black uppercase tracking-wider text-stone-500">Kitchens</h2><div className="grid gap-2 sm:grid-cols-2">{kitchenHits.map((vendor) => { const km = distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude); return <button key={vendor.id} type="button" onClick={() => openVendor(vendor.id)} className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3 text-left hover:border-[#155F65]"><span className="min-w-0"><b className="block truncate">{vendor.businessName}</b><span className="block truncate text-xs text-stone-500">{vendor.category}{km !== null ? ` · ${km.toFixed(1)} km` : ""}</span></span><span className="shrink-0 text-xs font-black text-[#155F65]">View kitchen</span></button>; })}</div></section>}
       {searchWords && dropHits.length > 0 && <section aria-label="Food Drops matching your search" className="mt-4"><h2 className="mb-2 text-sm font-black uppercase tracking-wider text-stone-500">Food Drops</h2><div className="grid gap-2 sm:grid-cols-2">{dropHits.map((drop) => { const vendor = state.vendors.find((item) => item.id === drop.vendorId); const live = dropDisplayStatus(drop) === "live"; return <div key={drop.id} className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3"><span className="min-w-0"><b className="block truncate">{drop.title}</b><span className="block truncate text-xs text-stone-500">{vendor?.businessName} · {money(drop.dropPrice)} <s>{money(drop.originalPrice)}</s> · {drop.remainingQuantity} left</span></span><button type="button" disabled={!live || drop.remainingQuantity <= 0 || !onClaimDrop} onClick={() => void onClaimDrop?.(drop, 1)} className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-black text-white ${live ? "bg-[#155F65]" : "bg-[#E1AE9B]"}`}>{live ? "Claim now" : "Available at 12 PM"}</button></div>; })}</div></section>}
       {searchWords && visible.length > 0 && <h2 className="mb-2 mt-4 text-sm font-black uppercase tracking-wider text-stone-500">Products</h2>}
-      <div data-tour="products" className="k-plist">{visible.map(renderRow)}</div>
-      {!visible.length && !kitchenHits.length && !dropHits.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => { setMaxPrice(0); setMaxCalories(0); setMinProtein(0); setDietary("All"); setCategory("All"); setQuery(""); }} variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[#155F65]"><LocateFixed />Detect my location</Button>} />)}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold">{resultsMode === "vendors" ? `${vendorResults.length} vendor${vendorResults.length === 1 ? "" : "s"} near you` : `${visible.length} product${visible.length === 1 ? "" : "s"} near you`}</h2><ResultsToggle mode={resultsMode} onChange={setResultsMode} /></div>
+      <div data-tour="products" className="mt-3">{resultsMode === "vendors" ? <VendorResultList state={state} results={vendorResults} onOpen={openVendor} /> : <div className="k-plist">{visible.map(renderRow)}</div>}</div>
+      {!visible.length && !kitchenHits.length && !dropHits.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => { setMaxPrice(0); setMaxCalories(0); setMinProtein(0); setDietary("All"); setCategory("All"); setSubPick({ category: "All", sub: "All" }); setRadiusKm(0); setWantDelivery(false); setWantPickup(false); setMinRating(0); setQuery(""); }} variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[#155F65]"><LocateFixed />Detect my location</Button>} />)}
     </div></div> : <>
-    <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); if (key !== "All") navigate("Search"); }} />
+    <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<PromoBanner onShop={() => navigate("Food Drops")} />} />
     <VendorRow title="Nearby kitchens" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <VendorRow title="Home Foods" vendors={popularVendors.filter((v) => v.category === "Home food")} state={state} profile={profile} onOpen={openVendor} />

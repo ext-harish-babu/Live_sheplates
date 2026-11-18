@@ -37,7 +37,8 @@ export function shortArea(address?: string) {
 
 export function vendorRating(state: V3State, vendorId: string) {
   const productIds = new Set(state.products.filter((p) => p.vendorId === vendorId).map((p) => p.id));
-  const reviews = state.reviews.filter((r) => productIds.has(r.productId));
+  // Sample reviews the app generates for an empty catalogue are not a vendor's rating, so a store with only those shows "New".
+  const reviews = state.reviews.filter((r) => productIds.has(r.productId) && !/@sheplates\.demo$/i.test(r.customerEmail));
   if (!reviews.length) return null;
   return { average: reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length, count: reviews.length };
 }
