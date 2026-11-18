@@ -49,13 +49,21 @@ function createMockSupabase(initialCredits = { plan_credits: 200, purchased_cred
             };
           },
           update(fields) {
-            return {
-              eq(col, val) {
-                if (fields.plan_credits !== undefined) credits.plan_credits = fields.plan_credits;
-                if (fields.purchased_credits !== undefined) credits.purchased_credits = fields.purchased_credits;
-                return Promise.resolve({ data: credits, error: null });
+            // Mirrors the database: filters can be chained, and a row is only changed when every filter matches.
+            const filters = {};
+            const builder = {
+              eq(col, val) { filters[col] = val; return builder; },
+              select() { return builder; },
+              then(resolve, reject) {
+                const matches = Object.entries(filters).every(([col, val]) => col === "vendor_id" || String(credits[col]) === String(val));
+                if (matches) {
+                  if (fields.plan_credits !== undefined) credits.plan_credits = fields.plan_credits;
+                  if (fields.purchased_credits !== undefined) credits.purchased_credits = fields.purchased_credits;
+                }
+                return Promise.resolve({ data: matches ? [credits] : [], error: null }).then(resolve, reject);
               },
             };
+            return builder;
           },
           upsert(record) {
             if (record.plan_credits !== undefined) credits.plan_credits = record.plan_credits;
@@ -87,24 +95,23 @@ function createMockSupabase(initialCredits = { plan_credits: 200, purchased_cred
         return {
           insert(records) {
             const arr = Array.isArray(records) ? records : [records];
+            // Mirrors the unique index: one pack_purchase row per vendor and note (payment).
+            const dup = arr.some((r) => r.action === "pack_purchase" && ledger.some((x) => x.action === "pack_purchase" && x.vendor_id === r.vendor_id && x.notes === r.notes));
+            if (dup) return Promise.resolve({ data: null, error: { code: "23505", message: "duplicate key value" } });
             ledger.push(...arr);
             return Promise.resolve({ data: arr, error: null });
           },
           select(fields) {
-            return {
-              eq(col, val) {
-                return {
-                  order() {
-                    return {
-                      limit: async (lim) => ({
-                        data: ledger.slice(-lim).reverse(),
-                        error: null,
-                      }),
-                    };
-                  },
-                };
+            const filters = {};
+            const builder = {
+              eq(col, val) { filters[col] = val; return builder; },
+              order() { return builder; },
+              limit(lim) {
+                const rows = ledger.filter((row) => Object.entries(filters).every(([c, v]) => row[c] === v));
+                return Promise.resolve({ data: rows.slice(-lim).reverse(), error: null });
               },
             };
+            return builder;
           },
         };
       }
@@ -272,6 +279,29 @@ test("AI Credits Feature Verification", async (t) => {
     // Verify credits were NOT deducted
     assert.equal(admin._state.credits.plan_credits, balanceBefore, "Balance must remain unchanged after failure");
     assert.equal(admin._state.ledger.length, 0, "No ledger usage entry should be written for failed calls");
+  });
+
+  await t.test("9b. The same payment is credited only once, even when submitted twice", async () => {
+    const admin = createMockSupabase({ plan_credits: 50, purchased_credits: 0, plan: "crave" });
+    const vendorId = "VND-TEST-TWICE";
+    const first = await addPurchasedAiCredits(admin, vendorId, "pack_200", "pay_same");
+    assert.equal(first.creditsAdded, 200);
+    assert.equal(first.purchasedCredits, 200);
+    const second = await addPurchasedAiCredits(admin, vendorId, "pack_200", "pay_same");
+    assert.equal(second.creditsAdded, 0, "the repeat adds nothing");
+    assert.equal(second.alreadyCredited, true);
+    assert.equal(second.purchasedCredits, 200);
+    const other = await addPurchasedAiCredits(admin, vendorId, "pack_200", "pay_different");
+    assert.equal(other.creditsAdded, 200, "a different payment is credited normally");
+    assert.equal(other.purchasedCredits, 400);
+  });
+
+  await t.test("9c. The payment route asks Razorpay what the order was for before crediting", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const route = await readFile(new URL("../app/api/payments/razorpay/route.ts", import.meta.url), "utf8");
+    assert.match(route, /api\.razorpay\.com\/v1\/orders\/\$\{encodeURIComponent\(razorpayOrderId\)\}/);
+    assert.match(route, /orderNotes\.vendor_id !== profile\.vendor_id/);
+    assert.match(route, /rzpOrder\.status !== "paid"/);
   });
 
   await t.test("9. Credit pack purchase: credits added ONLY after server payment verification", async () => {

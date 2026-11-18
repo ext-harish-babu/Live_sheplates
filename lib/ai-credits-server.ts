@@ -89,7 +89,7 @@ export async function getVendorAiCredits(
   const initialTotal = initialPlanCredits;
 
   try {
-    await admin.from("vendor_ai_credits").upsert(
+    const started = await admin.from("vendor_ai_credits").upsert(
       {
         vendor_id: vendorId,
         plan_credits: initialPlanCredits,
@@ -98,6 +98,7 @@ export async function getVendorAiCredits(
       },
       { onConflict: "vendor_id" }
     );
+    if (started?.error) console.error("Could not create the AI credit balance:", started.error);
 
     if (initialPlanCredits > 0) {
       await admin.from("vendor_ai_credit_ledger").insert({
@@ -196,32 +197,42 @@ export async function deductVendorAiCredits(
   purchasedCreditsAfter: number;
 }> {
   const cost = AI_ACTION_COSTS[action] ?? 1;
-  const current = await getVendorAiCredits(admin, vendorId);
+  // Read, then update only if nobody else changed the balance in between; retry a few times if they did.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await getVendorAiCredits(admin, vendorId);
 
-  if (current.totalCredits < cost) {
-    throw new Error(`Insufficient credits: requires ${cost}, available ${current.totalCredits}`);
-  }
+    if (current.totalCredits < cost) {
+      throw new Error(`Insufficient credits: requires ${cost}, available ${current.totalCredits}`);
+    }
 
-  // Deduct from plan_credits first, then purchased_credits
-  const fromPlan = Math.min(current.planCredits, cost);
-  const fromPurchased = cost - fromPlan;
+    // Deduct from plan_credits first, then purchased_credits
+    const fromPlan = Math.min(current.planCredits, cost);
+    const fromPurchased = cost - fromPlan;
 
-  const newPlanCredits = current.planCredits - fromPlan;
-  const newPurchasedCredits = current.purchasedCredits - fromPurchased;
-  const newBalance = newPlanCredits + newPurchasedCredits;
+    const newPlanCredits = current.planCredits - fromPlan;
+    const newPurchasedCredits = current.purchasedCredits - fromPurchased;
+    const newBalance = newPlanCredits + newPurchasedCredits;
 
-  try {
-    await admin
+    const updated = await admin
       .from("vendor_ai_credits")
       .update({
         plan_credits: newPlanCredits,
         purchased_credits: newPurchasedCredits,
         updated_at: new Date().toISOString(),
       })
-      .eq("vendor_id", vendorId);
+      .eq("vendor_id", vendorId)
+      .eq("plan_credits", current.planCredits)
+      .eq("purchased_credits", current.purchasedCredits)
+      .select("vendor_id");
+
+    if (updated?.error) {
+      console.error("Failed to persist credit deduction in DB:", updated.error);
+      break;
+    }
+    if (Array.isArray(updated?.data) && updated.data.length === 0) continue; // balance changed meanwhile: read again
 
     const actionLabel = AI_ACTION_LABELS[action] || action;
-    await admin.from("vendor_ai_credit_ledger").insert({
+    const logged = await admin.from("vendor_ai_credit_ledger").insert({
       vendor_id: vendorId,
       entry_type: "usage",
       action,
@@ -231,17 +242,17 @@ export async function deductVendorAiCredits(
       balance_after: newBalance,
       notes: notes || actionLabel,
     });
-  } catch (err) {
-    console.error("Failed to persist credit deduction in DB:", err);
-  }
+    if (logged?.error) console.error("Failed to write the credit ledger entry:", logged.error);
 
-  return {
-    success: true,
-    deducted: cost,
-    newBalance,
-    planCreditsAfter: newPlanCredits,
-    purchasedCreditsAfter: newPurchasedCredits,
-  };
+    return {
+      success: true,
+      deducted: cost,
+      newBalance,
+      planCreditsAfter: newPlanCredits,
+      purchasedCreditsAfter: newPurchasedCredits,
+    };
+  }
+  throw new Error("The AI credit balance could not be updated. Please try again.");
 }
 
 /**
@@ -313,28 +324,35 @@ export async function addPurchasedAiCredits(
   creditsAdded: number;
   newBalance: number;
   purchasedCredits: number;
+  alreadyCredited?: boolean;
 }> {
   const pack = CREDIT_PACKS.find((p) => p.id === packId);
   if (!pack) throw new Error(`Unknown credit pack: ${packId}`);
+  const note = `Purchased ${pack.name} (${pack.credits} credits). Razorpay Payment ID: ${paymentReference}`;
 
-  const current = await getVendorAiCredits(admin, vendorId);
-  const newPurchased = current.purchasedCredits + pack.credits;
-  const newBalance = current.planCredits + newPurchased;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = await getVendorAiCredits(admin, vendorId);
+    const newPurchased = current.purchasedCredits + pack.credits;
+    const newBalance = current.planCredits + newPurchased;
 
-  try {
-    await admin
+    // A payment can be credited once. The ledger holds one 'pack_purchase' row per payment (unique index),
+    // so a repeated or simultaneous submission of the same payment is refused here.
+    const already = await admin.from("vendor_ai_credit_ledger").select("id").eq("vendor_id", vendorId).eq("action", "pack_purchase").eq("notes", note).limit(1);
+    if (Array.isArray(already?.data) && already.data.length > 0) {
+      return { creditsAdded: 0, newBalance: current.totalCredits, purchasedCredits: current.purchasedCredits, alreadyCredited: true };
+    }
+
+    const updated = await admin
       .from("vendor_ai_credits")
-      .upsert(
-        {
-          vendor_id: vendorId,
-          plan_credits: current.planCredits,
-          purchased_credits: newPurchased,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "vendor_id" }
-      );
+      .update({ purchased_credits: newPurchased, updated_at: new Date().toISOString() })
+      .eq("vendor_id", vendorId)
+      .eq("plan_credits", current.planCredits)
+      .eq("purchased_credits", current.purchasedCredits)
+      .select("vendor_id");
+    if (updated?.error) throw new Error("The credits could not be added. Please contact support with your payment id.");
+    if (Array.isArray(updated?.data) && updated.data.length === 0) continue; // balance changed meanwhile: read again
 
-    await admin.from("vendor_ai_credit_ledger").insert({
+    const logged = await admin.from("vendor_ai_credit_ledger").insert({
       vendor_id: vendorId,
       entry_type: "purchase",
       action: "pack_purchase",
@@ -342,17 +360,20 @@ export async function addPurchasedAiCredits(
       plan_credits_after: current.planCredits,
       purchased_credits_after: newPurchased,
       balance_after: newBalance,
-      notes: `Purchased ${pack.name} (${pack.credits} credits). Razorpay Payment ID: ${paymentReference}`,
+      notes: note,
     });
-  } catch (err) {
-    console.error("Failed to add purchased credits in DB:", err);
-  }
+    if (logged?.error) {
+      // Lost the race to another submission of the same payment: take the credits back out.
+      if (logged.error.code === "23505") {
+        await admin.from("vendor_ai_credits").update({ purchased_credits: current.purchasedCredits }).eq("vendor_id", vendorId).eq("purchased_credits", newPurchased);
+        return { creditsAdded: 0, newBalance: current.totalCredits, purchasedCredits: current.purchasedCredits, alreadyCredited: true };
+      }
+      console.error("Failed to write the credit ledger entry:", logged.error);
+    }
 
-  return {
-    creditsAdded: pack.credits,
-    newBalance,
-    purchasedCredits: newPurchased,
-  };
+    return { creditsAdded: pack.credits, newBalance, purchasedCredits: newPurchased };
+  }
+  throw new Error("The credits could not be added. Please contact support with your payment id.");
 }
 
 /**

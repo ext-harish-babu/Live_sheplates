@@ -751,9 +751,26 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Payment verification failed: invalid signature." }, { status: 400 });
       }
 
-      const pack = CREDIT_PACKS.find((p) => p.id === packId);
-      if (!pack) {
-        return NextResponse.json({ error: "Invalid credit pack." }, { status: 400 });
+      // The signature only proves that this payment belongs to this Razorpay order. Ask Razorpay what the
+      // order was for, so a cheap pack's payment cannot be presented as a bigger pack, or as another store's.
+      const keyIdForLookup = process.env.RAZORPAY_KEY_ID;
+      if (!keyIdForLookup) {
+        return NextResponse.json({ error: "Razorpay is not configured on the server." }, { status: 500 });
+      }
+      const orderRes = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpayOrderId)}`, {
+        headers: { Authorization: `Basic ${Buffer.from(`${keyIdForLookup}:${keySecret}`).toString("base64")}` },
+      });
+      if (!orderRes.ok) {
+        return NextResponse.json({ error: "The payment could not be confirmed with Razorpay. Please try again." }, { status: 502 });
+      }
+      const rzpOrder = await orderRes.json() as { status?: string; amount?: number; amount_paid?: number; notes?: Record<string, string> };
+      const orderNotes = rzpOrder.notes || {};
+      const pack = CREDIT_PACKS.find((p) => p.id === orderNotes.pack_id);
+      if (orderNotes.type !== "ai_credit_pack" || !pack || orderNotes.vendor_id !== profile.vendor_id || pack.id !== packId) {
+        return NextResponse.json({ error: "This payment is not for the credit pack requested." }, { status: 400 });
+      }
+      if (rzpOrder.status !== "paid" || Number(rzpOrder.amount_paid) < calculateCreditPackBilling(pack).totalPaise) {
+        return NextResponse.json({ error: "The payment has not been completed." }, { status: 402 });
       }
 
       // Server-side credit grant: Add credits only after payment is confirmed on server
