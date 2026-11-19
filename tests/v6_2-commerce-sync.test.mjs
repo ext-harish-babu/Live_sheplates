@@ -52,7 +52,7 @@ test("restores cart, previous orders and paid schedule state from live data", as
   assert.match(route, /cartItems/);
   assert.match(ui, /snapshot\.cartItems/);
   assert.match(ui, /statuses\.some\(\(status\).*paid/si);
-  assert.match(ui, /progressed.*confirmed.*completed/si);
+  assert.match(ui, /status === "failed"[\s\S]*status === "expired"/);
   assert.match(ui, /paidDeliveries/);
 });
 
