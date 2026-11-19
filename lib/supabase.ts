@@ -931,11 +931,11 @@ export async function saveLiveVendorPlan(
   // 2. Fetch existing vendor & plan details to capture before_data
   const { data: currentVendor } = await supabase
     .from("vendors")
-    .select("id, name, business_name, plan_id, operational_status")
+    .select("id, name, plan_id, operational_status")
     .eq("id", vendorId)
     .maybeSingle();
 
-  const vendorName = currentVendor?.business_name || currentVendor?.name || options?.vendorName || "Vendor";
+  const vendorName = currentVendor?.name || options?.vendorName || "Vendor";
 
   let oldPlanRecord: { id: string; code: string; name: string; monthly_price?: number } | null = null;
   if (currentVendor?.plan_id) {

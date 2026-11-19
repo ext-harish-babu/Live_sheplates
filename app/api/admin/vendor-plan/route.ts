@@ -108,7 +108,7 @@ export async function POST(request: Request) {
   // 2. Fetch target vendor
   const { data: vendor, error: vendorErr } = await admin
     .from("vendors")
-    .select("id, name, business_name, plan_id, operational_status, verification_status, billing_status, created_at")
+    .select("id, name, plan_id, operational_status, verification_status, billing_status, created_at")
     .eq("id", vendorId)
     .maybeSingle();
 
@@ -116,7 +116,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
   }
 
-  const vendorName = vendor.business_name || vendor.name || "Vendor";
+  const vendorName = vendor.name || "Vendor";
 
   // 3. Fetch current plan details
   let oldPlanRecord: { id: string; code: string; name: string; monthly_price: number } | null = null;

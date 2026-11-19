@@ -38,7 +38,7 @@ begin
   v_caller_name := coalesce(v_caller_name, 'Staff User');
 
   -- Lock vendor row
-  select id, name, business_name, plan_id, operational_status, verification_status, billing_status, created_at
+  select id, name, plan_id, operational_status, verification_status, billing_status, created_at
   into v_vendor
   from public.vendors
   where id = p_vendor_id
@@ -81,7 +81,7 @@ begin
     'monthlyPrice', coalesce(v_old_plan.monthly_price, 499),
     'formattedPrice', '₹' || coalesce(v_old_plan.monthly_price, 499)::text || '/month',
     'status', coalesce(v_vendor.operational_status::text, 'active'),
-    'vendorName', coalesce(v_vendor.business_name, v_vendor.name, 'Vendor'),
+    'vendorName', coalesce(v_vendor.name, 'Vendor'),
     'vendorId', p_vendor_id::text
   );
 
@@ -92,7 +92,7 @@ begin
     'monthlyPrice', v_new_plan.monthly_price,
     'formattedPrice', '₹' || v_new_plan.monthly_price::text || '/month',
     'status', coalesce(v_vendor.operational_status::text, 'active'),
-    'vendorName', coalesce(v_vendor.business_name, v_vendor.name, 'Vendor'),
+    'vendorName', coalesce(v_vendor.name, 'Vendor'),
     'vendorId', p_vendor_id::text,
     'actorName', v_caller_name,
     'actorEmail', coalesce(v_caller_email, ''),
@@ -133,7 +133,7 @@ begin
     'updated', true,
     'auditId', v_audit_id,
     'vendorId', p_vendor_id,
-    'vendorName', coalesce(v_vendor.business_name, v_vendor.name, 'Vendor'),
+    'vendorName', coalesce(v_vendor.name, 'Vendor'),
     'previousPlan', coalesce(v_old_plan.name, 'Taster'),
     'newPlan', v_new_plan.name,
     'previousPrice', '₹' || coalesce(v_old_plan.monthly_price, 499)::text || '/month',

@@ -55,23 +55,28 @@ begin
 end;
 $$;
 
--- 4. RLS policies on public.orders to isolate vendors from unpaid orders:
+-- 4. RLS policies on public.orders to isolate vendors from unpaid orders.
+-- Vendors cannot read the payments table directly (payments are private to the customer and Operations), so the paid check
+-- runs inside a security definer function. A plain sub-select in the policy would run with the vendor's own rights and see nothing.
+create or replace function public.order_is_paid_or_food_drop(p_order uuid)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.payments p
+    where p.order_id = p_order
+      and (lower(p.status) in ('paid', 'captured', 'success') or p.provider = 'food_drop_pickup')
+  );
+$$;
+revoke all on function public.order_is_paid_or_food_drop(uuid) from public, anon;
+grant execute on function public.order_is_paid_or_food_drop(uuid) to authenticated, service_role;
+
 drop policy if exists orders_party_read on public.orders;
 create policy orders_party_read on public.orders for select using (
   customer_id = auth.uid()
   or public.current_app_role() in ('operations', 'admin')
   or (
     public.owns_vendor(vendor_id)
-    and (
-      exists (
-        select 1 from public.payments p
-        where p.order_id = orders.id and lower(p.status) in ('paid', 'captured', 'success')
-      )
-      or exists (
-        select 1 from public.payments p
-        where p.order_id = orders.id and p.provider = 'food_drop_pickup'
-      )
-    )
+    and public.order_is_paid_or_food_drop(orders.id)
   )
 );
 
@@ -81,16 +86,7 @@ create policy orders_vendor_ops_update on public.orders for update using (
   public.current_app_role() in ('operations', 'admin')
   or (
     public.owns_vendor(vendor_id)
-    and (
-      exists (
-        select 1 from public.payments p
-        where p.order_id = orders.id and lower(p.status) in ('paid', 'captured', 'success')
-      )
-      or exists (
-        select 1 from public.payments p
-        where p.order_id = orders.id and p.provider = 'food_drop_pickup'
-      )
-    )
+    and public.order_is_paid_or_food_drop(orders.id)
   )
 );
 
