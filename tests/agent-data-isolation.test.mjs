@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { quickDenyCheck } from "../lib/food-name-validator.ts";
+import { canCancelOrder } from "../lib/order-cancel-rules.ts";
 
 const route = fs.readFileSync("app/api/agent/route.ts", "utf8");
 const server = fs.readFileSync("lib/ai-conversation-server.ts", "utf8");
@@ -71,5 +72,25 @@ test("Product-name check route: sign-in and a limit are required, and the browse
 test("Cancelling an order: only an unpaid order, or a missed delivery for the customer, can be cancelled by customers and vendors", () => {
   const c = fs.readFileSync("app/api/commerce/route.ts", "utf8");
   assert.match(c, /Only an unpaid order can be cancelled here/);
-  assert.match(c, /missedDelivery = profile\.role === "customer"/);
+  assert.match(c, /canCancelOrder\(/);
+});
+
+test("Cancel rules", () => {
+  const base = { status: "confirmed", paid: true, foodDrop: false, scheduledDate: "2026-11-30", today: "2026-11-23" };
+  // unpaid and still open: customer and vendor may cancel
+  assert.equal(canCancelOrder({ ...base, role: "customer", status: "awaiting_payment", paid: false }), true);
+  assert.equal(canCancelOrder({ ...base, role: "vendor", status: "awarded", paid: false }), true);
+  // paid and not yet due: only Operations or admin
+  assert.equal(canCancelOrder({ ...base, role: "customer" }), false);
+  assert.equal(canCancelOrder({ ...base, role: "vendor" }), false);
+  assert.equal(canCancelOrder({ ...base, role: "operations" }), true);
+  assert.equal(canCancelOrder({ ...base, role: "admin" }), true);
+  // a paid delivery whose date has passed: the customer may close it, the vendor may not
+  assert.equal(canCancelOrder({ ...base, role: "customer", scheduledDate: "2026-11-20" }), true);
+  assert.equal(canCancelOrder({ ...base, role: "vendor", scheduledDate: "2026-11-20" }), false);
+  // but never one already delivered, completed or cancelled, and never a Food Drop
+  assert.equal(canCancelOrder({ ...base, role: "customer", scheduledDate: "2026-11-20", status: "delivered" }), false);
+  assert.equal(canCancelOrder({ ...base, role: "customer", scheduledDate: "2026-11-20", status: "cancelled" }), false);
+  assert.equal(canCancelOrder({ ...base, role: "customer", scheduledDate: "2026-11-20", foodDrop: true }), false);
+  assert.equal(canCancelOrder({ ...base, role: "customer", status: "preparing", paid: true }), false);
 });

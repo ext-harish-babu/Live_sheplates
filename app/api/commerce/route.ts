@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { insertOrderWithBilling, priceSchedule } from "@/lib/schedule-billing";
+import { canCancelOrder } from "@/lib/order-cancel-rules";
 import { pauseScheduleServer, resumeScheduleServer, closeScheduleServer, processScheduleDeadlines } from "@/lib/schedule-pause";
 import { createClient } from "@supabase/supabase-js";
 import { generateDeliveryVerificationCode, hashDeliveryVerificationCode } from "@/lib/third-party-delivery.mjs";
@@ -930,19 +931,18 @@ export async function POST(request: Request) {
         if (profile.role === "vendor" && order.vendor_id !== profile.vendor_id) {
           return NextResponse.json({ error: "This order belongs to another store." }, { status: 403 });
         }
-        // A customer or a vendor may only cancel an order that has NOT been paid. A paid order, a Food Drop order or one that is
-        // already being prepared or delivered goes through Operations (cancellation review and refund).
-        // One exception, for the customer only: a delivery whose date has already passed without being delivered can be closed
-        // (the plan's unused deliveries are not refunded, so closing it moves no money).
-        if (profile.role === "customer" || profile.role === "vendor") {
+        // Customers and vendors may only cancel an unpaid order (or, for the customer, close a missed delivery): see lib/order-cancel-rules.ts.
+        {
           const pays = Array.isArray(order.payments) ? order.payments : [];
-          const paid = pays.some((p: { status?: string }) => ["paid", "captured", "success", "refunded"].includes(String(p.status || "").toLowerCase()));
-          const foodDrop = pays.some((p: { provider?: string }) => p.provider === "food_drop_pickup");
-          const state = String(order.status || "").toLowerCase();
-          const stillOpen = ["awaiting_payment", "awarded", "payment_failed", "expired"].includes(state);
-          const todayIso = new Date().toISOString().slice(0, 10);
-          const missedDelivery = profile.role === "customer" && !foodDrop && Boolean(order.scheduled_date) && String(order.scheduled_date) < todayIso && !["completed", "delivered", "cancelled", "cancellation_requested"].includes(state);
-          if (!(missedDelivery || (!paid && !foodDrop && stillOpen))) {
+          const allowed = canCancelOrder({
+            role: profile.role,
+            status: String(order.status || ""),
+            paid: pays.some((p: { status?: string }) => ["paid", "captured", "success", "refunded"].includes(String(p.status || "").toLowerCase())),
+            foodDrop: pays.some((p: { provider?: string }) => p.provider === "food_drop_pickup"),
+            scheduledDate: order.scheduled_date ? String(order.scheduled_date) : null,
+            today: new Date().toISOString().slice(0, 10),
+          });
+          if (!allowed) {
             return NextResponse.json({ error: "Only an unpaid order can be cancelled here. For a paid order, ask Operations for a cancellation review." }, { status: 409 });
           }
         }
