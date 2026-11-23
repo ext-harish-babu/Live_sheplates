@@ -49,8 +49,8 @@ test("the service worker always answers with a Response", async () => {
 
 test("schedules that are finished do not offer Pause or Reschedule", async () => {
   const app = await read("components/sheplates-v3.tsx");
-  assert.match(app, /const finished = status === "Cancelled" \|\| status === "Completed"/);
-  assert.match(app, /\{persisted && !finished \?/);
+  assert.match(app, /const finished = status === "Cancelled" \|\| status === "Completed"/); // may also close on other finished states
+  assert.match(app, /persisted && !finished \?/);
 });
 
 test("the vendor-error diagnostic is read-only", async () => {

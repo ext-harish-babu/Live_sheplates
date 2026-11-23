@@ -906,33 +906,63 @@ export async function POST(request: Request) {
 
 
     if (action === "update_order_status") {
-      if (!(["vendor", "operations", "admin"] as Role[]).includes(profile.role)) return NextResponse.json({ error: "Not authorised." }, { status: 403 });
       const orderId = String(body.orderId || "");
-      // Cancellation is disabled for new order-status updates. Keep historical
-      // cancellation records untouched, but reject cancellation statuses (and
-      // any unrecognized status) at the API boundary.
-     const statusMap: Record<string, string> = {
-  Scheduled: "awarded",
-  Confirmed: "confirmed",
-  Preparing: "preparing",
-  Ready: "ready",
-  "Out for delivery": "out_for_delivery",
-  "Ready for pickup": "ready_for_pickup",
-  Completed: "completed",
-  Delivered: "delivered",
-};
+      const statusMap: Record<string, string> = {
+        Scheduled: "awarded",
+        Confirmed: "confirmed",
+        Preparing: "preparing",
+        Ready: "ready",
+        "Out for delivery": "out_for_delivery",
+        "Ready for pickup": "ready_for_pickup",
+        Completed: "completed",
+        Delivered: "delivered",
+        Cancelled: "cancelled",
+      };
       const requestedStatus = String(body.status || "").trim();
       const nextStatus = statusMap[requestedStatus] || requestedStatus.toLowerCase().replace(/[ -]+/g, "_");
-    const allowedStatuses = new Set([
-  "awarded",
-  "confirmed",
-  "preparing",
-  "ready",
-  "out_for_delivery",
-  "ready_for_pickup",
-  "completed",
-  "delivered",
-]);
+
+      if (nextStatus === "cancelled") {
+        const { data: order } = await admin.from("orders").select("id,vendor_id,customer_id,order_number,fulfilment_mode,scheduled_date,status,payments(id,status,provider)").eq("id", orderId).maybeSingle();
+        if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+        if (profile.role === "customer" && order.customer_id !== profile.id) {
+          return NextResponse.json({ error: "Not authorised." }, { status: 403 });
+        }
+        if (profile.role === "vendor" && order.vendor_id !== profile.vendor_id) {
+          return NextResponse.json({ error: "This order belongs to another store." }, { status: 403 });
+        }
+        // A customer or a vendor may only cancel an order that has NOT been paid. A paid order, a Food Drop order or one that is
+        // already being prepared or delivered goes through Operations (cancellation review and refund).
+        // One exception, for the customer only: a delivery whose date has already passed without being delivered can be closed
+        // (the plan's unused deliveries are not refunded, so closing it moves no money).
+        if (profile.role === "customer" || profile.role === "vendor") {
+          const pays = Array.isArray(order.payments) ? order.payments : [];
+          const paid = pays.some((p: { status?: string }) => ["paid", "captured", "success", "refunded"].includes(String(p.status || "").toLowerCase()));
+          const foodDrop = pays.some((p: { provider?: string }) => p.provider === "food_drop_pickup");
+          const state = String(order.status || "").toLowerCase();
+          const stillOpen = ["awaiting_payment", "awarded", "payment_failed", "expired"].includes(state);
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const missedDelivery = profile.role === "customer" && !foodDrop && Boolean(order.scheduled_date) && String(order.scheduled_date) < todayIso && !["completed", "delivered", "cancelled", "cancellation_requested"].includes(state);
+          if (!(missedDelivery || (!paid && !foodDrop && stillOpen))) {
+            return NextResponse.json({ error: "Only an unpaid order can be cancelled here. For a paid order, ask Operations for a cancellation review." }, { status: 409 });
+          }
+        }
+        await admin.from("orders").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("id", orderId);
+        await admin.from("payments").update({ status: "cancelled", updated_at: new Date().toISOString() }).eq("order_id", orderId).eq("status", "pending");
+        await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", order.customer_id).eq("template_key", "payment_reminder").contains("payload", { orderId: order.id }).eq("status", "queued");
+        return NextResponse.json({ ok: true, snapshot: await commerceSnapshot(ctx) });
+      }
+
+      if (!(["vendor", "operations", "admin"] as Role[]).includes(profile.role)) return NextResponse.json({ error: "Not authorised." }, { status: 403 });
+      const allowedStatuses = new Set([
+        "awarded",
+        "confirmed",
+        "preparing",
+        "ready",
+        "out_for_delivery",
+        "ready_for_pickup",
+        "completed",
+        "delivered",
+      ]);
       if (!allowedStatuses.has(nextStatus)) {
         return NextResponse.json({ error: "Cancellation and unsupported order statuses are disabled." }, { status: 400 });
       }
@@ -1074,20 +1104,124 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    if (action === "resubmit_verification") {
+    if (action === "resubmit_verification" || action === "save_verification") {
       if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const isResubmit = action === "resubmit_verification" || body.resubmit === true;
       const documentNumber = String(body.documentNumber || "").trim();
-      const expiryDate = body.expiryDate ? String(body.expiryDate) : null;
-      const { data: existing } = await admin.from("vendor_documents").select("id").eq("vendor_id", profile.vendor_id).in("document_type", ["food_certificate", "fssai"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
-      if (existing?.id) {
-        await admin.from("vendor_documents").update({ document_number: documentNumber, expiry_date: expiryDate, verification_status: "submitted", updated_at: new Date().toISOString() }).eq("vendor_id", profile.vendor_id).in("document_type", ["food_certificate", "fssai"]);
-      } else {
-        await admin.from("vendor_documents").insert({ vendor_id: profile.vendor_id, document_type: "food_certificate", document_number: documentNumber, storage_path: "pending-upload", expiry_date: expiryDate, verification_status: "submitted" });
+      const expiryDate = body.expiryDate ? String(body.expiryDate).trim() : null;
+      const fileName = body.fileName ? String(body.fileName).trim() : null;
+      const storagePath = body.storagePath ? String(body.storagePath).trim() : null;
+
+      if (expiryDate) {
+        const today = new Date().toISOString().slice(0, 10);
+        if (expiryDate < today) {
+          return NextResponse.json({ error: "Expiry date cannot be in the past." }, { status: 400 });
+        }
       }
-      await admin.from("vendors").update({ verification_status: "submitted", operational_status: "inactive", marketplace_visible: false, updated_at: new Date().toISOString() }).eq("id", profile.vendor_id);
-      const { data: ops } = await admin.from("profiles").select("id").in("role", ["operations", "admin"]);
-      if (ops?.length) await admin.from("notifications").insert(ops.map((p) => ({ recipient_id: p.id, kind: "verification", title: "Vendor resubmitted verification", body: `${profile.full_name || "A vendor"} updated certification details for review.`, entity_type: "vendor", entity_id: profile.vendor_id })));
-      return NextResponse.json({ ok: true });
+
+      const { data: existingDocs } = await admin
+        .from("vendor_documents")
+        .select("id,document_number,storage_path,file_name,expiry_date")
+        .eq("vendor_id", profile.vendor_id)
+        .in("document_type", ["food_certificate", "fssai"])
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      const existing = existingDocs?.[0];
+      const docPath = storagePath || existing?.storage_path || "pending-upload";
+      const docFileName = fileName || existing?.file_name || "fssai-certificate.pdf";
+
+      if (storagePath && existing && storagePath !== existing.storage_path) {
+        // New file uploaded: insert a fresh version row to retain old document in history
+        const insertPayload: Record<string, unknown> = {
+          vendor_id: profile.vendor_id,
+          document_type: "food_certificate",
+          document_number: documentNumber,
+          storage_path: docPath,
+          file_name: docFileName,
+          expiry_date: expiryDate,
+          verification_status: isResubmit ? "submitted" : "draft",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        let insRes = await admin.from("vendor_documents").insert(insertPayload);
+        if (insRes.error && /file_name/i.test(insRes.error.message)) {
+          delete insertPayload.file_name;
+          await admin.from("vendor_documents").insert(insertPayload);
+        }
+      } else if (existing?.id) {
+        // Update the current document
+        const updatePayload: Record<string, unknown> = {
+          document_number: documentNumber,
+          expiry_date: expiryDate,
+          updated_at: new Date().toISOString(),
+        };
+        if (docPath && docPath !== "pending-upload") updatePayload.storage_path = docPath;
+        if (docFileName) updatePayload.file_name = docFileName;
+        if (isResubmit) updatePayload.verification_status = "submitted";
+
+        let updRes = await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
+        if (updRes.error && /file_name/i.test(updRes.error.message)) {
+          delete updatePayload.file_name;
+          await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
+        }
+      } else {
+        // First time adding document
+        const insertPayload: Record<string, unknown> = {
+          vendor_id: profile.vendor_id,
+          document_type: "food_certificate",
+          document_number: documentNumber,
+          storage_path: docPath,
+          file_name: docFileName,
+          expiry_date: expiryDate,
+          verification_status: isResubmit ? "submitted" : "draft",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        let insRes = await admin.from("vendor_documents").insert(insertPayload);
+        if (insRes.error && /file_name/i.test(insRes.error.message)) {
+          delete insertPayload.file_name;
+          await admin.from("vendor_documents").insert(insertPayload);
+        }
+      }
+
+      // Update vendors row: fssai_number, expiry_date, and status if resubmitting
+      const vendorUpdate: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+        fssai_number: documentNumber,
+        expiry_date: expiryDate,
+      };
+      if (isResubmit) {
+        vendorUpdate.verification_status = "submitted";
+        vendorUpdate.operational_status = "inactive";
+        vendorUpdate.marketplace_visible = false;
+      }
+      let vUpdateRes = await admin.from("vendors").update(vendorUpdate).eq("id", profile.vendor_id);
+      if (vUpdateRes.error && /fssai_number|expiry_date/i.test(vUpdateRes.error.message)) {
+        delete vendorUpdate.fssai_number;
+        delete vendorUpdate.expiry_date;
+        await admin.from("vendors").update(vendorUpdate).eq("id", profile.vendor_id);
+      }
+
+      if (isResubmit) {
+        const { data: vRecord } = await admin.from("vendors").select("name").eq("id", profile.vendor_id).maybeSingle();
+        const vendorName = vRecord?.name || profile.full_name || "A vendor";
+        const { data: ops } = await admin.from("profiles").select("id").in("role", ["operations", "admin"]);
+        if (ops?.length) {
+          await admin.from("notifications").insert(
+            ops.map((p) => ({
+              recipient_id: p.id,
+              kind: "verification",
+              title: "Vendor resubmitted verification",
+              body: `${vendorName} updated certification details for review.`,
+              entity_type: "vendor",
+              entity_id: profile.vendor_id,
+            }))
+          );
+        }
+      }
+
+      return NextResponse.json({ ok: true, fssaiNumber: documentNumber, expiryDate, fileName: docFileName, storagePath: docPath });
     }
 
     if (action === "save_outlet_certificate") {

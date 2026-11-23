@@ -6,6 +6,7 @@ import { alertAdminBudgetCredit } from "@/lib/uruv-ai";
 import { adminClient } from "@/lib/product-image-server";
 import { checkVendorAiCredits, deductVendorAiCredits } from "@/lib/ai-credits-server";
 import type { AiAction } from "@/lib/ai-credits-config";
+import { getOrCreateConversation, saveAgentMessage, recordAiAction, loadConversationHistory, type SelectableOrder } from "@/lib/ai-conversation-server";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 type AgentTask = "commerce" | "order_tracking" | "cancellation_review" | "nutrition" | "business_insights" | "quality_complaint" | "campaign_strategy" | "quotation_assistant";
@@ -14,8 +15,27 @@ type AgentRequest = {
   role?: Role;
   message?: string;
   context?: Record<string, unknown>;
-  history?: Array<{ role: "user" | "agent"; text: string; productIds?: string[] }>;
+  history?: Array<{
+    role: "user" | "agent";
+    text: string;
+    productIds?: string[];
+    targetOrderId?: string;
+    selectableOrders?: SelectableOrder[];
+  }>;
   imageBase64?: string;
+  conversationId?: string;
+};
+
+type BasketItem = {
+  productId: string;
+  quantity: number;
+};
+
+type KitchenConflict = {
+  currentVendorName: string;
+  requestedVendorName: string;
+  conflictingProductId: string;
+  requestedQuantity: number;
 };
 
 type CommerceResult = {
@@ -24,16 +44,20 @@ type CommerceResult = {
   budget: number;
   selectedProductIds: string[];
   basketProductIds: string[];
+  basketItems?: BasketItem[];
   removeProductIds: string[];
   navigateTo: "" | "Marketplace" | "Cart" | "My schedule" | "Monthly requirement" | "My quotations" | "Orders" | "Profile & food" | "Ticket centre";
   clarifyingQuestion: string;
   requiresPhoto: boolean;
   targetOrderId: string;
+  selectableOrders?: SelectableOrder[];
   createTicket: boolean;
   ticketSubject: string;
   ticketCategory: "Order" | "Payment" | "Vendor" | "Delivery" | "Other";
   ticketPriority: "Low" | "Normal" | "High" | "Urgent";
   memoryUpdates?: Array<{ key: string; value: string; confidence: number }>;
+  conversationId?: string;
+  kitchenConflict?: KitchenConflict;
 };
 
 /** A plain reading of the numbers the page sent, used when the written analysis is slow or unavailable, so the button never just spins. */
@@ -248,6 +272,29 @@ async function loadAuthorisedContext(auth: Authorised): Promise<{ role: Role; li
     const availableProducts: unknown[] = marketplaceResult.error ? [] : (marketplaceResult.data || []);
     const cartItems: unknown[] = cartResult.error ? [] : (cartResult.data || []);
 
+    const rawOrders = orders.error ? [] : ((orders.data || []) as Array<Record<string, unknown>>);
+    const vendorIds = Array.from(new Set(rawOrders.map((o) => String(o.vendor_id || "")).filter(Boolean)));
+    const orderIds = rawOrders.map((o) => String(o.id || "")).filter(Boolean);
+
+    const [vendorsRes, assignmentsRes] = await Promise.all([
+      vendorIds.length ? supabase.from("vendors").select("id,name").in("id", vendorIds) : Promise.resolve({ data: [] }),
+      orderIds.length ? supabase.from("delivery_assignments").select("order_id, delivery_staff_id, vendor_delivery_staff(full_name, phone)").in("order_id", orderIds) : Promise.resolve({ data: [] }),
+    ]);
+
+    const vendorMap = new Map(((vendorsRes.data || []) as Array<{ id: string; name: string }>).map((v) => [v.id, v.name]));
+    const assignmentMap = new Map(((assignmentsRes.data || []) as Array<{ order_id: string; vendor_delivery_staff?: { full_name?: string; phone?: string } }>).map((a) => [a.order_id, a]));
+
+    const enrichedOrders = rawOrders.map((ord) => {
+      const assignment = assignmentMap.get(String(ord.id || ""));
+      const staff = assignment?.vendor_delivery_staff;
+      return {
+        ...ord,
+        vendorName: vendorMap.get(String(ord.vendor_id || "")) || "Verified kitchen",
+        deliveryPartner: staff?.full_name || undefined,
+        deliveryPartnerPhone: staff?.phone || undefined,
+      };
+    });
+
     const safePreferences = preferences.data ? {
       address: preferences.data.address,
       household_size: preferences.data.household_size,
@@ -265,7 +312,7 @@ async function loadAuthorisedContext(auth: Authorised): Promise<{ role: Role; li
         preferences: safePreferences,
         memory: memoryResult.error ? [] : (memoryResult.data || []),
         schedules: schedules.error ? [] : (schedules.data || []),
-        orders: orders.error ? [] : (orders.data || []),
+        orders: enrichedOrders,
         requirements: requirements.error ? [] : (requirements.data || []),
         quotations: quotationResults,
         tickets: tickets.error ? [] : (tickets.data || []),
@@ -430,6 +477,7 @@ function validateCommerceResult(raw: CommerceResult, context: Record<string, unk
       budget: -1,
       selectedProductIds: [],
       basketProductIds: [],
+      basketItems: [],
       removeProductIds: [],
       navigateTo: "",
       requiresPhoto: false,
@@ -438,24 +486,90 @@ function validateCommerceResult(raw: CommerceResult, context: Record<string, unk
     };
   }
   const ownOrders = new Set((Array.isArray(context.orders) ? context.orders : []).map((item) => item && typeof item === "object" ? String((item as Record<string, unknown>).id || "") : "").filter(Boolean));
+
+  // Determine existing kitchen from current cart for single-kitchen validation
+  const cartList = Array.isArray(context.cartItems) && context.cartItems.length
+    ? (context.cartItems as Array<Record<string, unknown>>)
+    : Array.isArray(context.cart)
+    ? (context.cart as Array<Record<string, unknown>>)
+    : [];
+
+  let existingVendorId: string | null = null;
+  let existingVendorName = "your current kitchen";
+  for (const it of cartList) {
+    const pId = String(it.menu_item_id || it.productId || it.item_id || "");
+    const prod = allowed.get(pId);
+    if (prod) {
+      const vId = String(prod.vendor_id || prod.vendorId || "");
+      if (vId) {
+        existingVendorId = vId;
+        existingVendorName = String(prod.vendor_name || prod.vendorName || prod.businessName || "Kitchen");
+        break;
+      }
+    }
+  }
+
+  let finalBasketProductIds = enforceBudget(raw.basketProductIds || []);
+  let kitchenConflict = raw.kitchenConflict;
+
+  if (existingVendorId && finalBasketProductIds.length > 0) {
+    const conflictingIds: string[] = [];
+    const validIds: string[] = [];
+    let conflictingVendorName = "";
+
+    for (const id of finalBasketProductIds) {
+      const prod = allowed.get(id);
+      const vId = String(prod?.vendor_id || prod?.vendorId || "");
+      if (vId && vId !== existingVendorId) {
+        conflictingIds.push(id);
+        conflictingVendorName = String(prod?.vendor_name || prod?.vendorName || prod?.businessName || "Another kitchen");
+      } else {
+        validIds.push(id);
+      }
+    }
+
+    if (conflictingIds.length > 0) {
+      finalBasketProductIds = validIds;
+      const requestedQty = raw.basketItems?.find((it) => it.productId === conflictingIds[0])?.quantity || 1;
+      kitchenConflict = {
+        currentVendorName: existingVendorName,
+        requestedVendorName: conflictingVendorName,
+        conflictingProductId: conflictingIds[0],
+        requestedQuantity: requestedQty,
+      };
+      raw.reply = `Your cart currently contains items from **${existingVendorName}**. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery. Would you like to keep your current cart or start a new cart with items from **${conflictingVendorName}**?`;
+      raw.intent = "clarify";
+      raw.clarifyingQuestion = `Keep current cart from ${existingVendorName} or start new cart with ${conflictingVendorName}?`;
+    }
+  }
+
+  const basketItems: BasketItem[] = finalBasketProductIds.map((id) => {
+    const existing = raw.basketItems?.find((it) => it.productId === id);
+    return { productId: id, quantity: Math.max(1, Math.round(existing?.quantity || 1)) };
+  });
+
   return {
     ...raw,
     budget: budgetCap ?? -1,
     selectedProductIds: enforceBudget(raw.selectedProductIds || []),
-    basketProductIds: enforceBudget(raw.basketProductIds || []),
+    basketProductIds: finalBasketProductIds,
+    basketItems,
+    kitchenConflict,
     removeProductIds: uniqueAllowed(raw.removeProductIds || []),
     targetOrderId: raw.targetOrderId && ownOrders.has(raw.targetOrderId) ? raw.targetOrderId : "",
   };
 }
 
 function groundedCommerceFallback(body: AgentRequest, role: Role, context: Record<string, unknown>): CommerceResult {
-  const msg = (body.message || "").toLowerCase().trim();
+  const rawMsg = (body.message || "").trim();
+  const msg = rawMsg.toLowerCase();
   const base: CommerceResult = {
     reply: "",
     intent: "answer",
     budget: -1,
     selectedProductIds: [],
     basketProductIds: [],
+    basketItems: [],
     removeProductIds: [],
     navigateTo: "",
     clarifyingQuestion: "",
@@ -546,38 +660,770 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
   if (role === "customer") {
     const products = Array.isArray(context.availableProducts) ? (context.availableProducts as Array<Record<string, unknown>>) : [];
     const orders = Array.isArray(context.orders) ? (context.orders as Array<Record<string, unknown>>) : [];
-    const cartItems = Array.isArray(context.cartItems) ? (context.cartItems as Array<Record<string, unknown>>) : [];
+    const cartList = Array.isArray(context.cartItems) && context.cartItems.length
+      ? (context.cartItems as Array<Record<string, unknown>>)
+      : Array.isArray(context.cart)
+      ? (context.cart as Array<Record<string, unknown>>)
+      : [];
 
-    if (/order|track|where/i.test(msg) && orders.length > 0) {
-      const latest = orders[0];
-      const orderId = String(latest.order_number || latest.id || "").slice(-8);
-      base.reply = `Your latest order #${orderId} is currently ${String(latest.status || "confirmed")}.`;
+    const isTamil = /[\u0B80-\u0BFF]/.test(rawMsg);
+
+    const pName = (p: Record<string, unknown>) => String(p.name || p.item_name || "Product").trim();
+    const pId = (p: Record<string, unknown>) => String(p.id || p.item_id || "").trim();
+    const pStock = (p: Record<string, unknown>) => Number(p.stock_quantity ?? p.stock ?? 0);
+    const pVendor = (p: Record<string, unknown>) => String(p.vendor_name || p.vendorName || p.businessName || "Verified kitchen").trim();
+    const pVendorId = (p: Record<string, unknown>) => String(p.vendor_id || p.vendorId || "").trim();
+
+    // 1. Order tracking (UC-02: Customer Order Tracking)
+    const historyList = Array.isArray(body.history) ? body.history : [];
+    let lastTrackedOrderId: string | undefined = undefined;
+    let lastSelectableOrders: SelectableOrder[] | undefined = undefined;
+    for (let i = historyList.length - 1; i >= 0; i--) {
+      const h = historyList[i] as Record<string, unknown> | undefined;
+      if (h && (h.role === "agent" || h.role === "assistant")) {
+        if (typeof h.targetOrderId === "string" && h.targetOrderId) {
+          lastTrackedOrderId = h.targetOrderId;
+        }
+        if (Array.isArray(h.selectableOrders) && h.selectableOrders.length > 0) {
+          lastSelectableOrders = h.selectableOrders as SelectableOrder[];
+        }
+        if (lastTrackedOrderId || lastSelectableOrders) break;
+      }
+    }
+
+    const isExplicitTrackingQuery =
+      body.task === "order_tracking" ||
+      /^track\b/i.test(msg.trim()) ||
+      /\btrack(ing)?\b/i.test(msg) ||
+      /(where('?s|\s+is)\s+(my\s+|that\s+|this\s+|the\s+|next\s+)?(next\s+)?(orders?|food|meal|delivery|package|parcel|[a-z0-9\-]+)|where('?s|\s+is)\s+it)\b/i.test(msg) ||
+      /(order\s+status|status\s+of\s+(my\s+|that\s+|this\s+|the\s+)?orders?|any\s+update\s+(on\s+)?(my\s+|that\s+|this\s+|the\s+)?orders?|has\s+(my\s+|that\s+|this\s+|the\s+)?orders?\s+been\s+delivered|when\s+will\s+(it|my\s+order|that\s+order|the\s+order)\s+arrive|who\s+is\s+delivering(\s+it)?|is\s+(my\s+|that\s+|the\s+)?orders?\s+ready|delivery\s+(status|partner|driver|rider|boy|person|staff))\b/i.test(msg) ||
+      /(^|\b)(track|where\s+is|status\s+of)\s*(the\s+|my\s+|that\s+|this\s+)?order\s*#?[a-z0-9\-]+/i.test(msg) ||
+      /(ஆர்டர்\s*(ட்ராக்|நிலை|எங்கே|தகவல்|அப்டேட்|வந்துவிட்டதா)|எப்போது\s*வரும்|யார்\s*(கொண்டு\s*வருகிறார்|டெலிவரி\s*செய்கிறார்)|டெலிவரி\s*பார்ட்னர்|ட்ராக்)/i.test(rawMsg);
+
+    const isTrackingFollowUp = Boolean(
+      lastTrackedOrderId &&
+      (/(^|\b)(when\s+will\s+it\s+arrive|who\s+is\s+delivering|has\s+it\s+been\s+delivered|any\s+update|what('?s|\s+is)\s+the\s+status|is\s+it\s+ready|how\s+long\s+will\s+it\s+take)\b/i.test(msg) ||
+       /(எப்போது\s*வரும்|யார்\s*டெலிவரி|வந்துவிட்டதா|நிலை\s*என்ன)/i.test(rawMsg))
+    );
+
+    const isOrderOrdinalSelection = Boolean(
+      lastSelectableOrders &&
+      lastSelectableOrders.length > 0 &&
+      (/(first|second|third|fourth|1st|2nd|3rd|4th|முதல்|இரண்டாவது)\s*(one|order)?/i.test(msg) ||
+       /^(option\s*)?[1-4]$/i.test(msg.trim()) ||
+       /track\s*(the\s*)?(first|second|third|1st|2nd|3rd)\s*order/i.test(msg))
+    );
+
+    const isTrackingIntent = (isExplicitTrackingQuery || isTrackingFollowUp || isOrderOrdinalSelection) &&
+      !/(add|buy|put|checkout|place\s+order|சேர்)/i.test(msg);
+
+    if (isTrackingIntent) {
+      // 2.3 No orders on account
+      if (orders.length === 0) {
+        base.reply = isTamil
+          ? "நீங்கள் இன்னும் எந்த ஆர்டரும் செய்யவில்லை. அருகிலுள்ள தயாரிப்புகளைக் கண்டறிய நான் உங்களுக்கு உதவட்டுமா?"
+          : "You haven't placed any orders yet. Would you like me to help you find products nearby?";
+        base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+        base.intent = "browse";
+        return base;
+      }
+
+      // Check if user requested an explicit order number or ID
+      const explicitHashMatch = rawMsg.match(/#([A-Za-z0-9\-]+)/);
+      const explicitOrderMatch = rawMsg.match(/\border\s+(?:#\s*|number\s*#?\s*)?([A-Za-z0-9\-]+)/i);
+      let requestedRef: string | null = null;
+      if (explicitHashMatch) {
+        requestedRef = explicitHashMatch[1].trim();
+      } else if (explicitOrderMatch) {
+        const candidate = explicitOrderMatch[1].trim();
+        const isNotStopWord = !/^(my|that|this|the|an?|next|recent|latest|been|delivered|status|details|update|info|history|now|today|placed|item|items)$/i.test(candidate);
+        const looksLikeOrderNumber = /\d/.test(candidate) || candidate.includes("-") || candidate.length >= 6;
+        if (isNotStopWord && looksLikeOrderNumber) {
+          requestedRef = candidate;
+        }
+      }
+      if (requestedRef && /^(my|that|this|the|an?|next|recent|latest|been|delivered|status|details|update|info|history|now|today|placed|item|items)$/i.test(requestedRef)) {
+        requestedRef = null;
+      }
+
+      let targetOrder: Record<string, unknown> | undefined = undefined;
+
+      // 2.4 Someone else's order / Security check
+      if (requestedRef) {
+        const refLower = requestedRef.toLowerCase();
+        const matchedByRef = orders.find((o) => {
+          const id = String(o.id || "").toLowerCase();
+          const num = String(o.orderNumber || o.order_number || "").toLowerCase();
+          return id === refLower || id.slice(-8) === refLower || num === refLower;
+        });
+
+        if (!matchedByRef) {
+          base.reply = isTamil
+            ? `உங்கள் சொந்த கணக்கிலிருந்து செய்யப்பட்ட ஆர்டர்களை மட்டுமே நீங்கள் கண்காணிக்க முடியும். ஆர்டர் #${requestedRef} உங்கள் கணக்கில் இல்லை.`
+            : `You can only view and track orders placed from your own account. Order #${requestedRef} does not belong to your account.`;
+          base.intent = "track";
+          return base;
+        }
+        targetOrder = matchedByRef;
+      }
+
+      // Ordinal selection referring to selectable cards from previous turn
+      if (!targetOrder && isOrderOrdinalSelection && lastSelectableOrders && lastSelectableOrders.length > 0) {
+        let ordIdx = 0;
+        if (/(second|2nd|இரண்டாவது|option\s*2|^2$)/i.test(msg)) ordIdx = 1;
+        else if (/(third|3rd|மூன்றாவது|option\s*3|^3$)/i.test(msg)) ordIdx = 2;
+        else if (/(fourth|4th|நான்காவது|option\s*4|^4$)/i.test(msg)) ordIdx = 3;
+
+        const candidate = lastSelectableOrders[ordIdx] || lastSelectableOrders[0];
+        if (candidate) {
+          targetOrder = orders.find((o) => String(o.id || "") === candidate.id || String(o.orderNumber || o.order_number || "") === candidate.orderNumber);
+        }
+      }
+
+      // In-chat follow-up resolution from previous turn
+      if (!targetOrder && isTrackingFollowUp && lastTrackedOrderId) {
+        targetOrder = orders.find((o) => String(o.id || "") === lastTrackedOrderId || String(o.orderNumber || o.order_number || "") === lastTrackedOrderId);
+      }
+
+      // Automatic identification of active orders (2.1 & 2.2)
+      const isActiveOrder = (o: Record<string, unknown>) => {
+        const st = String(o.status || "").toLowerCase();
+        const pay = String(o.payment || "").toLowerCase();
+        const inactive = ["delivered", "completed", "cancelled", "expired", "failed", "payment failed"];
+        if (inactive.includes(st)) return false;
+        if (pay === "failed" || pay === "cancelled" || pay === "refunded") return false;
+        return true;
+      };
+
+      const sortedOrders = [...orders].sort((a, b) => {
+        const dateA = String(a.createdAt || a.created_at || a.scheduledDate || a.scheduled_date || a.date || "");
+        const dateB = String(b.createdAt || b.created_at || b.scheduledDate || b.scheduled_date || b.date || "");
+        return dateB.localeCompare(dateA);
+      });
+
+      const activeOrders = sortedOrders.filter(isActiveOrder);
+
+      const getProductNames = (ord: Record<string, unknown>): string[] => {
+        if (Array.isArray(ord.items) && ord.items.length > 0) {
+          return (ord.items as Array<{ name?: string; quantity?: number }>).map((it) => `${it.quantity || 1}x ${it.name || "Item"}`);
+        }
+        if (Array.isArray(ord.order_items) && ord.order_items.length > 0) {
+          return (ord.order_items as Array<{ product_name?: string; quantity?: number }>).map((it) => `${it.quantity || 1}x ${it.product_name || "Item"}`);
+        }
+        if (ord.description) return [String(ord.description)];
+        if (ord.productName) return [`${ord.quantity || 1}x ${ord.productName}`];
+        return ["Fresh meal"];
+      };
+
+      if (!targetOrder) {
+        // Check if user is asking to track an order containing a specific item name (e.g. "track the puff", "where is my biryani")
+        const trackTerm = msg
+          .replace(/\b(track|tracking|where('?s|\s+is)|status(\s+of)?|any\s+update\s+on|my|the|this|that|next|an?|order|orders|food|item|items|package|parcel|delivery)\b/gi, "")
+          .trim();
+        if (trackTerm && trackTerm.length >= 2) {
+          const matchedByItem = orders.find((o) => {
+            const names = getProductNames(o).join(" ").toLowerCase();
+            const desc = String(o.description || "").toLowerCase();
+            const hay = `${names} ${desc}`;
+            return hay.includes(trackTerm.toLowerCase());
+          });
+          if (matchedByItem) {
+            targetOrder = matchedByItem;
+          }
+        }
+      }
+
+      if (!targetOrder) {
+        targetOrder = activeOrders.length > 0 ? activeOrders[0] : sortedOrders[0];
+      }
+
+      // 2.7 Multiple active orders: populate selectableOrders with other active orders
+      const remainingActive = activeOrders.filter((o) => String(o.id || "") !== String(targetOrder?.id || ""));
+      if (remainingActive.length > 0) {
+        base.selectableOrders = remainingActive.map((ord) => ({
+          id: String(ord.id || ""),
+          orderNumber: String(ord.orderNumber || ord.order_number || String(ord.id || "").slice(-8)),
+          productNames: getProductNames(ord),
+          date: String(ord.scheduledDate || ord.scheduled_date || ord.date || ""),
+          slot: String(ord.scheduledSlot || ord.scheduled_slot || ord.slot || ""),
+          status: String(ord.status || "Confirmed"),
+          vendorName: String(ord.vendorName || ord.vendor_name || "Verified kitchen"),
+          total: Number(ord.totalAmount || ord.customer_total || ord.total || 0),
+        }));
+      }
+
+      const orderNumber = String(targetOrder.orderNumber || targetOrder.order_number || String(targetOrder.id || "").slice(-8));
+      const vendorName = String(targetOrder.vendorName || targetOrder.vendor_name || "Verified kitchen");
+      const status = String(targetOrder.status || "Confirmed");
+      const deliveryPartner = targetOrder.deliveryPartner ? String(targetOrder.deliveryPartner) : undefined;
+      const deliveryPartnerPhone = targetOrder.deliveryPartnerPhone ? String(targetOrder.deliveryPartnerPhone) : undefined;
+      const scheduledDate = String(targetOrder.scheduledDate || targetOrder.scheduled_date || targetOrder.date || "");
+      const scheduledSlot = String(targetOrder.scheduledSlot || targetOrder.scheduled_slot || targetOrder.slot || "");
+      const fulfilmentMode = String(targetOrder.fulfilmentMode || targetOrder.fulfilment_mode || targetOrder.mode || "Vendor delivery");
+      const itemsList = getProductNames(targetOrder).join(", ");
+
+      const deliveryTextEn = deliveryPartner
+        ? ` Your delivery partner is ${deliveryPartner}${deliveryPartnerPhone ? ` (phone: ${deliveryPartnerPhone})` : ""}.`
+        : ` Your delivery partner has not been assigned yet.`;
+
+      const deliveryTextTa = deliveryPartner
+        ? ` டெலிவரி பார்ட்னர்: ${deliveryPartner}${deliveryPartnerPhone ? ` (தொலைபேசி: ${deliveryPartnerPhone})` : ""}.`
+        : ` உங்கள் டெலிவரி பார்ட்னர் இன்னும் நியமிக்கப்படவில்லை.`;
+
+      const timeTextEn = (scheduledDate || scheduledSlot)
+        ? ` Expected delivery: ${scheduledDate}${scheduledSlot ? ` during ${scheduledSlot}` : ""}.`
+        : "";
+
+      const timeTextTa = (scheduledDate || scheduledSlot)
+        ? ` எதிர்பார்க்கப்படும் டெலிவரி நேரம்: ${scheduledDate}${scheduledSlot ? ` (${scheduledSlot})` : ""}.`
+        : "";
+
+      const isDelivered = status.toLowerCase() === "delivered" || status.toLowerCase() === "completed";
+      const isCancelled = status.toLowerCase() === "cancelled";
+      const isDelayed = status.toLowerCase() === "delayed";
+      const isPickup = fulfilmentMode.toLowerCase().includes("pickup");
+
+      // Handle specific follow-up questions
+      if (/(when\s+will\s+it\s+arrive|when\s+will\s+my\s+order\s+arrive|எப்போது\s*வரும்)/i.test(msg)) {
+        base.reply = isTamil
+          ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் தற்போது ${status} நிலையில் உள்ளது.${timeTextTa}${deliveryTextTa} அடுத்த கட்டம்: உணவு உங்கள் முகவரிக்கு புறப்பட்டதும் தெரிவிக்கப்படும்.`
+          : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is currently ${status.toLowerCase()}.${timeTextEn}${deliveryTextEn} Next step: You will receive an update once your delivery partner is on the way.`;
+      } else if (/(who\s+is\s+delivering|delivery\s+partner|driver|rider|யார்\s*டெலிவரி|யார்\s*கொண்டு\s*வருகிறார்)/i.test(msg)) {
+        if (deliveryPartner) {
+          base.reply = isTamil
+            ? `ஆர்டர் #${orderNumber}-க்கான உங்கள் டெலிவரி பார்ட்னர்: ${deliveryPartner}${deliveryPartnerPhone ? ` (தொலைபேசி: ${deliveryPartnerPhone})` : ""}.${timeTextTa}`
+            : `Your delivery partner for order #${orderNumber} is ${deliveryPartner}${deliveryPartnerPhone ? ` (phone: ${deliveryPartnerPhone})` : ""}.${timeTextEn}`;
+        } else {
+          base.reply = isTamil
+            ? `ஆர்டர் #${orderNumber}-க்கு உங்கள் டெலிவரி பார்ட்னர் இன்னும் நியமிக்கப்படவில்லை. சமையலறையில் உணவு தயாரானதும் டெலிவரி பார்ட்னர் ஒதுக்கப்படுவார்.`
+            : `Your delivery partner has not been assigned yet for order #${orderNumber} from ${vendorName}. A delivery partner will be assigned once preparation is complete.`;
+        }
+      } else if (/(has\s+(it|my\s+order)\s+been\s+delivered|வந்துவிட்டதா|டெலிவரி\s*ஆகிவிட்டதா)/i.test(msg)) {
+        if (isDelivered) {
+          base.reply = isTamil
+            ? `ஆம், உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் இருந்து வெற்றிகரமாக டெலிவரி செய்யப்பட்டுவிட்டது. உணவை மகிழ்ந்து உண்ணுங்கள்!`
+            : `Yes, your order #${orderNumber} (${itemsList}) from ${vendorName} has been delivered. Enjoy your meal!`;
+        } else {
+          base.reply = isTamil
+            ? `இல்லை, உங்கள் ஆர்டர் #${orderNumber} இன்னும் டெலிவரி செய்யப்படவில்லை. தற்போது நிலை: ${status}.${deliveryTextTa}${timeTextTa}`
+            : `Not yet. Your order #${orderNumber} is currently ${status.toLowerCase()}.${deliveryTextEn}${timeTextEn}`;
+        }
+      } else {
+        // Full standard status response according to status
+        if (status === "Confirmed") {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் உறுதிப்படுத்தப்பட்டு, சமையலறையில் தயாரிக்கப்பட்டு வருகிறது.${deliveryTextTa}${timeTextTa} அடுத்த கட்டம்: சமையல் முடிந்ததும் பேக் செய்யப்படும்.`
+            : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is confirmed and is being prepared by the vendor.${deliveryTextEn}${timeTextEn} Next step: The kitchen will finish cooking and pack your meal.`;
+        } else if (status === "Preparing") {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName} சமையலறையில் புத்தம் புதியதாகத் தயாரிக்கப்பட்டு வருகிறது.${deliveryTextTa}${timeTextTa} அடுத்த கட்டம்: உணவு பேக் செய்யப்பட்டு டெலிவரிக்கு ஒப்படைக்கப்படும்.`
+            : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is currently being prepared fresh in the kitchen.${deliveryTextEn}${timeTextEn} Next step: Order will be packed and handed over for delivery.`;
+        } else if (status === "Ready" || status === "Ready for pickup") {
+          if (isPickup) {
+            base.reply = isTamil
+              ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் எடுத்துக்கொள்ள தயாராக உள்ளது! அடுத்த கட்டம்: சமையலறையிலிருந்து நீங்கள் நேரடியாகப் பெற்றுக்கொள்ளலாம்.`
+              : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is ready for pickup! Next step: You can collect it from the vendor kitchen.`;
+          } else {
+            base.reply = isTamil
+              ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் தயாராக பேக் செய்யப்பட்டுள்ளது.${deliveryTextTa}${timeTextTa} அடுத்த கட்டம்: டெலிவரி பார்ட்னரிடம் ஒப்படைக்கப்படும்.`
+              : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is packed and ready.${deliveryTextEn}${timeTextEn} Next step: Handover to delivery partner.`;
+          }
+        } else if (status === "Out for delivery") {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் இருந்து டெலிவரிக்கு புறப்பட்டுவிட்டது!${deliveryTextTa}${timeTextTa} அடுத்த கட்டம்: டெலிவரி பார்ட்னர் விரைவில் உங்கள் முகவரிக்கு வருவார்.`
+            : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is out for delivery!${deliveryTextEn}${timeTextEn} Next step: Your delivery partner will arrive at your address shortly.`;
+        } else if (isDelivered) {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் இருந்து வெற்றிகரமாக டெலிவரி செய்யப்பட்டுவிட்டது. உணவை மகிழ்ந்து உண்ணுங்கள்!`
+            : `Your order #${orderNumber} (${itemsList}) from ${vendorName} has been delivered. Enjoy your meal! If you need any help or have feedback, let me know.`;
+        } else if (isDelayed) {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் சிறிது தாமதமாகிறது. சமையலறை விரைவில் தயாரித்து முடிக்கும் பணியில் உள்ளது.${deliveryTextTa}${timeTextTa} அடுத்த கட்டம்: உணவு புறப்பட்டவுடன் உடனே உங்களுக்கு தெரிவிக்கப்படும்.`
+            : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is currently experiencing a delay. The kitchen is completing preparation as quickly as possible.${deliveryTextEn}${timeTextEn} Next step: We are monitoring the kitchen and will update you the moment it leaves.`;
+        } else if (isCancelled) {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ரத்து செய்யப்பட்டுள்ளது. பிடித்தம் செய்யப்பட்ட தொகை விதிகளின்படி திருப்பி அளிக்கப்படும். அடுத்த கட்டம்: அருகிலுள்ள மற்றொரு உணவைக் கண்டறிய உதவட்டுமா?`
+            : `Your order #${orderNumber} (${itemsList}) was cancelled. Any payment deducted will be processed for refund per ShePlates policy. Next step: Would you like help finding another meal nearby?`;
+        } else {
+          base.reply = isTamil
+            ? `உங்கள் ஆர்டர் #${orderNumber} (${itemsList}) ${vendorName}-ல் தற்போது ${status} நிலையில் உள்ளது.${deliveryTextTa}${timeTextTa}`
+            : `Your order #${orderNumber} (${itemsList}) from ${vendorName} is currently ${status}.${deliveryTextEn}${timeTextEn}`;
+        }
+      }
+
+      if (base.selectableOrders && base.selectableOrders.length > 0) {
+        base.reply += isTamil
+          ? `\n\nகீழே மேலும் ${base.selectableOrders.length} செயலில் உள்ள ஆர்டர்கள் உள்ளன. கண்காணிக்க ஏதேனும் ஒன்றைத் தேர்ந்தெடுக்கலாம்.`
+          : `\n\nYou have ${base.selectableOrders.length} other active order(s) below. Select any card to track it.`;
+      }
+
+      base.targetOrderId = String(targetOrder.id || targetOrder.orderNumber || orderNumber);
       base.intent = "track";
       return base;
     }
 
-    if (/cart|basket/i.test(msg)) {
-      if (cartItems.length > 0) {
-        base.reply = `You have ${cartItems.length} item${cartItems.length === 1 ? "" : "s"} in your basket. Would you like to review or proceed to checkout?`;
+    // 2. Checkout / Place order (1.10 Checkout)
+    if (/(place\s+(my\s+)?order|checkout|proceed\s+to\s+checkout|buy\s+now|pay\s+now|செக்\s*அவுட்|ஆர்டர்\s*செய்)/i.test(msg)) {
+      if (cartList.length === 0) {
+        base.reply = isTamil
+          ? "உங்கள் கூடை காலியாக உள்ளது. சுவையான உணவுகளைத் தேர்ந்தெடுக்க என்ன விரும்புகிறீர்கள் என்று சொல்லுங்கள்!"
+          : "Your cart is currently empty. Tell me what you'd like to eat and I'll find delicious options near you!";
+        base.intent = "browse";
+        base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+        return base;
+      }
+
+      let cartTotal = 0;
+      let firstKitchenName = "";
+      for (const it of cartList) {
+        const itemId = String(it.menu_item_id || it.productId || it.item_id || "");
+        const prod = products.find((p) => pId(p) === itemId);
+        const price = Number(it.unit_price ?? (prod ? productPriceOf(prod) : 0));
+        const qty = Number(it.quantity || 1);
+        cartTotal += price * qty;
+        if (!firstKitchenName && prod) firstKitchenName = pVendor(prod);
+      }
+
+      base.reply = isTamil
+        ? `உங்கள் கூடையில் ${firstKitchenName ? `${firstKitchenName}-லிருந்து ` : ""}${cartList.length} பொருட்கள் உள்ளன (மொத்தம் ₹${cartTotal.toFixed(0)}). விநியோக முகவரியை உறுதிசெய்து கட்டணம் செலுத்த உங்களை செக் அவுட் பக்கத்திற்கு அழைத்துச் செல்கிறோம்.`
+        : `Your cart has ${cartList.length} item${cartList.length === 1 ? "" : "s"}${firstKitchenName ? ` from ${firstKitchenName}` : ""} totaling ₹${cartTotal.toFixed(0)}. Taking you to checkout to confirm your delivery address and payment.`;
+      base.navigateTo = "Cart";
+      base.intent = "navigate";
+      return base;
+    }
+
+    // 3. Cart review / view basket
+    if (/(cart|basket|கூடை|review\s+basket|view\s+cart)/i.test(msg) && !/(add|சேர்)/i.test(msg)) {
+      if (cartList.length > 0) {
+        base.reply = isTamil
+          ? `உங்கள் கூடையில் ${cartList.length} பொருட்கள் உள்ளன. கூடையில் உள்ளவற்றை மதிப்பாய்வு செய்ய அல்லது செக் அவுட் செல்ல விரும்புகிறீர்களா?`
+          : `You have ${cartList.length} item${cartList.length === 1 ? "" : "s"} in your basket. Would you like to review or proceed to checkout?`;
         base.intent = "view_basket";
         base.navigateTo = "Cart";
       } else {
-        base.reply = "Your basket is currently empty. Would you like me to recommend popular dishes nearby?";
+        base.reply = isTamil
+          ? "உங்கள் கூடை காலியாக உள்ளது. அருகிலுள்ள சில சிறந்த உணவுகளைப் பரிந்துரைக்கட்டுமா?"
+          : "Your basket is currently empty. Would you like me to recommend popular dishes nearby?";
         base.intent = "browse";
+        base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
       }
       return base;
     }
 
+    // Vendor / Kitchen listing query (e.g. "list the vendors", "show kitchens near me")
+    const isVendorListQuery =
+      /(^|\b)(list|show|what|who|view|find|get|tell(\s+me)?(\s+about)?)?\s*(the\s*)?(vendors?|kitchens?|restaurants?|cooks?|sellers?|stores?)\b/i.test(msg) ||
+      /(vendors?\s+near\s+me|kitchens?\s+near\s+me|available\s+kitchens?|available\s+vendors?)/i.test(msg) ||
+      /(விற்பனையாளர்கள்|சமையலறைகள்)/i.test(rawMsg);
+
+    if (isVendorListQuery && !/(add|buy|put|சேர்)/i.test(msg)) {
+      const vendorMap = new Map<string, { id: string; name: string; categories: Set<string>; count: number }>();
+      if (Array.isArray(context.vendors)) {
+        for (const v of context.vendors as Array<Record<string, unknown>>) {
+          const id = String(v.id || "");
+          const name = String(v.businessName || v.name || "Kitchen");
+          if (id && name) {
+            vendorMap.set(id, { id, name, categories: new Set<string>(), count: 0 });
+          }
+        }
+      }
+      for (const p of products) {
+        const vId = pVendorId(p);
+        const vName = pVendor(p);
+        if (vName && vName !== "Verified kitchen") {
+          let entry = vendorMap.get(vId) || Array.from(vendorMap.values()).find((v) => v.name.toLowerCase() === vName.toLowerCase());
+          if (!entry) {
+            entry = { id: vId || vName, name: vName, categories: new Set<string>(), count: 0 };
+            vendorMap.set(entry.id, entry);
+          }
+          entry.count++;
+          if (p.category) entry.categories.add(String(p.category));
+        }
+      }
+
+      const vendorList = Array.from(vendorMap.values());
+      if (vendorList.length > 0) {
+        const vendorLines = vendorList.map((v) => {
+          const cats = Array.from(v.categories).slice(0, 3).join(", ");
+          return `• **${v.name}**${cats ? ` (${cats})` : ""}${v.count > 0 ? ` – ${v.count} item${v.count === 1 ? "" : "s"} available` : ""}`;
+        }).join("\n");
+
+        base.reply = isTamil
+          ? `உங்கள் பகுதிக்கு அருகில் கிடைக்கும் சரிபார்க்கப்பட்ட சமையலறைகள் மற்றும் விற்பனையாளர்கள் இதோ:\n\n${vendorLines}\n\nஎந்த சமையலறையின் உணவுகளைப் பார்க்க விரும்புகிறீர்கள் என்று சொல்லுங்கள்!`
+          : `Here are the verified kitchens and home chefs available near your address:\n\n${vendorLines}\n\nTell me which kitchen you'd like to explore, or ask for any specific dish!`;
+
+        const sampleProductIds: string[] = [];
+        for (const v of vendorList) {
+          const vProd = products.find((p) => pVendorId(p) === v.id || pVendor(p).toLowerCase() === v.name.toLowerCase());
+          if (vProd && pStock(vProd) > 0) sampleProductIds.push(pId(vProd));
+        }
+        base.selectedProductIds = sampleProductIds.slice(0, 6);
+        base.intent = "browse";
+        return base;
+      } else {
+        base.reply = isTamil
+          ? "உங்கள் பகுதிக்கு அருகில் தற்போது செயலில் உள்ள சமையலறைகள் எதுவும் கிடைக்கவில்லை."
+          : "There are currently no active verified kitchens listed in your delivery area.";
+        base.intent = "answer";
+        return base;
+      }
+    }
+
+    // 4. Unclear request (1.4 Unclear request)
+    if (/(^|\b)(add\s+(an?\s+)?item(\s+to\s+(my\s+)?(cart|basket))?|add\s+something|put\s+something|கூடையில்\s*(ஒரு\s*)?பொருள்\s*சேர்)($|\b)/i.test(msg)) {
+      base.reply = isTamil
+        ? "எந்தப் பொருளை உங்கள் கூடையில் சேர்க்க விரும்புகிறீர்கள்? அருகிலுள்ள சரிபார்க்கப்பட்ட சமையலறைகளிலிருந்து சில புதிய பரிந்துரைகள் இதோ:"
+        : "Which product would you like to add to your cart? Here are some fresh recommendations from verified kitchens near you:";
+      base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+      base.intent = "clarify";
+      base.clarifyingQuestion = isTamil ? "எந்தப் பொருளைச் சேர்க்க விரும்புகிறீர்கள்?" : "Which product would you like to add?";
+      return base;
+    }
+
+    // Extract recently suggested product IDs from conversation history
+    let recentProductIds: string[] = [];
+    for (let i = historyList.length - 1; i >= 0; i--) {
+      const h = historyList[i] as Record<string, unknown> | undefined;
+      if (h && (h.role === "agent" || h.role === "assistant") && Array.isArray(h.productIds) && h.productIds.length > 0) {
+        recentProductIds = (h.productIds as unknown[]).map((id) => String(id)).filter(Boolean);
+        break;
+      }
+    }
+
+    // Check if user is referencing an option/ordinal or answering a clarification
+    // e.g. "Add the first product to cart", "the first option i prefer", "first one", "option 2", "Harish_shop"
+    let targetOrdinal = -1;
+    if (/\b(first|1st|முதல்)\b/i.test(msg) || /\b(option|choice)\s*(1|one)\b/i.test(msg) || /^(the\s+)?1$/i.test(msg.trim())) {
+      targetOrdinal = 0;
+    } else if (/\b(second|2nd|இரண்டாவது)\b/i.test(msg) || /\b(option|choice)\s*(2|two)\b/i.test(msg) || /^(the\s+)?2$/i.test(msg.trim())) {
+      targetOrdinal = 1;
+    } else if (/\b(third|3rd|மூன்றாவது)\b/i.test(msg) || /\b(option|choice)\s*(3|three)\b/i.test(msg) || /^(the\s+)?3$/i.test(msg.trim())) {
+      targetOrdinal = 2;
+    } else if (/\b(fourth|4th|நான்காவது)\b/i.test(msg) || /\b(option|choice)\s*(4|four)\b/i.test(msg) || /^(the\s+)?4$/i.test(msg.trim())) {
+      targetOrdinal = 3;
+    }
+
+    // Check if user named a vendor from recentProductIds (e.g. "Harish_shop" or "Praga's Bakery")
+    if (targetOrdinal === -1 && recentProductIds.length > 0) {
+      for (let idx = 0; idx < recentProductIds.length; idx++) {
+        const prod = products.find((p) => pId(p) === recentProductIds[idx]);
+        if (prod) {
+          const vName = pVendor(prod).toLowerCase();
+          const cleanV = vName.replace(/[^a-z0-9]/g, "");
+          const cleanM = msg.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if ((cleanV.length >= 3 && cleanM.includes(cleanV)) || (vName.length >= 3 && msg.toLowerCase().includes(vName))) {
+            targetOrdinal = idx;
+            break;
+          }
+        }
+      }
+    }
+
+    const hasSelectionWord = /\b(prefer|choice|choose|select|pick|take|this\s+one|that\s+one|first\s+option|second\s+option)\b/i.test(msg);
+    const isSelectionAnswer = recentProductIds.length > 0 && (targetOrdinal !== -1 || hasSelectionWord);
+
+    // 5. Natural Language Add to Cart or Option Selection
+    const isAddIntent = /(add|put|buy|want|order|take|சேர்|வேண்டும்|வேணும்)/i.test(msg) || isSelectionAnswer;
+    if (isAddIntent) {
+      let requestedQty = 1;
+      const numMatch = msg.match(/\b(\d+)\s*(pack|packs|packet|packets|bottles?|units?|pieces?|box|boxes)?\b/i);
+      if (numMatch) {
+        requestedQty = Math.max(1, parseInt(numMatch[1], 10));
+      } else if (/\btwo\b|இரண்டு/i.test(msg)) {
+        requestedQty = 2;
+      } else if (/\bthree\b|மூன்று/i.test(msg)) {
+        requestedQty = 3;
+      } else if (/\bfour\b|நான்கு/i.test(msg)) {
+        requestedQty = 4;
+      } else if (/\bfive\b|ஐந்து/i.test(msg)) {
+        requestedQty = 5;
+      }
+
+      // Check current cart's kitchen for single-kitchen rule
+      let existingVendorId: string | null = null;
+      let existingVendorName = "your current kitchen";
+      for (const it of cartList) {
+        const itemId = String(it.menu_item_id || it.productId || it.item_id || "");
+        const prod = products.find((p) => pId(p) === itemId);
+        if (prod) {
+          existingVendorId = pVendorId(prod);
+          existingVendorName = pVendor(prod);
+          break;
+        }
+      }
+
+      // Thoroughly clean query to extract product search term
+      let term = msg
+        // Remove conversational preambles & selection phrases
+        .replace(/\b(can\s+you|could\s+you|please|kindly|i\s+want\s+to|i\s+want|i\s+need\s+to|i\s+need|i'd\s+like\s+to|i'd\s+like|i\s+prefer|prefer|i\s+choose|choose|i\s+select|select|i'll\s+take|take|give\s+me|get\s+me)\b/gi, "")
+        // Remove destination phrases with prepositions
+        .replace(/\b(into|in|to|on)\s+(the\s+|my\s+|this\s+|our\s+)?(cart|basket)\b/gi, "")
+        .replace(/\b(into|in|to)\s*(cart|basket)\b/gi, "")
+        .replace(/\b(the\s+|my\s+|this\s+)?(cart|basket)\b/gi, "")
+        // Remove add actions
+        .replace(/\b(add|put|buy|want|order|place|சேர்|கூடையில்|எனக்கு|வேண்டும்|வேணும்)\b/gi, "")
+        // Remove ordinals & selection words
+        .replace(/\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|top|last|one|two|three|four)\b/gi, "")
+        .replace(/\b(option|options|choice|choices)\b/gi, "")
+        // Remove quantity descriptors
+        .replace(/\b(packs?|packets?|bottles?|units?|pieces?|box|boxes)\s+of\b/gi, "")
+        .replace(/\b(packs?|packets?|bottles?|units?|pieces?|box|boxes)\b/gi, "")
+        .replace(/\b\d+\b/g, "")
+        // Remove generic noun references
+        .replace(/\b(product|products|item|items|dish|dishes|food)\b/gi, "")
+        // Remove leading/trailing articles and determiners
+        .replace(/^(the|a|an|some|this|that|these|those|it)\s+/i, "")
+        .replace(/\s+(the|a|an|some|this|that|these|those|it)$/i, "")
+        .replace(/^(the|a|an|some|this|that|these|those|it)$/i, "")
+        .trim();
+
+      while (/^(the|a|an|some|this|that|these|those|it)\s+/i.test(term)) {
+        term = term.replace(/^(the|a|an|some|this|that|these|those|it)\s+/i, "").trim();
+      }
+
+      const isGenericReference = /^(the\s+)?(first|second|third|fourth|1st|2nd|3rd|4th|top|last)?\s*(product|item|dish|food|one|it|this|that|these|options?|choice)?$/i.test(term) || !term;
+
+      // Handle ordinal/context selection (e.g. "Add the first product to cart", "the first option i prefer", "first one")
+      if ((targetOrdinal !== -1 || isGenericReference) && recentProductIds.length > 0) {
+        const selectedIdx = targetOrdinal >= 0 ? targetOrdinal : 0;
+        const targetId = recentProductIds[selectedIdx] || recentProductIds[0];
+        const matched = products.find((p) => pId(p) === targetId);
+        if (matched) {
+          const stock = pStock(matched);
+          if (stock <= 0) {
+            const alternatives = products.filter((p) => pId(p) !== pId(matched) && pStock(p) > 0 && String(p.category || "").toLowerCase() === String(matched.category || "").toLowerCase());
+            base.reply = isTamil
+              ? `${pName(matched)} தற்போது இருப்பில் இல்லை. அருகிலுள்ள சில மாற்று உணவுகள் இதோ:`
+              : `${pName(matched)} from ${pVendor(matched)} is currently out of stock. Here are similar available alternatives near you:`;
+            base.selectedProductIds = (alternatives.length ? alternatives : products.filter((p) => pStock(p) > 0)).slice(0, 4).map(pId);
+            base.intent = "answer";
+            return base;
+          }
+
+          if (requestedQty > stock) {
+            base.reply = isTamil
+              ? `${pName(matched)} இப்போது ${stock} மட்டுமே இருப்பில் உள்ளது. ${stock} சேர்க்கவா?`
+              : `Only ${stock} pack(s) of ${pName(matched)} are available right now. Would you like me to add ${stock} instead?`;
+            base.selectedProductIds = [pId(matched)];
+            base.intent = "clarify";
+            base.clarifyingQuestion = `Add ${stock} instead?`;
+            return base;
+          }
+
+          if (existingVendorId && pVendorId(matched) && existingVendorId !== pVendorId(matched)) {
+            base.kitchenConflict = {
+              currentVendorName: existingVendorName,
+              requestedVendorName: pVendor(matched),
+              conflictingProductId: pId(matched),
+              requestedQuantity: requestedQty,
+            };
+            base.reply = isTamil
+              ? `உங்கள் கூடையில் ஏற்கனவே **${existingVendorName}** உணவுகள் உள்ளன. சுடச்சுட மற்றும் சரியான நேரத்தில் வழங்க ஒரு ஆர்டருக்கு ஒரு சமையலறை மட்டுமே அனுமதிக்கப்படும். தற்போதைய கூடையை வைத்திருக்க விரும்புகிறீர்களா அல்லது **${pVendor(matched)}** இலிருந்து புதிய கூடையைத் தொடங்கவா?`
+              : `Your cart currently contains items from **${existingVendorName}**. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery. Would you like to keep your current cart or start a new cart with items from **${pVendor(matched)}**?`;
+            base.intent = "clarify";
+            base.selectedProductIds = [pId(matched)];
+            return base;
+          }
+
+          const matchedId = pId(matched);
+          base.basketProductIds = [matchedId];
+          base.basketItems = [{ productId: matchedId, quantity: requestedQty }];
+          base.selectedProductIds = [matchedId];
+          base.reply = isTamil
+            ? `உங்கள் கூடையில் ${requestedQty > 1 ? `${requestedQty} ` : ""}${pName(matched)} சேர்க்கப்பட்டது. கூடையைப் பார்க்கவும்.`
+            : `Added ${requestedQty > 1 ? `${requestedQty} packs of ` : ""}${pName(matched)} to your cart. View cart.`;
+          base.intent = "add_to_basket";
+          return base;
+        }
+      }
+
+      if (/பால்/i.test(rawMsg)) term = "milk";
+      else if (/முட்டை/i.test(rawMsg)) term = "egg";
+      else if (/தயிர்/i.test(rawMsg)) term = "curd";
+      else if (/வெண்ணெய்/i.test(rawMsg)) term = "butter";
+      else if (/தோசை/i.test(rawMsg)) term = "dosa";
+      else if (/இட்லி/i.test(rawMsg)) term = "idli";
+
+      if (!term || term.length < 2) {
+        base.reply = isTamil
+          ? "எந்தப் பொருளை உங்கள் கூடையில் சேர்க்க விரும்புகிறீர்கள்? அருகிலுள்ள சமையலறைகளிலிருந்து சில புதிய பரிந்துரைகள் இதோ:"
+          : "Which product would you like to add to your cart? Here are some fresh recommendations from verified kitchens near you:";
+        base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+        base.intent = "clarify";
+        base.clarifyingQuestion = "Which product would you like to add?";
+        return base;
+      }
+
+      const STOP_WORDS = new Set([
+        "the", "a", "an", "in", "on", "at", "to", "for", "of", "and", "or", "with",
+        "from", "my", "this", "that", "it", "some", "item", "product", "dish", "food"
+      ]);
+      const queryWords = term.toLowerCase().split(/\s+/).filter((w) => w.length > 1 && !STOP_WORDS.has(w));
+
+      const scoredMatches = products.map((p) => {
+        const name = pName(p).toLowerCase();
+        const category = String(p.category || "").toLowerCase();
+        const vendor = pVendor(p).toLowerCase();
+        const fullText = `${name} ${category} ${vendor}`;
+
+        // 1. Exact name match
+        if (name === term) return { p, score: 1000 };
+        // 2. Name contains whole term
+        if (name.includes(term)) return { p, score: 500 };
+        // 3. Full text contains whole term
+        if (fullText.includes(term)) return { p, score: 300 };
+
+        // 4. Word-by-word matching
+        let score = 0;
+        let matchedWordCount = 0;
+        for (const w of queryWords) {
+          const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const wordBoundary = new RegExp(`\\b${escaped}\\b`, "i");
+          if (wordBoundary.test(name)) {
+            score += 100;
+            matchedWordCount++;
+          } else if (name.includes(w)) {
+            score += 60;
+            matchedWordCount++;
+          } else if (wordBoundary.test(fullText)) {
+            score += 40;
+            matchedWordCount++;
+          } else if (fullText.includes(w)) {
+            score += 20;
+            matchedWordCount++;
+          }
+        }
+
+        if (matchedWordCount === 0) return { p, score: 0 };
+        return { p, score };
+      }).filter((m) => m.score >= 60).sort((a, b) => b.score - a.score);
+
+      const matches = scoredMatches.map((m) => m.p);
+
+      // 1.9 Product not found (e.g. "unicorn cake")
+      if (matches.length === 0) {
+        base.reply = isTamil
+          ? `'${term}' அருகிலுள்ள எந்த சமையலறையிலும் கிடைக்கவில்லை. உங்களுக்குப் பிடித்தமான சில பிரபலமான உணவுகள் இதோ:`
+          : `I couldn't find '${term}' from any verified kitchens near your address. Here are some popular available items you might like:`;
+        base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+        base.intent = "answer";
+        return base;
+      }
+
+      // 1.5 Multiple matches handling
+      const isGenericQuery = /^(eggs?|milk|cookies?|bread|rice|dosa|idli|curd)$/i.test(term);
+
+      // If multiple vendors sell the exact item, check if customer already has items from one of them in their cart
+      let resolvedMatch = matches[0];
+      let hasSingleKitchenPreference = false;
+      if (matches.length > 1 && existingVendorId) {
+        const sameKitchen = matches.find((m) => pVendorId(m) === existingVendorId);
+        if (sameKitchen) {
+          resolvedMatch = sameKitchen;
+          hasSingleKitchenPreference = true;
+        }
+      }
+
+      if (!hasSingleKitchenPreference && matches.length > 1 && (isGenericQuery || scoredMatches[0].score === scoredMatches[1].score)) {
+        base.reply = isTamil
+          ? `அருகிலுள்ள சமையலறைகளில் பல வகையான '${term}' கிடைக்கின்றன. எதை உங்கள் கூடையில் சேர்க்க விரும்புகிறீர்கள்?`
+          : `I found several ${term} options from nearby kitchens. Which one would you like to add?`;
+        base.selectedProductIds = matches.slice(0, 4).map(pId);
+        base.intent = "clarify";
+        base.clarifyingQuestion = isTamil ? `எந்த ${term} வகையை விரும்புகிறீர்கள்?` : `Which ${term} option would you prefer?`;
+        return base;
+      }
+
+      const matched = resolvedMatch;
+      const stock = pStock(matched);
+
+      // 1.8 Out of stock or closed vendor
+      if (stock <= 0) {
+        const alternatives = products.filter((p) => pId(p) !== pId(matched) && pStock(p) > 0 && String(p.category || "").toLowerCase() === String(matched.category || "").toLowerCase());
+        base.reply = isTamil
+          ? `${pName(matched)} தற்போது இருப்பில் இல்லை. அருகிலுள்ள சில மாற்று உணவுகள் இதோ:`
+          : `${pName(matched)} from ${pVendor(matched)} is currently out of stock. Here are similar available alternatives near you:`;
+        base.selectedProductIds = (alternatives.length ? alternatives : products.filter((p) => pStock(p) > 0)).slice(0, 4).map(pId);
+        base.intent = "answer";
+        return base;
+      }
+
+      // 1.6 Quantity validation
+      if (requestedQty > stock) {
+        base.reply = isTamil
+          ? `${pName(matched)} இப்போது ${stock} மட்டுமே இருப்பில் உள்ளது. ${stock} சேர்க்கவா?`
+          : `Only ${stock} pack(s) of ${pName(matched)} are available right now. Would you like me to add ${stock} instead?`;
+        base.selectedProductIds = [pId(matched)];
+        base.intent = "clarify";
+        base.clarifyingQuestion = `Add ${stock} instead?`;
+        return base;
+      }
+
+      // 1.7 One kitchen per order restriction
+      if (existingVendorId && pVendorId(matched) && existingVendorId !== pVendorId(matched)) {
+        base.kitchenConflict = {
+          currentVendorName: existingVendorName,
+          requestedVendorName: pVendor(matched),
+          conflictingProductId: pId(matched),
+          requestedQuantity: requestedQty,
+        };
+        base.reply = isTamil
+          ? `உங்கள் கூடையில் ஏற்கனவே **${existingVendorName}** உணவுகள் உள்ளன. சுடச்சுட மற்றும் சரியான நேரத்தில் வழங்க ஒரு ஆர்டருக்கு ஒரு சமையலறை மட்டுமே அனுமதிக்கப்படும். தற்போதைய கூடையை வைத்திருக்க விரும்புகிறீர்களா அல்லது **${pVendor(matched)}** இலிருந்து புதிய கூடையைத் தொடங்கவா?`
+          : `Your cart currently contains items from **${existingVendorName}**. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery. Would you like to keep your current cart or start a new cart with items from **${pVendor(matched)}**?`;
+        base.intent = "clarify";
+        base.selectedProductIds = [pId(matched)];
+        return base;
+      }
+
+      const matchedId = pId(matched);
+      base.basketProductIds = [matchedId];
+      base.basketItems = [{ productId: matchedId, quantity: requestedQty }];
+      base.selectedProductIds = [matchedId];
+      base.reply = isTamil
+        ? `உங்கள் கூடையில் ${requestedQty > 1 ? `${requestedQty} ` : ""}${pName(matched)} சேர்க்கப்பட்டது. கூடையைப் பார்க்கவும்.`
+        : `Added ${requestedQty > 1 ? `${requestedQty} packs of ` : ""}${pName(matched)} to your cart. View cart.`;
+      base.intent = "add_to_basket";
+      return base;
+    }
+
+    // 6. Discovery queries (1.1 Find nearby items)
+    let discTerm = msg
+      .replace(/\b(track|tracking|show\s+me|find|what\s+is\s+available|available|near\s+me|nearby|around\s+me|options?|dishes|foods?|காட்டு|உள்ளதா)\b/gi, "")
+      .trim();
+    if (/பால்/i.test(rawMsg)) discTerm = "milk";
+    else if (/முட்டை/i.test(rawMsg)) discTerm = "egg";
+    else if (/தயிர்/i.test(rawMsg)) discTerm = "curd";
+
+    if (discTerm && discTerm.length > 1) {
+      const discWords = discTerm.split(/\s+/).filter((w) => w.length > 1);
+      const matches = products.filter((p) => {
+        const hay = `${pName(p)} ${String(p.category || "")} ${pVendor(p)}`.toLowerCase();
+        return pStock(p) > 0 && discWords.some((w) => hay.includes(w));
+      });
+      if (matches.length > 0) {
+        base.reply = isTamil
+          ? `உங்கள் பகுதிக்கு அருகில் கிடைக்கும் ${discTerm} இதோ: ${matches.slice(0, 3).map(pName).join(", ")}. கீழே உள்ளவற்றில் எளிதாக கூடையில் சேர்க்கலாம்.`
+          : `Here are verified ${discTerm} options available near your location: ${matches.slice(0, 3).map(pName).join(", ")}. You can add them directly to your basket below.`;
+        base.selectedProductIds = matches.slice(0, 6).map(pId);
+        base.intent = "browse";
+        return base;
+      }
+    }
+
     if (products.length > 0) {
-      const topProducts = products.slice(0, 4);
-      const topIds = topProducts.map((p) => String(p.id || p.item_id || "")).filter(Boolean);
-      base.reply = `Here are some popular home-cooked dishes available near you: ${topProducts.map((p) => String(p.name || p.item_name || "Dish")).join(", ")}.`;
+      const topProducts = products.filter((p) => pStock(p) > 0).slice(0, 4);
+      const topIds = topProducts.map(pId);
+      base.reply = isTamil
+        ? `உங்கள் பகுதிக்கு அருகில் கிடைக்கும் பிரபலமான வீட்டு உணவுகள் இதோ: ${topProducts.map(pName).join(", ")}.`
+        : `Here are some popular home-cooked dishes available near you: ${topProducts.map(pName).join(", ")}.`;
       base.selectedProductIds = topIds;
       base.intent = "recommend";
       return base;
     }
 
-    base.reply = "Hello! I'm She Agent, your personal shopping copilot. Ask me about fresh meals, schedules, or tracking your orders!";
+    base.reply = isTamil
+      ? "வணக்கம்! நான் She Agent, உங்கள் தனிப்பட்ட ஷாப்பிங் உதவியாளர். உணவு, ஆர்டர்கள் அல்லது திட்டமிடல் பற்றி என்னிடம் கேளுங்கள்!"
+      : "Hello! I'm She Agent, your personal shopping copilot. Ask me about fresh meals, schedules, or tracking your orders!";
     base.intent = "answer";
     return base;
   }
@@ -585,6 +1431,69 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
   base.reply = "Hello! She Agent is ready to assist with operational queries, live orders, and tickets across the platform.";
   base.intent = "answer";
   return base;
+}
+
+async function persistAgentTurn(
+  db: SupabaseClient | null,
+  auth: Authorised,
+  conversationId: string | null,
+  task: string,
+  userMessage: string | undefined,
+  result: Record<string, unknown>
+) {
+  if (!db || auth.demo || !auth.profile?.id) return;
+  try {
+    const replyText = typeof result.reply === "string" ? result.reply : typeof result.summary === "string" ? result.summary : "";
+    if (conversationId && replyText) {
+      await saveAgentMessage(db, {
+        conversationId,
+        actorId: auth.profile.id,
+        messageRole: "assistant",
+        content: replyText,
+        safeContext: {
+          intent: result.intent,
+          selectedProductIds: result.selectedProductIds,
+          basketProductIds: result.basketProductIds,
+          budget: result.budget,
+          navigateTo: result.navigateTo,
+          targetOrderId: result.targetOrderId,
+          selectableOrders: result.selectableOrders,
+        },
+      });
+    }
+
+    const isConsequential = task === "cancellation_review" || task === "quality_complaint" || Boolean(result.createTicket);
+    const approvalStatus = (task === "cancellation_review" || task === "quality_complaint") ? "pending" : "not_required";
+
+    await recordAiAction(db, {
+      actorId: auth.profile.id,
+      agentType: "she_agent",
+      task,
+      inputContext: { message: userMessage, role: auth.role },
+      recommendation: result,
+      consequential: isConsequential,
+      approvalStatus,
+    });
+  } catch (err) {
+    console.warn("[She Agent] Failed to persist turn to database:", err);
+  }
+}
+
+export async function GET(request: Request) {
+  try {
+    const auth = await authoriseRole(request, {});
+    if (auth.demo || !auth.profile?.id) {
+      return NextResponse.json({ conversationId: null, messages: [] });
+    }
+    const admin = adminClient();
+    const db = admin || auth.supabase;
+    const url = new URL(request.url);
+    const requestedConvId = url.searchParams.get("conversationId");
+    const history = await loadConversationHistory(db, auth.profile.id, requestedConvId);
+    return NextResponse.json(history);
+  } catch {
+    return NextResponse.json({ conversationId: null, messages: [] });
+  }
 }
 
 export async function POST(request: Request) {
@@ -595,7 +1504,9 @@ export async function POST(request: Request) {
   // The data queries start now and finish while the first model call is in flight (the model does not need them until it asks for a tool).
   const contextPromise = loadAuthorisedContext(auth);
   contextPromise.catch(() => undefined);
-  const safeFallbackContext = { role: auth.role, live: false, context: safeDemoContext(auth.role, body.context || {}) as Record<string, unknown> };
+  // If this person's own data cannot be loaded, the agent answers with NO data. It never falls back to data sent by the browser,
+  // so what it knows about a live account always comes from the database under that account's own sign-in.
+  const safeFallbackContext = { role: auth.role, live: false, context: safeDemoContext(auth.role, {}) as Record<string, unknown> };
   const getContext = async () => {
     try {
       return await contextPromise;
@@ -618,6 +1529,20 @@ export async function POST(request: Request) {
   const apiKey = process.env.URUV_API_KEY || process.env.URV_API_KEY || process.env.AI_API_KEY || process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY;
 
   const admin = adminClient();
+  const db = admin || (!auth.demo ? auth.supabase : null);
+  let activeConversationId: string | null = null;
+  if (db && !auth.demo && auth.profile?.id) {
+    activeConversationId = await getOrCreateConversation(db, auth.profile.id, auth.role, body.conversationId);
+    if (activeConversationId && body.message) {
+      await saveAgentMessage(db, {
+        conversationId: activeConversationId,
+        actorId: auth.profile.id,
+        messageRole: "user",
+        content: body.message,
+      });
+    }
+  }
+
   const effectiveVendorId = !auth.demo
     ? auth.profile.vendor_id
     : (((body.context?.vendor as { id?: string } | undefined)?.id) || ((auth.context?.vendor as { id?: string } | undefined)?.id) || ((body.context as { vendorId?: string } | undefined)?.vendorId) || null);
@@ -696,6 +1621,11 @@ export async function POST(request: Request) {
               done = { validated, scope: loaded.context.scope };
             }
 
+            if (activeConversationId) {
+              done.validated.conversationId = activeConversationId;
+            }
+            await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, done.validated as unknown as Record<string, unknown>);
+
             if (auth.role === "vendor" && effectiveVendorId && admin) {
               void deductVendorAiCredits(admin, effectiveVendorId, aiAction, "She Agent conversation").catch((err) => console.warn("[She Agent] Failed to deduct credits:", err));
             }
@@ -705,6 +1635,10 @@ export async function POST(request: Request) {
             try {
               const loaded = await getContext();
               const fallback = groundedCommerceFallback(body, loaded.role, loaded.context);
+              if (activeConversationId) {
+                fallback.conversationId = activeConversationId;
+              }
+              await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, fallback as unknown as Record<string, unknown>);
               send({ type: "reply", text: fallback.reply });
               send({ type: "result", source: "assistant", scope: loaded.context.scope, result: fallback });
             } catch {
@@ -733,6 +1667,11 @@ export async function POST(request: Request) {
         done = { validated, scope: loaded.context.scope };
       }
 
+      if (activeConversationId) {
+        done.validated.conversationId = activeConversationId;
+      }
+      await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, done.validated as unknown as Record<string, unknown>);
+
       if (auth.role === "vendor" && effectiveVendorId && admin) {
         await deductVendorAiCredits(admin, effectiveVendorId, aiAction, "She Agent conversation").catch((err) => console.warn("[She Agent] Failed to deduct credits:", err));
       }
@@ -742,6 +1681,10 @@ export async function POST(request: Request) {
       try {
         const loaded = await getContext();
         const fallback = groundedCommerceFallback(body, loaded.role, loaded.context);
+        if (activeConversationId) {
+          fallback.conversationId = activeConversationId;
+        }
+        await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, fallback as unknown as Record<string, unknown>);
         return NextResponse.json({ source: "assistant", scope: loaded.context.scope, result: fallback });
       } catch {
         return NextResponse.json({ error: failureFor(error) }, { status: 502 });
@@ -749,7 +1692,12 @@ export async function POST(request: Request) {
     }
   }
 
-  if (!apiKey) { const early = await getContext(); return NextResponse.json({ source: "assistant", scope: early.context.scope, result: controlledFallback({ ...body, role: early.role, context: nutrition ? body.context : early.context }) }); }
+  if (!apiKey) {
+    const early = await getContext();
+    const fallback = controlledFallback({ ...body, role: early.role, context: nutrition ? body.context : early.context });
+    await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, fallback as Record<string, unknown>);
+    return NextResponse.json({ source: "assistant", scope: early.context.scope, result: fallback });
+  }
 
   const access = await getContext();
   const nutritionInput = nutrition ? { productName: body.context?.productName, category: body.context?.category, amount: body.context?.amount, measurementUnit: body.context?.measurementUnit, servingLabel: body.context?.servingLabel, nutritionSource: body.context?.nutritionSource } : undefined;
@@ -904,18 +1852,28 @@ export async function POST(request: Request) {
     if (nutrition) {
       const available = parsed.nutritionAvailable === true && Boolean(parsed.nutrition);
       if (!available || !parsed.nutrition || !nutritionLooksConsistent(parsed.nutrition)) {
+        await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, { ...parsed, nutritionAvailable: false, nutrition: null });
         return NextResponse.json({ source: "assistant", scope: access.context.scope, result: { ...parsed, nutritionAvailable: false, nutrition: null }, warning: "Nutrition needs a human review." });
       }
     }
-    if (qualityComplaint && (!parsed.quality || typeof parsed.quality.recommendedRefundPercent !== "number")) return NextResponse.json({ source: "review", result: controlledFallback(body), warning: "The image assessment needs a manual review." });
+    if (qualityComplaint && (!parsed.quality || typeof parsed.quality.recommendedRefundPercent !== "number")) {
+      const fallback = controlledFallback(body);
+      await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, fallback as Record<string, unknown>);
+      return NextResponse.json({ source: "review", result: fallback, warning: "The image assessment needs a manual review." });
+    }
     if (commerce) {
       const validated = validateCommerceResult(parsed as unknown as CommerceResult, access.context as Record<string, unknown>, access.role);
       if (access.role === "customer" && Array.isArray(validated.memoryUpdates)) await persistCustomerMemory(request, validated.memoryUpdates);
+      if (activeConversationId) {
+        validated.conversationId = activeConversationId;
+      }
+      await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, validated as unknown as Record<string, unknown>);
       return NextResponse.json({ source: "assistant", scope: access.context.scope, result: validated });
     }
     if (auth.role === "vendor" && effectiveVendorId && admin) {
       await deductVendorAiCredits(admin, effectiveVendorId, aiAction, `She Agent task: ${requestedTask}`);
     }
+    await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, parsed as Record<string, unknown>);
     return NextResponse.json({ source: "assistant", scope: access.context.scope, result: parsed });
   } catch {
     if (commerce) return NextResponse.json({ error: "She Agent could not complete that request. Please try again." }, { status: 502 });
