@@ -1,0 +1,34 @@
+import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { generateWeeklyStatements } from "@/lib/invoice-server";
+
+export const dynamic = "force-dynamic";
+
+function sameSecret(given: string | null, secret: string) {
+  if (!given) return false;
+  const a = Buffer.from(given), b = Buffer.from(secret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Run every Monday morning (Indian time). Builds the statement of the Monday to Sunday week that just ended for every vendor with a payout
+ * due that Wednesday, saves the PDF to the vendor's Settlements page and emails it. Safe to run again (a vendor with a statement for that
+ * week is skipped). Optional: ?week=YYYY-MM-DD (any date in the week to build) and ?force=1 (rebuild an existing statement).
+ */
+export async function POST(request: Request) {
+  const secret = process.env.CRON_SECRET;
+  if (secret && !sameSecret(request.headers.get("x-cron-secret"), secret)) return NextResponse.json({ error: "Not allowed" }, { status: 401 });
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, service = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !service) return NextResponse.json({ error: "Supabase not configured." }, { status: 503 });
+  const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
+  const params = new URL(request.url).searchParams;
+  const week = params.get("week");
+  if (week && !/^\d{4}-\d{2}-\d{2}$/.test(week)) return NextResponse.json({ error: "week must be YYYY-MM-DD" }, { status: 400 });
+  try {
+    return NextResponse.json({ ok: true, ...(await generateWeeklyStatements(admin, { weekStart: week || undefined, force: params.get("force") === "1" })) });
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+  }
+}
+export async function GET(request: Request) { return POST(request); }
