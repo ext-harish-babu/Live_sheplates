@@ -68,7 +68,7 @@ export async function POST(request: Request) {
   };
   try {
     const json = await uruvChat({
-      model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-chat",
+      model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy",
       messages: [
         { role: "system", content: "Convert a vendor product/grocery list into clean catalogue draft rows. Preserve product names faithfully. Infer only obvious categories and pack descriptions. If price or stock are absent, return 0 for price and 1 for stock. Never invent brands, claims or nutrition. The vendor will review every row before publication." },
         { role: "user", content: `Default category: ${body.defaultCategory || "Groceries"}\n\nList:\n${raw}` },

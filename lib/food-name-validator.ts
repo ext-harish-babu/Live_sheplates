@@ -147,7 +147,7 @@ export async function classifyFoodNameWithAI(
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: process.env.AI_CHAT_MODEL || process.env.URUV_CHAT_MODEL || "uruv-chat",
+        model: process.env.AI_CHAT_MODEL || process.env.URUV_CHAT_MODEL || "uruv-heavy",
         messages: [
           { role: "system", content: FOOD_CLASSIFY_SYSTEM },
           { role: "user", content: `Product name: "${name}"\nCategory on platform: "${category}"` },

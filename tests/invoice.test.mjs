@@ -144,3 +144,11 @@ test("routes: invoices are limited to the customer, the vendor and staff; statem
   const sql = read("supabase/V9_37_INVOICES_AND_STATEMENTS.sql");
   assert.match(sql, /order_invoices/); assert.match(sql, /unique \(vendor_id, week_start\)/); assert.match(sql, /next_document_no/);
 });
+
+test("no code default or example file points at a model the AI service refuses", () => {
+  const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  for (const file of [".env.example", "deploy/hostinger/env.production.example", "supabase/SETUP.md", "app/api/agent/route.ts", "app/api/food-attributes/route.ts", "app/api/catalogue-import/route.ts", "app/api/nutrition-fill/route.ts", "lib/she-agent-commerce-runtime.ts", "lib/food-name-validator.ts"]) {
+    assert.doesNotMatch(read(file), /uruv-chat/, `${file} still names the model the AI service refuses`);
+  }
+  assert.match(read(".env.example"), /AI_MODEL=uruv-heavy/);
+});

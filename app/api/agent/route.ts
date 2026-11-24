@@ -1700,7 +1700,7 @@ export async function POST(request: Request) {
     const runCommerce = async (onReply?: (replySoFar: string) => void) => {
       const result = await runToolDrivenCommerceAgent({
         apiKey: apiKey!,
-        model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-chat",
+        model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy",
         role: auth.role,
         message: body.message || "",
         history: (body.history || []).slice(-12),
@@ -1928,7 +1928,7 @@ export async function POST(request: Request) {
       ] }]
     : [{ role: "user" as const, content: prompt }];
 
-  const model = process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-chat";
+  const model = process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy";
   const requestBody = {
     model,
     messages,
