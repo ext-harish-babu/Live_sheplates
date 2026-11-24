@@ -151,11 +151,11 @@ function customerTools(): ToolDefinition[] {
           query: { type: "string", description: "Optional product/vendor/category words to match. Use an empty string when filters alone express the request." },
           category: { type: "string", description: "Optional exact or partial category." },
           vendor: { type: "string", description: "Optional vendor name." },
-          max_price: { type: "number", description: "Maximum price for one item when the request implies one." },
-          max_calories: { type: "number", description: "Maximum calories per selling pack." },
+          max_price: { type: "number", description: "Maximum price for one item when the request implies one. Use 0 when there is no price limit." },
+          max_calories: { type: "number", description: "Maximum calories per selling pack. Use 0 when there is no limit." },
           min_protein: { type: "number", description: "Minimum protein grams per selling pack." },
           dietary_tags: { type: "array", items: { type: "string" }, description: "Dietary tags the item should match." },
-          max_distance_km: { type: "number", description: "Optional maximum distance in kilometres." },
+          max_distance_km: { type: "number", description: "Optional maximum distance in kilometres. Use 0 when there is no limit." },
           sort_by: { type: "string", enum: ["relevance", "price_low", "calories_low", "protein_high", "distance_low"] },
           limit: { type: "integer", minimum: 1, maximum: 12 },
         },
@@ -259,10 +259,11 @@ function filterSearch(products: Record<string, unknown>[], args: Record<string, 
     if (terms.length && score === 0) return false;
     if (category && !compact.category.toLowerCase().includes(category)) return false;
     if (vendor && !compact.vendor_name.toLowerCase().includes(vendor)) return false;
-    if (maxPrice >= 0 && compact.price > maxPrice) return false;
-    if (maxCalories >= 0 && (!compact.nutrition_available || compact.calories > maxCalories)) return false;
-    if (minProtein >= 0 && compact.protein_g < minProtein) return false;
-    if (maxDistance >= 0 && compact.distance_km > maxDistance) return false;
+    // The model's answer format forces every field, so it sends 0 to mean "no limit". Only a positive number is a real limit.
+    if (maxPrice > 0 && compact.price > maxPrice) return false;
+    if (maxCalories > 0 && (!compact.nutrition_available || compact.calories > maxCalories)) return false;
+    if (minProtein > 0 && compact.protein_g < minProtein) return false;
+    if (maxDistance > 0 && compact.distance_km > maxDistance) return false;
     if (tags.length && !tags.every((tag) => haystack.includes(tag))) return false;
     return true;
   });
@@ -313,7 +314,7 @@ function executeTool(role: Role, context: Record<string, unknown>, name: string,
         return { ...compact, quantity, line_total: lineTotal, valid: true };
       });
       total = Math.round(total * 100) / 100;
-      return { items, total, currency: "INR", within_budget: budget < 0 || total <= budget + 0.001, budget: budget < 0 ? null : budget, requires_customer_confirmation: true };
+      return { items, total, currency: "INR", within_budget: budget <= 0 || total <= budget + 0.001, budget: budget <= 0 ? null : budget, requires_customer_confirmation: true };
     }
     if (name === "get_order_history") {
       const limit = Math.max(1, Math.min(20, Math.floor(number(args.limit, 10))));
