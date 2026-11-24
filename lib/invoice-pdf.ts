@@ -12,7 +12,7 @@ async function loadLogo(pdf: PDFDocument): Promise<PDFImage | null> {
   try {
     const { readFile } = await import("node:fs/promises");
     const path = await import("node:path");
-    return await pdf.embedPng(await readFile(path.join(process.cwd(), "public", "sheplates-logo.png")));
+    return await pdf.embedPng(await readFile(path.join(process.cwd(), "public", "brand", "sheplates-wordmark-coral.png")));
   } catch { return null; }
 }
 
@@ -41,7 +41,7 @@ async function start(): Promise<Ctx> {
 }
 function header(ctx: Ctx, title: string) {
   ctx.page.drawRectangle({ x: M, y: M, width: W - 2 * M, height: H - 2 * M, borderColor: line, borderWidth: 0.8 });
-  if (ctx.logo) { const h = 34, w = (ctx.logo.width / ctx.logo.height) * h; ctx.page.drawImage(ctx.logo, { x: (W - w) / 2, y: H - M - 44, width: w, height: h }); }
+  if (ctx.logo) { const h = 30, w = (ctx.logo.width / ctx.logo.height) * h; ctx.page.drawImage(ctx.logo, { x: (W - w) / 2, y: H - M - 42, width: w, height: h }); }
   else { const t = "Sheplates"; ctx.page.drawText(t, { x: (W - ctx.b.widthOfTextAtSize(t, 22)) / 2, y: H - M - 36, size: 22, font: ctx.b, color: coral }); }
   hline(ctx, H - M - 54);
   const tw = ctx.b.widthOfTextAtSize(title, 12);
