@@ -12,8 +12,8 @@ function sameSecret(given: string | null, secret: string) {
 }
 
 /**
- * Run every Monday morning (Indian time). Builds the statement of the Monday to Sunday week that just ended for every vendor with a payout
- * due that Wednesday, saves the PDF to the vendor's Settlements page and emails it. Safe to run again (a vendor with a statement for that
+ * Run every Monday morning (Indian time). Builds the statement of the Monday to Sunday week that just ended for every vendor with completed
+ * orders to pay out (an order is paid once, in the first statement after it completes), saves the PDF to the vendor's Settlements page and emails it. Safe to run again (a vendor with a statement for that
  * week is skipped). Optional: ?week=YYYY-MM-DD (any date in the week to build) and ?force=1 (rebuild an existing statement).
  */
 export async function POST(request: Request) {

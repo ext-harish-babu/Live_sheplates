@@ -66,28 +66,46 @@ export function lastFinishedWeek(now = new Date()): { weekStart: string; weekEnd
   return settlementFor(weekStart);
 }
 
+/** What a vendor is paid for one order. Newer orders carry the amounts saved at checkout; older ones are worked out the same way the checkout does. */
+export function payoutForOrder(order: { subtotal?: number | null; vendor_base_total?: number | null; markup_total?: number | null; delivery_fee?: number | null; gst_amount?: number | null; gst_mode?: string | null; commission_amount?: number | null; vendor_payout?: number | null }, vendor: { category: string; gstMode: GstMode; commissionOverride: number | null; planCode?: string | null }) {
+  const food = Number(order.subtotal) || (Number(order.vendor_base_total || 0) + Number(order.markup_total || 0));
+  const delivery = Number(order.delivery_fee || 0);
+  const mode = gstMode(order.gst_mode ?? vendor.gstMode);
+  const gst = Number(order.gst_amount || 0);
+  const saved = order.commission_amount != null && order.vendor_payout != null;
+  const commission = saved ? Number(order.commission_amount) : Math.round(food * commissionPercentFor(vendor.category, vendor.commissionOverride, vendor.planCode)) / 100;
+  const net = saved ? Number(order.vendor_payout) : Math.round((food + delivery + (mode === "vendor" ? gst : 0) - commission) * 100) / 100;
+  return { food, delivery, gstForVendor: mode === "vendor" ? gst : 0, commission, net };
+}
+
+/** How far back a completed order can still be picked up if it finished after its own week's statement was made. */
+const CATCH_UP_DAYS = 28;
+
 /**
- * Builds, stores and emails the statement of every vendor who has a payout due for the week. Safe to run again: a vendor who already
- * has a statement for that week is skipped.
+ * Builds, stores and emails the statement of every vendor who has completed orders to be paid out this week. Orders are the source (an order
+ * counts once it is completed or delivered), and each order is paid in exactly one statement: a vendor who already has a statement for that
+ * week is skipped, and an order that finished late is picked up the next week. Safe to run again.
  */
 export async function generateWeeklyStatements(admin: SupabaseClient, options: { weekStart?: string; now?: Date; force?: boolean } = {}): Promise<WeekResult> {
   const week = options.weekStart ? settlementFor(options.weekStart) : lastFinishedWeek(options.now);
   const result: WeekResult = { ...week, created: 0, skipped: 0, emailed: 0, errors: [] };
-  const payouts = await admin.from("vendor_payouts").select("id,order_id,vendor_id,commission_percent,commission_amount,vendor_payout_amount,payout_status,scheduled_payout_date").eq("scheduled_payout_date", week.payoutDate).neq("payout_status", "reversed");
-  if (payouts.error) { result.errors.push(payouts.error.message); return result; }
-  const rowsByVendor = new Map<string, NonNullable<typeof payouts.data>>();
-  for (const p of payouts.data || []) rowsByVendor.set(p.vendor_id, [...(rowsByVendor.get(p.vendor_id) || []), p]);
-  if (!rowsByVendor.size) return result;
+  const from = addDays(week.weekStart, -CATCH_UP_DAYS);
+  const found = await admin.from("orders").select("id,order_number,vendor_id,scheduled_date,created_at,subtotal,vendor_base_total,markup_total,delivery_fee,gst_amount,gst_mode,commission_amount,vendor_payout").in("status", ["completed", "delivered"]).gte("scheduled_date", from).lte("scheduled_date", week.weekEnd);
+  if (found.error) { result.errors.push(found.error.message); return result; }
+  type OrderRow = NonNullable<typeof found.data>[number];
+  let candidates = (found.data || []) as OrderRow[];
+  if (!candidates.length) return result;
+  const settled = await admin.from("vendor_statement_orders").select("order_id,statement_id").in("order_id", candidates.map((o) => o.id));
+  const settledMap = new Map(((settled.data || []) as Array<{ order_id: string; statement_id: string }>).map((r) => [r.order_id, r.statement_id]));
 
-  const vendorIds = [...rowsByVendor.keys()];
-  const orderIds = (payouts.data || []).map((p) => p.order_id);
-  const [vendorsRes, ordersRes, termsRes, docsRes] = await Promise.all([
+  const vendorIds = [...new Set(candidates.map((o) => o.vendor_id))];
+  const [vendorsRes, termsRes, docsRes, existing] = await Promise.all([
     admin.from("vendors").select("id,name,category,address,locality,owner_id,gst_mode,vendor_plans(code)").in("id", vendorIds),
-    admin.from("orders").select("id,order_number,scheduled_date,subtotal,delivery_fee,gst_amount,gst_mode,created_at").in("id", orderIds),
     admin.from("vendor_commercial_terms").select("vendor_id,commission_percent").in("vendor_id", vendorIds),
     admin.from("vendor_documents").select("vendor_id,document_number").in("vendor_id", vendorIds).eq("document_type", "business_details"),
+    admin.from("vendor_settlement_statements").select("id,vendor_id").eq("week_start", week.weekStart).in("vendor_id", vendorIds),
   ]);
-  const orders = new Map(((ordersRes.data || []) as Array<{ id: string; order_number: string; scheduled_date: string | null; subtotal: number; delivery_fee: number; gst_amount: number; gst_mode: string | null; created_at: string }>).map((o) => [o.id, o]));
+  const existingByVendor = new Map(((existing.data || []) as Array<{ id: string; vendor_id: string }>).map((r) => [r.vendor_id, r.id]));
   const terms = new Map(((termsRes.data || []) as Array<{ vendor_id: string; commission_percent: number | null }>).map((t) => [t.vendor_id, t.commission_percent]));
   const gstins = new Map<string, string>();
   for (const d of (docsRes.data || []) as Array<{ vendor_id: string; document_number: string | null }>) { const n = String(d.document_number || "").trim().toUpperCase(); if (GSTIN.test(n)) gstins.set(d.vendor_id, n); }
@@ -97,17 +115,19 @@ export async function generateWeeklyStatements(admin: SupabaseClient, options: {
 
   for (const v of (vendorsRes.data || []) as unknown as Array<{ id: string; name: string; category: string | null; address: string | null; locality: string | null; owner_id: string | null; gst_mode: string | null; vendor_plans: { code: string } | { code: string }[] | null }>) {
     try {
-      const have = await admin.from("vendor_settlement_statements").select("id").eq("vendor_id", v.id).eq("week_start", week.weekStart).maybeSingle();
-      if (have.data && !options.force) { result.skipped++; continue; }
+      const have = existingByVendor.get(v.id);
+      if (have && !options.force) { result.skipped++; continue; }
+      if (have && options.force) await admin.from("vendor_statement_orders").delete().eq("statement_id", have); // release its orders, they are paid again below
+      const mine = candidates.filter((o) => o.vendor_id === v.id && (!settledMap.has(o.id) || (options.force && settledMap.get(o.id) === have)));
+      if (!mine.length) { result.skipped++; continue; }
       const planCode = Array.isArray(v.vendor_plans) ? v.vendor_plans[0]?.code : v.vendor_plans?.code;
       const override = terms.get(v.id) ?? null;
       const category = v.category || "Other";
       const commissionPercent = commissionPercentFor(category, override, planCode);
       const commissionSource = String(planCode || "").toLowerCase() === "taster" ? "plan" : override != null ? "vendor" : "category";
-      const rows: SettlementRow[] = (rowsByVendor.get(v.id) || []).map((p) => {
-        const o = orders.get(p.order_id);
-        const mode = gstMode(o?.gst_mode ?? v.gst_mode);
-        return { orderNumber: o?.order_number || p.order_id.slice(0, 8), date: String(o?.scheduled_date || o?.created_at || week.weekStart).slice(0, 10), food: Number(o?.subtotal || 0), delivery: Number(o?.delivery_fee || 0), gstForVendor: mode === "vendor" ? Number(o?.gst_amount || 0) : 0, commission: Number(p.commission_amount || 0), net: Number(p.vendor_payout_amount || 0) };
+      const rows: SettlementRow[] = mine.map((o) => {
+        const p = payoutForOrder(o, { category, gstMode: gstMode(v.gst_mode), commissionOverride: override, planCode });
+        return { orderNumber: o.order_number, date: String(o.scheduled_date || o.created_at || week.weekStart).slice(0, 10), ...p };
       }).sort((a, b) => a.date.localeCompare(b.date) || a.orderNumber.localeCompare(b.orderNumber));
       const number = await admin.rpc("next_document_no", { p_prefix: "SS", p_fy: financialYear(generatedOn) });
       if (number.error || !number.data) throw new Error("statement number: " + (number.error?.message || "none"));
@@ -120,8 +140,11 @@ export async function generateWeeklyStatements(admin: SupabaseClient, options: {
       const up = await admin.storage.from(BUCKET).upload(path, pdf, { contentType: "application/pdf", upsert: true });
       if (up.error) throw new Error("upload: " + up.error.message);
       const row = { vendor_id: v.id, week_start: week.weekStart, week_end: week.weekEnd, payout_date: week.payoutDate, statement_no: statement.statementNo, net_payable: statement.totals.net, snapshot: statement, pdf_path: path };
-      const saved = options.force && have.data ? await admin.from("vendor_settlement_statements").update(row).eq("id", have.data.id) : await admin.from("vendor_settlement_statements").insert(row);
-      if (saved.error) throw new Error("save: " + saved.error.message);
+      let statementId = have;
+      if (have) { const upd = await admin.from("vendor_settlement_statements").update(row).eq("id", have); if (upd.error) throw new Error("save: " + upd.error.message); }
+      else { const ins = await admin.from("vendor_settlement_statements").insert(row).select("id").single(); if (ins.error || !ins.data) throw new Error("save: " + (ins.error?.message || "none")); statementId = ins.data.id; }
+      const link = await admin.from("vendor_statement_orders").insert(mine.map((o) => ({ order_id: o.id, statement_id: statementId, vendor_id: v.id })));
+      if (link.error) throw new Error("link orders: " + link.error.message);
       result.created++;
 
       if (v.owner_id) {
@@ -132,7 +155,7 @@ export async function generateWeeklyStatements(admin: SupabaseClient, options: {
           const queued = await enqueueEmail(admin, { to: email, template: "settlement_statement", dedupeKey: `settlement:${v.id}:${week.weekStart}`,
             data: { weekStart: week.weekStart, weekEnd: week.weekEnd, payoutDate: week.payoutDate, statementNo: statement.statementNo, totalNet: t.net, totalFood: t.food, totalDelivery: t.delivery, totalCommission: t.commission + t.commissionGst, totalSubscription: 0, totalRefund: t.adjustments, rows: rows.map((r) => ({ orderNumber: r.orderNumber, date: r.date, food: r.food, delivery: r.delivery, commission: r.commission, refund: 0, net: r.net })) },
             attachments: [{ bucket: BUCKET, path, filename: `Settlement-${statement.statementNo.replace(/\//g, "-")}.pdf`, contentType: "application/pdf" }] });
-          if (queued) { result.emailed++; await admin.from("vendor_settlement_statements").update({ emailed_at: new Date().toISOString() }).eq("vendor_id", v.id).eq("week_start", week.weekStart); }
+          if (queued) { result.emailed++; await admin.from("vendor_settlement_statements").update({ emailed_at: new Date().toISOString() }).eq("id", statementId); }
         }
         await admin.from("notifications").insert({ recipient_id: v.owner_id, kind: "settlement", title: "Your weekly settlement statement is ready", body: `Statement ${statement.statementNo} for ${week.weekStart} to ${week.weekEnd}: paid on ${week.payoutDate}. Open Settlements to download it.`, entity_type: "settlement_statement", entity_id: statement.statementNo }).then(() => undefined, () => undefined);
       }

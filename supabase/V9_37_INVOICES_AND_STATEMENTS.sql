@@ -61,3 +61,12 @@ create policy settlement_statements_staff on public.vendor_settlement_statements
 grant select on public.vendor_settlement_statements to authenticated;
 
 insert into storage.buckets (id, name, public) values ('vendor-statements', 'vendor-statements', false) on conflict (id) do nothing;
+
+-- 4. Which orders each statement paid, so an order is never paid twice and a late completion lands in the next statement
+create table if not exists public.vendor_statement_orders (
+  order_id uuid primary key references public.orders(id) on delete cascade,
+  statement_id uuid not null references public.vendor_settlement_statements(id) on delete cascade,
+  vendor_id uuid not null references public.vendors(id) on delete cascade
+);
+create index if not exists idx_vendor_statement_orders_statement on public.vendor_statement_orders (statement_id);
+alter table public.vendor_statement_orders enable row level security; -- written and read only by the weekly job
