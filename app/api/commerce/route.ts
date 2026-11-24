@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { insertOrderWithBilling, priceSchedule } from "@/lib/schedule-billing";
 import { canCancelOrder } from "@/lib/order-cancel-rules";
+import { canProcessCancellations, canUpdateOrders, maskOrdersForStaff } from "@/lib/staff-access";
 import { pauseScheduleServer, resumeScheduleServer, closeScheduleServer, processScheduleDeadlines } from "@/lib/schedule-pause";
 import { createClient } from "@supabase/supabase-js";
 import { generateDeliveryVerificationCode, hashDeliveryVerificationCode } from "@/lib/third-party-delivery.mjs";
@@ -44,14 +45,19 @@ async function identity(request: Request) {
   if (!c) return null;
   const { data: authData } = await c.caller.auth.getUser(c.token);
   if (!authData.user) return null;
-  const { data: profile } = await c.caller.from("profiles").select("id,full_name,role,vendor_id").eq("id", authData.user.id).maybeSingle();
+  let profileResult = await c.caller.from("profiles").select("id,full_name,role,vendor_id,staff_team,staff_level,staff_active").eq("id", authData.user.id).maybeSingle();
+  // A database that has not had the staff-access update yet has no such columns: fall back to the plain row.
+  if (profileResult.error && /staff_(team|level|active)/i.test(profileResult.error.message || "")) profileResult = await c.caller.from("profiles").select("id,full_name,role,vendor_id").eq("id", authData.user.id).maybeSingle() as typeof profileResult;
+  const profile = profileResult.data as ({ id: string; full_name: string; role: string; vendor_id: string | null; staff_team?: string | null; staff_level?: string | null; staff_active?: boolean | null }) | null;
   if (!profile) return null;
+  // A staff member whose access has been switched off is signed out of everything at once.
+  if ((profile.role === "operations" || profile.role === "admin") && profile.staff_active === false) return null;
   let vendorId = (profile as { vendor_id?: string | null }).vendor_id || null;
   if (!vendorId && (profile as { role?: string }).role === "vendor") {
     const { data: ownedVendor } = await c.admin.from("vendors").select("id").eq("owner_id", authData.user.id).maybeSingle();
     if (ownedVendor?.id) vendorId = ownedVendor.id;
   }
-  return { ...c, user: authData.user, profile: { ...profile, vendor_id: vendorId, email: authData.user.email || "" } as { id: string; full_name: string; role: Role; vendor_id: string | null; email: string } };
+  return { ...c, user: authData.user, profile: { ...profile, vendor_id: vendorId, email: authData.user.email || "" } as { id: string; full_name: string; role: Role; vendor_id: string | null; email: string; staff_team?: string | null; staff_level?: string | null; staff_active?: boolean | null } };
 }
 
 const pickupAttempts = new Map<string, { count: number; since: number }>();
@@ -282,7 +288,13 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
     if (!Array.isArray(row.payments)) return order;
     return { ...order, payments: row.payments.map((pay) => (pay.provider_reference?.startsWith("FOOD_DROP_CODE:") ? { ...pay, provider_reference: "FOOD_DROP_CODE:" } : pay)) } as typeof order;
   });
-  return { orders: visibleOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems,
+  // Operations teams see only what their access allows (Vendor Growth, Customer Experience and Finance each get a different view).
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const staffOrders = role === "operations"
+    ? (maskOrdersForStaff(visibleOrders as unknown as Array<Record<string, unknown>>, { role, team: profile.staff_team, active: profile.staff_active }, today, tomorrow) as unknown as typeof visibleOrders)
+    : visibleOrders;
+  return { orders: staffOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems,
     thirdPartyDeliveries: deliveryRequests.data || [],
     thirdPartyDeliveryAvailable: !deliveryMigrationMissing,
     deliverySlots,
@@ -921,6 +933,19 @@ export async function POST(request: Request) {
       };
       const requestedStatus = String(body.status || "").trim();
       const nextStatus = statusMap[requestedStatus] || requestedStatus.toLowerCase().replace(/[ -]+/g, "_");
+
+      // Operations: only the teams whose access allows it may change an order or cancel one (Customer Experience; the Super Admin).
+      if (profile.role === "operations") {
+        const allowedToChange = nextStatus === "cancelled" ? (canUpdateOrders({ role: profile.role, team: profile.staff_team, active: profile.staff_active }) || canProcessCancellations({ role: profile.role, team: profile.staff_team, active: profile.staff_active })) : canUpdateOrders({ role: profile.role, team: profile.staff_team, active: profile.staff_active });
+        if (!allowedToChange) return NextResponse.json({ error: "Your team can view orders but not change them." }, { status: 403 });
+      }
+      if ((profile.role === "operations" || profile.role === "admin") && orderId) {
+        const before = await admin.from("orders").select("status,order_number").eq("id", orderId).maybeSingle();
+        await admin.from("audit_logs").insert({
+          actor_id: profile.id, actor_role: profile.role, action: nextStatus === "cancelled" ? "order_cancelled_by_staff" : "order_status_changed_by_staff",
+          entity_type: "order", entity_id: orderId, before_data: { status: before.data?.status ?? null, order_number: before.data?.order_number ?? null }, after_data: { status: nextStatus },
+        }).then(() => undefined, () => undefined);
+      }
 
       if (nextStatus === "cancelled") {
         const { data: order } = await admin.from("orders").select("id,vendor_id,customer_id,order_number,fulfilment_mode,scheduled_date,status,payments(id,status,provider)").eq("id", orderId).maybeSingle();
