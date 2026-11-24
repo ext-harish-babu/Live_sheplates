@@ -150,5 +150,5 @@ test("no code default or example file points at a model the AI service refuses",
   for (const file of [".env.example", "deploy/hostinger/env.production.example", "supabase/SETUP.md", "app/api/agent/route.ts", "app/api/food-attributes/route.ts", "app/api/catalogue-import/route.ts", "app/api/nutrition-fill/route.ts", "lib/she-agent-commerce-runtime.ts", "lib/food-name-validator.ts"]) {
     assert.doesNotMatch(read(file), /uruv-chat/, `${file} still names the model the AI service refuses`);
   }
-  assert.match(read(".env.example"), /AI_MODEL=uruv-heavy/);
+  assert.match(read(".env.example"), /AI_MODEL=uruv-light/);
 });

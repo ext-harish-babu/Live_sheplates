@@ -668,13 +668,13 @@ export async function runToolDrivenCommerceAgent(args: {
     payload.response_format = { type: "json_schema", json_schema: { name: "sheplates_commerce_result", strict: true, schema } };
     return payload;
   };
-  let activeModel = args.model || process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy";
+  let activeModel = args.model || process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-light";
   let response: UruvChatResponse;
   try {
     response = await callResponses(args.apiKey, initialPayload(activeModel), onText);
   } catch (error) {
     const typed = error as Error & { status?: number };
-    const fallbackModel = process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy";
+    const fallbackModel = process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-light";
     if (activeModel !== fallbackModel && (typed.status === 400 || typed.status === 404)) {
       activeModel = fallbackModel;
       response = await callResponses(args.apiKey, initialPayload(activeModel), onText);

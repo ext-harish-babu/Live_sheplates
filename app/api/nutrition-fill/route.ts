@@ -15,7 +15,7 @@ const SELECT = "id,vendor_id,name,category,unit,pack_size,pack_amount,pack_measu
 async function estimate(item: Item) {
   const pack = item.pack_size || item.unit || (item.pack_amount ? `${item.pack_amount} ${item.pack_measure || ""}` : "1 serving");
   const data = await uruvChat({
-    model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy",
+    model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-light",
     messages: [
       { role: "system", content: "You are a food nutrition reference. Reply with JSON only. Give a typical, honest estimate for ONE selling pack of the named food as it is usually made and sold in India. If the text is not a food, set isFood to false." },
       { role: "user", content: `Product: ${item.name}\nCategory: ${item.category}\nSelling pack: ${pack}\nReturn calories (kcal), protein, carbs, fat and fibre (grams) for exactly that one pack, a confidence from 0 to 1, and one short sentence on the basis (for example "typical home-style recipe").` },

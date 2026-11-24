@@ -232,7 +232,7 @@ Vendor use is charged in AI credits (`lib/ai-credits-config.ts`): She Agent chat
 | --- | --- |
 | `URUV_API_KEY` (also read as `AI_API_KEY`, `URV_API_KEY`) | Key for the AI service. Never put it in the code or chat. |
 | `AI_API_BASE` or `URUV_API_BASE` | AI service address, default `https://api.uruv.ai/v1`. |
-| `AI_MODEL` or `URUV_MODEL` | Model name. Staging uses `uruv-heavy`. |
+| `AI_MODEL` or `URUV_MODEL` | Model name. Default `uruv-light` (cheapest). `uruv-heavy` costs several times more; use it only if an evaluation shows light is not good enough. |
 | `AGENT_MODEL_TIMEOUT_MS` | Time allowed for one model call, default 75000. A slow call falls back to the simple answers. |
 | `NEXT_PUBLIC_DEMO_MODE`, `SHEPLATES_DEMO_MODE` | Demo build with sample data and no database. Must be off on the live site. |
 
@@ -246,14 +246,14 @@ Quick checks on the server:
 
 Work through these in order. The first three cause almost every report.
 
-1. **The model name.** The AI service only accepts `uruv-heavy` and `uruv-light` (`GET /v1/models` lists them). An older example file used `uruv-chat`, which the service refuses with `403 model_not_permitted`, so the agent quietly falls back to the simple answers. Set `AI_MODEL=uruv-heavy` (also `URUV_MODEL`) in your `.env.local`, then restart the dev server.
+1. **The model name.** The AI service only accepts `uruv-light` (the default, cheaper) and `uruv-heavy` (slower and several times the cost) (`GET /v1/models` lists them). An older example file used `uruv-chat`, which the service refuses with `403 model_not_permitted`, so the agent quietly falls back to the simple answers. Set `AI_MODEL=uruv-light` (also `URUV_MODEL`) in your `.env.local`, then restart the dev server.
 2. **The key.** `URUV_API_KEY` must be set in the same file, and the key must be allowed to use that model. A `403` naming the model means the key is fine but the model is wrong; a `401` means the key is wrong. Each developer needs their own key from the AI service; never share one in chat or commit it.
 3. **Demo mode.** With `NEXT_PUBLIC_DEMO_MODE=true` and no Supabase settings, She Agent runs on sample data with no sign-in. For real data set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, set `NEXT_PUBLIC_DEMO_MODE=false`, and sign in with a real account.
 4. **The database updates.** Conversations and the booking checks need `V9_30`, `V9_31` and `V9_32` (and the staff-access updates `V9_33` to `V9_35` for Operations). Without the conversation tables the agent still answers but forgets earlier messages.
 5. **Prove it from the terminal** (replace the key; it prints a one-line answer or the exact refusal):
 
 ```bash
-curl -s https://api.uruv.ai/v1/chat/completions -H "Authorization: Bearer $URUV_API_KEY" -H "Content-Type: application/json" -d '{"model":"uruv-heavy","max_tokens":5,"messages":[{"role":"user","content":"Say ok"}]}'
+curl -s https://api.uruv.ai/v1/chat/completions -H "Authorization: Bearer $URUV_API_KEY" -H "Content-Type: application/json" -d '{"model":"uruv-light","max_tokens":5,"messages":[{"role":"user","content":"Say ok"}]}'
 ```
 
 Look for `External model call failed` in the dev server output: the text after it is the AI service's own reason.

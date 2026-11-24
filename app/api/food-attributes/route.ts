@@ -25,7 +25,7 @@ async function classifyWithAI(products: ProductInput[]): Promise<Record<string, 
   const prompt = `Classify each food product into weighted taste dimensions (0 to 1, 0 = not applicable, 1 = strongly applicable). Use only the listed dimensions. Base the weights strictly on the product's name, category and description — do not invent facts about ingredients you cannot infer. Products: ${JSON.stringify(products)}`;
   try {
     const data = await uruvChat({
-      model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-heavy",
+      model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-light",
       messages: [
         { role: "system", content: "Return valid JSON only." },
         { role: "user", content: prompt },
