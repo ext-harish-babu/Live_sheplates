@@ -159,3 +159,9 @@ test("the statements security rule names the table's own column (an unqualified 
   assert.match(sql, /p\.vendor_id = vendor_settlement_statements\.vendor_id/);
   assert.doesNotMatch(sql, /p\.vendor_id = vendor_id\b/);
 });
+
+test("the invoice button is on the customer's order card and in the order details, only for paid orders", () => {
+  const app = fs.readFileSync(new URL("../components/sheplates-v3.tsx", import.meta.url), "utf8");
+  assert.ok((app.match(/<DownloadInvoiceButton /g) || []).length >= 3, "order card, order details and the vendor/Operations card");
+  assert.ok((app.match(/order\.payment === "Paid" && order\.status !== "Cancelled"/g) || []).length >= 3);
+});

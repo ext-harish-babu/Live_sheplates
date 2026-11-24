@@ -6029,6 +6029,7 @@ function CustomerOrderCard({
             <Compass className="size-4" />
             Track Order
           </Button>
+          {order.payment === "Paid" && order.status !== "Cancelled" && <DownloadInvoiceButton orderId={order.id} orderNumber={order.orderNumber} className="rounded-xl border-stone-300 font-bold text-stone-700 hover:bg-stone-50" />}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
