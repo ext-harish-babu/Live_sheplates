@@ -9851,9 +9851,9 @@ function StaffAccessManager({ session }: { session: DemoSession }) {
     {!staff && !error && <p className="mt-3 text-sm text-[#55656A]">Loading…</p>}
     {staff && <div className="mt-3 space-y-2">{staff.map((m) => {
       const isMe = m.id === session.userId; const busy = busyId === m.id;
-      return <div key={m.id} className={`grid gap-3 rounded-[18px] bg-white px-4 py-3 text-sm lg:grid-cols-[1.3fr_1fr_1fr_1fr_auto] lg:items-center ${m.staff_active ? "" : "opacity-60"}`}>
+      return <div key={m.id} className={`grid gap-3 rounded-[18px] bg-white px-4 py-3 text-sm md:grid-cols-2 2xl:grid-cols-[1.3fr_1fr_1fr_1fr_auto] 2xl:items-center ${m.staff_active ? "" : "opacity-60"}`}>
         <div className="min-w-0"><b className="block truncate">{m.full_name || m.email}</b><span className="block truncate text-xs text-[#55656A]">{m.email} · {m.role === "admin" ? "Super Admin" : "Operations"}</span></div>
-        {m.role === "admin" ? <span className="text-xs text-[#55656A] lg:col-span-2">Full access · sign-in with a second step required</span> : <>
+        {m.role === "admin" ? <span className="text-xs text-[#55656A] 2xl:col-span-2">Full access · sign-in with a second step required</span> : <>
           <Select value={m.staff_team || "none"} disabled={busy} onValueChange={(v) => void change(m, v === "none" ? { team: null } : { team: v, level: m.staff_level || "executive" }, "Team updated")}><SelectTrigger className="h-10 rounded-xl" aria-label={`Team for ${m.full_name || m.email}`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No team (full access)</SelectItem>{STAFF_TEAMS.map((t) => <SelectItem key={t} value={t}>{TEAM_LABEL[t]}</SelectItem>)}</SelectContent></Select>
           <Select value={m.staff_level || "executive"} disabled={busy || !m.staff_team} onValueChange={(v) => void change(m, { level: v }, "Level updated")}><SelectTrigger className="h-10 rounded-xl" aria-label={`Level for ${m.full_name || m.email}`}><SelectValue /></SelectTrigger><SelectContent>{STAFF_LEVELS.map((l) => <SelectItem key={l} value={l}>{LEVEL_LABEL[l]}</SelectItem>)}</SelectContent></Select>
         </>}
