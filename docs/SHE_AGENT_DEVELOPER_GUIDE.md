@@ -29,7 +29,7 @@ It is a bounded, single-agent tool-calling loop with server-side guardrails. Tha
 | Money and irreversible actions | Never. Human confirmation and payment are required. |
 | Checks its own output | Yes, but in code, not by the model: `validateCommerceResult` rejects anything the model should not have returned. |
 | Plans over many turns on its own, runs in the background, sends messages unprompted | No. It only responds when a person writes. |
-| Knows Sheplates policies and FAQs | No. There is no knowledge base yet (see section 11). |
+| Knows Sheplates policies and FAQs | No. There is no knowledge base yet (see section 10, point 6). |
 
 ## 2. Architecture at a glance
 
