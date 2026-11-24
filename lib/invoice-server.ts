@@ -78,19 +78,22 @@ export function payoutForOrder(order: { subtotal?: number | null; vendor_base_to
   return { food, delivery, gstForVendor: mode === "vendor" ? gst : 0, commission, net };
 }
 
-/** How far back a completed order can still be picked up if it finished after its own week's statement was made. */
-const CATCH_UP_DAYS = 28;
 
 /**
  * Builds, stores and emails the statement of every vendor who has completed orders to be paid out this week. Orders are the source (an order
  * counts once it is completed or delivered), and each order is paid in exactly one statement: a vendor who already has a statement for that
  * week is skipped, and an order that finished late is picked up the next week. Safe to run again.
  */
-export async function generateWeeklyStatements(admin: SupabaseClient, options: { weekStart?: string; now?: Date; force?: boolean } = {}): Promise<WeekResult> {
+export async function generateWeeklyStatements(admin: SupabaseClient, options: { weekStart?: string; now?: Date; force?: boolean; vendorIds?: string[]; since?: string } = {}): Promise<WeekResult> {
   const week = options.weekStart ? settlementFor(options.weekStart) : lastFinishedWeek(options.now);
   const result: WeekResult = { ...week, created: 0, skipped: 0, emailed: 0, errors: [] };
-  const from = addDays(week.weekStart, -CATCH_UP_DAYS);
-  const found = await admin.from("orders").select("id,order_number,vendor_id,scheduled_date,created_at,subtotal,vendor_base_total,markup_total,delivery_fee,gst_amount,gst_mode,commission_amount,vendor_payout").in("status", ["completed", "delivered"]).gte("scheduled_date", from).lte("scheduled_date", week.weekEnd);
+  // By default only orders of the week itself count. Set SETTLEMENT_START_DATE (the day statements begin) to also pick up orders that finished
+  // after their own week's statement was made; nothing before that day is ever included, so old orders that were paid some other way stay out.
+  const startDate = options.since || process.env.SETTLEMENT_START_DATE || "";
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(startDate) && startDate < week.weekStart ? startDate : week.weekStart;
+  let query = admin.from("orders").select("id,order_number,vendor_id,scheduled_date,created_at,subtotal,vendor_base_total,markup_total,delivery_fee,gst_amount,gst_mode,commission_amount,vendor_payout").in("status", ["completed", "delivered"]).gte("scheduled_date", from).lte("scheduled_date", week.weekEnd);
+  if (options.vendorIds?.length) query = query.in("vendor_id", options.vendorIds);
+  const found = await query;
   if (found.error) { result.errors.push(found.error.message); return result; }
   type OrderRow = NonNullable<typeof found.data>[number];
   let candidates = (found.data || []) as OrderRow[];

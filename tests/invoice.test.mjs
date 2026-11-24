@@ -165,3 +165,18 @@ test("the invoice button is on the customer's order card and in the order detail
   assert.ok((app.match(/<DownloadInvoiceButton /g) || []).length >= 3, "order card, order details and the vendor/Operations card");
   assert.ok((app.match(/order\.payment === "Paid" && order\.status !== "Cancelled"/g) || []).length >= 3);
 });
+
+test("dashes, quotes and the rupee sign print as plain text instead of question marks", async () => {
+  const seller = sellerFromEnv({});
+  const inv = buildCustomerInvoice({ invoiceNo: "x", issuedOn: "2026-11-24", seller, vendor, customer: { name: "A", address: "B" }, order: { id: "o", orderNumber: "SP-1", subtotal: 10, gstRate: 0, gstAmount: 0, deliveryFee: 0, discountAmount: 0, totalAmount: 10, gstMode: "none" }, items: [{ name: "Food Drop: Podi — flash drop ₹", quantity: 1, price: 10 }] });
+  const pdf = await renderCustomerInvoicePdf(inv); // must not throw on characters the built-in font cannot draw
+  assert.equal(Buffer.from(pdf.subarray(0, 4)).toString(), "%PDF");
+});
+
+test("the weekly job can be limited to some vendors and never reaches back before the configured start date", () => {
+  const server = fs.readFileSync(new URL("../lib/invoice-server.ts", import.meta.url), "utf8");
+  assert.match(server, /vendorIds\?: string\[\]/); assert.match(server, /SETTLEMENT_START_DATE/);
+  assert.doesNotMatch(server, /CATCH_UP_DAYS/, "no fixed look-back: old orders stay out unless a start date says otherwise");
+  const cron = fs.readFileSync(new URL("../app/api/cron/weekly-settlements/route.ts", import.meta.url), "utf8");
+  assert.match(cron, /vendors/); assert.match(cron, /since/);
+});

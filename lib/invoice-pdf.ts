@@ -2,7 +2,8 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFIm
 import { formatDate, money, type CustomerInvoice, type SettlementStatement } from "./invoice.ts";
 
 // Draws the customer invoice and the weekly vendor statement. Built-in PDF fonts only draw plain Latin characters, so anything else becomes "?".
-const safe = (s: unknown) => String(s ?? "").replace(/[^\x20-\x7e -ÿ]/g, "?");
+const PUNCTUATION: Record<string, string> = { "\u2014": "-", "\u2013": "-", "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2022": "-", "\u2026": "...", "\u20b9": "Rs ", "\u00d7": "x" };
+const safe = (s: unknown) => String(s ?? "").replace(/[\u2014\u2013\u2018\u2019\u201c\u201d\u2022\u2026\u20b9]/g, (c) => PUNCTUATION[c]).replace(/[^\x20-\x7e\u00a0-\u00ff]/g, "?");
 const ink = rgb(0.1, 0.1, 0.1), grey = rgb(0.4, 0.4, 0.4), line = rgb(0.15, 0.15, 0.15), teal = rgb(0.082, 0.373, 0.396), coral = rgb(0.945, 0.357, 0.353), tint = rgb(0.95, 0.96, 0.96);
 const W = 595, H = 842, M = 24;
 
