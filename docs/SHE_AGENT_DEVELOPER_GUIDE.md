@@ -123,7 +123,7 @@ The model is also told never to reveal another customer's data, never to place a
 
 ## 8. Lessons from real failures (read before changing the AI code)
 
-These all happened. Each now has a test.
+These all happened. Each now has a test. The tool loop must keep the whole conversation from round to round: never rebuild the messages from only the latest round.
 
 | Symptom | Cause | Fix and test |
 | --- | --- | --- |
@@ -133,6 +133,8 @@ These all happened. Each now has a test.
 | Operations said no vendors were waiting for verification (13 were) | `search_vendors` had no status filter; the model's words did not match the field text. | Added `verification_status` and `operational_status` arguments. Test: `tests/agent-vendor-search.test.mjs`. |
 | Model suggested peanut products to a peanut-allergic customer and invented product names | Instructions did not require an allergy check or grounded names. | Instruction block "ALLERGIES AND REAL PRODUCTS", checked by the evaluation script. |
 | Another user could load a chat by guessing its id | History route used the server key with no owner check. | Owner check in `loadConversationHistory`. Test: `tests/agent-data-isolation.test.mjs` and the staging privacy check. |
+| Slow answers (15 s or more) that ended with simple fallback wording; "I'm unable to check the live catalogue" on questions needing two or three lookups | Each tool round sent the model only that round's results, so it forgot earlier lookups, looped, and ran out of rounds with no answer. | The conversation now grows each round, and after the last round the model is forced to answer (`tool_choice: "none"`). Test: `tests/agent-multi-round.test.mjs`. |
+| "Nothing is available in your area" for a customer who had never set a delivery location | No saved pin is `null`, and `Number(null)` is 0, so the code treated it as a real place; the agent could not tell the customer what was wrong. | A missing pin is "not set"; the tools report `location_set: false` and the agent tells the customer to confirm their delivery location. Tests: `agent-search-zero.test.mjs`, `agent-data-isolation.test.mjs`. |
 | After "book it" the page stayed on Home, not the Cart | On the full-page chat, closing the chat page set the screen to Marketplace after the move to Cart. | Close first, then navigate. Test in `tests/agent-booking.test.mjs`. |
 
 ## 9. Testing and evaluation
