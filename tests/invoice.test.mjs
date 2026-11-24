@@ -152,3 +152,10 @@ test("no code default or example file points at a model the AI service refuses",
   }
   assert.match(read(".env.example"), /AI_MODEL=uruv-light/);
 });
+
+test("the statements security rule names the table's own column (an unqualified name compared a profile with itself and showed every vendor everyone's statements)", () => {
+  const sql = fs.readFileSync(new URL("../supabase/V9_37_INVOICES_AND_STATEMENTS.sql", import.meta.url), "utf8");
+  assert.match(sql, /v\.id = vendor_settlement_statements\.vendor_id/);
+  assert.match(sql, /p\.vendor_id = vendor_settlement_statements\.vendor_id/);
+  assert.doesNotMatch(sql, /p\.vendor_id = vendor_id\b/);
+});

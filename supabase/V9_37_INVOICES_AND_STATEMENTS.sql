@@ -53,8 +53,8 @@ create index if not exists idx_vendor_settlement_statements_vendor on public.ven
 alter table public.vendor_settlement_statements enable row level security;
 drop policy if exists settlement_statements_own on public.vendor_settlement_statements;
 create policy settlement_statements_own on public.vendor_settlement_statements for select using (
-  exists (select 1 from public.vendors v where v.id = vendor_id and v.owner_id = auth.uid())
-  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.vendor_id = vendor_id)
+  exists (select 1 from public.vendors v where v.id = vendor_settlement_statements.vendor_id and v.owner_id = auth.uid())
+  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.vendor_id = vendor_settlement_statements.vendor_id)
 );
 drop policy if exists settlement_statements_staff on public.vendor_settlement_statements;
 create policy settlement_statements_staff on public.vendor_settlement_statements for select using (public.staff_gate('vendor_payments', 'read'));
