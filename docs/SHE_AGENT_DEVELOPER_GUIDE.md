@@ -10,7 +10,7 @@ She Agent is the chat assistant inside Sheplates. A customer, a vendor, Operatio
 | --- | --- |
 | Is it on staging? | Yes. https://staging.sheplates.com runs commit `089826b`, the same files as `main` on GitHub. |
 | Is it on the live app? | No. app.sheplates.com is still the old version on Render. |
-| Which AI model does it use? | The URUV gateway (`https://api.uruv.ai/v1`), model `uruv-heavy` (setting `AI_MODEL`). `uruv-light` is cheaper and faster and also supports tools and structured output. |
+| Which AI model does it use? | The URUV gateway (`https://api.uruv.ai/v1`), model `uruv-light` (setting `AI_MODEL`). `uruv-heavy` is more capable but several times the cost; on 25 Nov 2026 the privacy check (32/32) and the booking conversations all passed on `uruv-light`, so it is the default. |
 | Does it work without the AI? | Yes, in a limited way. A rule-based "grounded copilot" answers when the AI service fails. It is much less capable. |
 | Can it pay or place an order? | No, by design. It adds to the basket or opens the schedule form and sends the customer to the payment page. The customer always confirms and pays. A test enforces this. |
 
@@ -182,7 +182,7 @@ Try these before fine-tuning. They are cheaper, reversible and usually enough.
 2. **Tool descriptions and arguments.** The model chooses tools and fills arguments from the descriptions. Say what each argument means and what to send for "none" (for example "Use 0 when there is no limit"). Add arguments when a question cannot be expressed (as was done for vendor status).
 3. **Answer format** (`finalSchema`). Add a field only when the app can act on it, and add the matching validation in `validateCommerceResult`.
 4. **Validation and rules in code.** Anything that must always hold (privacy, money, stock, dates) belongs here, not in the prompt.
-5. **Model choice.** `AI_MODEL` selects the model. `uruv-heavy` is the most capable ($5 input / $30 output per million tokens); `uruv-light` is about a third of the cost and faster. Run the evaluation on both and compare answer quality and time before switching.
+5. **Model choice.** `AI_MODEL` selects the model. `uruv-heavy` is the most capable ($5 input / $30 output per million tokens); `uruv-light` is about a third of the cost and faster. Evaluation on 25 Nov 2026: `uruv-light` passed the privacy check and every booking, schedule and safety scenario in about 5 to 8 seconds per answer, so it is now the default. Re-run the evaluation before moving a task to `uruv-heavy`.
 6. **A knowledge base for platform questions** (recommended next). Questions such as "how do I become a vendor?", fees, delivery rules and cancellation policy have no source today, so the model gives vague answers. Add a `search_help` tool that searches a small set of approved help articles, using the `uruv-embed` embedding model to find the best match. Answers then come from approved text, not from the model's guess.
 7. **Few-shot examples.** If one kind of request keeps failing, add one or two short example exchanges to the instructions.
 
