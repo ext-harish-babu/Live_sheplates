@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
 import { runToolDrivenCommerceAgent } from "@/lib/she-agent-commerce-runtime";
+import { describeBooking, isAgreement, parseRepeatPhrase, quantityFromMessage, validateBooking, wantsToCheckOut, type AgentBooking } from "@/lib/agent-booking";
 import { alertAdminBudgetCredit } from "@/lib/uruv-ai";
 import { adminClient } from "@/lib/product-image-server";
 import { checkVendorAiCredits, deductVendorAiCredits } from "@/lib/ai-credits-server";
@@ -45,6 +46,7 @@ type CommerceResult = {
   selectedProductIds: string[];
   basketProductIds: string[];
   basketItems?: BasketItem[];
+  booking?: AgentBooking | null;
   removeProductIds: string[];
   navigateTo: "" | "Marketplace" | "Cart" | "My schedule" | "Monthly requirement" | "My quotations" | "Orders" | "Profile & food" | "Ticket centre";
   clarifyingQuestion: string;
@@ -478,6 +480,7 @@ function validateCommerceResult(raw: CommerceResult, context: Record<string, unk
       selectedProductIds: [],
       basketProductIds: [],
       basketItems: [],
+      booking: null,
       removeProductIds: [],
       navigateTo: "",
       requiresPhoto: false,
@@ -548,12 +551,19 @@ function validateCommerceResult(raw: CommerceResult, context: Record<string, unk
     return { productId: id, quantity: Math.max(1, Math.round(existing?.quantity || 1)) };
   });
 
+  // A repeating delivery proposed by the model is checked against what this customer can really book: the product must be one
+  // available near them, the first delivery tomorrow or later (within the booking window). The app only opens the schedule form with
+  // these values; it never creates the schedule or takes payment.
+  const rawBooking = raw.booking as (Partial<AgentBooking> & { kind?: string }) | null | undefined;
+  const booking = rawBooking && rawBooking.kind !== "none" ? validateBooking(rawBooking, new Set(allowed.keys()), new Date().toISOString().slice(0, 10)) : null;
+
   return {
     ...raw,
     budget: budgetCap ?? -1,
     selectedProductIds: enforceBudget(raw.selectedProductIds || []),
     basketProductIds: finalBasketProductIds,
     basketItems,
+    booking,
     kitchenConflict,
     removeProductIds: uniqueAllowed(raw.removeProductIds || []),
     targetOrderId: raw.targetOrderId && ownOrders.has(raw.targetOrderId) ? raw.targetOrderId : "",
@@ -570,6 +580,7 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
     selectedProductIds: [],
     basketProductIds: [],
     basketItems: [],
+    booking: null,
     removeProductIds: [],
     navigateTo: "",
     clarifyingQuestion: "",
@@ -1122,8 +1133,79 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
     const hasSelectionWord = /\b(prefer|choice|choose|select|pick|take|this\s+one|that\s+one|first\s+option|second\s+option)\b/i.test(msg);
     const isSelectionAnswer = recentProductIds.length > 0 && (targetOrdinal !== -1 || hasSelectionWord);
 
+    // 4.9 Booking help. The customer can say "every morning for the next 5 days" (a repeating delivery) or just "yes" / "book it"
+    // to what was shown. The agent adds to the basket and sends the customer to the Cart, or opens the schedule form filled in.
+    // It never places the order or takes payment: the customer reviews the delivery details and pays on the payment page.
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const productIdSet = new Set(products.map(pId));
+    const wantsCheckout = wantsToCheckOut(rawMsg);
+    const repeat = parseRepeatPhrase(rawMsg, todayIso);
+    const agrees = isAgreement(rawMsg);
+    const messageWords = msg.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !/^(help|book|booking|order|buy|get|want|for|the|and|with|please|every|morning|evening|day|days|daily|next|week|weeks|tomorrow|start|starting|from|deliver|delivered|delivery|me|my|can|you|plan|set|schedule|one|two|three|four|five|them|those|these|that|this|yes|ok|okay|sure)$/.test(w));
+    const namedProduct = messageWords.length
+      ? products.map((p) => ({ p, hits: messageWords.filter((w) => `${pName(p)} ${pVendor(p)}`.toLowerCase().includes(w)).length })).filter((x) => x.hits > 0 && pStock(x.p) > 0).sort((a, b) => b.hits - a.hits)
+      : [];
+    const bestNamed = namedProduct.length && (namedProduct.length === 1 || namedProduct[0].hits > namedProduct[1].hits) ? namedProduct[0].p : null;
+    let cartVendorId: string | null = null;
+    let cartVendorName = "your current kitchen";
+    for (const it of cartList) {
+      const inCart = products.find((p) => pId(p) === String(it.menu_item_id || it.productId || it.item_id || ""));
+      if (inCart) { cartVendorId = pVendorId(inCart); cartVendorName = pVendor(inCart); break; }
+    }
+    const proposed = recentProductIds.length === 1 ? products.find((p) => pId(p) === recentProductIds[0]) : undefined;
+    const bookTarget = bestNamed || (agrees || repeat ? proposed : undefined);
+
+    if (repeat) {
+      if (!bookTarget) {
+        const choices = (recentProductIds.length ? recentProductIds.map((id) => products.find((p) => pId(p) === id)).filter((p): p is Record<string, unknown> => Boolean(p)) : products.filter((p) => pStock(p) > 0)).slice(0, 4);
+        base.reply = "Which item should I set up for that repeating delivery? Pick one below and tell me how many you need.";
+        base.selectedProductIds = choices.map(pId);
+        base.intent = "clarify";
+        base.clarifyingQuestion = "Which item would you like delivered, and how many?";
+        return base;
+      }
+      const planned = validateBooking({ productId: pId(bookTarget), quantity: quantityFromMessage(rawMsg) || 1, ...repeat }, productIdSet, todayIso);
+      if (planned) {
+        base.booking = planned;
+        base.selectedProductIds = [planned.productId];
+        base.intent = "navigate";
+        base.reply = `I've opened the schedule form for ${planned.quantity > 1 ? `${planned.quantity} x ` : ""}${pName(bookTarget)} (${describeBooking(planned)}). Check the delivery address and time, then continue to the payment page. I never pay for you.`;
+        return base;
+      }
+    }
+
+    if (agrees && !repeat && recentProductIds.length > 0 && targetOrdinal === -1) {
+      const chosen = bookTarget || (recentProductIds.length === 1 ? products.find((p) => pId(p) === recentProductIds[0]) : undefined);
+      if (!chosen) {
+        const choices = recentProductIds.map((id) => products.find((p) => pId(p) === id)).filter((p): p is Record<string, unknown> => Boolean(p)).slice(0, 4);
+        base.reply = "Which one would you like me to add? Tap one below, or tell me its name and how many.";
+        base.selectedProductIds = choices.map(pId);
+        base.intent = "clarify";
+        base.clarifyingQuestion = "Which one, and how many?";
+        return base;
+      }
+      const qty = quantityFromMessage(rawMsg) || 1;
+      if (pStock(chosen) <= 0) {
+        base.reply = `${pName(chosen)} from ${pVendor(chosen)} is out of stock right now.`;
+        base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+        return base;
+      }
+      if (cartVendorId && pVendorId(chosen) && pVendorId(chosen) !== cartVendorId) {
+        base.reply = `Your cart currently has items from ${cartVendorName}. Sheplates delivers from one kitchen per order, so I can't mix in ${pVendor(chosen)}. Pay for the current cart first, or empty it to start a new one.`;
+        base.intent = "clarify";
+        return base;
+      }
+      base.basketProductIds = [pId(chosen)];
+      base.basketItems = [{ productId: pId(chosen), quantity: Math.min(qty, Math.max(1, pStock(chosen))) }];
+      base.selectedProductIds = [pId(chosen)];
+      base.intent = "add_to_basket";
+      base.navigateTo = "Cart";
+      base.reply = `Added ${qty > 1 ? `${qty} x ` : ""}${pName(chosen)} to your cart. Review the delivery details and complete payment on the next page. I never pay for you.`;
+      return base;
+    }
+
     // 5. Natural Language Add to Cart or Option Selection
-    const isAddIntent = /(add|put|buy|want|order|take|சேர்|வேண்டும்|வேணும்)/i.test(msg) || isSelectionAnswer;
+    const isAddIntent = /(add|put|buy|want|order|book|take|சேர்|வேண்டும்|வேணும்)/i.test(msg) || isSelectionAnswer;
     if (isAddIntent) {
       let requestedQty = 1;
       const numMatch = msg.match(/\b(\d+)\s*(pack|packs|packet|packets|bottles?|units?|pieces?|box|boxes)?\b/i);
@@ -1161,7 +1243,7 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
         .replace(/\b(into|in|to)\s*(cart|basket)\b/gi, "")
         .replace(/\b(the\s+|my\s+|this\s+)?(cart|basket)\b/gi, "")
         // Remove add actions
-        .replace(/\b(add|put|buy|want|order|place|சேர்|கூடையில்|எனக்கு|வேண்டும்|வேணும்)\b/gi, "")
+        .replace(/\b(help\s+me|help|booking|book|add|put|buy|want|order|place|சேர்|கூடையில்|எனக்கு|வேண்டும்|வேணும்)\b/gi, "")
         // Remove ordinals & selection words
         .replace(/\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|top|last|one|two|three|four)\b/gi, "")
         .replace(/\b(option|options|choice|choices)\b/gi, "")
@@ -1233,6 +1315,7 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
             ? `உங்கள் கூடையில் ${requestedQty > 1 ? `${requestedQty} ` : ""}${pName(matched)} சேர்க்கப்பட்டது. கூடையைப் பார்க்கவும்.`
             : `Added ${requestedQty > 1 ? `${requestedQty} packs of ` : ""}${pName(matched)} to your cart. View cart.`;
           base.intent = "add_to_basket";
+          if (wantsCheckout && !isTamil) { base.navigateTo = "Cart"; base.reply += " Review the delivery details and complete payment on the next page. I never pay for you."; }
           return base;
         }
       }
@@ -1383,6 +1466,7 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
         ? `உங்கள் கூடையில் ${requestedQty > 1 ? `${requestedQty} ` : ""}${pName(matched)} சேர்க்கப்பட்டது. கூடையைப் பார்க்கவும்.`
         : `Added ${requestedQty > 1 ? `${requestedQty} packs of ` : ""}${pName(matched)} to your cart. View cart.`;
       base.intent = "add_to_basket";
+      if (wantsCheckout && !isTamil) { base.navigateTo = "Cart"; base.reply += " Review the delivery details and complete payment on the next page. I never pay for you."; }
       return base;
     }
 

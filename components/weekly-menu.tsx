@@ -83,7 +83,8 @@ function PlanEditor({ vendor, state, setState, meal, diet }: { vendor: Vendor; s
 }
 
 /* ---------------------------------------- Customer ---------------------------------------- */
-export type PlanPreset = PlanChoice & { quantity?: number };
+/** The values the schedule form opens with. A plan from the weekly menu sets the days; She Agent can also set the quantity, "Daily" and an end date. */
+export type PlanPreset = Omit<PlanChoice, "recurrence"> & { recurrence: PlanChoice["recurrence"] | "Daily"; quantity?: number; endDate?: string };
 export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Vendor; state: V3State; tomorrow: string; onPlan: (product: Product, preset: PlanPreset) => void }) {
   const menus = useMemo(() => state.weeklyMenus || [], [state.weeklyMenus]);
   const offered = useMemo(() => plansOffered(menus, vendor.id), [menus, vendor.id]);

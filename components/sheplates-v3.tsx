@@ -2017,7 +2017,7 @@ useEffect(() => {
   function renderCustomerPage() {
     const area = { latitude: customer?.latitude, longitude: customer?.longitude, address: customer?.address };
     if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session!} state={state} setState={setState} people={people} onNavigate={setActive} />;
-    if (active === "She Agent") return <div className="mx-auto max-w-4xl space-y-4"><div><h1 className="text-[28px] font-bold leading-tight">She Agent</h1><p className="mt-1 text-sm text-[#55656A]">Your food assistant. It never pays for you: you confirm every order.</p></div><SheAgent page open setOpen={() => setActive("Marketplace")} session={session!} state={state} setState={setState} navigate={setActive} /></div>;
+    if (active === "She Agent") return <div className="mx-auto max-w-4xl space-y-4"><div><h1 className="text-[28px] font-bold leading-tight">She Agent</h1><p className="mt-1 text-sm text-[#55656A]">Your food assistant. It never pays for you: you confirm every order.</p></div><SheAgent page open setOpen={() => setActive("Marketplace")} session={session!} state={state} setState={setState} navigate={setActive} onPlan={(product, preset) => { setPlanPreset(preset); setPlanProduct(product); }} /></div>;
     if (active === "Maps") return <MapsTab key={mapsStart ?? "maps"} initialTab={mapsStart} state={state} profile={area} social={social} shorts={shorts} people={people} peopleRadius={peopleRadius} onPeopleRadius={setPeopleRadius} onOpenShorts={openShorts} locationConfirmed={hasPin} onOpenVendor={handleOpenVendor} onConfirmLocation={() => setActive("Marketplace")} />;
     if (active === "Food Drops") return <FoodDropsTab state={state} profile={area} social={social} onClaim={claimDrop} onRefresh={() => void refreshDrops()} />;
     if (active === "Stories") return <StoriesTab state={state} social={social} shorts={shorts} people={people} statuses={statuses} peopleRadius={peopleRadius} onPeopleRadius={setPeopleRadius} shortsRadius={shortsRadius} onShortsRadius={setShortsRadius} onOpenShorts={openShorts} hasPin={hasPin} onSetLocation={() => setActive("Marketplace")} userName={session!.name} onOpenVendor={handleOpenVendor} />;
@@ -2167,7 +2167,7 @@ useEffect(() => {
       <span className="sp-agent-orb relative grid size-12 place-items-center rounded-full text-white"><Activity className="size-5" /></span>
     </button>}
     <NotificationDrawerV4 open={notificationsOpen} setOpen={setNotificationsOpen} session={session} state={state} setState={setState} people={people} onNavigate={setActive} />
-    <SheAgent open={agentOpen} setOpen={setAgentOpen} session={session} state={state} setState={setState} navigate={setActive} />
+    <SheAgent open={agentOpen} setOpen={setAgentOpen} session={session} state={state} setState={setState} navigate={setActive} onPlan={(product, preset) => { setPlanPreset(preset); setPlanProduct(product); }} />
     {tourOpen === "customer" && <ProductTour steps={CUSTOMER_TOUR_STEPS} onClose={finishTour} />}
     {tourOpen === "vendor" && <ProductTour steps={VENDOR_TOUR_STEPS} onClose={finishTour} />}
   </div>;
@@ -3067,7 +3067,7 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const supportsVendorDelivery = product ? state.vendors.find((item) => item.id === product.vendorId)?.delivery === true : false;
   const supportsPickup = product ? state.vendors.find((item) => item.id === product.vendorId)?.pickup === true : false;
-  useEffect(() => { if (product) queueMicrotask(() => { setQuantity(product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= tomorrow() ? preset.startDate : initialStartDate && initialStartDate >= tomorrow() ? initialStartDate : tomorrow()); setEndDate(""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup]); if (!product) return null;
+  useEffect(() => { if (product) queueMicrotask(() => { setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= tomorrow() ? preset.startDate : initialStartDate && initialStartDate >= tomorrow() ? initialStartDate : tomorrow()); setEndDate(preset?.endDate && preset.endDate >= tomorrow() ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup]); if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
   const activeProductVendorSlots = (state.deliverySlots || []).filter((s) => String(s.vendorId).toLowerCase() === String(scheduledProduct.vendorId).toLowerCase() && s.isActive);
@@ -10123,7 +10123,7 @@ function rememberCategory(setState: React.Dispatch<React.SetStateAction<V3State>
   });
 }
 
-function SheAgent({ page = false, open, setOpen, session, state, setState, navigate }: { page?: boolean; open: boolean; setOpen: (v: boolean) => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; navigate: (page: string) => void }) {
+function SheAgent({ page = false, open, setOpen, session, state, setState, navigate, onPlan }: { page?: boolean; open: boolean; setOpen: (v: boolean) => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; navigate: (page: string) => void; onPlan?: (product: Product, preset: PlanPreset) => void }) {
   const customer = state.customers.find((c) => c.email === session.email);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<AgentMessage[]>(() => {
@@ -10340,6 +10340,7 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
           selectedProductIds?: string[];
           basketProductIds?: string[];
           basketItems?: Array<{ productId: string; quantity: number }>;
+          booking?: { productId: string; quantity: number; recurrence: "Once" | "Daily" | "Weekly" | "Custom"; weekdays: string[]; startDate: string; endDate: string } | null;
           kitchenConflict?: {
             currentVendorName: string;
             requestedVendorName: string;
@@ -10418,6 +10419,16 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
       if (session.role === "customer" && result.requiresPhoto) {
         const order = state.orders.find((item) => item.customerEmail === session.email && (item.id === result.targetOrderId || item.description === result.targetOrderId)) || findRelevantOrderForComplaint(state, session);
         if (order) setAwaitingPhoto({ orderId: order.id, complaintText: text });
+      }
+
+      // A repeating delivery: open the normal schedule form with the agent's values filled in. The customer reviews the delivery
+      // details and pays from there; the agent never creates the schedule or takes payment.
+      if (session.role === "customer" && result.booking && onPlan) {
+        const planned = permittedProducts.get(result.booking.productId);
+        if (planned) {
+          onPlan(planned, { startDate: result.booking.startDate, recurrence: result.booking.recurrence, weekdays: result.booking.weekdays as PlanPreset["weekdays"], quantity: result.booking.quantity, endDate: result.booking.endDate || undefined });
+          setOpen(false);
+        }
       }
 
       const destination = result.navigateTo || "";
