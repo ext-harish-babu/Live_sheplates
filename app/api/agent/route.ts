@@ -1153,18 +1153,46 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
       if (inCart) { cartVendorId = pVendorId(inCart); cartVendorName = pVendor(inCart); break; }
     }
     const proposed = recentProductIds.length === 1 ? products.find((p) => pId(p) === recentProductIds[0]) : undefined;
-    const bookTarget = bestNamed || (agrees || repeat ? proposed : undefined);
+    const bookTarget = bestNamed || (agrees || repeat || /repeating delivery/i.test(String((Array.isArray(body.history) ? [...body.history].reverse().find((h) => h && h.role === "agent") : undefined)?.text || "")) ? proposed : undefined);
 
-    if (repeat) {
+    // "book tiffin daily for a week" -> "which one?" -> "the mini one, 2 packs": the repeat pattern belongs to the earlier message.
+    const turns = Array.isArray(body.history) ? body.history : [];
+    const lastAgentTurn = [...turns].reverse().find((h) => h && h.role === "agent");
+    const earlierRepeat = !repeat && lastAgentTurn && /repeating delivery/i.test(String(lastAgentTurn.text || ""))
+      ? [...turns].reverse().filter((h) => h && h.role === "user").map((h) => parseRepeatPhrase(String(h.text || ""), todayIso)).find(Boolean) || null
+      : null;
+    const wantedRepeat = repeat || (earlierRepeat && (bestNamed || quantityFromMessage(rawMsg) || targetOrdinal !== -1 || agrees) ? earlierRepeat : null);
+
+    // Paying is always done by the customer on the payment page; the agent only points the way.
+    if (!wantedRepeat && !bestNamed && /\b(pay|payment|checkout|check\s*out|place\s+(my|the)\s+order|confirm\s+(my|the)\s+order)\b/i.test(rawMsg)) {
+      if (cartList.length) {
+        base.reply = "I can't pay or place the order for you. I've taken you to your Cart: check the delivery address and time there, then tap pay. You complete the payment yourself.";
+        base.navigateTo = "Cart";
+      } else {
+        base.reply = "I can't pay or place an order for you, and your basket is empty right now. Tell me what you'd like to book (for example \"a mini tiffin\") and I'll add it and take you to the payment page. You complete the payment yourself.";
+      }
+      base.intent = "navigate";
+      return base;
+    }
+
+    if (wantedRepeat) {
       if (!bookTarget) {
-        const choices = (recentProductIds.length ? recentProductIds.map((id) => products.find((p) => pId(p) === id)).filter((p): p is Record<string, unknown> => Boolean(p)) : products.filter((p) => pStock(p) > 0)).slice(0, 4);
+        // Something was named but nothing matches: say so instead of guessing.
+        if (messageWords.length && !namedProduct.length) {
+          base.reply = `I couldn't find '${messageWords.join(" ")}' from any verified kitchen near you. Here are some items I can set up instead:`;
+          base.selectedProductIds = products.filter((p) => pStock(p) > 0).slice(0, 4).map(pId);
+          base.intent = "answer";
+          return base;
+        }
+        const choicesFromName = namedProduct.slice(0, 4).map((x) => x.p);
+        const choices = (choicesFromName.length ? choicesFromName : recentProductIds.length ? recentProductIds.map((id) => products.find((p) => pId(p) === id)).filter((p): p is Record<string, unknown> => Boolean(p)) : products.filter((p) => pStock(p) > 0)).slice(0, 4);
         base.reply = "Which item should I set up for that repeating delivery? Pick one below and tell me how many you need.";
         base.selectedProductIds = choices.map(pId);
         base.intent = "clarify";
         base.clarifyingQuestion = "Which item would you like delivered, and how many?";
         return base;
       }
-      const planned = validateBooking({ productId: pId(bookTarget), quantity: quantityFromMessage(rawMsg) || 1, ...repeat }, productIdSet, todayIso);
+      const planned = validateBooking({ productId: pId(bookTarget), quantity: quantityFromMessage(rawMsg) || 1, ...wantedRepeat }, productIdSet, todayIso);
       if (planned) {
         base.booking = planned;
         base.selectedProductIds = [planned.productId];
@@ -1174,7 +1202,7 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
       }
     }
 
-    if (agrees && !repeat && recentProductIds.length > 0 && targetOrdinal === -1) {
+    if (agrees && !wantedRepeat && recentProductIds.length > 0 && targetOrdinal === -1) {
       const chosen = bookTarget || (recentProductIds.length === 1 ? products.find((p) => pId(p) === recentProductIds[0]) : undefined);
       if (!chosen) {
         const choices = recentProductIds.map((id) => products.find((p) => pId(p) === id)).filter((p): p is Record<string, unknown> => Boolean(p)).slice(0, 4);
