@@ -108,10 +108,6 @@ export async function POST(request: Request) {
     lastReference = reference; lastHash = documentSha256;
   }
 
-  // The existing Terms gate that Operations relies on is updated from here too, so approval works as before.
-  const terms = AGREEMENT_DOCUMENTS.find((d) => d.id === "terms_conditions")!;
-  await ctx.admin.from("vendors").update({ terms_accepted: true, terms_version: terms.version, terms_accepted_at: signedAtISO, terms_document_reference: terms.url, updated_at: signedAtISO }).eq("id", vendor.id);
-  await ctx.admin.from("vendor_terms_acceptances").insert({ vendor_id: vendor.id, user_id: ctx.user.id, terms_version: terms.version, terms_accepted: true, terms_accepted_at: signedAtISO, terms_document_reference: terms.url });
   await ctx.admin.from("audit_logs").insert({ actor_id: ctx.user.id, action: "vendor_signed_agreements", entity_type: "vendor", entity_id: vendor.id, metadata: { signer: signerName, ip, versions: AGREEMENT_DOCUMENTS.map((d) => `${d.id}:${d.version}`) } }).then(() => null, () => null);
 
   if (attachments.length) {

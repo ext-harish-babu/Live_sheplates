@@ -35,7 +35,7 @@ export function PdfPreviewDialog({ doc, onClose }: { doc: { title: string; fileN
   </Dialog>;
 }
 
-/** The Vendor Terms & Conditions PDF, readable before accepting. `onAccept` adds an "Accept & close" button. */
+/** The Sheplates Terms & Conditions, readable before accepting (shown to customers when they sign up). `onAccept` adds an "Accept & close" button. */
 export function TermsViewerDialog({ open, onClose, onAccept }: { open: boolean; onClose: () => void; onAccept?: () => void }) {
     const [termsText, setTermsText] = useState("");
 
@@ -65,11 +65,11 @@ export function TermsViewerDialog({ open, onClose, onAccept }: { open: boolean; 
       <div className="flex h-[85vh] flex-col">
         <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
           <div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><FileText className="size-5" /></div>
-            <div className="min-w-0"><DialogTitle className="text-lg font-black text-[#202827]">Sheplates Vendor Terms & Conditions</DialogTitle><DialogDescription className="text-xs text-stone-500">Version {VENDOR_TERMS_VERSION} · Effective Date: {VENDOR_TERMS_EFFECTIVE}</DialogDescription></div></div>
+            <div className="min-w-0"><DialogTitle className="text-lg font-black text-[#202827]">Sheplates Terms & Conditions</DialogTitle><DialogDescription className="text-xs text-stone-500">Version {VENDOR_TERMS_VERSION} · Effective Date: {VENDOR_TERMS_EFFECTIVE}</DialogDescription></div></div>
         </div>
 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-5 sm:px-8">
   <h2 className="mb-2 text-xl font-black text-[#155F65]">
-    Sheplates Vendor Terms & Conditions
+    Sheplates Terms & Conditions
   </h2>
 
   <p className="mb-5 text-xs text-stone-500">
@@ -115,7 +115,6 @@ export type ComplianceStepProps = {
   certificate: File | null; setCertificate: (file: File | null) => void;
   fields: ComplianceFields; setField: <K extends keyof ComplianceFields>(key: K, value: ComplianceFields[K]) => void;
   files: Partial<Record<OptionalComplianceKey, File | null>>; setFile: (key: OptionalComplianceKey, file: File | null) => void;
-  termsAccepted: boolean; setTermsAccepted: (value: boolean) => void;
   fssaiError?: string;
   expiryError?: string;
   certificateError?: string;
@@ -125,7 +124,6 @@ export type ComplianceStepProps = {
 
 export function ComplianceStep(p: ComplianceStepProps) {
   const [preview, setPreview] = useState<{ title: string; fileName: string; url: string } | null>(null);
-  const [termsOpen, setTermsOpen] = useState(false);
   const [activeDocKey, setActiveDocKey] = useState<OptionalComplianceKey>("pan");
   useEffect(() => () => { if (preview?.url.startsWith("blob:")) URL.revokeObjectURL(preview.url); }, [preview]);
   const openPreview = (file: File, title: string) => setPreview({ title, fileName: file.name, url: URL.createObjectURL(file) });
@@ -314,23 +312,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
       </div>
     </section>
 
-    <section aria-label="Terms and Conditions" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div><div className="flex items-center gap-2"><h3 className="text-base font-black text-[#202827]">Terms &amp; Conditions</h3><span className="rounded-full bg-stone-200/80 px-2 py-0.5 text-[10px] font-bold text-stone-700">Version {VENDOR_TERMS_VERSION}</span></div><p className="mt-1 text-xs text-stone-500">Review the Sheplates Vendor Terms &amp; Conditions before completing onboarding.</p></div>
-        <Button type="button" variant="outline" size="sm" onClick={() => setTermsOpen(true)} className="shrink-0 rounded-xl border-stone-300 bg-white font-bold"><FileText className="size-4 text-[#155F65]" />View Terms &amp; Conditions</Button>
-      </div>
-      <div className="mt-4 flex items-start gap-3 border-t border-stone-200 pt-4">
-        <input type="checkbox" id="vendor-terms-checkbox" checked={p.termsAccepted} onChange={(event) => p.setTermsAccepted(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" />
-        <label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm font-medium leading-relaxed text-[#202827]">I have read and agree to the <button type="button" onClick={(event) => { event.preventDefault(); setTermsOpen(true); }} className="font-bold text-[#155F65] underline hover:text-[#0F4A4F]">Sheplates Vendor Terms &amp; Conditions</button>. I understand my application is reviewed by Operations before my store goes live.</label>
-      </div>
-      <div className="mt-4 rounded-2xl bg-[#EEF7F4] p-4 text-sm leading-6 text-[#2F3C3F]" data-testid="agreement-next-step">
-        <b>Next: sign your Partnership Agreement.</b> After you submit, you will sign the Vendor Partnership Agreement and these Terms from your Verification page, either <b>online</b> (two minutes) or by <b>downloading, signing by hand and uploading</b> a scan or photo. Operations approves your store once both are signed.
+    <section aria-label="Partnership Agreement" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">
+      <div className="rounded-2xl bg-[#EEF7F4] p-4 text-sm leading-6 text-[#2F3C3F]" data-testid="agreement-next-step">
+        <b>Next: sign your Partnership Agreement.</b> After you submit, you will sign the Vendor Partnership Agreement from your Verification page, either <b>online</b> (two minutes) or by <b>downloading, signing by hand and uploading</b> a scan or photo. Operations approves your store once it is signed.
         <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold text-[#155F65]"><a href={AGREEMENT_DOCUMENTS[0].url} target="_blank" rel="noreferrer" className="underline">Read the Vendor Partnership Agreement</a><a href={AGREEMENT_DOCUMENTS[0].url} download className="underline">Download it</a></div>
       </div>
     </section>
 
     <PdfPreviewDialog doc={preview} onClose={() => setPreview(null)} />
-    <TermsViewerDialog open={termsOpen} onClose={() => setTermsOpen(false)} onAccept={() => { p.setTermsAccepted(true); setTermsOpen(false); toast.success("Terms & Conditions accepted"); }} />
   </div>;
 }
 

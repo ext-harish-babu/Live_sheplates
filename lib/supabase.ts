@@ -1526,6 +1526,14 @@ export async function saveLiveTourCompleted(userId: string, toursCompleted: stri
   await supabase.from("profiles").update({ tours_completed: toursCompleted }).eq("id", userId);
 }
 
+/** Records that a customer accepted the Terms & Conditions when they signed up (which version, when). Never blocks the sign-up if it cannot be saved. */
+export async function recordCustomerTermsAcceptance(userId: string, version = "1.0") {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return;
+  const result = await supabase.from("customer_terms_acceptances").insert({ customer_id: userId, terms_version: version, terms_document_reference: "/docs/sheplates-vendor-terms-v1.0.pdf" });
+  if (result.error) console.warn("Could not record the terms acceptance:", result.error.message);
+}
+
 export async function saveLiveCustomerProfile(input: {
   userId: string; phone?: string; address: string; latitude: number; longitude: number;
   householdSize: number; diet: string; allergies: string[]; goals: string[]; instructions: string;
@@ -1678,7 +1686,6 @@ async function submitLiveVendorApplicationOnce(input: {
   /** Optional compliance documents (PAN, ID, address, bank, business, products). Their numbers stay with the document, which only the vendor and Operations can read. */
   additionalDocuments?: OnboardingComplianceDocument[];
 }) {
-  if (!input.termsAccepted) throw new Error("You must review and agree to the Sheplates Vendor Terms & Conditions before submitting onboarding.");
   if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf).`);
   for (const doc of input.additionalDocuments ?? []) {
     if (!isPdfUpload(doc.file)) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) must be in PDF format (.pdf).`);
@@ -1720,10 +1727,6 @@ async function submitLiveVendorApplicationOnce(input: {
     address: input.address ?? input.locality, latitude: input.latitude ?? 13.0827, longitude: input.longitude ?? 80.2707,
     service_radius_km: input.radiusKm ?? 5, delivery_enabled: input.delivery ?? true,
     pickup_enabled: input.pickup ?? true, store_open_today: false,
-    // The database stamps the acceptance time, version and document reference.
-    terms_accepted: true,
-    terms_version: input.termsVersion || "1.0",
-    terms_document_reference: input.termsDocumentReference || "/docs/sheplates-vendor-terms-v1.0.pdf",
     ...(input.operatingHours ? { operating_hours: input.operatingHours } : {}),
   }).select("id").single();
   if (vendor.error) {
@@ -1750,16 +1753,6 @@ async function submitLiveVendorApplicationOnce(input: {
   if (profile.error) throw profile.error;
   if (!profile.data) throw new Error("Your vendor application was saved, but your account could not be linked to it. Please contact Operations before submitting again.");
 
-  try {
-    await supabase.from("vendor_terms_acceptances").insert({
-      vendor_id: vendor.data.id,
-      user_id: input.userId,
-      terms_version: input.termsVersion || "1.0",
-      terms_accepted: true,
-      terms_accepted_at: new Date().toISOString(),
-      terms_document_reference: input.termsDocumentReference || "/docs/sheplates-vendor-terms-v1.0.pdf",
-    });
-  } catch {}
 
   return vendor.data.id as string;
 }

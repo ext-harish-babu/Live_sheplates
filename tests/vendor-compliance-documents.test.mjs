@@ -95,7 +95,7 @@ test("Compliance UI: FSSAI doc has field validation and auto-focus refs for requ
   assert.ok(v3Ui.includes("focus(fssaiRef, \"fssai-number-input\")"), "auto-focuses FSSAI input when missing or invalid");
   assert.ok(v3Ui.includes("focus(expiryRef, \"fssai-expiry-input\")"), "auto-focuses expiry input when missing");
   assert.ok(v3Ui.includes("focus(null, \"fssai-file-input\")"), "auto-focuses FSSAI file input when certificate missing");
-  assert.ok(v3Ui.includes("focus(null, \"vendor-terms-checkbox\")"), "auto-focuses terms checkbox when not accepted");
+  assert.ok(!v3Ui.includes("vendor-terms-checkbox"), "vendors are no longer asked to accept the Terms & Conditions");
 });
 
 test("Verification resubmission: editing FSSAI doc number persists and reflects in Operations queue", () => {

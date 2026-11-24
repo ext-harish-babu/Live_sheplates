@@ -1,6 +1,6 @@
 "use client";
-// Signing the Vendor Partnership Agreement and the Terms & Conditions, two ways:
-//   1. online: read both, type your name, draw your signature, enter the code emailed to you (done at once, signed copies are emailed);
+// Signing the Vendor Partnership Agreement, two ways:
+//   1. online: read it, type your name, draw your signature, enter the code emailed to you (done at once, signed copies are emailed);
 //   2. by hand: download, sign on paper, upload a scan or photo, which Operations then accepts or rejects.
 // The server records who/when/where and the exact file.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -62,10 +62,7 @@ useEffect(() => {
 
   Promise.all(
     AGREEMENT_DOCUMENTS.map(async (d) => {
-      const file =
-        d.id === "partnership_agreement"
-          ? "/docs/sheplates-vendor-partnership-agreement-v1.0.txt"
-          : "/docs/sheplates-vendor-terms-v1.0.txt";
+      const file = "/docs/sheplates-vendor-partnership-agreement-v1.0.txt";
 
       const response = await fetch(file);
 
@@ -108,20 +105,20 @@ useEffect(() => {
     try {
       if (live) await call("POST", "", { action: "sign", vendorId, signerName: name, signerRole: role, code, signaturePng: png, consent, documents: AGREEMENT_DOCUMENTS.map((d) => d.id) });
       else if (code !== "123456") throw new Error("That code is not right.");
-      toast.success("Signed. A copy of both documents is on its way to your email.");
+      toast.success("Signed. A copy of the agreement is on its way to your email.");
       onSigned(); onClose();
     } catch (error) { toast.error(errorMessage(error, "Signing failed")); } finally { setBusy(false); }
   }
 
   return createPortal(<div role="dialog" aria-modal="true" aria-label="Sign your agreements" className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-3">
     <div className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-[#F6FAFA] p-5 shadow-2xl sm:p-7">
-      <div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-black text-[#202827]">Sign your agreements</h2><p className="mt-1 text-sm text-[#55656A]">{vendorName} · both documents are signed together.</p></div><button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-2 hover:bg-white"><X className="size-5" /></button></div>
+      <div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-black text-[#202827]">Sign your agreements</h2><p className="mt-1 text-sm text-[#55656A]">{vendorName} · sign the agreement online or by hand.</p></div><button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-2 hover:bg-white"><X className="size-5" /></button></div>
 
       <div role="tablist" aria-label="How to sign" className="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-white p-1">
         {([["online", "Sign online"], ["manual", "Sign by hand and upload"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`h-10 rounded-xl text-sm font-bold ${tab === key ? "bg-[#155F65] text-white" : "text-[#202827] hover:bg-stone-50"}`}>{label}</button>)}</div>
       {tab === "manual" && <ManualUpload vendorId={vendorId} live={live} onChanged={() => { onChanged?.(); }} />}
       {tab === "online" && <>
-      <h3 className="mt-5 text-sm font-black uppercase tracking-wide text-[#155F65]">1. Read both documents</h3>
+      <h3 className="mt-5 text-sm font-black uppercase tracking-wide text-[#155F65]">1. Read the agreement</h3>
       <ul className="mt-2 space-y-2">{AGREEMENT_DOCUMENTS.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 text-sm"><FileText className="size-4 text-[#155F65]" /><b className="flex-1">{d.title} <span className="font-normal text-[#55656A]">v{d.version}</span></b>
         <Button type="button" size="sm" variant="outline" className="rounded-xl" onClick={() => { setPreview(preview === d.id ? null : d.id); setOpened((o) => o.includes(d.id) ? o : [...o, d.id]); }}>{preview === d.id ? "Hide" : "Read here"}</Button>
         <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${opened.includes(d.id) ? "bg-[#D9F5E7] text-[#21683b]" : "bg-[#FFF4CF] text-[#795900]"}`}>{opened.includes(d.id) ? "Opened" : "Not opened yet"}</span>
@@ -133,9 +130,6 @@ useEffect(() => {
 
     <p className="mb-4 text-xs text-stone-500">
       Version {d.version}
-      {d.id === "terms_conditions"
-        ? " · Effective Date: 7 October 2026"
-        : ""}
     </p>
 
     <div className="whitespace-pre-wrap break-words">
@@ -147,13 +141,13 @@ useEffect(() => {
       <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#155F65]">2. Your details and signature</h3>
       <div className="mt-2 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Full name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" className={`${input} mt-1`} /></label><label className="text-sm font-semibold">Your role<input value={role} onChange={(e) => setRole(e.target.value)} maxLength={60} className={`${input} mt-1`} /></label></div>
       <div className="mt-3"><p className="mb-1 text-sm font-semibold">Draw your signature <PenLine className="inline size-4" /></p><SignaturePad onChange={setPng} /></div>
-      <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} disabled={!allRead} className="mt-1 size-5 shrink-0 accent-[#155F65]" /><span>{CONSENT_TEXT}{!allRead && <i className="block text-xs text-[#795900]">Open both documents first.</i>}</span></label>
+      <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} disabled={!allRead} className="mt-1 size-5 shrink-0 accent-[#155F65]" /><span>{CONSENT_TEXT}{!allRead && <i className="block text-xs text-[#795900]">Open the agreement first.</i>}</span></label>
 
       <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#155F65]">3. Confirm with the code from your email</h3>
       <div className="mt-2 flex flex-wrap items-end gap-2">
         {!sentTo ? <Button type="button" disabled={!ready || busy} onClick={() => void sendCode()} className="rounded-xl bg-[#155F65]">{busy ? "Sending…" : "Email me a code"}</Button> : <>
           <label className="text-sm font-semibold">6 digit code sent to {sentTo}<input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" data-testid="signing-code" className={`${input} mt-1 w-40 text-center text-lg tracking-[0.3em]`} /></label>
-          <Button type="button" disabled={code.length !== 6 || busy || !ready} onClick={() => void sign()} className="rounded-xl bg-[#155F65]">{busy ? "Signing…" : "Sign both documents"}</Button>
+          <Button type="button" disabled={code.length !== 6 || busy || !ready} onClick={() => void sign()} className="rounded-xl bg-[#155F65]">{busy ? "Signing…" : "Sign the agreement"}</Button>
           <button type="button" disabled={busy} onClick={() => void sendCode()} className="text-xs font-bold text-[#155F65] underline">Send a new code</button></>}
       </div>
       <p className="mt-4 text-xs leading-5 text-[#55656A]">We record your name, the time, your device and network address, and a fingerprint of the exact documents. Sheplates countersigns automatically. You get a signed copy of each by email.</p>
@@ -206,7 +200,7 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
 }
 
 /** The agreement card on the vendor's Verification page: what is signed, what is waiting, and the two ways to sign. */
-export function AgreementPanel({ vendor, live, onViewTerms, onSigned }: { vendor: { id: string; businessName: string; ownerName?: string; ownerRole?: string; termsAccepted?: boolean }; live: boolean; onViewTerms: () => void; onSigned: () => void }) {
+export function AgreementPanel({ vendor, live, onSigned }: { vendor: { id: string; businessName: string; ownerName?: string; ownerRole?: string; termsAccepted?: boolean }; live: boolean; onSigned: () => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [open, setOpen] = useState<SigningTab | null>(null), [signedHere, setSignedHere] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
@@ -223,18 +217,17 @@ export function AgreementPanel({ vendor, live, onViewTerms, onSigned }: { vendor
   if (complete && !(live && docs && docs.length)) return dialog;
   if (complete) return <section aria-label="Signed agreements" className="rounded-[28px] bg-[#EAF5EC] p-5 text-[#21683b]"><h3 className="font-black">Agreements signed</h3><ul className="mt-2 space-y-1 text-sm">{(docs || []).map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.title}</span><span>· {STATE_LABEL[d.state]}</span>{d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}{d.upload?.url && d.state === "upload_accepted" && <a href={d.upload.url} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}</li>)}</ul>{dialog}</section>;
   const waiting = (docs || []).some((d) => d.state === "upload_pending");
-  return <section aria-label="Vendor Terms and Conditions" className="rounded-[28px] bg-[#FFF4CF] p-6 text-[#795900]">
-    <h3 className="flex items-center gap-2 font-black"><FileText className="size-5" />Sign your Partnership Agreement and Terms</h3>
-    <p className="mt-2 text-sm leading-6">Operations cannot approve your store until both documents are signed. Sign online in two minutes, or download them, sign by hand and upload a scan or photo.{waiting ? " Your uploaded copy is waiting for Operations to review it." : ""}</p>
+  return <section aria-label="Vendor Partnership Agreement" className="rounded-[28px] bg-[#FFF4CF] p-6 text-[#795900]">
+    <h3 className="flex items-center gap-2 font-black"><FileText className="size-5" />Sign your Partnership Agreement</h3>
+    <p className="mt-2 text-sm leading-6">Operations cannot approve your store until the agreement is signed. Sign online in two minutes, or download it, sign by hand and upload a scan or photo.{waiting ? " Your uploaded copy is waiting for Operations to review it." : ""}</p>
     {live && docs && docs.length > 0 && <ul className="mt-3 space-y-1.5 text-sm">{docs.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>{d.state === "upload_rejected" && <span className="text-xs text-[#8a1f1f]">{d.note || "Please upload it again."}</span>}</li>)}</ul>}
     <div className="mt-4 flex flex-wrap gap-2">
       <Button onClick={() => setOpen("online")} className="rounded-xl bg-[#155F65]"><PenLine className="size-4" />Review and sign</Button>
-      <Button type="button" variant="outline" onClick={() => setOpen("manual")} className="rounded-xl bg-white text-[#202827]"><Upload className="size-4" />Sign by hand and upload</Button>
-      <Button type="button" variant="outline" onClick={onViewTerms} className="rounded-xl bg-white text-[#202827]"><FileText className="size-4" />View Terms &amp; Conditions</Button></div>
+      <Button type="button" variant="outline" onClick={() => setOpen("manual")} className="rounded-xl bg-white text-[#202827]"><Upload className="size-4" />Sign by hand and upload</Button></div>
     {dialog}</section>;
 }
 
-/** Operations: the vendor's two documents, any hand-signed upload waiting for review, and accept / reject. Reports whether the vendor is fully signed. */
+/** Operations: the vendor's agreement, any hand-signed upload waiting for review, and accept / reject. Reports whether the vendor is fully signed. */
 export function OpsAgreementPanel({ vendorId, live, onComplete }: { vendorId: string; live: boolean; onComplete: (vendorId: string, complete: boolean | null) => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [rejecting, setRejecting] = useState<string | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [tick, setTick] = useState(0);
   const refresh = useCallback(async () => { setTick((t) => t + 1); }, []);
@@ -258,7 +251,7 @@ export function OpsAgreementPanel({ vendorId, live, onComplete }: { vendorId: st
     } catch (error) { toast.error(errorMessage(error, "The review could not be saved")); } finally { setBusy(false); }
   }
 
-  return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#155F65]">Partnership Agreement and Terms</h3>
+  return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#155F65]">Partnership Agreement</h3>
     {docs === null ? <p className="mt-2 text-sm text-[#55656A]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => <li key={d.id} className="text-sm">
       <div className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>
         {d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#155F65] underline">Open signed copy</a>}

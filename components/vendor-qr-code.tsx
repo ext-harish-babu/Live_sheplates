@@ -598,7 +598,7 @@ useEffect(() => {
         }
     } else if (active) {
   setAgreementStatus(
-    vendor?.termsAccepted === true ? "accepted" : "pending"
+    vendor?.termsAccepted !== false ? "accepted" : "pending"
   );
 }
     } catch (error) {
@@ -858,9 +858,8 @@ return (
 
     <p className="mt-3 max-w-xl text-sm leading-7 text-[#55656A]">
       You&apos;re just one step away from making your store accessible
-      to customers! Please accept both the Vendor Partnership
-      Agreement and Sheplates Terms & Conditions to unlock your
-      exclusive store QR code.
+      to customers! Please sign the Vendor Partnership Agreement to
+      unlock your exclusive store QR code.
     </p>
 
     <div className="mt-5 rounded-2xl border border-[#E5D9AD] bg-[#FFF8E5] px-5 py-3 text-sm font-semibold text-[#795900]">
