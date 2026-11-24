@@ -58,3 +58,19 @@ test("search: with no words and no limits, everything available is returned", as
   assert.match(text, /Full Tiffin/);
   assert.match(text, /Fresh Cow Milk/);
 });
+
+test("search: a dish word put in the category or vendor field still finds the dish", async () => {
+  for (const args of [{ ...none, query: "", category: "tiffin" }, { ...none, query: "tiffin", category: "tiffin" }, { ...none, query: "", vendor: "tiffin" }]) {
+    const out = JSON.stringify(await searchWith(args));
+    assert.match(out, /Mini Tiffin/);
+    assert.match(out, /Full Tiffin/);
+    assert.doesNotMatch(out, /Fresh Cow Milk/);
+  }
+  // a real category still filters
+  const meals = JSON.stringify(await searchWith({ ...none, query: "", category: "meals" }));
+  assert.match(meals, /Mini Tiffin/);
+  assert.doesNotMatch(meals, /Fresh Cow Milk/);
+  const dairy = JSON.stringify(await searchWith({ ...none, query: "", category: "dairy" }));
+  assert.match(dairy, /Fresh Cow Milk/);
+  assert.doesNotMatch(dairy, /Tiffin/);
+});

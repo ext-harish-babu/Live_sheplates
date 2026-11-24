@@ -240,9 +240,15 @@ function toolsForRole(role: Role) {
 
 function filterSearch(products: Record<string, unknown>[], args: Record<string, unknown>) {
   const query = text(args.query).toLowerCase();
-  const terms = query.split(/\s+/).filter((term) => term.length > 1);
-  const category = text(args.category).toLowerCase();
-  const vendor = text(args.vendor).toLowerCase();
+  const askedCategory = text(args.category).toLowerCase();
+  const askedVendor = text(args.vendor).toLowerCase();
+  // The model sometimes puts a dish word in the category or vendor field ("tiffin" as a category). A category or vendor that does not
+  // exist in the catalogue is treated as ordinary search words instead of a filter that would hide everything.
+  const knownCategories = products.map((row) => compactProduct(row).category.toLowerCase());
+  const knownVendors = products.map((row) => compactProduct(row).vendor_name.toLowerCase());
+  const category = askedCategory && knownCategories.some((c) => c.includes(askedCategory)) ? askedCategory : "";
+  const vendor = askedVendor && knownVendors.some((v) => v.includes(askedVendor)) ? askedVendor : "";
+  const terms = [query, askedCategory && !category ? askedCategory : "", askedVendor && !vendor ? askedVendor : ""].join(" ").split(/\s+/).filter((term) => term.length > 1);
   const maxPrice = number(args.max_price, -1);
   const maxCalories = number(args.max_calories, -1);
   const minProtein = number(args.min_protein, -1);
