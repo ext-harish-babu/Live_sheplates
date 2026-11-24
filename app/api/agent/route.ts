@@ -256,8 +256,9 @@ async function loadAuthorisedContext(auth: Authorised): Promise<{ role: Role; li
     // preferences, the cart fetch only needs the draft cart id, quotations only need
     // requirements) — they used to run one after another; running them concurrently
     // removes two full network round trips from every single chat message's latency.
-    const latitude = Number(preferences.data?.latitude);
-    const longitude = Number(preferences.data?.longitude);
+    // A missing pin is null in the database, and Number(null) is 0, which would look like a real place (0, 0). Treat null as "not set".
+    const latitude = preferences.data?.latitude == null ? Number.NaN : Number(preferences.data.latitude);
+    const longitude = preferences.data?.longitude == null ? Number.NaN : Number(preferences.data.longitude);
     const cartId = carts.data?.[0]?.id;
     const [marketplaceResult, cartResult, quotationResults] = await Promise.all([
       Number.isFinite(latitude) && Number.isFinite(longitude)

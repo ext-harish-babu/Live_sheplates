@@ -94,3 +94,9 @@ test("Cancel rules", () => {
   assert.equal(canCancelOrder({ ...base, role: "customer", scheduledDate: "2026-11-20", foodDrop: true }), false);
   assert.equal(canCancelOrder({ ...base, role: "customer", status: "preparing", paid: true }), false);
 });
+
+test("A customer with no saved delivery pin is treated as having no location (null is not the place 0, 0)", () => {
+  const agent = fs.readFileSync("app/api/agent/route.ts", "utf8");
+  assert.match(agent, /preferences\.data\?\.latitude == null \? Number\.NaN/);
+  assert.match(agent, /locationSet: Number\.isFinite\(latitude\) && Number\.isFinite\(longitude\)/);
+});

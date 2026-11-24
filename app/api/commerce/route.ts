@@ -120,8 +120,8 @@ function scheduleDates(schedule: { start_date: string; end_date?: string | null;
 
 async function serviceableProductsForCustomer(admin: AdminClient, customerId: string) {
   const { data: preference } = await admin.from("customer_preferences").select("latitude,longitude").eq("customer_id", customerId).maybeSingle();
-  const latitude = Number(preference?.latitude);
-  const longitude = Number(preference?.longitude);
+  const latitude = preference?.latitude == null ? Number.NaN : Number(preference.latitude);
+  const longitude = preference?.longitude == null ? Number.NaN : Number(preference.longitude);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return new Map<string, Record<string, unknown>>();
   const marketplace = await admin.rpc("marketplace_menu_nearby", { customer_lat: latitude, customer_lng: longitude });
   if (marketplace.error) throw marketplace.error;
