@@ -311,6 +311,9 @@ async function loadAuthorisedContext(auth: Authorised): Promise<{ role: Role; li
       live: true,
       context: {
         scope: "customer_self",
+        // Whether this customer has a delivery pin saved. Without one no nearby items can be found, and the agent should say so
+        // instead of telling the customer that nothing is available in their area.
+        locationSet: Number.isFinite(latitude) && Number.isFinite(longitude),
         preferences: safePreferences,
         memory: memoryResult.error ? [] : (memoryResult.data || []),
         schedules: schedules.error ? [] : (schedules.data || []),
@@ -669,6 +672,14 @@ function groundedCommerceFallback(body: AgentRequest, role: Role, context: Recor
   }
 
   if (role === "customer") {
+    if (context.locationSet === false) {
+      const askedForFood = !/^(hi|hello|hey|thanks|thank you)\b/i.test(msg.trim());
+      if (askedForFood && !/\b(order|track|status|cart|basket|ticket|complain|refund|cancel)\b/i.test(msg)) {
+        base.reply = "I can't find items near you yet because you haven't confirmed a delivery location. Tap the location button at the top of the page to set it, and then ask me again.";
+        base.intent = "answer";
+        return base;
+      }
+    }
     const products = Array.isArray(context.availableProducts) ? (context.availableProducts as Array<Record<string, unknown>>) : [];
     const orders = Array.isArray(context.orders) ? (context.orders as Array<Record<string, unknown>>) : [];
     const cartList = Array.isArray(context.cartItems) && context.cartItems.length

@@ -74,3 +74,17 @@ test("search: a dish word put in the category or vendor field still finds the di
   assert.match(dairy, /Fresh Cow Milk/);
   assert.doesNotMatch(dairy, /Tiffin/);
 });
+
+test("search: with no saved delivery location the tool says so, instead of looking like an empty catalogue", async () => {
+  const realFetch = globalThis.fetch; const requests = [];
+  globalThis.fetch = async (_u, init) => {
+    requests.push(JSON.parse(init.body));
+    if (requests.length === 1) return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "search_catalogue", arguments: JSON.stringify({ ...none, query: "" }) } }] } }] }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ error: { message: "stop" } }), { status: 400, headers: { "content-type": "application/json" } });
+  };
+  try { await runToolDrivenCommerceAgent({ apiKey: "t", model: "m", role: "customer", message: "x", history: [], context: { availableProducts: [], locationSet: false } }).catch(() => undefined); } finally { globalThis.fetch = realFetch; }
+  const out = JSON.parse(requests[1].messages.find((m) => m.role === "tool").content);
+  assert.equal(out.count, 0);
+  assert.equal(out.location_set, false);
+  assert.match(out.note, /delivery location/i);
+});
