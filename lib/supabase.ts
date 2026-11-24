@@ -880,7 +880,21 @@ export async function loadLiveOperationsWorkspace() {
       );
     }
   } catch { /* ignore if table missing */ }
-  return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documents.data || [], markups: liveMarkups, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
+  // The commission, GST mode and flat delivery fee Operations saved for each vendor, so they are still there after a refresh.
+  const commercial: Record<string, { commissionPercent?: number; gstMode?: string; deliveryFeeOverride?: number }> = {};
+  try {
+    const [vendorTerms, commissionTerms] = await Promise.all([
+      supabase.from("vendors").select("id,gst_mode,delivery_fee_override"),
+      supabase.from("vendor_commercial_terms").select("vendor_id,commission_percent"),
+    ]);
+    if (!vendorTerms.error) for (const row of (vendorTerms.data || []) as Array<{ id: string; gst_mode: string | null; delivery_fee_override: number | null }>) {
+      commercial[row.id] = { ...commercial[row.id], ...(row.gst_mode ? { gstMode: row.gst_mode } : {}), ...(row.delivery_fee_override != null ? { deliveryFeeOverride: Number(row.delivery_fee_override) } : {}) };
+    }
+    if (!commissionTerms.error) for (const row of (commissionTerms.data || []) as Array<{ vendor_id: string; commission_percent: number | null }>) {
+      if (row.commission_percent != null) commercial[row.vendor_id] = { ...commercial[row.vendor_id], commissionPercent: Number(row.commission_percent) };
+    }
+  } catch { /* tables or columns not created yet: defaults apply */ }
+  return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documents.data || [], markups: liveMarkups, commercial, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
 }
 
 export async function saveLiveItemMarkup(productId: string, markupPercent: number): Promise<void> {

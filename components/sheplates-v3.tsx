@@ -1858,7 +1858,9 @@ useEffect(() => {
           vendors: workspace.vendors.map((row) => {
             const profile = workspace.profiles.find((item) => item.vendor_id === row.id || item.id === row.owner_id);
             const own = workspace.documents.filter((item) => item.vendor_id === row.id);
-            return vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>);
+            const terms = workspace.commercial?.[row.id];
+            const built = vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>);
+            return terms ? { ...built, ...(terms.commissionPercent != null ? { commissionPercent: terms.commissionPercent } : {}), ...(terms.gstMode ? { gstMode: normalizeGstMode(terms.gstMode, row.category) } : {}), ...(terms.deliveryFeeOverride != null ? { deliveryFeeOverride: terms.deliveryFeeOverride } : {}) } : built;
           }),
           products: workspace.products.map(productFromLive),
           markups: { ...current.markups, ...(workspace.markups || {}) },

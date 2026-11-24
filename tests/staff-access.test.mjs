@@ -141,3 +141,11 @@ test("the Operations workspace does not ask for a column the documents table doe
   const line = src.split("\n").find((l) => l.includes('from("vendor_documents").select("id,vendor_id,document_type'));
   assert.ok(line && !line.includes("updated_at"));
 });
+
+test("the commission, GST mode and delivery fee saved for a vendor are loaded again on refresh", () => {
+  const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  const loader = read("lib/supabase.ts");
+  assert.match(loader, /from\("vendor_commercial_terms"\)\.select\("vendor_id,commission_percent"\)/);
+  assert.match(loader, /markups: liveMarkups, commercial/);
+  assert.match(read("components/sheplates-v3.tsx"), /workspace\.commercial\?\.\[row\.id\]/);
+});
