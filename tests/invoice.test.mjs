@@ -123,7 +123,9 @@ test("the PDFs are real, multi-page when long, and carry the invoice number", as
   const inv = buildCustomerInvoice({ invoiceNo: "SP/2026-27/000009", issuedOn: "2026-11-24", seller, vendor, customer, order: { id: "o", orderNumber: "SP-9", subtotal: 400, gstRate: 5, gstAmount: 20, deliveryFee: 0, discountAmount: 0, totalAmount: 420, gstMode: "vendor" }, items });
   const pdf = await renderCustomerInvoicePdf(inv);
   assert.equal(Buffer.from(pdf.subarray(0, 4)).toString(), "%PDF");
-  assert.ok(Buffer.from(pdf).toString("latin1").includes("/Count 2") || Buffer.from(pdf).toString("latin1").match(/\/Type\s*\/Page\b/g).length >= 2, "40 lines run onto a second page");
+  const { PDFDocument } = await import("pdf-lib");
+  const pages = (await PDFDocument.load(pdf)).getPageCount();
+  assert.ok(pages >= 2 && pages <= 3, `40 lines run onto more pages (${pages})`);
   const rows = Array.from({ length: 60 }, (_, i) => ({ orderNumber: `SP-${i}`, date: "2026-11-24", food: 100, delivery: 0, gstForVendor: 0, commission: 10, net: 90 }));
   const st = buildSettlementStatement({ statementNo: "SS/2026-27/000001", generatedOn: "2026-11-30", weekStart: "2026-11-23", weekEnd: "2026-11-29", payoutDate: "2026-12-02", vendor, category: "Bakery", commissionPercent: 10, commissionSource: "category", gstMode: "none", rows, seller });
   const out = await renderSettlementPdf(st);

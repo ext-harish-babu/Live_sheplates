@@ -96,7 +96,7 @@ export async function renderCustomerInvoicePdf(inv: CustomerInvoice): Promise<Ui
   ctx.y = y; tableHeader();
   const rowH = 24;
   for (const l of inv.lines) {
-    if (ctx.y - rowH < M + 250) { newPage(ctx, inv.title); tableHeader(); }
+    if (ctx.y - rowH - 22 < M + 24) { newPage(ctx, inv.title); tableHeader(); }
     const yy = ctx.y; const base = yy - 15;
     const cells = [String(l.no) + ".", l.description, l.unit, String(l.quantity), money(l.unitPrice), money(l.amount), money(l.discount), money(l.net)];
     cells.forEach((cell, i) => {
@@ -110,7 +110,8 @@ export async function renderCustomerInvoicePdf(inv: CustomerInvoice): Promise<Ui
   // subtotal
   { const yy = ctx.y; left(ctx, "Subtotal", xs[1] + 10, yy - 15, 8.5, ctx.b); right(ctx, money(inv.subtotal), W - M - 6, yy - 15, 8.5, ctx.b); vline(ctx, xs[2], yy, yy - 22); vline(ctx, xs[cols.length - 1], yy, yy - 22); vline(ctx, xs[1], yy, yy - 22); hline(ctx, yy - 22); ctx.y = yy - 22; }
 
-  // taxes
+  // taxes (they need room for the totals, the signature and the seller details; start a fresh page when there is not enough)
+  if (ctx.y - 300 < M) newPage(ctx, inv.title);
   const taxX = W - M - 215;
   let ty = ctx.y - 18;
   if (inv.taxes.length) {
@@ -162,13 +163,14 @@ export async function renderSettlementPdf(st: SettlementStatement): Promise<Uint
   const head = () => { const t = ctx.y; ctx.page.drawRectangle({ x: M, y: t - 20, width: inner, height: 20, color: tint }); cols.forEach((c, i) => { const tw = ctx.b.widthOfTextAtSize(c.t, 8); left(ctx, c.t, c.a === "r" ? xs[i] + c.w - 6 - tw : xs[i] + 6, t - 13, 8, ctx.b); }); hline(ctx, t - 20); ctx.y = t - 20; };
   ctx.y = y; head();
   for (const r of st.rows) {
-    if (ctx.y - 18 < M + 215) { newPage(ctx, title); head(); }
+    if (ctx.y - 18 < M + 24) { newPage(ctx, title); head(); }
     const yy = ctx.y;
     [r.orderNumber, formatDate(r.date), money(r.food), money(r.delivery), money(r.gstForVendor), `-${money(r.commission)}`, money(r.net)].forEach((cell, i) => { const tw = (i === 6 ? ctx.b : ctx.f).widthOfTextAtSize(safe(cell), 8); left(ctx, cell, cols[i].a === "r" ? xs[i] + cols[i].w - 6 - tw : xs[i] + 6, yy - 12, 8, i === 6 ? ctx.b : ctx.f); });
     hline(ctx, yy - 18); ctx.y = yy - 18;
   }
   if (!st.rows.length) { left(ctx, "No orders were paid out in this period.", M + 8, ctx.y - 14, 8.5, ctx.f, grey); ctx.y -= 24; }
   // totals
+  if (ctx.y - 330 < M) newPage(ctx, title);
   const t = st.totals; let ty = ctx.y - 16; const lx = W - M - 230;
   const rowsOut: Array<[string, string, boolean]> = [["Orders in this statement", String(t.orders), false], ["Food sales", money(t.food), false], ["Delivery fees (yours)", money(t.delivery), false], ["GST collected for you", money(t.gstForVendor), false], ["Less: Sheplates commission", `-${money(t.commission)}`, false]];
   if (st.commissionGstPercent > 0) rowsOut.push([`Less: GST on commission (${st.commissionGstPercent}%)`, `-${money(t.commissionGst)}`, false]);
