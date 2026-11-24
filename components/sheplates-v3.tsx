@@ -21,6 +21,7 @@ import {
   Heart, MessagesSquare, ThumbsUp, ThumbsDown, SlidersHorizontal, Zap, Timer, Clapperboard, ReceiptText, Compass, PhoneCall, FileText, ExternalLink, Crown, MessageCircle, KeyRound, QrCode, Coins,
 } from "lucide-react";
 import { downloadWorkbook } from "@/lib/excel-export";
+import { accessOf, canDownload as staffCanDownload, reportsFor, MODULE_OF_NAV, STAFF_TEAMS, STAFF_LEVELS, TEAM_LABEL, LEVEL_LABEL, type StaffAccess } from "@/lib/staff-access";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import { createStaffUser } from "@/lib/supabase";
 import { toast } from "sonner";
@@ -72,7 +73,7 @@ import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
 import {
   acceptLiveThirdPartyDelivery, issueLiveThirdPartyDeliveryCode, verifyLiveThirdPartyDeliveryCode,
   decideLiveVendorVerification, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
-  loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
+  loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
   saveLiveMarketplaceHome, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, submitLiveVendorApplication, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
@@ -111,7 +112,7 @@ import { CustomerBottomNav, CustomerFooter, CustomerHeader, tabOf } from "@/comp
 import { StaffShell } from "@/components/staff/shell";
 import { StoriesMonitor } from "@/components/staff/stories-monitor";
 import {
-  inviteVendorByEmail, loadAuditTrail, logCustomerView, sendVendorNote,
+  inviteVendorByEmail, loadAuditTrail, logCustomerView, logStaffAction, sendVendorNote,
   createVendorPlanAuditEvent, classifyAuditCategory, extractAuditChanges,
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
@@ -1150,6 +1151,9 @@ export function SheplatesV3() {
   useEffect(() => { liveSyncRef.current = liveSync; }, [liveSync]);
   const [liveSyncError, setLiveSyncError] = useState("");
   const [syncVersion, setSyncVersion] = useState(0);
+  // What this staff member's team may open. Null for everyone else and in the demo (no limits apply there).
+  const [staffAccess, setStaffAccess] = useState<StaffAccess | null>(null);
+  const [staffAal, setStaffAal] = useState<string | null>(null);
   const liveSyncRef = useRef<"idle" | "loading" | "ready" | "error">("idle");
   const [tourOpen, setTourOpen] = useState<null | "customer" | "vendor">(null);
   const initializedNavigationKey = useRef("");
@@ -1393,6 +1397,32 @@ export function SheplatesV3() {
   const [shortsRadius, setShortsRadiusState] = useState(() => { try { const n = Number(localStorage.getItem("sheplates-shorts-radius")); return n >= 1 && n <= 30 ? n : 5; } catch { return 5; } });
   const setShortsRadius = (km: number) => { setShortsRadiusState(km); try { localStorage.setItem("sheplates-shorts-radius", String(km)); } catch { /* ignore */ } };
   const openShorts = (list: FoodShort[], index: number) => { if (list.length) shortsViewer.open(list, index); };
+  useEffect(() => {
+    if (!isLiveSupabaseMode() || !session || (session.role !== "operations" && session.role !== "admin")) { setStaffAccess(null); return; }
+    let stale = false;
+    void loadMyStaffAccess().then((access) => { if (!stale) setStaffAccess(access); }).catch(() => undefined);
+    void getSupabaseBrowserClient()?.auth.mfa.getAuthenticatorAssuranceLevel().then((r) => { if (!stale) setStaffAal(r.data?.currentLevel || null); }).catch(() => undefined);
+    return () => { stale = true; };
+  }, [session?.userId, session?.email, session?.role]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Staff are signed out after a quiet period (the Super Admin sets how long), and when a sign-in has outlived the session limit.
+  useEffect(() => {
+    if (!staffAccess || !session || (session.role !== "operations" && session.role !== "admin")) return;
+    const limitMs = Math.max(0, staffAccess.idle_minutes ?? 30) * 60_000;
+    if (!limitMs) return;
+    let last = Date.now();
+    const touch = () => { last = Date.now(); };
+    const events = ["pointerdown", "keydown", "scroll", "touchstart"] as const;
+    events.forEach((name) => window.addEventListener(name, touch, { passive: true }));
+    const timer = window.setInterval(() => {
+      if (Date.now() - last > limitMs) { window.clearInterval(timer); toast.message("You were signed out after a period of inactivity."); void signOut(); }
+    }, 30_000);
+    return () => { window.clearInterval(timer); events.forEach((name) => window.removeEventListener(name, touch)); };
+  }, [staffAccess?.idle_minutes, session?.role, session?.userId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!staffAccess || staffAccess.security_ok !== false || staffAal === null) return;
+    const secondStepMissing = staffAccess.mfa_required && staffAccess.mfa_enforced && staffAal !== "aal2";
+    if (!secondStepMissing) { toast.message("Your sign-in has expired. Please sign in again."); void signOut(); }
+  }, [staffAccess?.security_ok, staffAal]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!isLiveSupabaseMode() || !session) return;
     void loadLiveWeeklyMenus().then((menus) => { if (menus) setState((current) => ({ ...current, weeklyMenus: menus })); }).catch(() => undefined);
@@ -2082,13 +2112,18 @@ useEffect(() => {
     if (Object.keys(res).length) vendorDisabledNavItems = res;
   }
 
+  const mfaStep = <StaffMfaStep onDone={() => { setStaffAal("aal2"); void loadMyStaffAccess().then(setStaffAccess).catch(() => undefined); setSyncVersion((v) => v + 1); }} />;
   const content = role === "customer"
     ? renderCustomerPage()
     : role === "vendor"
       ? <VendorArea active={active} session={session} state={state} setState={setState} shorts={shorts} onOpenVendorProfile={() => { if (vendor) setVendorProfileId(vendor.id); }} onNavigate={setActive} />
       : role === "operations"
-        ? <OperationsArea active={active} session={session} state={state} setState={setState} navigate={setActive} openAgent={() => setAgentOpen(true)} onOpenVendorProfile={setVendorProfileId} />
-        : <AdminArea active={active} session={session} state={state} setState={setState} onOpenVendorProfile={setVendorProfileId} onNavigate={setActive} />;
+        ? (staffAccess?.mfa_required && staffAccess.mfa_enforced && staffAal !== null && staffAal !== "aal2")
+          ? mfaStep
+          : <StaffModuleGate access={staffAccess} active={active} onGo={setActive}><OperationsArea active={active} session={session} state={state} setState={setState} navigate={setActive} openAgent={() => setAgentOpen(true)} onOpenVendorProfile={setVendorProfileId} staffAccess={staffAccess} /></StaffModuleGate>
+        : (staffAccess?.mfa_required && staffAccess.mfa_enforced && staffAal !== null && staffAal !== "aal2")
+          ? mfaStep
+          : <AdminArea active={active} session={session} state={state} setState={setState} onOpenVendorProfile={setVendorProfileId} onNavigate={setActive} />;
 
   const customerCartCount = role === "customer" ? state.cart.filter((item) => item.customerEmail === session.email).reduce((sum, item) => sum + item.quantity, 0) : 0;
   const customerQuoteCount = role === "customer" ? state.quotes.filter((quote) => {
@@ -2096,7 +2131,9 @@ useEffect(() => {
     return requirement?.customerEmail === session.email && quote.status === "Submitted";
   }).length : 0;
 
-  const staffNavItems = (vendorNavItems || nav[role]).filter((i) => i !== "Notifications");
+  const staffScoped = role === "operations" && !!staffAccess && !staffAccess.unscoped;
+  const staffNavItems = (vendorNavItems || nav[role]).filter((i) => i !== "Notifications")
+    .filter((i) => !staffScoped || (i === "Vendor credits" ? false : !MODULE_OF_NAV[i] || accessOf({ role: "operations", team: staffAccess?.team, active: staffAccess?.active }, MODULE_OF_NAV[i]) !== "none"));
 
   return <div className="app-shell-bg sp-v7 min-h-screen text-[#202827]">
     <Toaster position="top-center" richColors />
@@ -8789,7 +8826,16 @@ function DeliveryTeam({ vendor, state, setState, session }: { vendor: Vendor; st
 
 function Orders({ session, state, setState, scope, vendor }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; scope: "customer" | "vendor" | "operations"; vendor?: Vendor }) { const baseOrders = scope === "customer" ? state.orders.filter((x) => x.customerEmail === session.email) : scope === "vendor" ? state.orders.filter((x) => x.vendorId === vendor?.id) : state.orders; const orders = [...baseOrders].sort((a, b) => { const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0; const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0; if (aTime && bTime && aTime !== bTime) return bTime - aTime; if (aTime && !bTime) return -1; if (!aTime && bTime) return 1; return (b.id || "").localeCompare(a.id || ""); }); function update(order: Order, status: Order["status"]) { const productVendor = state.vendors.find((x) => x.id === order.vendorId); setState((s) => ({ ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, status } : x), notifications: [notice(order.customerEmail, "customer", `Order ${status.toLowerCase()}`, `${order.description} is now ${status.toLowerCase()}.`), ...(productVendor ? [notice(productVendor.ownerEmail, "vendor", "Order updated", `${order.id} is ${status}.`)] : []), ...s.notifications], audit: [audit(session, "Updated order status", `${order.id} → ${status}`), ...s.audit] })); showDeviceNotification(`Order ${status}`, order.description); toast.success("Order status updated"); } function cancel(order: Order) { const reason = prompt("Why do you need to cancel this order?"); if (!reason) return; setState((s) => ({ ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, status: "Cancellation requested" } : x), cancellations: [{ id: id("CAN"), orderId: order.id, customerEmail: session.email, reason, aiDecision: "Eligible if before vendor preparation cut-off", confidence: 91, status: "Awaiting operations" }, ...s.cancellations], notifications: [notice("operations@sheplates.demo", "operations", "Cancellation needs review", `${order.id} was pre-screened by She Agent.`), ...s.notifications] })); toast.success("She Agent screened the request; Operations has the final decision"); } return <div className="space-y-6"><Heading eyebrow="ORDER CONTROL" title={scope === "customer" ? "Track your orders" : scope === "vendor" ? "Fulfil scheduled orders" : "Platform order tracking"} body="Every future order keeps a status, scheduled slot, payment state and accountable delivery person." />{orders.length ? <div className="surface-card overflow-x-auto rounded-[28px]"><Table><TableHeader><TableRow><TableHead>Order</TableHead><TableHead>Schedule</TableHead><TableHead>Quantity</TableHead><TableHead>Status</TableHead><TableHead>Delivery person</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader><TableBody>{orders.map((order) => { const assignment = state.assignments.find((x) => x.orderId === order.id); const person = state.staff.find((x) => x.id === assignment?.staffId); const available = state.staff.filter((x) => x.vendorId === order.vendorId && x.active); return <TableRow key={order.id}><TableCell><b className="font-mono text-xs">{order.id}</b><div className="text-xs text-stone-500">{order.description}</div></TableCell><TableCell><b>{order.date}</b><div className="text-xs text-stone-500">{order.slot}</div></TableCell><TableCell>{order.quantity} {order.unit}<div className="text-xs font-bold">{money(order.total)}</div></TableCell><TableCell><Status>{order.status}</Status><div className="mt-1 text-xs text-stone-500">{order.payment}</div></TableCell><TableCell>{scope === "vendor" ? <Select value={person?.id || "unassigned"} onValueChange={(staffId) => { if (staffId === "unassigned") return; const next: Assignment = { id: id("ASN"), orderId: order.id, staffId, assignedAt: now() }; setState((s) => ({ ...s, assignments: [next, ...s.assignments.filter((x) => x.orderId !== order.id)], notifications: [notice(order.customerEmail, "customer", "Delivery person assigned", `${state.staff.find((x) => x.id === staffId)?.name} will handle ${order.id}.`), ...s.notifications] })); }}><SelectTrigger className="w-44 rounded-xl"><SelectValue placeholder="Assign staff" /></SelectTrigger><SelectContent><SelectItem value="unassigned">Not assigned</SelectItem>{available.map((x) => <SelectItem key={x.id} value={x.id}>{x.name}</SelectItem>)}</SelectContent></Select> : person ? <div><b>{person.name}</b><div className="text-xs text-[#155F65]">{person.phone}</div></div> : <span className="text-xs text-stone-400">Not assigned</span>}</TableCell><TableCell className="text-right">{scope === "customer" ? <span className="text-xs font-bold text-stone-400">Contact Support to change</span> : <Select value={order.status} onValueChange={(value) => void update(order, value as Order["status"])}><SelectTrigger className="ml-auto w-44 rounded-lg"><SelectValue /></SelectTrigger><SelectContent>{["Scheduled", "Confirmed", "Preparing", "Ready", "Out for delivery", "Ready for pickup", "Completed"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select>}</TableCell></TableRow>; })}</TableBody></Table></div> : <Empty icon={Package} title="No orders yet" body="Orders will appear when customers schedule a product or select a monthly quotation." />}</div>; }
 
-function OperationsArea({ active, session, state, setState, navigate, openAgent, onOpenVendorProfile }: { navigate: (page: string) => void; openAgent: () => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) {
+/** A team member only sees the modules their team may open; view-only modules carry a notice. The database enforces the same table. */
+function StaffModuleGate({ access, active, onGo, children }: { access: StaffAccess | null; active: string; onGo: (page: string) => void; children: React.ReactNode }) {
+  if (!access || access.unscoped || active === "Notifications") return <>{children}</>;
+  if (!access.active) return <div className="surface-card rounded-3xl p-8 text-center text-sm"><b>Your access has been switched off.</b><p className="mt-2 text-[#55656A]">Please contact the Super Admin.</p></div>;
+  const module = MODULE_OF_NAV[active];
+  const level = active === "Vendor credits" ? "none" : module ? accessOf({ role: "operations", team: access.team, active: access.active }, module) : "full";
+  if (level === "none") return <div className="surface-card rounded-3xl p-8 text-center"><ShieldCheck className="mx-auto size-8 text-[#155F65]" /><h2 className="mt-3 text-lg font-black">This area is not part of your team's access</h2><p className="mx-auto mt-2 max-w-md text-sm text-[#55656A]">Your role gives you the modules you need for your work. If you need this one, ask the Super Admin.</p><Button className="mt-4 rounded-full bg-[#155F65]" onClick={() => onGo("Command centre")}>Back to command centre</Button></div>;
+  return <>{level === "read" && <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"><b>View only.</b> Your team can look at this area but not change anything in it.</div>}{children}</>;
+}
+function OperationsArea({ active, session, state, setState, navigate, openAgent, onOpenVendorProfile, staffAccess }: { staffAccess?: StaffAccess | null; navigate: (page: string) => void; openAgent: () => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) {
   if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session} state={state} setState={setState} people={{ requests: [], resolveRequest: async () => { } } as unknown as PeopleApi} onNavigate={navigate} />;
   if (active === "AI insights") return <AIInsights role="operations" state={state} />;
   if (active === "Vendor credits") return <AdminVendorCreditsManagement state={state} setState={setState} session={session} vendors={state.vendors} />;
@@ -8801,8 +8847,8 @@ function OperationsArea({ active, session, state, setState, navigate, openAgent,
   if (active === "RFQ desk") return isLiveSupabaseMode() ? <LiveRfqDesk /> : <RFQDesk state={state} />;
   if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="operations" />;
   if (active === "Cancellations") return <Cancellations session={session} state={state} setState={setState} />;
-  if (active === "Vendor payments") return <VendorPayments state={state} setState={setState} session={session} canManage />;
-  if (active === "Reports") return <ReportsCentre state={state} />;
+  if (active === "Vendor payments") return <VendorPayments state={state} setState={setState} session={session} canManage={!staffAccess || staffAccess.unscoped || accessOf({ role: "operations", team: staffAccess.team, active: staffAccess.active }, "vendor_payments") === "full"} />;
+  if (active === "Reports") return <ReportsCentre state={state} staffAccess={staffAccess} />;
   if (active === "Stories monitor") return <StoriesMonitor />;
   if (active === "Ticket centre") return <TicketCentre session={session} state={state} setState={setState} mode="manage" />;
   const subscriptionVendors = state.vendors.filter((x) => x.vendorKind !== "p0_connect");
@@ -8813,26 +8859,59 @@ function OperationsArea({ active, session, state, setState, navigate, openAgent,
   const unassigned = state.orders.filter((o) => !["Completed", "Cancelled"].includes(o.status) && o.mode === "Vendor delivery" && !state.assignments.some((a) => a.orderId === o.id));
   const cancelQueue = state.cancellations.filter((x) => x.status === "Awaiting operations");
   const openTickets = state.tickets.filter((t) => t.status !== "Resolved");
-  const attention: { icon: typeof Store; tint: string; title: string; sub: string; go: string }[] = [
+  const team = staffAccess && !staffAccess.unscoped ? staffAccess.team : null;
+  // Order delays for Customer Experience: not prepared one hour before delivery, or not out for delivery 45 minutes before.
+  const slotStartMinutes = (slot: string) => { const m = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(slot); if (!m) return null; let h = Number(m[1]); const pm = (m[3] || "").toUpperCase(); if (pm === "PM" && h < 12) h += 12; if (pm === "AM" && h === 12) h = 0; return h * 60 + Number(m[2]); };
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const delayedOrders = state.orders.filter((o) => {
+    if (o.date !== todayStr) return false;
+    const start = slotStartMinutes(o.slot); if (start === null) return false;
+    if (["Awarded", "Confirmed"].includes(o.status)) return start - nowMinutes <= 60;
+    if (["Preparing", "Ready"].includes(o.status)) return start - nowMinutes <= 45;
+    return false;
+  });
+  const vendorTickets = state.tickets.filter((t) => t.status !== "Resolved" && t.creatorRole === "vendor");
+  const customerTickets = state.tickets.filter((t) => t.status !== "Resolved" && t.creatorRole !== "vendor");
+  const pendingPayouts = state.transactions.filter((x) => x.payoutStatus === "Scheduled");
+  const attentionAll: { icon: typeof Store; tint: string; title: string; sub: string; go: string }[] = [
     ...unassigned.slice(0, 2).map((o) => ({ icon: AlertTriangle, tint: "bg-[#EAF4F2]", title: `Order ${o.id} has no delivery partner`, sub: `${state.vendors.find((v) => v.id === o.vendorId)?.businessName || "Vendor"} · ${o.slot}`, go: "Orders" })),
     ...awaitingVerification.slice(0, 2).map((v) => ({ icon: BadgeCheck, tint: "bg-[#EAF4F2]", title: `${v.businessName} is waiting for verification`, sub: "Review the certificate and approve or reject", go: "Vendor verification" })),
     ...cancelQueue.slice(0, 2).map((c) => ({ icon: RefreshCcw, tint: "bg-[#EAF4F2]", title: `Cancellation request for ${c.orderId}`, sub: "Awaiting Operations review", go: "Cancellations" })),
     ...openTickets.slice(0, 2).map((t) => ({ icon: TicketCheck, tint: "bg-[#EEF2F2]", title: t.subject, sub: `Ticket ${t.id} · ${t.status}`, go: "Ticket centre" })),
-  ].slice(0, 5);
+  ];
+  const attention = team === "vendor_growth" ? attentionAll.filter((x) => x.go === "Vendor verification").concat(vendorTickets.slice(0, 2).map((t) => ({ icon: TicketCheck, tint: "bg-[#EEF2F2]", title: t.subject, sub: `Ticket ${t.id} · ${t.status}`, go: "Ticket centre" }))).slice(0, 5)
+    : team === "customer_experience" ? attentionAll.filter((x) => x.go !== "Vendor verification").concat(delayedOrders.slice(0, 2).map((o) => ({ icon: AlertTriangle, tint: "bg-[#FFF4CF]", title: `Order ${o.id} may be running late`, sub: `${o.slot} · ${o.status}`, go: "Orders" }))).slice(0, 5)
+    : team === "finance" ? pendingPayouts.slice(0, 5).map((x) => ({ icon: IndianRupee, tint: "bg-[#EAF4F2]", title: `Payout due ${x.scheduledPayoutDate}`, sub: `${state.vendors.find((v) => v.id === x.vendorId)?.businessName || "Vendor"} · ${money(x.vendorPayout)}`, go: "Vendor payments" }))
+    : attentionAll.slice(0, 5);
   const bySlot = Object.entries(activeOrders.reduce<Record<string, number>>((acc, o) => { acc[o.slot] = (acc[o.slot] || 0) + 1; return acc; }, {})).sort(([x], [y]) => x.localeCompare(y)).slice(0, 8).map(([label, value]) => ({ label: label.replace(/ to .*$/, ""), value }));
   return <div className="space-y-5">
     <Heading eyebrow="OPERATIONS COMMAND CENTRE" title="Live platform control" body={`${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} · Verify vendors, track fulfilment and review cancellations`} />
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    {team === "vendor_growth" ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Metric label="Active vendors" value={String(subscriptionVendors.filter((x) => x.verification === "Verified" && x.operational === "Active").length)} icon={Store} note={`${openVendors} open today`} />
+      <Metric label="Pending verifications" value={String(awaitingVerification.length)} icon={BadgeCheck} note="Waiting for review" />
+      <Metric label="Verified vendors" value={String(subscriptionVendors.filter((x) => x.verification === "Verified").length)} icon={CheckCircle2} note="Approved to sell" />
+      <Metric label="Open vendor tickets" value={String(vendorTickets.length)} icon={TicketCheck} note="Vendor-related only" />
+    </div> : team === "customer_experience" ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Metric label="Active orders" value={String(activeOrders.length)} icon={ReceiptText} note={`${unassigned.length} without a delivery partner`} />
+      <Metric label="Customer tickets" value={String(customerTickets.length)} icon={TicketCheck} note="Open and pending" />
+      <Metric label="Cancellations" value={String(cancelQueue.length)} icon={RefreshCcw} note="Waiting for review" />
+      <Metric label="Order delays" value={String(delayedOrders.length)} icon={AlertTriangle} note="Not prepared 1 hour before, or not out 45 minutes before" />
+    </div> : team === "finance" ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Metric label="Collected" value={compactMoney(state.transactions.reduce((sum, x) => sum + x.grossAmount, 0))} icon={IndianRupee} note={`${state.transactions.length} transaction${state.transactions.length === 1 ? "" : "s"}`} />
+      <Metric label="Pending payouts" value={compactMoney(pendingPayouts.reduce((sum, x) => sum + x.vendorPayout, 0))} icon={WalletCards} note={`${pendingPayouts.length} to release`} />
+      <Metric label="Settled" value={compactMoney(state.transactions.filter((x) => x.payoutStatus === "Paid").reduce((sum, x) => sum + x.vendorPayout, 0))} icon={CheckCircle2} note="Paid to vendors" />
+      <Metric label="Commission" value={compactMoney(state.transactions.reduce((sum, x) => sum + x.commissionAmount, 0))} icon={Percent} note="Platform earnings" />
+    </div> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Metric label="Active orders" value={String(activeOrders.length)} icon={ReceiptText} note={`${unassigned.length} without a delivery partner`} />
       <Metric label="Sales today" value={compactMoney(salesToday)} icon={IndianRupee} note={`${compactMoney(gmv)} in total`} />
       <Metric label="Verification queue" value={String(awaitingVerification.length)} icon={BadgeCheck} note={`${openVendors} vendors open today`} />
       <Metric label="Open tickets" value={String(openTickets.length)} icon={TicketCheck} note={`${cancelQueue.length} cancellation${cancelQueue.length === 1 ? "" : "s"} waiting`} />
-    </div>
+    </div>}
     <div className="grid gap-5 xl:grid-cols-[1.5fr_1fr]">
       <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Needs attention</h3>
         {attention.length ? <div className="mt-3 divide-y divide-[#DDE3E4]">{attention.map((item, i) => { const Icon = item.icon; return <div key={i} className="flex items-center gap-3 py-3"><div className={`grid size-11 shrink-0 place-items-center rounded-full ${item.tint}`}><Icon className="size-5" /></div><div className="min-w-0 flex-1"><div className="truncate text-[15px] font-semibold">{item.title}</div><div className="truncate text-xs text-[#55656A]">{item.sub}</div></div><Button size="sm" onClick={() => navigate(item.go)}>Open</Button></div>; })}</div> : <p className="mt-3 rounded-[18px] bg-[#EEF2F2] p-4 text-sm text-[#55656A]">Nothing needs attention right now.</p>}</section>
       <div className="space-y-5">
-        <section className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">Orders by slot</h3><span className="text-xs text-[#55656A]">Active</span></div><div className="mt-4">{bySlot.length ? <BarChart data={bySlot} height={130} /> : <p className="text-sm text-[#55656A]">No active orders.</p>}</div></section>
+        {(!team || team === "customer_experience") && <section className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">Orders by slot</h3><span className="text-xs text-[#55656A]">Active</span></div><div className="mt-4">{bySlot.length ? <BarChart data={bySlot} height={130} /> : <p className="text-sm text-[#55656A]">No active orders.</p>}</div></section>}
         <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">She Agent for Operations</h3><p className="mt-1 text-xs text-[#55656A]">Ask across vendors, orders and delivery exceptions. It can recommend actions; final payment reversals remain human-controlled.</p><button type="button" onClick={openAgent} className="mt-3 flex h-12 w-full items-center justify-between rounded-full bg-[#EEF2F2] px-5 text-left text-sm text-[#5F6F74]">Ask about today&apos;s late orders…<Send className="size-5" /></button></section>
       </div>
     </div>
@@ -9659,24 +9738,146 @@ function UsersView({ session, state, setState }: { session: DemoSession; state: 
       {shownUsers.length ? <div className="mt-3 space-y-2">{shownUsers.slice(0, 80).map((u) => <div key={u.key} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-[18px] bg-white px-4 py-3 text-sm sm:grid-cols-[1.2fr_1.6fr_auto_auto]"><span className="flex items-center gap-2 font-semibold"><span className="grid size-8 place-items-center rounded-full bg-[#C5E3E4] text-xs font-bold">{(u.name || "?").slice(0, 1).toUpperCase()}</span>{u.name}</span><span className="truncate text-[#2F3C3F]">{u.email}</span><span className="rounded-full bg-[#EEF2F2] px-3 py-1 text-xs font-semibold">{u.role === "Customers" ? "Customer" : u.role === "Vendors" ? "Vendor" : u.role}</span><span className="flex items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${u.active ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#FFF4CF] text-[#795900]"}`}>{u.active ? "Active" : "Inactive"}</span>{u.role === "Customers" && <button type="button" onClick={() => openCustomer(u.email)} className="h-8 rounded-full bg-[#EEF2F2] px-3 text-xs font-semibold">View details</button>}</span></div>)}</div> : <p className="mt-3 rounded-2xl bg-white p-4 text-sm text-[#55656A]">No users match.</p>}
       <p className="mt-3 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">Customer data is visible only to authorised roles. Every time customer details are opened, it is recorded in the audit log.</p></section>
     <Dialog open={!!viewing} onOpenChange={(value) => !value && setViewing(null)}><DialogContent className="max-h-[90vh] overflow-y-auto rounded-[28px] sm:max-w-lg"><DialogHeader><DialogTitle className="text-xl font-bold">Customer details</DialogTitle><DialogDescription>This view was recorded in the audit log.</DialogDescription></DialogHeader>{viewing && <div className="space-y-2 text-sm">{[["Email", viewing.email], ["Phone", viewing.phone || "Not given"], ["Default address", viewing.address || "Not given"], ["Household size", String(viewing.householdSize)], ["Diet", viewing.diet || "No preference"], ["Allergies", viewing.allergies.join(", ") || "None"], ["Goals", viewing.goals.join(", ") || "None"], ["Dislikes", viewing.dislikes || "None"]].map(([k, v]) => <div key={k} className="flex justify-between gap-4 rounded-2xl bg-[#EEF2F2] px-4 py-3"><span className="text-[#55656A]">{k}</span><b className="text-right">{v}</b></div>)}</div>}</DialogContent></Dialog>
+    {live && <StaffSecuritySettings session={session} />}
+    {live && <StaffAccessManager session={session} />}
     <div className="surface-card overflow-x-auto rounded-[28px]"><div className="p-5 pb-0 text-sm font-black">Team accounts created from this portal</div>{state.staffAccounts.length ? <Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead><TableHead>Created by</TableHead><TableHead>Created</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader><TableBody>{state.staffAccounts.map((account) => <TableRow key={account.id}><TableCell><b>{account.name}</b></TableCell><TableCell>{account.email}</TableCell><TableCell className="capitalize">{account.role}</TableCell><TableCell>{account.createdBy}</TableCell><TableCell>{account.createdAt}</TableCell><TableCell><Status className={account.mode === "live" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : ""}>{account.mode === "live" ? "Live account" : "Local test"}</Status></TableCell></TableRow>)}</TableBody></Table> : <div className="p-5"><Empty icon={UserCog} title="No team users created yet" body="Use Create user to give Operations teammates their own login." /></div>}</div>
     <div className="surface-card overflow-x-auto rounded-[28px]"><div className="p-5 pb-0 text-sm font-black">Demo login identities (testing only)</div><Table><TableHeader><TableRow><TableHead>User</TableHead><TableHead>Role</TableHead><TableHead>Purpose</TableHead><TableHead>Password</TableHead></TableRow></TableHeader><TableBody>{demoAccounts.map((account) => <TableRow key={account.email}><TableCell><b>{account.name}</b><div className="text-xs text-stone-500">{account.email}</div></TableCell><TableCell className="capitalize">{account.role}</TableCell><TableCell>{account.detail}</TableCell><TableCell className="font-mono text-xs">{account.password}</TableCell></TableRow>)}</TableBody></Table></div>
     <CreateUserDialog open={open} close={() => setOpen(false)} session={session} setState={setState} live={live} />
   </div>;
 }
 
+/** The second sign-in step (authenticator app). First time: scan the code and confirm; afterwards: type the 6-digit code. */
+function StaffMfaStep({ onDone }: { onDone: () => void }) {
+  const [phase, setPhase] = useState<"loading" | "verify" | "enrol">("loading");
+  const [factorId, setFactorId] = useState(""), [qr, setQr] = useState(""), [secret, setSecret] = useState("");
+  const [code, setCode] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) return;
+      const listed = await supabase.auth.mfa.listFactors();
+      if (listed.error) { if (!cancelled) setError(listed.error.message); return; }
+      const verified = listed.data.totp?.[0];
+      if (verified) { if (!cancelled) { setFactorId(verified.id); setPhase("verify"); } return; }
+      for (const factor of listed.data.all || []) if (factor.factor_type === "totp" && factor.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: factor.id });
+      const enrolled = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Sheplates ${new Date().toISOString().slice(0, 10)}` });
+      if (enrolled.error || !enrolled.data) { if (!cancelled) setError(enrolled.error?.message || "The authenticator could not be set up."); return; }
+      if (!cancelled) { setFactorId(enrolled.data.id); setQr(enrolled.data.totp.qr_code); setSecret(enrolled.data.totp.secret); setPhase("enrol"); }
+    })().catch((e) => { if (!cancelled) setError(errorMessage(e, "The authenticator could not be set up.")); });
+    return () => { cancelled = true; };
+  }, []);
+  async function confirm() {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase || !/^\d{6}$/.test(code.trim())) return setError("Enter the 6-digit code from your authenticator app.");
+    setBusy(true); setError("");
+    const result = await supabase.auth.mfa.challengeAndVerify({ factorId, code: code.trim() });
+    setBusy(false);
+    if (result.error) return setError(result.error.message.includes("Invalid") ? "That code is not right. Try the next one." : result.error.message);
+    await supabase.auth.refreshSession();
+    toast.success("Second step confirmed");
+    onDone();
+  }
+  return <div className="mx-auto max-w-md surface-card rounded-3xl p-6">
+    <ShieldCheck className="size-8 text-[#155F65]" />
+    <h2 className="mt-3 text-xl font-black">{phase === "enrol" ? "Set up your second sign-in step" : "Enter your 6-digit code"}</h2>
+    <p className="mt-1 text-sm text-[#55656A]">{phase === "enrol" ? "Your role needs a second step when signing in. Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password), then type the code it shows." : "Open your authenticator app and type the current code for Sheplates."}</p>
+    {phase === "enrol" && <div className="mt-4 flex flex-col items-center gap-2 rounded-2xl bg-white p-4"><img src={qr} alt="Authenticator QR code" className="size-44" /><p className="text-xs text-[#55656A]">Cannot scan? Enter this key: <span className="select-all font-mono">{secret}</span></p></div>}
+    {phase !== "loading" && <><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} onKeyDown={(e) => { if (e.key === "Enter") void confirm(); }} aria-label="6-digit code" placeholder="123456" className="mt-4 h-12 w-full rounded-xl border border-[#DDE3E4] bg-white px-4 text-center font-mono text-lg tracking-[0.4em]" />
+      <Button onClick={() => void confirm()} disabled={busy} className="mt-3 h-11 w-full rounded-xl bg-[#155F65] font-black">{busy ? "Checking…" : "Confirm"}</Button></>}
+    {phase === "loading" && !error && <p className="mt-4 text-sm text-[#55656A]">Getting ready…</p>}
+    {error && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900" role="alert">{error}</p>}
+  </div>;
+}
+
+/** Super Admin: switch the second sign-in step and the session limits on or off. Off until switched on here. */
+function StaffSecuritySettings({ session }: { session: DemoSession }) {
+  const [config, setConfig] = useState<{ mfa_enforced: boolean; session_hours: number; idle_minutes: number } | null>(null);
+  const [aal, setAal] = useState<string | null>(null);
+  const [setup, setSetup] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+    const [row, level] = await Promise.all([supabase.from("platform_settings").select("config").eq("setting_key", "staff_security").maybeSingle(), supabase.auth.mfa.getAuthenticatorAssuranceLevel()]);
+    const value = (row.data?.config || {}) as Record<string, unknown>;
+    setConfig({ mfa_enforced: value.mfa_enforced === true, session_hours: Number(value.session_hours || 0), idle_minutes: Number(value.idle_minutes ?? 30) });
+    setAal(level.data?.currentLevel || null);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function save(next: NonNullable<typeof config>) {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase || !config) return;
+    setBusy(true);
+    const result = await supabase.from("platform_settings").upsert({ setting_key: "staff_security", config: next, updated_by: session.userId }, { onConflict: "setting_key" });
+    setBusy(false);
+    if (result.error) return toast.error(errorMessage(result.error, "The setting could not be saved"));
+    void logStaffAction("security_settings_changed", "platform_settings", "staff_security", next, config);
+    setConfig(next); toast.success("Saved");
+  }
+  if (!config) return null;
+  return <section className="surface-card rounded-3xl p-5">
+    <h3 className="text-lg font-semibold">Sign-in security</h3>
+    <p className="text-xs text-[#55656A]">The Super Admin and the Finance team need a second step (authenticator app). Staff are signed out after a quiet period, and a sign-in can be limited to a number of hours.</p>
+    <div className="mt-3 grid gap-3 md:grid-cols-3">
+      <div className="rounded-2xl bg-white p-4 text-sm"><b>Second step (MFA)</b><p className="mt-1 text-xs text-[#55656A]">{config.mfa_enforced ? "On: required for Super Admin and Finance." : "Off: nobody is asked yet."}</p>
+        {aal === "aal2" || config.mfa_enforced ? <Button size="sm" className="mt-2 rounded-full" variant={config.mfa_enforced ? "outline" : "default"} disabled={busy} onClick={() => void save({ ...config, mfa_enforced: !config.mfa_enforced })}>{config.mfa_enforced ? "Switch off" : "Switch on"}</Button>
+          : <Button size="sm" className="mt-2 rounded-full" onClick={() => setSetup(true)}>Set up my authenticator first</Button>}
+        {aal !== "aal2" && !config.mfa_enforced && <p className="mt-2 text-[11px] text-[#55656A]">You must confirm your own code first, so you cannot lock yourself out.</p>}</div>
+      <div className="rounded-2xl bg-white p-4 text-sm"><b>Quiet-period sign-out</b><Select value={String(config.idle_minutes)} onValueChange={(v) => void save({ ...config, idle_minutes: Number(v) })}><SelectTrigger className="mt-2 h-10 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{[[0, "Never"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"]].map(([v, l]) => <SelectItem key={String(v)} value={String(v)}>{l}</SelectItem>)}</SelectContent></Select></div>
+      <div className="rounded-2xl bg-white p-4 text-sm"><b>Longest sign-in</b><Select value={String(config.session_hours)} onValueChange={(v) => void save({ ...config, session_hours: Number(v) })}><SelectTrigger className="mt-2 h-10 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{[[0, "No limit"], [8, "8 hours"], [12, "12 hours"], [24, "24 hours"]].map(([v, l]) => <SelectItem key={String(v)} value={String(v)}>{l}</SelectItem>)}</SelectContent></Select></div>
+    </div>
+    <Dialog open={setup} onOpenChange={setSetup}><DialogContent className="rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle>Authenticator app</DialogTitle><DialogDescription>Set up and confirm your own code first.</DialogDescription></DialogHeader>{setup && <StaffMfaStep onDone={() => { setSetup(false); void load(); }} />}</DialogContent></Dialog>
+  </section>;
+}
+
+/** Super Admin: give each staff member a team and level, an employee ID, or switch their access off (takes effect at once). */
+function StaffAccessManager({ session }: { session: DemoSession }) {
+  const [staff, setStaff] = useState<StaffMember[] | null>(null);
+  const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const refresh = useCallback(async () => { try { setStaff(await listStaffMembers()); setError(""); } catch (e) { setError(errorMessage(e, "The team list could not be loaded")); } }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  async function change(member: StaffMember, patch: { team?: string | null; level?: string | null; active?: boolean; employeeId?: string | null }, done: string) {
+    setBusyId(member.id);
+    try { await updateStaffMember({ userId: member.id, ...patch }); toast.success(done); await refresh(); }
+    catch (e) { toast.error(errorMessage(e, "The change could not be saved")); }
+    finally { setBusyId(""); }
+  }
+  return <section className="surface-card rounded-3xl p-5">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-lg font-semibold">Team access</h3><p className="text-xs text-[#55656A]">Choose each person's team and level. Switching a person off blocks them straight away. Every change is recorded in the audit log with the old and new value.</p></div><Button variant="outline" size="sm" className="rounded-full" onClick={() => void refresh()}>Refresh</Button></div>
+    {error && <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
+    {!staff && !error && <p className="mt-3 text-sm text-[#55656A]">Loading…</p>}
+    {staff && <div className="mt-3 space-y-2">{staff.map((m) => {
+      const isMe = m.id === session.userId; const busy = busyId === m.id;
+      return <div key={m.id} className={`grid gap-3 rounded-[18px] bg-white px-4 py-3 text-sm lg:grid-cols-[1.3fr_1fr_1fr_1fr_auto] lg:items-center ${m.staff_active ? "" : "opacity-60"}`}>
+        <div className="min-w-0"><b className="block truncate">{m.full_name || m.email}</b><span className="block truncate text-xs text-[#55656A]">{m.email} · {m.role === "admin" ? "Super Admin" : "Operations"}</span></div>
+        {m.role === "admin" ? <span className="text-xs text-[#55656A] lg:col-span-2">Full access · sign-in with a second step required</span> : <>
+          <Select value={m.staff_team || "none"} disabled={busy} onValueChange={(v) => void change(m, v === "none" ? { team: null } : { team: v, level: m.staff_level || "executive" }, "Team updated")}><SelectTrigger className="h-10 rounded-xl" aria-label={`Team for ${m.full_name || m.email}`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No team (full access)</SelectItem>{STAFF_TEAMS.map((t) => <SelectItem key={t} value={t}>{TEAM_LABEL[t]}</SelectItem>)}</SelectContent></Select>
+          <Select value={m.staff_level || "executive"} disabled={busy || !m.staff_team} onValueChange={(v) => void change(m, { level: v }, "Level updated")}><SelectTrigger className="h-10 rounded-xl" aria-label={`Level for ${m.full_name || m.email}`}><SelectValue /></SelectTrigger><SelectContent>{STAFF_LEVELS.map((l) => <SelectItem key={l} value={l}>{LEVEL_LABEL[l]}</SelectItem>)}</SelectContent></Select>
+        </>}
+        <input aria-label={`Employee ID for ${m.full_name || m.email}`} className="h-10 rounded-xl border border-[#DDE3E4] bg-white px-3 text-sm" placeholder="Employee ID" value={drafts[m.id] ?? m.employee_id ?? ""} disabled={busy} onChange={(e) => setDrafts((d) => ({ ...d, [m.id]: e.target.value }))} onBlur={() => { const next = (drafts[m.id] ?? m.employee_id ?? "").trim(); if (next !== (m.employee_id || "")) void change(m, { employeeId: next || null }, "Employee ID saved"); }} />
+        <Button size="sm" variant={m.staff_active ? "outline" : "default"} disabled={busy || (isMe && m.staff_active)} className="rounded-full" onClick={() => { if (m.staff_active && !window.confirm(`Switch off ${m.full_name || m.email}? They will lose access immediately.`)) return; void change(m, { active: !m.staff_active }, m.staff_active ? "Access switched off" : "Access switched on"); }}>{m.staff_active ? "Switch off" : "Switch on"}</Button>
+      </div>;
+    })}</div>}
+  </section>;
+}
+
 function CreateUserDialog({ open, close, session, setState, live }: { open: boolean; close: () => void; session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; live: boolean }) {
   const [name, setName] = useState(""), [email, setEmail] = useState(""), [role, setRole] = useState<"operations" | "admin">("operations"), [busy, setBusy] = useState(false);
+  const [team, setTeam] = useState<string>("none"), [level, setLevel] = useState<string>("executive"), [employeeId, setEmployeeId] = useState("");
   const [issuedPassword, setIssuedPassword] = useState<{ email: string; password: string } | null>(null);
   const [showPassword, setShowPassword] = useState(true);
   async function create() {
     if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email)) return toast.error("Enter a valid name and email address");
+    if (live && role === "operations" && team === "none" && !window.confirm("No team chosen: this person will see everything, like today. Continue?")) return;
     setBusy(true);
     try {
       let password: string;
       let mode: "live" | "local";
       if (live) {
-        const result = await createStaffUser({ name: name.trim(), email: email.trim().toLowerCase(), role });
+        const result = await createStaffUser({ name: name.trim(), email: email.trim().toLowerCase(), role, team: role === "operations" && team !== "none" ? team : null, level: role === "operations" && team !== "none" ? level : null, employeeId: employeeId.trim() || null });
         password = result.temporaryPassword; mode = "live";
       } else {
         password = generatePassword(); mode = "local";
@@ -9691,7 +9892,7 @@ function CreateUserDialog({ open, close, session, setState, live }: { open: bool
     } catch (error) { toast.error(errorMessage(error, "User could not be created")); }
     finally { setBusy(false); }
   }
-  function reset() { setName(""); setEmail(""); setRole("operations"); setIssuedPassword(null); setShowPassword(true); close(); }
+  function reset() { setName(""); setEmail(""); setRole("operations"); setTeam("none"); setLevel("executive"); setEmployeeId(""); setIssuedPassword(null); setShowPassword(true); close(); }
   return <Dialog open={open} onOpenChange={(value) => !value && reset()}><DialogContent className="rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Create a team user</DialogTitle><DialogDescription>Only Super Admin can create Operations (or additional Super Admin) logins.</DialogDescription></DialogHeader>
     {issuedPassword ? <div className="space-y-4">
       <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><CheckCircle2 className="mb-2 inline size-5" /><p><b>{issuedPassword.email}</b> was created.</p><p className="mt-1">Share this temporary password securely — it will not be shown again.</p></div>
@@ -9701,6 +9902,11 @@ function CreateUserDialog({ open, close, session, setState, live }: { open: bool
       <Field label="Full name"><input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} /></Field>
       <Field label="Work email"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} /></Field>
       <Field label="Role"><Select value={role} onValueChange={(v) => setRole(v as "operations" | "admin")}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="operations">Operations</SelectItem><SelectItem value="admin">Super admin</SelectItem></SelectContent></Select></Field>
+      {role === "operations" && <>
+        <Field label="Team"><Select value={team} onValueChange={setTeam}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No team yet (full access)</SelectItem>{STAFF_TEAMS.map((t) => <SelectItem key={t} value={t}>{TEAM_LABEL[t]}</SelectItem>)}</SelectContent></Select></Field>
+        {team !== "none" && <Field label="Level"><Select value={level} onValueChange={setLevel}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STAFF_LEVELS.map((l) => <SelectItem key={l} value={l}>{LEVEL_LABEL[l]}{l === "executive" ? " (cannot download reports)" : " (can download reports)"}</SelectItem>)}</SelectContent></Select></Field>}
+        <Field label="Employee ID (shown in the audit trail)"><input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={inputClass} placeholder="e.g. SP-0142" /></Field>
+      </>}
       <Button onClick={() => void create()} disabled={busy} className="h-11 w-full rounded-xl bg-[#155F65] font-black">{busy ? "Creating…" : "Create user"}</Button>
     </div>}
   </DialogContent></Dialog>;
@@ -9870,21 +10076,30 @@ function buildReportRows(key: ReportKey, state: V3State, from: string, to: strin
   if (key === "cancellations") return state.cancellations.map((c) => ({ "Cancellation ID": c.id, "Order ID": c.orderId, Customer: c.customerEmail, Reason: c.reason, "AI decision": c.aiDecision, "Confidence %": c.confidence, Status: c.status }));
   return state.customers.map((c) => ({ Email: c.email, Address: c.address, "Household size": c.householdSize, Diet: c.diet, Allergies: c.allergies.join(", "), Goals: c.goals.join(", ") }));
 }
-function ReportsCentre({ state }: { state: V3State }) {
-  const [key, setKey] = useState<ReportKey>("orders");
+function ReportsCentre({ state, staffAccess }: { state: V3State; staffAccess?: StaffAccess | null }) {
+  const scoped = !!staffAccess && !staffAccess.unscoped;
+  const mayDownload = !scoped || staffCanDownload({ role: "operations", team: staffAccess?.team, level: staffAccess?.level, active: staffAccess?.active });
+  const allowedKeys = scoped ? reportsFor({ role: "operations", team: staffAccess?.team }, reportDefinitions.map((x) => x.key)) : reportDefinitions.map((x) => x.key);
+  const shownDefinitions = reportDefinitions.filter((x) => allowedKeys.includes(x.key));
+  const [key, setKey] = useState<ReportKey>((shownDefinitions[0]?.key || "orders") as ReportKey);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const definition = reportDefinitions.find((x) => x.key === key)!;
   const rows = buildReportRows(key, state, from, to);
-  function download() { downloadWorkbook(`sheplates-${key}-report`, [{ name: definition.label, rows }]); toast.success(`${definition.label} report downloaded (${rows.length} row(s))`); }
+  function download() {
+    if (!mayDownload) return toast.error("Downloads are for managers. You can view this report on screen.");
+    downloadWorkbook(`sheplates-${key}-report`, [{ name: definition.label, rows }]);
+    void logStaffAction("report_exported", "report", key, { rows: rows.length });
+    toast.success(`${definition.label} report downloaded (${rows.length} row(s))`);
+  }
   return <div className="space-y-6"><Heading eyebrow="REPORTING" title="Custom reports" body="Pick a report, a period and download it as a spreadsheet." />
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{reportDefinitions.map((def) => { const count = buildReportRows(def.key, state, "", "").length; return <div key={def.key} className="surface-card flex flex-col gap-3 rounded-3xl p-5"><div className="flex items-start justify-between gap-2"><div className="flex items-center gap-2"><span className="grid size-9 place-items-center rounded-xl bg-[#155F65]"><FileText className="size-5" /></span><b>{def.label}</b></div><button type="button" onClick={() => { const data = buildReportRows(def.key, state, "", ""); downloadWorkbook(`sheplates-${def.key}-report`, [{ name: def.label, rows: data }]); toast.success(`${def.label} report downloaded (${data.length} row(s))`); }} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold ring-1 ring-[#DDE3E4]"><Download className="size-4" />Excel</button></div><div className="text-2xl font-bold tabular-nums">{count} <span className="text-sm font-medium text-[#55656A]">row{count === 1 ? "" : "s"}</span></div></div>; })}</div>
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{shownDefinitions.map((def) => { const count = buildReportRows(def.key, state, "", "").length; return <div key={def.key} className="surface-card flex flex-col gap-3 rounded-3xl p-5"><div className="flex items-start justify-between gap-2"><div className="flex items-center gap-2"><span className="grid size-9 place-items-center rounded-xl bg-[#155F65]"><FileText className="size-5" /></span><b>{def.label}</b></div>{mayDownload && <button type="button" onClick={() => { const data = buildReportRows(def.key, state, "", ""); downloadWorkbook(`sheplates-${def.key}-report`, [{ name: def.label, rows: data }]); void logStaffAction("report_exported", "report", def.key, { rows: data.length }); toast.success(`${def.label} report downloaded (${data.length} row(s))`); }} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold ring-1 ring-[#DDE3E4]"><Download className="size-4" />Excel</button>}</div><div className="text-2xl font-bold tabular-nums">{count} <span className="text-sm font-medium text-[#55656A]">row{count === 1 ? "" : "s"}</span></div></div>; })}</div>
     <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Orders over the last 14 days</h3><div className="mt-4"><BarChart data={lastDays(14).map((d) => ({ label: d.label, value: state.orders.filter((o) => o.date === d.key && o.status !== "Cancelled").length }))} height={150} /></div></section>
     <div className="surface-card grid gap-4 rounded-[28px] p-5 lg:grid-cols-[1.2fr_.8fr_.8fr_auto]">
-      <Field label="Report"><Select value={key} onValueChange={(v) => setKey(v as ReportKey)}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{reportDefinitions.map((r) => <SelectItem key={r.key} value={r.key}>{r.label}</SelectItem>)}</SelectContent></Select></Field>
+      <Field label="Report"><Select value={key} onValueChange={(v) => setKey(v as ReportKey)}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{shownDefinitions.map((r) => <SelectItem key={r.key} value={r.key}>{r.label}</SelectItem>)}</SelectContent></Select></Field>
       <Field label="From" hint={definition.dateField ? undefined : "Not date-filterable"}><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} disabled={!definition.dateField} className={inputClass} /></Field>
       <Field label="To"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} disabled={!definition.dateField} className={inputClass} /></Field>
-      <div className="flex items-end"><Button onClick={download} className="h-11 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><Download />Download Excel</Button></div>
+      <div className="flex items-end">{mayDownload ? <Button onClick={download} className="h-11 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><Download />Download Excel</Button> : <p className="rounded-xl bg-[#EEF2F2] px-3 py-2 text-xs text-[#55656A]">Downloads are available to managers.</p>}</div>
     </div>
     <div className="surface-card rounded-[28px] p-5"><div className="flex items-center justify-between"><h3 className="font-black">{definition.label} preview</h3><Status>{rows.length} row(s)</Status></div>{rows.length ? <div className="mt-4 overflow-x-auto"><Table><TableHeader><TableRow>{Object.keys(rows[0]).map((column) => <TableHead key={column}>{column}</TableHead>)}</TableRow></TableHeader><TableBody>{rows.slice(0, 8).map((row, index) => <TableRow key={index}>{Object.keys(rows[0]).map((column) => <TableCell key={column}>{String(row[column] ?? "")}</TableCell>)}</TableRow>)}</TableBody></Table>{rows.length > 8 && <p className="mt-2 text-xs text-stone-400">Showing 8 of {rows.length} rows. Download the Excel file for the full dataset.</p>}</div> : <Empty icon={FileSpreadsheet} title="No rows for this selection" body="Widen the date range or choose a different report." />}</div>
   </div>;

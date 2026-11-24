@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 
 export async function POST(request: Request) {
@@ -12,6 +13,7 @@ export async function POST(request: Request) {
   if (!auth.user) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
   const { data: profile } = await caller.from("profiles").select("role,vendor_id").eq("id", auth.user.id).maybeSingle();
   if (!profile || !["vendor", "operations", "admin"].includes(profile.role)) return NextResponse.json({ error: "Vendor or authorized staff access is required." }, { status: 403 });
+  if (profile.role !== "vendor") { const denied = await staffGuard(caller, { module: "p0_connect", need: "write" }); if (denied) return denied; }
   const form = await request.formData();
   const file = form.get("file");
   const vendorId = String(form.get("vendorId") || profile.vendor_id || "");

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 type AppRole = "customer" | "vendor" | "operations" | "admin";
@@ -157,6 +158,8 @@ export async function GET(request: Request) {
   try {
     const ctx = await context(request);
     if (!ctx) return NextResponse.json({ error: "Sign in with an authorized Operations or Super Admin account." }, { status: 401 });
+    const denied = await staffGuard(ctx.caller, { module: "p0_connect", need: "read" });
+    if (denied) return denied;
     if (ctx.role !== "admin" && !Object.values(ctx.permissions).some(Boolean)) {
       return NextResponse.json({ error: "Your Operations account has no assigned P0 permissions." }, { status: 403 });
     }
@@ -215,6 +218,8 @@ export async function POST(request: Request) {
   try {
     const ctx = await context(request);
     if (!ctx) return NextResponse.json({ error: "Sign in with an authorized Operations or Super Admin account." }, { status: 401 });
+    const deniedWrite = await staffGuard(ctx.caller, { module: "p0_connect", need: "write" });
+    if (deniedWrite) return deniedWrite;
     let body: Record<string, unknown>;
     let shopImage: File | null = null;
     if (request.headers.get("content-type")?.includes("multipart/form-data")) {

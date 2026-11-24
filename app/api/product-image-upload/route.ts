@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 
 export async function POST(request: Request) {
@@ -16,6 +17,8 @@ export async function POST(request: Request) {
   if (!profile || !["vendor", "operations", "admin"].includes(profile.role)) {
     return NextResponse.json({ error: "Vendor, Operations, or Super Admin access is required." }, { status: 403 });
   }
+
+  if (profile.role !== "vendor") { const denied = await staffGuard(caller, { module: "item_pricing", need: "write" }); if (denied) return denied; }
 
   const body = await request.json() as { vendorId?: string; dataUrl?: string };
   const vendorId = body.vendorId?.trim();

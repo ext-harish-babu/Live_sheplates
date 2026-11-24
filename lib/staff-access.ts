@@ -61,6 +61,12 @@ export type StaffAccess = {
   unscoped: boolean;
   can_download: boolean;
   mfa_required: boolean;
+  /** the Super Admin has switched the second sign-in step on */
+  mfa_enforced?: boolean;
+  /** false while the second step is missing or the sign-in is too old */
+  security_ok?: boolean;
+  session_hours?: number;
+  idle_minutes?: number;
   modules: Partial<Record<StaffModule, AccessLevel>>;
 };
 
@@ -129,3 +135,15 @@ export function maskOrdersForStaff(orders: OrderRow[], person: { role: string; t
 /** Which order actions a person may take from the Operations screens. */
 export function canUpdateOrders(person: Parameters<typeof accessOf>[0]) { return canWrite(person, "orders"); }
 export function canProcessCancellations(person: Parameters<typeof accessOf>[0]) { return canWrite(person, "cancellations"); }
+
+/** Which reports each team may open ("Reports" rows of the permission tables). Unscoped staff and the Super Admin see all of them. */
+export const REPORTS_BY_TEAM: Record<StaffTeam, string[]> = {
+  vendor_growth: ["vendors", "tickets"],
+  customer_experience: ["orders", "tickets", "cancellations"],
+  finance: ["orders", "zoho_orders", "payments", "cancellations", "vendors", "tickets"],
+};
+export function reportsFor(person: { role: string; team?: string | null }, all: string[]): string[] {
+  if (person.role === "admin" || !person.team) return all;
+  const allowed = REPORTS_BY_TEAM[person.team as StaffTeam] || [];
+  return all.filter((key) => allowed.includes(key));
+}

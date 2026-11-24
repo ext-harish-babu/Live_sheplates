@@ -52,6 +52,11 @@ async function identity(request: Request) {
   if (!profile) return null;
   // A staff member whose access has been switched off is signed out of everything at once.
   if ((profile.role === "operations" || profile.role === "admin") && profile.staff_active === false) return null;
+  // The second sign-in step and the session time limit, when the Super Admin has switched them on.
+  if (profile.role === "operations" || profile.role === "admin") {
+    const secure = await c.caller.rpc("staff_security_ok");
+    if (!secure.error && secure.data === false) return null;
+  }
   let vendorId = (profile as { vendor_id?: string | null }).vendor_id || null;
   if (!vendorId && (profile as { role?: string }).role === "vendor") {
     const { data: ownedVendor } = await c.admin.from("vendors").select("id").eq("owner_id", authData.user.id).maybeSingle();
@@ -283,18 +288,19 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
   }
 
   // The pick-up code of a Food Drop order belongs to the customer: the store and staff see the order, never the code.
-  const visibleOrders = role === "customer" ? returnedOrders : returnedOrders.map((order) => {
+  const unmaskedOrders = role === "customer" ? returnedOrders : returnedOrders.map((order) => {
     const row = order as unknown as { payments?: Array<{ provider_reference?: string | null }> };
     if (!Array.isArray(row.payments)) return order;
     return { ...order, payments: row.payments.map((pay) => (pay.provider_reference?.startsWith("FOOD_DROP_CODE:") ? { ...pay, provider_reference: "FOOD_DROP_CODE:" } : pay)) } as typeof order;
   });
   // Operations teams see only what their access allows (Vendor Growth, Customer Experience and Finance each get a different view).
-  const today = new Date().toISOString().slice(0, 10);
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-  const staffOrders = role === "operations"
-    ? (maskOrdersForStaff(visibleOrders as unknown as Array<Record<string, unknown>>, { role, team: profile.staff_team, active: profile.staff_active }, today, tomorrow) as unknown as typeof visibleOrders)
-    : visibleOrders;
-  return { orders: staffOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems,
+  const indiaNow = Date.now() + 5.5 * 3600_000; // deliveries are dated in Indian time
+  const today = new Date(indiaNow).toISOString().slice(0, 10);
+  const tomorrow = new Date(indiaNow + 86400000).toISOString().slice(0, 10);
+  const visibleOrders = role === "operations"
+    ? (maskOrdersForStaff(unmaskedOrders as unknown as Array<Record<string, unknown>>, { role, team: profile.staff_team, active: profile.staff_active }, today, tomorrow) as unknown as typeof unmaskedOrders)
+    : unmaskedOrders;
+  return { orders: visibleOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems,
     thirdPartyDeliveries: deliveryRequests.data || [],
     thirdPartyDeliveryAvailable: !deliveryMigrationMissing,
     deliverySlots,

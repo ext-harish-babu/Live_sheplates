@@ -1789,7 +1789,7 @@ export async function signedVendorDocumentUrl(storagePath: string, seconds = 600
   return signed.data.signedUrl;
 }
 
-export async function createStaffUser(input: { name: string; email: string; role: "operations" | "admin" }) {
+export async function createStaffUser(input: { name: string; email: string; role: "operations" | "admin"; team?: string | null; level?: string | null; employeeId?: string | null }) {
   const token = await getAccessToken();
   const response = await fetch("/api/admin/create-user", {
     method: "POST",
@@ -2361,4 +2361,30 @@ export async function updateLivePlanProduct(productId: string, patch: { price: n
   const result = await supabase.from("vendor_menu_items").update({ vendor_base_price: patch.price, active: patch.active, updated_at: new Date().toISOString() }).eq("id", productId).select("id").maybeSingle();
   if (result.error) throw result.error;
   if (!result.data) throw new Error("That plan could not be found.");
+}
+
+/** What the signed-in staff member may open (from the database, the same answer the data rules use). Null when it cannot be read. */
+export async function loadMyStaffAccess(): Promise<import("@/lib/staff-access").StaffAccess | null> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc("my_staff_access");
+  if (error || !data) return null;
+  return data as import("@/lib/staff-access").StaffAccess;
+}
+
+export type StaffMember = { id: string; full_name: string | null; role: "operations" | "admin"; staff_team: string | null; staff_level: string | null; staff_active: boolean; employee_id: string | null; email: string; lastSignInAt: string | null };
+
+export async function listStaffMembers(): Promise<StaffMember[]> {
+  const token = await getAccessToken();
+  const response = await fetch("/api/admin/staff", { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const json = await response.json().catch(() => ({})) as { staff?: StaffMember[]; error?: string };
+  if (!response.ok) throw new Error(json.error || "The team list could not be loaded");
+  return json.staff || [];
+}
+
+export async function updateStaffMember(input: { userId: string; team?: string | null; level?: string | null; active?: boolean; employeeId?: string | null }) {
+  const token = await getAccessToken();
+  const response = await fetch("/api/admin/staff", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(input) });
+  const json = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) throw new Error(json.error || "The change could not be saved");
 }

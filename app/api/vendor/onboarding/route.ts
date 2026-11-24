@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 
 export const CURRENT_VENDOR_TERMS_VERSION = "1.0";
@@ -42,6 +43,8 @@ export async function POST(request: Request) {
   if (!profile || !["vendor", "operations", "admin"].includes(profile.role)) {
     return NextResponse.json({ error: "Vendor or authorized staff access is required." }, { status: 403 });
   }
+
+  if (profile.role !== "vendor") { const denied = await staffGuard(c.caller, { module: "vendor_onboarding", need: "write" }); if (denied) return denied; }
 
   let body: Record<string, unknown>;
   try {

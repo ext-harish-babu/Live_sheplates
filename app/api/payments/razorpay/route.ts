@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { insertOrderWithBilling, priceExistingSchedule, updateOrderWithBilling } from "@/lib/schedule-billing";
 import { createClient } from "@supabase/supabase-js";
 import crypto from "node:crypto";
@@ -811,6 +812,7 @@ export async function POST(request: Request) {
     // ACTION: get_vendor_credits
     // -----------------------------------------------------------------------------------
     if (action === "get_vendor_credits") {
+      if (profile.role === "operations") { const denied = await staffGuard(ctx.caller, { unscopedOnly: true }); if (denied) return denied; }
       const targetVendorId = (["admin", "operations"].includes(profile.role) && body.vendorId)
         ? String(body.vendorId)
         : profile.vendor_id;

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 import {
   adjustVendorAiCreditsAdmin,
@@ -20,6 +21,7 @@ async function authoriseAdminOrOps(request: Request) {
   if (!authData.user) return null;
   const { data: profile } = await supabase.from("profiles").select("id,role").eq("id", authData.user.id).maybeSingle();
   if (!profile || !["admin", "operations"].includes(profile.role)) return null;
+  if (await staffGuard(supabase, { unscopedOnly: true })) return null;
   return { id: profile.id, role: profile.role };
 }
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 import { getPlanLimits } from "@/lib/plans";
 import { PLAN_INCLUDED_CREDITS } from "@/lib/ai-credits-config";
@@ -96,6 +97,9 @@ export async function POST(request: Request) {
   if (profileError || !callerProfile || !["operations", "admin"].includes(callerProfile.role)) {
     return NextResponse.json({ error: "Only Operations or Super Admin can update vendor plans." }, { status: 403 });
   }
+
+  const denied = await staffGuard(caller, { module: "vendor_onboarding", need: "write" });
+  if (denied) return denied;
 
   const actorRoleDisplay = callerProfile.role === "admin" ? "Super Admin" : "Operations";
   const actorName = callerProfile.full_name || authData.user.user_metadata?.full_name || "Staff Member";
