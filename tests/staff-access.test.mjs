@@ -135,3 +135,9 @@ test("sign-in security: the database check, the route guard and the screens all 
   assert.match(screens, /StaffMfaStep/);
   assert.match(screens, /signed out after a period of inactivity/);
 });
+
+test("the Operations workspace does not ask for a column the documents table does not have", () => {
+  const src = fs.readFileSync(new URL("../lib/supabase.ts", import.meta.url), "utf8");
+  const line = src.split("\n").find((l) => l.includes('from("vendor_documents").select("id,vendor_id,document_type'));
+  assert.ok(line && !line.includes("updated_at"));
+});
