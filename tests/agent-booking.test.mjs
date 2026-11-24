@@ -85,4 +85,8 @@ test("She Agent is wired to book without ever paying", () => {
   // the form accepts the agent's values
   assert.match(ui, /setEndDate\(preset\?\.endDate/);
   assert.match(ui, /preset\?\.quantity && preset\.quantity >= product\.quantityStep/);
+
+  // going to the Cart from the full-page chat must not be undone by closing the chat page
+  const nav = ui.slice(ui.indexOf("const destination = result.navigateTo"), ui.indexOf("const productIds = selectedProducts.map"));
+  assert.ok(nav.indexOf("setOpen(false)") > -1 && nav.indexOf("setOpen(false)") < nav.indexOf("navigate(destination)"), "the chat closes first, then the move to the destination happens last");
 });

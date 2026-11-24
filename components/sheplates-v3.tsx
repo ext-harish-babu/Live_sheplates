@@ -10433,8 +10433,10 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
 
       const destination = result.navigateTo || "";
       if (destination && nav[session.role].includes(destination)) {
-        navigate(destination);
+        // On the full-page chat, "closing" the chat means going back to the Marketplace, which would undo this move. So the panel is
+        // closed first and the move to the destination comes last.
         if (destination !== "Marketplace") setOpen(false);
+        navigate(destination);
       }
 
       const productIds = selectedProducts.map((product) => product.id);
