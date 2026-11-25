@@ -72,6 +72,8 @@ if (process.argv[2] === "more") {
 
 const out = {};
 out.customer = await mk("customer", "customer");
+// this customer has finished setup (location and household), so the marketplace tests start on the marketplace
+await rest("customer_preferences", { method: "POST", body: { customer_id: out.customer.id, address: "Ganapathy, Coimbatore", latitude: 11.0295, longitude: 76.9866, onboarding_complete: true } });
 out.vendor = await mk("vendor", "vendor");
 out.ops = await mk("ops", "operations");
 out.admin = await mk("admin", "admin");

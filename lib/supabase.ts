@@ -874,7 +874,15 @@ export async function loadLiveOperationsWorkspace() {
       }
     }
   } catch { /* ignore branding enrichment error */ }
-  for (const result of [products, profiles, documents]) if (result.error) throw result.error;
+  let documentsData = documents.data || [];
+  let documentsError = documents.error;
+  if (documentsError && (documentsError.code === "42703" || documentsError.code === "PGRST204" || /column .* does not exist/i.test(documentsError.message || ""))) {
+    const fallbackDocs = await supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,expiry_date,verification_status,created_at").order("created_at", { ascending: false });
+    documentsData = (fallbackDocs.data || []).map((row) => ({ ...row, file_name: null, metadata: null }));
+    documentsError = fallbackDocs.error;
+  }
+  if (documentsError) throw documentsError;
+  for (const result of [products, profiles]) if (result.error) throw result.error;
   if (homeConfig.error) console.error("Homepage merchandising is unavailable:", homeConfig.error.message);
   if (campaigns.error) console.error("Marketing campaigns are unavailable:", campaigns.error.message);
   const config = homeConfig.error ? null : homeConfig.data?.config as { featuredProductIds?: string[]; recommendationPopupEnabled?: boolean; maxFeatured?: number } | null;
@@ -907,7 +915,7 @@ export async function loadLiveOperationsWorkspace() {
       if (row.commission_percent != null) commercial[row.vendor_id] = { ...commercial[row.vendor_id], commissionPercent: Number(row.commission_percent) };
     }
   } catch { /* tables or columns not created yet: defaults apply */ }
-  return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documents.data || [], markups: liveMarkups, commercial, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
+  return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documentsData, markups: liveMarkups, commercial, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
 }
 
 export async function saveLiveItemMarkup(productId: string, markupPercent: number): Promise<void> {
@@ -1594,8 +1602,10 @@ async function submitLiveVendorApplicationOnce(input: {
   additionalDocuments?: OnboardingComplianceDocument[];
 }) {
   if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf).`);
+  if (input.certificate.size <= 0) throw new Error(`The certificate "${input.certificate.name}" is empty (0 bytes). Please upload a valid certificate in PDF format.`);
   for (const doc of input.additionalDocuments ?? []) {
     if (!isPdfUpload(doc.file)) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) must be in PDF format (.pdf).`);
+    if (doc.file.size <= 0) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) is empty (0 bytes). Please upload a valid document in PDF format.`);
   }
   if (input.certificate.size <= 0) throw new Error(`"${input.certificate.name}" is empty. Please upload a valid certificate.`);
   for (const doc of input.additionalDocuments ?? []) {
@@ -1933,7 +1943,7 @@ export async function uploadLiveCertificate(input: {
   documentNumber?: string;
   expiryDate?: string;
 }) {
-  if (input.file.size === 0) {
+  if (input.file.size <= 0) {
     throw new Error(`"${input.file.name}" is empty (0 bytes). Please upload a valid certificate file.`);
   }
   const token = await getAccessToken();
@@ -1951,6 +1961,15 @@ export async function uploadLiveCertificate(input: {
 
 export async function updateLiveOrderStatus(orderId: string, status: string) {
   return commerceRequest({ action: "update_order_status", orderId, status });
+}
+export async function getLiveOrderVerificationCode(orderId: string): Promise<{ ok: boolean; visible: boolean; code?: string; label?: string; status?: string; message?: string }> {
+  return commerceRequest({ action: "get_order_verification_code", orderId }) as Promise<{ ok: boolean; visible: boolean; code?: string; label?: string; status?: string; message?: string }>;
+}
+export async function verifyLiveOrderVerificationCode(orderId: string, code: string): Promise<{ ok: boolean; status?: string; verifiedAt?: string }> {
+  return commerceRequest({ action: "verify_order_verification_code", orderId, code }) as Promise<{ ok: boolean; status?: string; verifiedAt?: string }>;
+}
+export async function operationsOverrideLiveOrderCompletion(orderId: string, reason: string): Promise<{ ok: boolean; status?: string; completedViaOverride?: boolean }> {
+  return commerceRequest({ action: "operations_override_order_completion", orderId, reason }) as Promise<{ ok: boolean; status?: string; completedViaOverride?: boolean }>;
 }
 export async function rescheduleLiveOrder(orderId: string, date: string, slot: string) {
   return commerceRequest({ action: "reschedule_order", orderId, date, slot });
