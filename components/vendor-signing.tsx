@@ -26,8 +26,25 @@ async function call(method: "GET" | "POST", query: string, body?: unknown) {
 }
 
 export type DocView = { id: string; title: string; version: string; url: string; state: DocState; note?: string | null; signedPdfUrl?: string; upload?: { id: string; fileName: string; uploadedAt: string; status: string; note?: string | null; url?: string } };
-export async function loadAgreementStatus(vendorId: string): Promise<{ documents: DocView[]; allDone: boolean }> {
-  return await call("GET", `?vendorId=${encodeURIComponent(vendorId)}`) as unknown as { documents: DocView[]; allDone: boolean };
+export async function loadAgreementStatus(vendorId: string): Promise<{ documents: DocView[]; allDone: boolean; missing?: string[] }> {
+  return await call("GET", `?vendorId=${encodeURIComponent(vendorId)}`) as unknown as { documents: DocView[]; allDone: boolean; missing?: string[] };
+}
+
+/** The agreement filled in with this vendor's details, as a PDF to read, sign or download. Throws with the list of missing details when it cannot be made yet. */
+export async function fetchFilledAgreement(vendorId: string): Promise<Blob> {
+  const token = await getAccessToken();
+  const response = await fetch(`/api/vendor/sign?vendorId=${encodeURIComponent(vendorId)}&preview=1`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!response.ok) {
+    const json = await response.json().catch(() => ({})) as { error?: string };
+    throw new Error(json.error || "The agreement could not be prepared. Please try again.");
+  }
+  return response.blob();
+}
+async function downloadFilledAgreement(vendorId: string, fileName = "Sheplates-Partnership-Agreement.pdf") {
+  const blob = await fetchFilledAgreement(vendorId);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a"); link.href = url; link.download = fileName; document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 async function uploadSigned(vendorId: string, documentId: string, file: File) {
   const token = await getAccessToken();
@@ -56,42 +73,20 @@ function SigningForm({ onClose, initialTab = "online", onChanged, vendorId, vend
   const [tab, setTab] = useState<SigningTab>(initialTab);
 const [opened, setOpened] = useState<string[]>([]);
 const [preview, setPreview] = useState<string | null>(null);
-const [documentText, setDocumentText] = useState<Record<string, string>>({});
+const [previewUrl, setPreviewUrl] = useState<string | null>(null), [previewError, setPreviewError] = useState<string | null>(null);
 useEffect(() => {
-  let active = true;
-
-  Promise.all(
-    AGREEMENT_DOCUMENTS.map(async (d) => {
-      const file = "/docs/sheplates-vendor-partnership-agreement-v1.0.txt";
-
-      const response = await fetch(file);
-
-      if (!response.ok) {
-        throw new Error(`Could not load ${d.title}`);
-      }
-
-      return [d.id, await response.text()] as const;
-    })
-  )
-    .then((entries) => {
-      if (active) {
-        setDocumentText(Object.fromEntries(entries));
-      }
-    })
-    .catch(() => {
-      if (active) {
-        toast.error("Could not load agreement documents.");
-      }
-    });
-
-  return () => {
-    active = false;
-  };
-}, []);
+  // The agreement the vendor reads is their own copy, with their details already filled in. Demo mode has no real vendor, so it shows the blank file.
+  if (!live) { setPreviewUrl(AGREEMENT_DOCUMENTS[0].url); return; }
+  let active = true, objectUrl: string | null = null;
+  fetchFilledAgreement(vendorId)
+    .then((blob) => { if (!active) return; objectUrl = URL.createObjectURL(blob); setPreviewUrl(objectUrl); setPreviewError(null); })
+    .catch((error) => { if (active) { setPreviewUrl(null); setPreviewError(errorMessage(error, "The agreement could not be prepared.")); } });
+  return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+}, [live, vendorId]);
   const [name, setName] = useState(defaultName), [role, setRole] = useState(defaultRole), [png, setPng] = useState<string | null>(null);
   const [consent, setConsent] = useState(false), [sentTo, setSentTo] = useState(""), [code, setCode] = useState(""), [busy, setBusy] = useState(false);
   const allRead = AGREEMENT_DOCUMENTS.every((d) => opened.includes(d.id));
-  const ready = allRead && name.trim().length >= 3 && Boolean(png) && consent;
+  const ready = allRead && !(live && previewError) && name.trim().length >= 3 && Boolean(png) && consent;
 
   async function sendCode() {
     setBusy(true);
@@ -122,21 +117,11 @@ useEffect(() => {
       <ul className="mt-2 space-y-2">{AGREEMENT_DOCUMENTS.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 text-sm"><FileText className="size-4 text-[#155F65]" /><b className="flex-1">{d.title} <span className="font-normal text-[#55656A]">v{d.version}</span></b>
         <Button type="button" size="sm" variant="outline" className="rounded-xl" onClick={() => { setPreview(preview === d.id ? null : d.id); setOpened((o) => o.includes(d.id) ? o : [...o, d.id]); }}>{preview === d.id ? "Hide" : "Read here"}</Button>
         <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${opened.includes(d.id) ? "bg-[#D9F5E7] text-[#21683b]" : "bg-[#FFF4CF] text-[#795900]"}`}>{opened.includes(d.id) ? "Opened" : "Not opened yet"}</span>
-        {preview === d.id && (
-  <div className="mt-3 max-h-[55vh] w-full overflow-y-auto overscroll-contain rounded-xl border border-stone-200 bg-white p-4 text-sm leading-7 text-[#2F3C3F] sm:p-6">
-    <h3 className="sticky top-0 bg-white pb-3 text-lg font-black text-[#155F65]">
-      {d.title}
-    </h3>
-
-    <p className="mb-4 text-xs text-stone-500">
-      Version {d.version}
-    </p>
-
-    <div className="whitespace-pre-wrap break-words">
-      {documentText[d.id] || "Loading document..."}
-    </div>
-  </div>
-)}</li>)}</ul>
+        {preview === d.id && (previewUrl
+          ? <iframe src={`${previewUrl}#toolbar=0&navpanes=0`} title={`${d.title} with your details`} data-testid="agreement-preview" className="mt-3 h-[55vh] w-full rounded-xl border border-stone-200 bg-white" />
+          : previewError
+            ? <p role="alert" data-testid="agreement-missing" className="mt-3 w-full rounded-xl bg-[#FFF4CF] p-3 text-sm font-semibold text-[#795900]">{previewError}</p>
+            : <p className="mt-3 w-full text-sm text-stone-500">Preparing your agreement…</p>)}</li>)}</ul>
 
       <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#155F65]">2. Your details and signature</h3>
       <div className="mt-2 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Full name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" className={`${input} mt-1`} /></label><label className="text-sm font-semibold">Your role<input value={role} onChange={(e) => setRole(e.target.value)} maxLength={60} className={`${input} mt-1`} /></label></div>
@@ -190,7 +175,9 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
       <div className="flex flex-wrap items-center gap-2"><FileText className="size-4 text-[#155F65]" /><b className="flex-1">{d.title} <span className="font-normal text-[#55656A]">v{d.version}</span></b>
         <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span></div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <a href={d.url} download className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EEF2F2] px-3 text-xs font-bold text-[#155F65]"><Download className="size-4" />Download to sign</a>
+        {live
+          ? <button type="button" onClick={() => void downloadFilledAgreement(vendorId).catch((error) => toast.error(errorMessage(error, "The agreement could not be prepared")))} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EEF2F2] px-3 text-xs font-bold text-[#155F65]"><Download className="size-4" />Download to sign</button>
+          : <a href={d.url} download className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EEF2F2] px-3 text-xs font-bold text-[#155F65]"><Download className="size-4" />Download to sign</a>}
         {!done && <>
           <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-[#155F65] bg-white px-3 text-xs font-bold text-[#155F65]"><Upload className="size-4" />{files[d.id] ? "Change file" : "Choose signed file"}<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" aria-label={`Signed ${d.title}`} className="hidden" onChange={(e) => { const f = e.target.files?.[0] || null; if (f && f.size === 0) { toast.error(`"${f.name}" is empty (0 bytes). Please upload a valid signed copy.`); e.target.value = ""; return; } setFiles((cur) => ({ ...cur, [d.id]: f })); e.target.value = ""; }} /></label>
           {files[d.id] && <span className="max-w-[12rem] truncate text-xs text-[#55656A]">{files[d.id]!.name}</span>}
@@ -201,13 +188,13 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
 
 /** The agreement card on the vendor's Verification page: what is signed, what is waiting, and the two ways to sign. */
 export function AgreementPanel({ vendor, live, onSigned }: { vendor: { id: string; businessName: string; ownerName?: string; ownerRole?: string; termsAccepted?: boolean }; live: boolean; onSigned: () => void }) {
-  const [docs, setDocs] = useState<DocView[] | null>(null), [open, setOpen] = useState<SigningTab | null>(null), [signedHere, setSignedHere] = useState(false);
+  const [docs, setDocs] = useState<DocView[] | null>(null), [open, setOpen] = useState<SigningTab | null>(null), [signedHere, setSignedHere] = useState(false), [missing, setMissing] = useState<string[]>([]);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
   useEffect(() => {
     if (!live) return;
     let alive = true;
-    loadAgreementStatus(vendor.id).then((r) => { if (alive) setDocs(r.documents); }).catch(() => { if (alive) setDocs([]); });
+    loadAgreementStatus(vendor.id).then((r) => { if (alive) { setDocs(r.documents); setMissing(r.missing || []); } }).catch(() => { if (alive) setDocs([]); });
     return () => { alive = false; };
   }, [live, vendor.id, tick]);
   const complete = live ? Boolean(docs && docs.length > 0 && docs.every((d) => d.state === "signed_online" || d.state === "upload_accepted")) : vendor.termsAccepted !== false || signedHere;
@@ -221,9 +208,10 @@ export function AgreementPanel({ vendor, live, onSigned }: { vendor: { id: strin
     <h3 className="flex items-center gap-2 font-black"><FileText className="size-5" />Sign your Partnership Agreement</h3>
     <p className="mt-2 text-sm leading-6">Operations cannot approve your store until the agreement is signed. Sign online in two minutes, or download it, sign by hand and upload a scan or photo.{waiting ? " Your uploaded copy is waiting for Operations to review it." : ""}</p>
     {live && docs && docs.length > 0 && <ul className="mt-3 space-y-1.5 text-sm">{docs.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>{d.state === "upload_rejected" && <span className="text-xs text-[#8a1f1f]">{d.note || "Please upload it again."}</span>}</li>)}</ul>}
+    {live && missing.length > 0 && <p role="alert" data-testid="agreement-missing" className="mt-3 rounded-2xl bg-white p-3 text-sm font-semibold text-[#8a1f1f]">The agreement is filled in from your profile, so it cannot be signed yet. Please complete: {missing.join(", ")}.</p>}
     <div className="mt-4 flex flex-wrap gap-2">
-      <Button onClick={() => setOpen("online")} className="rounded-xl bg-[#155F65]"><PenLine className="size-4" />Review and sign</Button>
-      <Button type="button" variant="outline" onClick={() => setOpen("manual")} className="rounded-xl bg-white text-[#202827]"><Upload className="size-4" />Sign by hand and upload</Button></div>
+      <Button onClick={() => setOpen("online")} disabled={live && missing.length > 0} className="rounded-xl bg-[#155F65]"><PenLine className="size-4" />Review and sign</Button>
+      <Button type="button" variant="outline" onClick={() => setOpen("manual")} disabled={live && missing.length > 0} className="rounded-xl bg-white text-[#202827]"><Upload className="size-4" />Sign by hand and upload</Button></div>
     {dialog}</section>;
 }
 

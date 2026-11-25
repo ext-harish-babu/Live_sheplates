@@ -560,6 +560,7 @@ export function VendorQrCode({
   vendorAddress,
   vendorBio,
   onOpenStore,
+  publicView = false,
 }: {
   vendorId: string;
   vendorName: string;
@@ -569,6 +570,8 @@ export function VendorQrCode({
   vendorAddress?: string;
   vendorBio?: string;
   onOpenStore?: ((vendorId: string) => void) | (() => void);
+  /** True when a customer is looking at a kitchen. Customers only see verified kitchens, and the signing records are private to the vendor and staff, so nothing is checked here. */
+  publicView?: boolean;
 }) {
   const [dataUrl, setDataUrl] = useState("");
   const [brochureUrl, setBrochureUrl] = useState("");
@@ -590,7 +593,9 @@ useEffect(() => {
     setAgreementStatus("loading");
 
     try {
-      if (isLiveSupabaseMode()) {
+      if (publicView) {
+        if (active) setAgreementStatus("accepted");
+      } else if (isLiveSupabaseMode()) {
         const result = await loadAgreementStatus(vendorId);
 
         if (active) {
@@ -615,7 +620,7 @@ useEffect(() => {
   return () => {
     active = false;
   };
-}, [vendorId, vendor?.termsAccepted]);
+}, [vendorId, vendor?.termsAccepted, publicView]);
 
  useEffect(() => {
     if (agreementStatus !== "accepted") {

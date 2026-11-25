@@ -10,7 +10,7 @@ import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, COMPLIANCE_DOCS, GOV_ID_TYPES, VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
+  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, COMPLIANCE_DOCS, GOV_ID_TYPES, isRequiredCompliance, VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
   complianceFieldProblems, fssaiFieldProblem, pdfProblem, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
 
@@ -120,11 +120,15 @@ export type ComplianceStepProps = {
   certificateError?: string;
   fssaiInputRef?: React.Ref<HTMLInputElement>;
   expiryInputRef?: React.Ref<HTMLInputElement>;
+  /** Open this document (used when a required one is missing). `at` changes each time so the same document can be asked for again. */
+  openDoc?: { key: OptionalComplianceKey; at: number } | null;
+  docProblem?: { key: OptionalComplianceKey; message: string } | null;
 };
 
 export function ComplianceStep(p: ComplianceStepProps) {
   const [preview, setPreview] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [activeDocKey, setActiveDocKey] = useState<OptionalComplianceKey>("pan");
+  useEffect(() => { if (p.openDoc) setActiveDocKey(p.openDoc.key); }, [p.openDoc]);
   useEffect(() => () => { if (preview?.url.startsWith("blob:")) URL.revokeObjectURL(preview.url); }, [preview]);
   const openPreview = (file: File, title: string) => setPreview({ title, fileName: file.name, url: URL.createObjectURL(file) });
   const uploaded = COMPLIANCE_DOCS.filter((doc) => p.files[doc.key]).length;
@@ -175,7 +179,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
       <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-stone-100 pb-3">
         <div>
           <h3 className="text-sm font-black text-[#202827]">
-            Other documents <span className="font-semibold text-stone-500">(optional now, Operations may ask for them)</span>
+            Identity, address and bank documents <span className="font-semibold text-stone-500">(ID, address and bank proof are required; the rest are optional)</span>
           </h3>
           <p className="mt-0.5 text-xs text-stone-500">Select a document from the dropdown below to fill details and attach your PDF.</p>
         </div>
@@ -204,7 +208,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   const hasFile = Boolean(p.files[doc.key]);
                   return (
                     <option key={doc.key} value={doc.key}>
-                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Optional)"}
+                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : isRequiredCompliance(doc.key) ? "— (Required)" : "— (Optional)"}
                     </option>
                   );
                 })}
@@ -229,7 +233,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                       : "bg-white text-stone-600 border border-stone-200 hover:bg-stone-50"
                   }`}
                 >
-                  <span>{doc.short}</span>
+                  <span>{doc.short}{isRequiredCompliance(doc.key) ? " *" : ""}</span>
                   {hasFile && <Check className="size-3 text-emerald-600" />}
                 </button>
               );
@@ -266,12 +270,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
                       <p className="text-xs text-stone-500 mt-0.5">{doc.hint}</p>
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">
-                    PDF only
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {isRequiredCompliance(doc.key) && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-black text-red-700">Required</span>}
+                    <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">PDF only</span>
                   </span>
                 </div>
 
                 {body[doc.key]}
+                {p.docProblem?.key === doc.key && err(p.docProblem.message)}
 
                 <div className="pt-1">
                   <PdfUpload

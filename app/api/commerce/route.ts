@@ -717,7 +717,7 @@ export async function POST(request: Request) {
         const baseOrder = {
           order_number: orderNumber(), customer_id: profile.id, vendor_id: String(drop.vendor_id), vendor_base_total: base * quantity,
           markup_total: Math.max(0, billing.subtotal - base * quantity), tax_amount: billing.gstAmount, delivery_fee: 0, customer_total: billing.totalAmount,
-          delivery_address: "Pick up at the store", fulfilment_mode: "self_pickup", scheduled_date: today, scheduled_slot: "Food Drop pick-up (12 PM to 6 PM)", status: "confirmed",
+          delivery_address: "Pick up at the store", fulfilment_mode: "self_pickup", scheduled_date: today, scheduled_slot: "Food Drop pick-up (6 PM to 10 PM)", status: "confirmed",
         };
         const breakdown = {
           subtotal: billing.subtotal, gst_amount: billing.gstAmount, gst_rate: billing.gstRate, delivery_distance: 0,

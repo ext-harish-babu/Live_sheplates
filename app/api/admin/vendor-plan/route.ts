@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 import { getPlanLimits } from "@/lib/plans";
-import { PLAN_INCLUDED_CREDITS } from "@/lib/ai-credits-config";
 
 type VendorPlanBody = {
   vendorId?: string;
@@ -220,38 +219,6 @@ export async function POST(request: Request) {
     }
   } catch (limErr) {
     console.warn("Limit enforcement non-critical failure:", limErr);
-  }
-
-  // 8. Update AI credits allowance
-  try {
-    const includedCredits = PLAN_INCLUDED_CREDITS[planCode] ?? 0;
-    const { data: currentCreds } = await admin
-      .from("vendor_ai_credits")
-      .select("purchased_credits")
-      .eq("vendor_id", vendorId)
-      .maybeSingle();
-
-    const purchased = currentCreds?.purchased_credits ?? 0;
-    await admin.from("vendor_ai_credits").upsert({
-      vendor_id: vendorId,
-      plan_credits: includedCredits,
-      purchased_credits: purchased,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "vendor_id" });
-
-    await admin.from("vendor_ai_credit_ledger").insert({
-      vendor_id: vendorId,
-      entry_type: "grant",
-      action: "plan_change_grant",
-      credits_change: includedCredits,
-      plan_credits_after: includedCredits,
-      purchased_credits_after: purchased,
-      balance_after: includedCredits + purchased,
-      notes: `Updated to ${newPlanName} plan (${includedCredits} plan credits)`,
-      actor_id: authData.user.id,
-    });
-  } catch (credErr) {
-    console.warn("AI credit sync non-critical failure:", credErr);
   }
 
   // 9. Record Audit Log entry ONLY after successful update (Requirement 5)

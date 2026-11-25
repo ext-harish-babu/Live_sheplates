@@ -202,7 +202,8 @@ body { overflow-x: hidden; }
 }
 
 /* Sign-in / create account from W03 / W04: teal panel beside the form */
-html .sp-auth-dialog[data-slot="dialog-content"] { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: min(1040px, 94vw) !important; max-width: min(1040px, 94vw) !important; padding: 0 !important; border-radius: 32px; overflow: hidden; gap: 0; }
+html .sp-auth-dialog[data-slot="dialog-content"] { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: min(1040px, 94vw) !important; max-width: min(1040px, 94vw) !important; padding: 0 !important; border-radius: 32px; overflow-x: hidden; overflow-y: auto !important; overscroll-behavior: contain; max-height: calc(100dvh - 24px) !important; gap: 0; }
+/* The dialog is taller than a short laptop window: it must scroll (it used to be overflow: hidden, so the form was cut off and could not be reached). */
 html .sp-auth-dialog .sp-auth-hero { background: var(--selected) !important; color: var(--on-brand); padding: 40px !important; display: flex; flex-direction: column; justify-content: space-between; gap: 28px; min-height: 560px; border: 0 !important; }
 /* text on the teal panel is always the on-brand colour (the dialog title otherwise inherits dark ink) */
 .sp-auth-dialog .sp-auth-hero, .sp-auth-dialog .sp-auth-hero [data-slot="dialog-title"], .sp-auth-dialog .k-auth-brand { color: var(--on-brand) !important; }

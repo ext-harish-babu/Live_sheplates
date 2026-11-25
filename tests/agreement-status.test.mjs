@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { documentStatuses, agreementComplete, awaitingReview, validateUpload, sniffType, UPLOAD_MAX_BYTES, safeFileName } from "../lib/agreement-status.ts";
 
-const sig = (id) => ({ document_id: id, document_version: "1.0" });
-const up = (id, status, at, extra = {}) => ({ id: `${id}-${at}`, document_id: id, document_version: "1.0", status, uploaded_at: at, ...extra });
+const sig = (id) => ({ document_id: id, document_version: "1.1" });
+const up = (id, status, at, extra = {}) => ({ id: `${id}-${at}`, document_id: id, document_version: "1.1", status, uploaded_at: at, ...extra });
 
 test("a vendor starts with nothing signed, and the Partnership Agreement must be done", () => {
   const none = documentStatuses([], []);

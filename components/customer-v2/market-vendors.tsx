@@ -11,12 +11,12 @@ import { realVendorRating, type SubCategory } from "@/lib/market-vendors";
 /** One line under the category name on the banner. */
 const GROUP_BLURB: Record<string, string> = {
   "Ready to Cook": "Marinated, chopped and batter-ready, straight from local kitchens.",
-  Meals: "Home-style meals and catering from kitchens near you.",
+  "Home Meals": "Home-style meals cooked by neighbourhood cooks near you.",
+  "Cloud Kitchens": "Meals and party food from cloud kitchens and caterers near you.",
   "Meat & Seafood": "Fresh meat, fish and eggs from trusted local sellers.",
   "Vegetables & Fruits": "Farm-fresh vegetables and fruit from nearby sellers.",
   "Grocery & Staples": "Rice, dals, flours and daily groceries from local stores.",
-  "Bakery & Desserts": "Breads, cakes and sweets baked fresh near you.",
-  "Home Foods": "Home-cooked food and bakes made by neighbourhood cooks.",
+  "Home Bakery": "Breads, cakes and sweets baked fresh by home bakers near you.",
   "Beverages & Dairy": "Fresh, daily milk and dairy essentials from trusted local dairies near you.",
   Snacks: "Savoury and sweet snacks from local makers.",
   "Premium & Artisan": "Small-batch and artisan food from specialist makers.",

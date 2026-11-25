@@ -388,7 +388,7 @@ function executeTool(role: Role, context: Record<string, unknown>, name: string,
     if (role === "admin" && name === "get_campaigns") return { campaigns: context.campaigns || [], platformSettings: context.platformSettings || [] };
     if (role === "admin" && name === "get_governance_summary") return { audit: asObjects(context.audit).slice(0, 50), vendorPlans: context.vendorPlans || [], assistantActions: asObjects(context.assistantActions).slice(0, 50) };
   }
-  return { error: "Tool is not available in this role workspace." };
+  return { error: "Tool is not available in this role workspace.", available_tools: toolsForRole(role).map((tool) => (tool as { function?: { name?: string } }).function?.name).filter(Boolean) };
 }
 
 function functionCalls(response: UruvChatResponse): ToolCall[] {
@@ -513,6 +513,30 @@ export function extractPartialReply(partial: string): string {
   return out;
 }
 
+type StreamedToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+
+/**
+ * Folds one streamed chunk of tool calls into the calls collected so far. Providers send the tool name differently: some once, some in
+ * pieces, and the gateway repeats the whole name in later chunks. Adding every repeat made "search_catalogue" into "search_cataloguesearch_catalogue",
+ * which no tool matched, so the agent could not search and answered "I can't check the catalogue" (only when the reply was streamed).
+ * The arguments are always sent in pieces, so those are joined.
+ */
+export function mergeToolCallDeltas(
+  acc: StreamedToolCall[],
+  deltas: Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }>,
+) {
+  for (const tc of deltas) {
+    const idx = tc.index ?? acc.length;
+    if (!acc[idx]) acc[idx] = { id: tc.id || "", type: "function", function: { name: "", arguments: "" } };
+    const call = acc[idx];
+    if (tc.id) call.id = tc.id;
+    const name = tc.function?.name;
+    if (name && name !== call.function.name && !call.function.name.endsWith(name)) call.function.name = name.startsWith(call.function.name) ? name : call.function.name + name;
+    if (tc.function?.arguments) call.function.arguments += tc.function.arguments;
+  }
+  return acc;
+}
+
 async function postResponsesStream(apiKey: string, payload: Record<string, unknown>, onText: (textSoFar: string) => void) {
   const response = await fetch(`${apiBase()}/chat/completions`, {
     method: "POST",
@@ -532,7 +556,7 @@ async function postResponsesStream(apiKey: string, payload: Record<string, unkno
   const decoder = new TextDecoder();
   let buffer = "";
   let text = "";
-  const toolCallsAcc: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }> = [];
+  const toolCallsAcc: StreamedToolCall[] = [];
   let finished: UruvChatResponse | null = null;
   const handle = (block: string) => {
     const dataLine = block.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("");
@@ -558,17 +582,7 @@ async function postResponsesStream(apiKey: string, payload: Record<string, unkno
     const deltaText = event.choices?.[0]?.delta?.content;
     if (typeof deltaText === "string") { text += deltaText; onText(text); }
     const deltaCalls = event.choices?.[0]?.delta?.tool_calls;
-    if (Array.isArray(deltaCalls)) {
-      for (const tc of deltaCalls) {
-        const idx = tc.index ?? toolCallsAcc.length;
-        if (!toolCallsAcc[idx]) {
-          toolCallsAcc[idx] = { id: tc.id || "", type: "function", function: { name: tc.function?.name || "", arguments: "" } };
-        }
-        if (tc.id) toolCallsAcc[idx].id = tc.id;
-        if (tc.function?.name) toolCallsAcc[idx].function.name += tc.function.name;
-        if (tc.function?.arguments) toolCallsAcc[idx].function.arguments += tc.function.arguments;
-      }
-    }
+    if (Array.isArray(deltaCalls)) mergeToolCallDeltas(toolCallsAcc, deltaCalls);
     if (event.choices?.[0]?.finish_reason) {
       finished = {
         choices: [
@@ -690,12 +704,17 @@ export async function runToolDrivenCommerceAgent(args: {
   const runToolRound = async (calls: ToolCall[]) => {
     const toolContext = await args.context;
     transcript.push({ role: "assistant", tool_calls: calls.map((call) => ({ id: call.callId, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } })) });
-    for (const call of calls) transcript.push({ role: "tool", tool_call_id: call.callId, content: JSON.stringify(executeTool(args.role, toolContext, call.name, call.args)) });
+    for (const call of calls) {
+      const output = executeTool(args.role, toolContext, call.name, call.args);
+      if (process.env.AI_DEBUG) console.info("[She Agent] tool", call.name, JSON.stringify(call.args).slice(0, 160), "->", JSON.stringify(output).slice(0, 160));
+      transcript.push({ role: "tool", tool_call_id: call.callId, content: JSON.stringify(output) });
+    }
   };
   const answerFormat = { type: "json_schema", json_schema: { name: "sheplates_commerce_result", strict: true, schema } };
 
   for (let round = 0; round < 6; round++) {
     const calls = functionCalls(response);
+    if (process.env.AI_DEBUG) console.info("[She Agent] round", round, "model asked for", calls.map((c) => c.name).join(",") || "no tools", "| streaming:", Boolean(onText));
     if (!calls.length) break;
     await runToolRound(calls);
     const roundPayload: Record<string, unknown> = { model: activeModel, messages: [...transcript], tools, tool_choice: "auto", parallel_tool_calls: true, response_format: answerFormat };

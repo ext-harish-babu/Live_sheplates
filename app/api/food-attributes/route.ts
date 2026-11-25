@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { TASTE_DIMENSIONS, inferAttributesLocally, type TasteWeights } from "@/lib/taste-match";
 import { uruvChat, uruvApiKey } from "@/lib/uruv-ai";
-import { checkVendorAiCredits, deductVendorAiCredits } from "@/lib/ai-credits-server";
+import { checkVendorAiUse, recordVendorAiUse } from "@/lib/ai-fair-use";
 
 function clients(request: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -97,21 +97,13 @@ export async function POST(request: Request) {
   const uncached = products.filter((p) => !cached[p.id]);
   if (uncached.length) {
     if (profile?.role === "vendor" && profile.vendor_id) {
-      const creditCheck = await checkVendorAiCredits(c.admin, profile.vendor_id, "food_attributes");
-      if (!creditCheck.allowed) {
-        return NextResponse.json({
-          error: creditCheck.message,
-          code: "insufficient_credits",
-          buyCreditsUrl: "/?view=Buy+credits",
-          balance: creditCheck.balance,
-          cost: creditCheck.cost,
-        }, { status: 402 });
-      }
+      const useCheck = await checkVendorAiUse(c.admin, profile.vendor_id, "food_attributes");
+    if (!useCheck.allowed) return NextResponse.json({ error: useCheck.message, code: "fair_use_limit" }, { status: 429 });
     }
 
     const aiResult = await classifyWithAI(uncached);
     if (aiResult && Object.keys(aiResult).length > 0 && profile?.role === "vendor" && profile.vendor_id) {
-      await deductVendorAiCredits(c.admin, profile.vendor_id, "food_attributes", `Classified ${uncached.length} products`);
+      await recordVendorAiUse(c.admin, profile.vendor_id, "food_attributes");
     }
 
     const rowsToInsert = uncached.map((p) => {

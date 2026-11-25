@@ -42,7 +42,7 @@ One chat message goes through these steps:
 5. If the model asks for tools, the server runs them against the loaded data and sends the results back. This repeats up to 6 times.
 6. The model returns one structured answer (reply, intent, product ids, quantities, screen to open, booking, ticket, memory updates).
 7. `validateCommerceResult` checks that answer against the person's real data and rules (section 6).
-8. The route saves the conversation, charges vendor AI credits, and returns the answer (as plain JSON, or as a stream of events when the browser asks for `text/event-stream`).
+8. The route saves the conversation, counts the vendor's use against the daily fair-use limit, and returns the answer (as plain JSON, or as a stream of events when the browser asks for `text/event-stream`).
 9. The browser shows the reply and carries out the safe actions: saves the basket, opens the Cart, opens the schedule form pre-filled, creates a support ticket.
 
 If step 4 or 5 fails (AI service down, rate limited, bad answer), the route logs `External model call failed, falling back to grounded copilot` and answers with the rule-based fallback instead.
@@ -51,17 +51,17 @@ If step 4 or 5 fails (AI service down, rate limited, bad answer), the route logs
 
 | File | What it does |
 | --- | --- |
-| `app/api/agent/route.ts` | The endpoint. Sign-in check, role and task permissions, loading each role's data, validation, the rule-based fallback (`groundedCommerceFallback`), credits, streaming, conversation saving. `GET` returns the saved chat history. |
+| `app/api/agent/route.ts` | The endpoint. Sign-in check, role and task permissions, loading each role's data, validation, the rule-based fallback (`groundedCommerceFallback`), the fair-use limit, streaming, conversation saving. `GET` returns the saved chat history. |
 | `lib/she-agent-commerce-runtime.ts` | The AI loop. Tool definitions per role, tool execution (`executeTool`), instructions per role (`instructionsForRole`), the strict answer format (`finalSchema`), the calls to the AI service. |
 | `lib/agent-booking.ts` | Booking rules: validates a repeating-delivery request, understands phrases like "every morning for the next 5 days", quantities and "yes / book it". |
 | `lib/ai-conversation-server.ts` | Saves and loads conversations and messages, with the owner check. Records AI actions for review. |
-| `lib/uruv-ai.ts` | Shared helper for the URUV service (chat, images, moderation), retries and the low-credit alert to admins. |
-| `lib/ai-credits-config.ts`, `lib/ai-credits-server.ts` | Vendor AI credits: which actions cost what, the check before and the charge after. |
+| `lib/uruv-ai.ts` | Shared helper for the URUV service (chat, images, moderation), retries and the budget alert to admins. |
+| `lib/ai-fair-use.ts` | The daily fair-use limit per vendor (no credits): the check before and the count after. Settings `AI_FAIR_USE_DAILY_LIMIT` (default 300) and `AI_FAIR_USE_IMAGE_LIMIT` (default 40). |
 | `components/sheplates-v3.tsx`, function `SheAgent` | The chat window and page. Turns the validated answer into screen actions. |
 | `scripts/mock-ai-server.mjs` | A stand-in for the AI service, so tests run without spending credits. |
 | `scripts/agent-eval/` | Staging evaluation scripts (section 9). |
 
-Database tables: `agent_conversations`, `agent_messages` (chat history, private to the person), `ai_actions` (a record of consequential AI actions for review), `customer_ai_memory` (stable preferences), `vendor_ai_credit_ledger` (credit charges).
+Database tables: `agent_conversations`, `agent_messages` (chat history, private to the person), `ai_actions` (a record of consequential AI actions for review), `customer_ai_memory` (stable preferences), `vendor_ai_usage` (fair-use count; the old credit tables are kept for history only).
 
 ## 4. Roles, tasks and tools
 
@@ -224,7 +224,7 @@ Switch the model by setting `AI_MODEL` on staging first. Keep the base model nam
 
 ### Cost and monitoring after launch
 
-Vendor use is charged in AI credits (`lib/ai-credits-config.ts`): She Agent chat 2 credits per message, business insights 10, quotation help 10, and so on. Customer chats are not charged to the customer, so watch total AI spend. Log the model, the tool calls, the time and any fallback for every request, and review a sample each week.
+Vendors no longer pay in credits. Each store has a daily fair-use limit (`lib/ai-fair-use.ts`), so watch total AI spend. Log the model, the tool calls, the time and any fallback for every request, and review a sample each week.
 
 ## 12. Settings and operations
 
@@ -268,3 +268,7 @@ Look for `External model call failed` in the dev server output: the text after i
 | Live deployment | None of this is on app.sheplates.com yet. It goes live with the move from Render to the server. |
 | Browser check of booking with the AI | Verified in a browser with the rule-based fallback; re-check the pre-filled schedule form with the AI answers. |
 | Weekly review | Sample real conversations, mark good and bad, and feed the bad ones into the evaluation set. |
+
+## Test the chat window's streamed path, not only plain JSON
+
+The chat window asks for `text/event-stream`; scripts and quick tests usually do not. The two paths run the same agent but read the model's reply differently, and a bug in the streamed one (a tool name repeated by the gateway, so no tool matched and the agent said "I can't check the catalogue") was invisible to every plain-JSON test. When you change `lib/she-agent-commerce-runtime.ts`, run both: the unit test `tests/she-agent-stream.test.mjs` and the browser test `tests/staging-ui/she-agent.spec.ts`. Set `AI_DEBUG=1` on the server to log each round, tool and result.

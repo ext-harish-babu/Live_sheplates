@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { uruvChat, uruvApiKey, UruvAiError } from "@/lib/uruv-ai";
 import { adminClient } from "@/lib/product-image-server";
-import { checkVendorAiCredits, deductVendorAiCredits } from "@/lib/ai-credits-server";
+import { checkVendorAiUse, recordVendorAiUse } from "@/lib/ai-fair-use";
 
 function extractText(payload: Record<string, unknown>) {
   const choices = Array.isArray(payload.choices) ? (payload.choices as Array<Record<string, unknown>>) : [];
@@ -35,16 +35,8 @@ export async function POST(request: Request) {
 
   const admin = adminClient();
   if (profile.role === "vendor" && profile.vendor_id && admin) {
-    const creditCheck = await checkVendorAiCredits(admin, profile.vendor_id, "catalogue_import");
-    if (!creditCheck.allowed) {
-      return NextResponse.json({
-        error: creditCheck.message || "Insufficient AI credits to import catalogue.",
-        code: "insufficient_credits",
-        buyCreditsUrl: "/?view=Buy+credits",
-        balance: creditCheck.balance,
-        cost: creditCheck.cost,
-      }, { status: 402 });
-    }
+    const useCheck = await checkVendorAiUse(admin, profile.vendor_id, "catalogue_import");
+    if (!useCheck.allowed) return NextResponse.json({ error: useCheck.message, code: "fair_use_limit" }, { status: 429 });
   }
 
   const schema = {
@@ -78,7 +70,7 @@ export async function POST(request: Request) {
     const parsed = JSON.parse(extractText(json)) as { items?: unknown[] };
 
     if (profile.role === "vendor" && profile.vendor_id && admin) {
-      await deductVendorAiCredits(admin, profile.vendor_id, "catalogue_import", "Smart catalogue list import");
+      await recordVendorAiUse(admin, profile.vendor_id, "catalogue_import");
     }
 
     return NextResponse.json({ items: parsed.items || [] });

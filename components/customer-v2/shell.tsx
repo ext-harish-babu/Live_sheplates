@@ -182,8 +182,8 @@ export function CustomerFooter(): ReactNode {
   return <footer className="sh k-foot">
     <div className="row g8"><div><Wordmark height={34} /><div className="s" style={{ color: "#D9F5E7", marginTop: 4 }}>Home meals, made simple</div></div></div>
     <div className="fl">
-      <span>Terms and Conditions</span>
-      <span>Privacy Policy</span>
+      <a href="/terms" target="_blank" rel="noopener noreferrer">Terms and Conditions</a>
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
       <a href="tel:+919600037836">Support: 9600037836</a>
       <a href="mailto:support@sheplates.com">support@sheplates.com</a>
       <span>Every day, 9:30 AM to 7 PM</span>

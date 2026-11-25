@@ -5,8 +5,8 @@ import { runToolDrivenCommerceAgent } from "@/lib/she-agent-commerce-runtime";
 import { describeBooking, isAgreement, parseRepeatPhrase, quantityFromMessage, validateBooking, wantsToCheckOut, type AgentBooking } from "@/lib/agent-booking";
 import { alertAdminBudgetCredit } from "@/lib/uruv-ai";
 import { adminClient } from "@/lib/product-image-server";
-import { checkVendorAiCredits, deductVendorAiCredits } from "@/lib/ai-credits-server";
-import type { AiAction } from "@/lib/ai-credits-config";
+import { checkVendorAiUse, recordVendorAiUse } from "@/lib/ai-fair-use";
+import type { AiAction } from "@/lib/ai-fair-use";
 import { getOrCreateConversation, saveAgentMessage, recordAiAction, loadConversationHistory, type SelectableOrder } from "@/lib/ai-conversation-server";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
@@ -1679,18 +1679,10 @@ export async function POST(request: Request) {
   };
   const aiAction: AiAction = taskToAction[requestedTask] || "general_ai";
 
-  // Check vendor AI credit balance before executing any AI task
+  // Fair-use check (a daily limit per store) before executing any AI task
   if (auth.role === "vendor" && effectiveVendorId && admin) {
-    const creditCheck = await checkVendorAiCredits(admin, effectiveVendorId, aiAction);
-    if (!creditCheck.allowed) {
-      return NextResponse.json({
-        error: creditCheck.message || "Insufficient AI credits.",
-        code: "insufficient_credits",
-        buyCreditsUrl: "/?view=Buy+credits",
-        balance: creditCheck.balance,
-        cost: creditCheck.cost,
-      }, { status: 402 });
-    }
+    const useCheck = await checkVendorAiUse(admin, effectiveVendorId, aiAction);
+    if (!useCheck.allowed) return NextResponse.json({ error: useCheck.message, code: "fair_use_limit" }, { status: 429 });
   }
 
   // Commerce uses a real model-driven business-tool loop when an external provider is
@@ -1751,7 +1743,7 @@ export async function POST(request: Request) {
             await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, done.validated as unknown as Record<string, unknown>);
 
             if (auth.role === "vendor" && effectiveVendorId && admin) {
-              void deductVendorAiCredits(admin, effectiveVendorId, aiAction, "She Agent conversation").catch((err) => console.warn("[She Agent] Failed to deduct credits:", err));
+              void recordVendorAiUse(admin, effectiveVendorId, aiAction).catch((err) => console.warn("[She Agent] Failed to record AI use:", err));
             }
             send({ type: "result", source: "assistant", scope: done.scope, result: done.validated });
           } catch (error) {
@@ -1797,7 +1789,7 @@ export async function POST(request: Request) {
       await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, done.validated as unknown as Record<string, unknown>);
 
       if (auth.role === "vendor" && effectiveVendorId && admin) {
-        await deductVendorAiCredits(admin, effectiveVendorId, aiAction, "She Agent conversation").catch((err) => console.warn("[She Agent] Failed to deduct credits:", err));
+        await recordVendorAiUse(admin, effectiveVendorId, aiAction).catch((err) => console.warn("[She Agent] Failed to record AI use:", err));
       }
       return NextResponse.json({ source: "assistant", scope: done.scope, result: done.validated });
     } catch (error) {
@@ -1995,7 +1987,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ source: "assistant", scope: access.context.scope, result: validated });
     }
     if (auth.role === "vendor" && effectiveVendorId && admin) {
-      await deductVendorAiCredits(admin, effectiveVendorId, aiAction, `She Agent task: ${requestedTask}`);
+      await recordVendorAiUse(admin, effectiveVendorId, aiAction);
     }
     await persistAgentTurn(db, auth, activeConversationId, requestedTask, body.message, parsed as Record<string, unknown>);
     return NextResponse.json({ source: "assistant", scope: access.context.scope, result: parsed });

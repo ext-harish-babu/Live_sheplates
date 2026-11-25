@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { AGREEMENT_DOCUMENTS, CONSENT_TEXT, OTP_MAX_SENDS_PER_HOUR, OTP_MAX_TRIES, OTP_MINUTES, SIGNATURE_MAX_BYTES, signatoryForSheplates } from "@/lib/agreements";
+import { fillAgreementPdf, loadAgreementValues, missingAgreementFields } from "@/lib/agreement-fill";
 import { buildSignedPdf, codeMatches, decodeSignaturePng, hashCode, newCode, sha256Hex } from "@/lib/signing";
 import { clientIp, isStaff, ownVendor, signContext } from "@/lib/sign-auth";
 import { agreementComplete, documentStatuses } from "@/lib/agreement-status";
@@ -25,7 +26,21 @@ export async function GET(request: Request) {
   const ctx = await signContext(request); if ("error" in ctx) return ctx.error;
   const vendorId = new URL(request.url).searchParams.get("vendorId") || "";
   const staff = isStaff(ctx.role);
-  if (!vendorId || (!staff && !(await ownVendor(ctx.admin, vendorId, ctx.user.id)))) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+  const mine = vendorId ? await ownVendor(ctx.admin, vendorId, ctx.user.id) : null;
+  if (!vendorId || (!staff && !mine)) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
+  const sheplatesName = [signatoryForSheplates().name].join("");
+  // The agreement filled in with this vendor's own details, exactly as it will be signed.
+  if (new URL(request.url).searchParams.get("preview") === "1") {
+    const target = mine || (await ctx.admin.from("vendors").select("id,name,owner_id").eq("id", vendorId).maybeSingle()).data as { id: string; name: string; owner_id: string } | null;
+    if (!target) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+    const ownerEmail = mine ? ctx.user.email || "" : (await ctx.admin.auth.admin.getUserById(target.owner_id)).data.user?.email || "";
+    const now = new Date();
+    const values = await loadAgreementValues(ctx.admin, target, ownerEmail, now, sheplatesName);
+    const missing = missingAgreementFields(values);
+    if (missing.length) return NextResponse.json({ error: `Complete these details first: ${missing.join(", ")}.`, missing }, { status: 422 });
+    const filled = await fillAgreementPdf(await readDoc(AGREEMENT_DOCUMENTS[0].file), values, { kind: "review" }, now);
+    return new NextResponse(Buffer.from(filled), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="Sheplates-Partnership-Agreement-${target.id.slice(0, 8)}.pdf"`, "Cache-Control": "no-store" } });
+  }
   const [sigRows, uploadRows] = await Promise.all([
     ctx.admin.from("vendor_signatures").select("document_id,document_version,signer_name,signed_at,signed_pdf_path,reference").eq("vendor_id", vendorId),
     ctx.admin.from("vendor_signature_uploads").select("id,document_id,document_version,file_name,uploaded_at,status,review_note,file_path").eq("vendor_id", vendorId).order("uploaded_at", { ascending: false }),
@@ -42,7 +57,10 @@ export async function GET(request: Request) {
     return { id: doc.id, title: doc.title, version: doc.version, url: doc.url, signed: Boolean(row), signedBy: row?.signer_name, signedAt: row?.signed_at, reference: row?.reference, signedPdfUrl: link,
       state: state.state, note: state.note, upload: latest ? { id: latest.id, fileName: latest.file_name, uploadedAt: latest.uploaded_at, status: latest.status, note: latest.review_note, url: uploadLink } : undefined };
   }));
-  return NextResponse.json({ documents, allSigned: agreementComplete(states), allDone: agreementComplete(states) });
+  // What is still missing from the vendor's profile, so the screen can ask for it instead of offering a blank agreement.
+  let missing: string[] = [];
+  if (mine) missing = missingAgreementFields(await loadAgreementValues(ctx.admin, mine, ctx.user.email || "", new Date(), sheplatesName));
+  return NextResponse.json({ documents, missing, allSigned: agreementComplete(states), allDone: agreementComplete(states) });
 }
 
 export async function POST(request: Request) {
@@ -53,6 +71,12 @@ export async function POST(request: Request) {
   if (!vendor) return NextResponse.json({ error: "Only the vendor's owner can sign." }, { status: 403 });
   const email = ctx.user.email;
   if (!email) return NextResponse.json({ error: "Your account has no email address to send the code to." }, { status: 400 });
+
+  // Nothing is signed (or even started) while a detail of the agreement is still empty.
+  const sheplatesSignatory = signatoryForSheplates().name;
+  const filledValues = await loadAgreementValues(ctx.admin, vendor, email, new Date(), sheplatesSignatory);
+  const stillMissing = missingAgreementFields(filledValues);
+  if (stillMissing.length) return NextResponse.json({ error: `The agreement cannot be signed yet. Please complete: ${stillMissing.join(", ")}.`, missing: stillMissing }, { status: 422 });
 
   if (body.action === "send_code") {
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
@@ -71,7 +95,7 @@ export async function POST(request: Request) {
   if (signerName.length < 3 || signerName.length > 80 || !/[A-Za-zऀ-෿]/.test(signerName)) return NextResponse.json({ error: "Type your full name." }, { status: 400 });
   if (body.consent !== true) return NextResponse.json({ error: "Tick the box to agree to both documents." }, { status: 400 });
   const wanted = Array.isArray(body.documents) ? body.documents.map(String) : [];
-  if (!AGREEMENT_DOCUMENTS.every((d) => wanted.includes(d.id))) return NextResponse.json({ error: "Both the Partnership Agreement and the Terms & Conditions must be signed together." }, { status: 400 });
+  if (!AGREEMENT_DOCUMENTS.every((d) => wanted.includes(d.id))) return NextResponse.json({ error: "The Partnership Agreement must be signed." }, { status: 400 });
   const png = decodeSignaturePng(body.signaturePng, SIGNATURE_MAX_BYTES);
   if (!png) return NextResponse.json({ error: "Draw your signature in the box." }, { status: 400 });
 
@@ -94,14 +118,19 @@ export async function POST(request: Request) {
   for (const doc of AGREEMENT_DOCUMENTS) {
     const existing = await ctx.admin.from("vendor_signatures").select("id").eq("vendor_id", vendor.id).eq("document_id", doc.id).eq("document_version", doc.version).maybeSingle();
     if (existing.data) continue; // already signed this version: never sign twice
-    const original = await readDoc(doc.file);
+    const template = await readDoc(doc.file);
+    // The agreement as this vendor saw it, with their details filled in. Its fingerprint is what is recorded as signed.
+    const original = await fillAgreementPdf(template, filledValues, { kind: "review" }, signedAt);
     const documentSha256 = sha256Hex(original);
     const reference = `SPS-${signedAt.toISOString().slice(0, 10).replace(/-/g, "")}-${documentSha256.slice(0, 6).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-    const pdf = await buildSignedPdf(original, { document: doc, documentSha256, vendorName: vendor.name, signerName, signerRole, signerEmail: email, signedAtISO, ip, userAgent, signaturePng: png, otpVerified: true, consent: CONSENT_TEXT, reference });
+    const signedCopy = await fillAgreementPdf(template, filledValues, { kind: "signed", signedAt, signerName, signaturePng: png }, signedAt);
+    const pdf = await buildSignedPdf(signedCopy, { document: doc, documentSha256, vendorName: vendor.name, signerName, signerRole, signerEmail: email, signedAtISO, ip, userAgent, signaturePng: png, otpVerified: true, consent: CONSENT_TEXT, reference });
     const pdfPath = `${vendor.id}/${doc.id}-v${doc.version}-${reference}.pdf`, sigPath = `${vendor.id}/${doc.id}-v${doc.version}-${reference}.png`;
     const up = await ctx.admin.storage.from(BUCKET).upload(pdfPath, pdf, { contentType: "application/pdf", upsert: false });
     if (up.error) return NextResponse.json({ error: "The signed copy could not be stored. Nothing was signed; please try again." }, { status: 500 });
     await ctx.admin.storage.from(BUCKET).upload(sigPath, png, { contentType: "image/png", upsert: false });
+    // The exact file that was fingerprinted (the agreement with the vendor's details, before signing), kept next to the signed copy.
+    await ctx.admin.storage.from(BUCKET).upload(`${vendor.id}/${doc.id}-v${doc.version}-${reference}-filled.pdf`, original, { contentType: "application/pdf", upsert: false });
     const saved = await ctx.admin.from("vendor_signatures").insert({ reference, vendor_id: vendor.id, user_id: ctx.user.id, document_id: doc.id, document_version: doc.version, document_sha256: documentSha256, signer_name: signerName, signer_role: signerRole, signer_email: email, otp_verified: true, consent_text: CONSENT_TEXT, ip_address: ip || null, user_agent: userAgent || null, signed_at: signedAtISO, signed_pdf_path: pdfPath, signature_png_path: sigPath, countersigned_name: sheplates.name, countersigned_title: sheplates.title, countersigned_at: signedAtISO });
     if (saved.error && saved.error.code !== "23505") return NextResponse.json({ error: "The signature could not be recorded. Please try again." }, { status: 500 });
     attachments.push({ bucket: BUCKET, path: pdfPath, filename: `${doc.title.replace(/[^A-Za-z0-9]+/g, "-")}-signed.pdf`, contentType: "application/pdf" });

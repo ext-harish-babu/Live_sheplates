@@ -2,7 +2,8 @@
  * Vendor onboarding compliance documents: which documents exist, what each one asks for, and the checks that run
  * before anything is uploaded. Pure (no network, no React), so the rules are easy to test.
  *
- * Only the Food Safety Certificate (FSSAI) is mandatory. The other six are optional but Operations may ask for them.
+ * Required to submit: the Food Safety Certificate (FSSAI), a Government ID proof, an Address proof and the Bank details. The other three
+ * (PAN, business registration, catalogue) are optional, but Operations may ask for them.
  * Every document must be a PDF. The numbers a vendor types (PAN, bank account, registration) are stored with the
  * document in vendor_documents, which only the vendor and Operations/Super Admin can read, never on the public vendor row.
  */
@@ -48,6 +49,10 @@ export const EMPTY_COMPLIANCE_FIELDS: ComplianceFields = {
   panNumber: "", govIdType: GOV_ID_TYPES[0], govIdNumber: "", addressProofType: ADDRESS_PROOF_TYPES[0], addressProofRef: "",
   bankName: "", bankAccountNumber: "", bankIfsc: "", businessRegType: BUSINESS_REG_TYPES[0], businessRegNumber: "", productInfoTitle: "",
 };
+
+/** Documents a vendor must attach before the application can be sent (the FSSAI certificate has its own fields). */
+export const REQUIRED_COMPLIANCE_KEYS: OptionalComplianceKey[] = ["government_id", "address_proof", "bank_details"];
+export function isRequiredCompliance(key: OptionalComplianceKey): boolean { return REQUIRED_COMPLIANCE_KEYS.includes(key); }
 
 export const COMPLIANCE_DOCS: Array<{ key: OptionalComplianceKey; order: number; title: string; short: string; hint: string; inputId: string; uploadLabel: string }> = [
   { key: "pan", order: 1, title: "PAN Card", short: "PAN Card", hint: "Permanent Account Number card of the proprietor or business", inputId: "pan-file-input", uploadLabel: "Upload PAN PDF" },
@@ -138,6 +143,25 @@ export function complianceFieldProblems(fields: ComplianceFields): string[] {
   if (account && !BANK_ACCOUNT_PATTERN.test(account)) problems.push("Bank account number must be 9 to 18 digits.");
   if ((account && !ifsc) || (!account && ifsc)) problems.push("Enter both the bank account number and the IFSC code.");
   return problems;
+}
+
+export type RequiredComplianceProblem = { key: OptionalComplianceKey; message: string; inputId: string };
+
+/**
+ * What is still missing from the required documents. The first entry is the one to show. Every check here is a "must be filled" check;
+ * the format checks (PAN, IFSC, account number) stay in complianceFieldProblems.
+ */
+export function requiredComplianceProblems(files: Partial<Record<OptionalComplianceKey, { name: string; size: number; type: string } | null | undefined>>, fields: ComplianceFields): RequiredComplianceProblem[] {
+  const out: RequiredComplianceProblem[] = [];
+  const add = (key: OptionalComplianceKey, message: string, inputId: string) => out.push({ key, message, inputId });
+  if (!fields.govIdNumber.trim()) add("government_id", "Enter the number on your Government ID proof.", "govid-number-input");
+  if (!files.government_id) add("government_id", "Attach your Government ID proof (PDF).", "govid-file-input");
+  if (!files.address_proof) add("address_proof", "Attach your Address proof (PDF).", "addressproof-file-input");
+  if (!fields.bankName.trim()) add("bank_details", "Enter your bank name.", "bank-name-input");
+  if (!fields.bankAccountNumber.trim()) add("bank_details", "Enter your bank account number.", "bank-account-input");
+  if (!fields.bankIfsc.trim()) add("bank_details", "Enter your bank IFSC code.", "bank-ifsc-input");
+  if (!files.bank_details) add("bank_details", "Attach your bank proof, a cancelled cheque or passbook (PDF).", "bank-file-input");
+  return out;
 }
 
 /** What is stored as the document's number and extra details, per document. Returns nothing the vendor did not type. */

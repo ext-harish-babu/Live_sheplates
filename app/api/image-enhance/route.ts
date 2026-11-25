@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { uruvImageEdit, uruvApiKey, UruvAiError } from "@/lib/uruv-ai";
 import { adminClient } from "@/lib/product-image-server";
-import { checkVendorAiCredits, deductVendorAiCredits } from "@/lib/ai-credits-server";
+import { checkVendorAiUse, recordVendorAiUse } from "@/lib/ai-fair-use";
 import { validateFoodName } from "@/lib/food-name-validator";
 
 async function callerFromRequest(request: Request) {
@@ -30,16 +30,8 @@ export async function POST(request: Request) {
 
   const admin = adminClient();
   if (caller.role === "vendor" && caller.vendorId && admin) {
-    const creditCheck = await checkVendorAiCredits(admin, caller.vendorId, "image_enhance");
-    if (!creditCheck.allowed) {
-      return NextResponse.json({
-        error: creditCheck.message || "Insufficient AI credits to enhance images.",
-        code: "insufficient_credits",
-        buyCreditsUrl: "/?view=Buy+credits",
-        balance: creditCheck.balance,
-        cost: creditCheck.cost,
-      }, { status: 402 });
-    }
+    const useCheck = await checkVendorAiUse(admin, caller.vendorId, "image_enhance");
+    if (!useCheck.allowed) return NextResponse.json({ error: useCheck.message, code: "fair_use_limit" }, { status: 429 });
   }
 
   const body = await request.json() as { imageDataUrl?: string; productName?: string; name?: string; category?: string };
@@ -77,7 +69,7 @@ export async function POST(request: Request) {
 
     // Deduct credits only upon success
     if (caller.role === "vendor" && caller.vendorId && admin) {
-      await deductVendorAiCredits(admin, caller.vendorId, "image_enhance", `Enhanced image for ${productName || "product"}`);
+      await recordVendorAiUse(admin, caller.vendorId, "image_enhance");
     }
 
     if (item?.b64_json) return NextResponse.json({ imageDataUrl: `data:image/png;base64,${item.b64_json}`, source: "uruv" });

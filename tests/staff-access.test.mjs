@@ -106,8 +106,8 @@ test("the menu names map to modules", () => {
 
 test("server routes ask the database before acting with the service key", () => {
   const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
-  for (const route of ["app/api/admin/invite-vendor/route.ts", "app/api/admin/vendor-plan/route.ts", "app/api/admin/vendor-credits/route.ts", "app/api/vendor/commercial/route.ts",
-    "app/api/p0/vendors/route.ts", "app/api/certificate-upload/route.ts", "app/api/vendor/onboarding/route.ts", "app/api/vendor/branding/route.ts", "app/api/product-image-upload/route.ts", "app/api/payments/razorpay/route.ts"]) {
+  for (const route of ["app/api/admin/invite-vendor/route.ts", "app/api/admin/vendor-plan/route.ts", "app/api/vendor/commercial/route.ts",
+    "app/api/p0/vendors/route.ts", "app/api/certificate-upload/route.ts", "app/api/vendor/onboarding/route.ts", "app/api/vendor/branding/route.ts", "app/api/product-image-upload/route.ts"]) {
     assert.match(read(route), /staffGuard\(/, route);
   }
   const commerce = read("app/api/commerce/route.ts");

@@ -57,3 +57,7 @@ next-env.d.ts
 
 # redesign review screenshots (local only)
 /qa-screenshots/redesign/
+
+# browser test output
+/test-results/
+/playwright-report/

@@ -3,7 +3,7 @@ import { uniqueById } from "./connect-map";
 import type { Role } from "./sheplates-data";
 import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validateFoodDropEditUnits } from "./food-drops";
 import { canAddProduct, canCreateFoodDrop, getPlanLimits, extractPlanCode, getIstMidnightDate, canAccessWhatsAppLeads } from "./plans";
-import { PLAN_INCLUDED_CREDITS } from "./ai-credits-config";
+import { REQUIRED_COMPLIANCE_KEYS, documentTitle } from "./vendor-compliance";
 
 let browserClient: SupabaseClient | null = null;
 
@@ -89,9 +89,22 @@ export function getSupabaseBrowserClient() {
   return browserClient;
 }
 
+/** Whether the sign-in server has Google switched on. Asked first, so a site without it shows a message instead of an error page. */
+export async function googleSignInAvailable(): Promise<boolean> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anon) return true;
+  try {
+    const response = await fetch(`${url.replace(/\/$/, "")}/auth/v1/settings`, { headers: { apikey: anon } });
+    if (!response.ok) return true;
+    const settings = await response.json() as { external?: { google?: boolean } };
+    return settings.external?.google !== false;
+  } catch { return true; }
+}
+
 export async function liveSignInWithGoogle(role?: "customer" | "vendor") {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  if (!(await googleSignInAvailable())) throw new Error("Google sign-in is not switched on for this site yet. Please sign in with your email and password.");
   const origin = typeof window !== "undefined" ? window.location.origin : undefined;
   const redirectTo = origin ? (role ? `${origin}?auth_role=${role}` : origin) : undefined;
   const { data, error } = await supabase.auth.signInWithOAuth({
@@ -1346,112 +1359,6 @@ export async function saveLiveVendorPlan(
   } catch (err) {
     console.error("Audit log error in saveLiveVendorPlan:", err);
   }
-
-  // 5. Update plan AI credits upon plan upgrade/change
-  try {
-    const includedCredits = PLAN_INCLUDED_CREDITS[planCode] ?? 0;
-    const { data: currentCreds } = await supabase.from("vendor_ai_credits").select("purchased_credits").eq("vendor_id", vendorId).maybeSingle();
-    const purchased = currentCreds?.purchased_credits ?? 0;
-    await supabase.from("vendor_ai_credits").upsert({
-      vendor_id: vendorId,
-      plan_credits: includedCredits,
-      purchased_credits: purchased,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "vendor_id" });
-    await supabase.from("vendor_ai_credit_ledger").insert({
-      vendor_id: vendorId,
-      entry_type: "grant",
-      action: "plan_change_grant",
-      credits_change: includedCredits,
-      plan_credits_after: includedCredits,
-      purchased_credits_after: purchased,
-      balance_after: includedCredits + purchased,
-      notes: `Updated to ${planCode} plan (${includedCredits} plan credits)`,
-    });
-  } catch (credErr) {
-    console.warn("Could not sync AI credits in saveLiveVendorPlan (migration may be pending):", credErr);
-  }
-}
-
-export async function fetchLiveVendorAiCredits(vendorId?: string) {
-  const token = await getAccessToken();
-  const res = await fetch("/api/payments/razorpay", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ action: "get_vendor_credits", vendorId }),
-  });
-  if (!res.ok) {
-    const json = await res.json().catch(() => ({}));
-    throw new Error(json.error || "Failed to load credits.");
-  }
-  return res.json() as Promise<{
-    ok: boolean;
-    balance: {
-      vendorId: string;
-      planCode: string;
-      planCredits: number;
-      purchasedCredits: number;
-      totalCredits: number;
-      includedAllowance: number;
-      isLow: boolean;
-    };
-    ledger: Array<Record<string, unknown>>;
-  }>;
-}
-
-export async function createLiveCreditPackOrder(packId: string) {
-  const token = await getAccessToken();
-  const res = await fetch("/api/payments/razorpay", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ action: "create_credit_pack_order", packId }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || "Could not create credit pack order.");
-  return json as {
-    ok: boolean;
-    keyId: string;
-    razorpayOrderId: string;
-    amount: number;
-    currency: string;
-    receipt: string;
-    pack: Record<string, unknown>;
-    billing: Record<string, unknown>;
-    description: string;
-  };
-}
-
-export async function verifyLiveCreditPackPayment(payload: {
-  packId: string;
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-}) {
-  const token = await getAccessToken();
-  const res = await fetch("/api/payments/razorpay", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ action: "verify_credit_pack_payment", ...payload }),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || "Payment verification failed.");
-  return json;
-}
-
-export async function adjustLiveVendorAiCreditsAdmin(input: {
-  vendorId: string;
-  amount: number;
-  reason: string;
-}) {
-  const token = await getAccessToken();
-  const res = await fetch("/api/admin/vendor-credits", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(input),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || "Failed to adjust credits.");
-  return json;
 }
 
 export async function decideLiveVendorVerification(vendorId: string, verification: string) {
@@ -1689,6 +1596,15 @@ async function submitLiveVendorApplicationOnce(input: {
   if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf).`);
   for (const doc of input.additionalDocuments ?? []) {
     if (!isPdfUpload(doc.file)) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) must be in PDF format (.pdf).`);
+  }
+  if (input.certificate.size <= 0) throw new Error(`"${input.certificate.name}" is empty. Please upload a valid certificate.`);
+  for (const doc of input.additionalDocuments ?? []) {
+    if (doc.file.size <= 0) throw new Error(`"${doc.file.name}" is empty. Please upload a valid document.`);
+  }
+  // The ID proof, address proof and bank details are required for every application, whoever sends it.
+  const attached = new Set((input.additionalDocuments ?? []).map((doc) => doc.documentType));
+  for (const required of REQUIRED_COMPLIANCE_KEYS) {
+    if (!attached.has(required)) throw new Error(`${documentTitle(required)} is required before the application can be submitted.`);
   }
 
   const supabase = getSupabaseBrowserClient();
