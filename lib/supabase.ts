@@ -1942,6 +1942,28 @@ export async function loadLiveVendorMarkups() {
   const result = await commerceRequest({ action: "vendor_markups" }) as { markups?: Record<string, number> };
   return result.markups || {};
 }
+/** Operations creates a complete vendor on the server: the owner gets an invitation email, the store and every document are saved together. */
+export async function createVendorAsOperations(input: {
+  businessName: string; ownerName: string; ownerEmail: string; phone?: string; category: string; address: string; latitude: number; longitude: number;
+  radiusKm: number; delivery: boolean; pickup: boolean; fssaiNumber: string; expiryDate: string; certificate: File; documents: OnboardingComplianceDocument[];
+}): Promise<{ vendorId: string; email: string; documents: number }> {
+  const token = await getAccessToken();
+  if (!token) throw new Error("Sign in again to create a vendor.");
+  const form = new FormData();
+  for (const [key, value] of Object.entries({
+    businessName: input.businessName, ownerName: input.ownerName, ownerEmail: input.ownerEmail, phone: input.phone ?? "", category: input.category, address: input.address,
+    latitude: String(input.latitude), longitude: String(input.longitude), radiusKm: String(input.radiusKm), delivery: String(input.delivery), pickup: String(input.pickup),
+    fssaiNumber: input.fssaiNumber, expiryDate: input.expiryDate,
+  })) form.append(key, value);
+  form.append("certificate", input.certificate);
+  form.append("documents", JSON.stringify(input.documents.map((doc) => ({ documentType: doc.documentType, documentNumber: doc.documentNumber, expiryDate: doc.expiryDate, metadata: doc.metadata }))));
+  for (const doc of input.documents) form.append(`doc_${doc.documentType}`, doc.file);
+  const response = await fetch("/api/admin/create-vendor", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  const result = await response.json().catch(() => ({})) as { vendorId?: string; email?: string; documents?: number; error?: string };
+  if (!response.ok || !result.vendorId) throw new Error(result.error || "The vendor could not be created.");
+  return { vendorId: result.vendorId, email: result.email || input.ownerEmail, documents: result.documents || 0 };
+}
+
 export async function listLiveOutlets() {
   return commerceRequest({ action: "list_outlets" }) as Promise<{ outlets: Array<Record<string, unknown>> }>;
 }
