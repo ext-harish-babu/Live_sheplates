@@ -3277,7 +3277,8 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
     ? activeProductVendorSlots.map((s) => formatSlotLabel(s))
     : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
   const effectiveSlot = (slot && scheduleSlotOptions.includes(slot)) ? slot : (scheduleSlotOptions[0] || "");
-  const modes: DeliveryMode[] = ["Vendor delivery", "Self pickup", "Third-party delivery"]; const effectiveEnd = endDate || (recurrence === "Once" ? startDate : addDaysISO(startDate || tomorrow(), 29));
+  const modes: DeliveryMode[] = ["Vendor delivery", "Self pickup", "Third-party delivery"]; // With no end date a schedule runs 30 days if daily and 4 weeks otherwise: the same default the server uses when it prices and creates the deliveries.
+  const effectiveEnd = endDate || (recurrence === "Once" ? startDate : addDaysISO(startDate || tomorrow(), recurrence === "Daily" ? 29 : 27));
   const startMs = new Date(`${startDate || tomorrow()}T12:00:00`).getTime();
   const endMs = new Date(`${effectiveEnd}T12:00:00`).getTime();
   const rangeLength = Math.max(1, Math.min(366, Math.floor((endMs - startMs) / 86400000) + 1));

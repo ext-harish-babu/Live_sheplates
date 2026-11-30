@@ -51,7 +51,8 @@ test("the kitchen page says Schedule (never Subscribe) and customers can open th
 });
 
 test("scheduling asks where to deliver", async () => {
-  await page.keyboard.press("Escape");
+  // close the kitchen QR and the kitchen page left open by the previous test
+  for (let i = 0; i < 3 && (await page.getByRole("dialog").count()) > 0; i++) { await page.keyboard.press("Escape"); await page.waitForTimeout(400); }
   await page.getByText("ZZUI Verified Kitchen").first().click();
   const dialog = page.getByRole("dialog").last();
   await dialog.getByRole("button", { name: "Schedule", exact: true }).first().click();
@@ -60,4 +61,20 @@ test("scheduling asks where to deliver", async () => {
   await expect(picker.getByText("Deliver to")).toBeVisible();
   await picker.getByRole("button", { name: /Use a new address/ }).click();
   await expect(picker.getByPlaceholder(/Flat, street, landmark/)).toBeVisible();
+});
+
+test("a weekly schedule's total in the dialog is exactly the amount due in the Cart, and the address is saved with it", async () => {
+  for (let i = 0; i < 3 && (await page.getByRole("dialog").count()) > 0; i++) { await page.keyboard.press("Escape"); await page.waitForTimeout(400); }
+  await page.getByText("ZZUI Verified Kitchen").first().click();
+  const dialog = page.getByRole("dialog").last();
+  await dialog.getByRole("button", { name: "Schedule", exact: true }).first().click();
+  await dialog.getByRole("button", { name: "Weekly", exact: true }).click();
+  await dialog.getByTestId("schedule-address").getByRole("button", { name: /Default/ }).click(); // the saved address, not the typed one
+  const text = await dialog.innerText();
+  const total = /Total to activate schedule\s*\n?\s*₹([\d,]+\.\d{2})/.exec(text)?.[1];
+  expect(total, "the dialog states a total").toBeTruthy();
+  await dialog.getByRole("button", { name: "Continue to payment" }).click();
+  await expect(page.getByText("Pay & place order").first()).toBeVisible({ timeout: 30_000 });
+  const card = page.locator("div", { hasText: "Awaiting payment" }).filter({ hasText: `₹${total}` }).first();
+  await expect(card, `the Cart asks for exactly ₹${total}, the total the dialog showed`).toBeVisible({ timeout: 15_000 });
 });

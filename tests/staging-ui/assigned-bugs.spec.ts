@@ -14,6 +14,7 @@ test.afterAll(async () => { await page.context().close(); });
 const nav = (name: string) => page.locator("aside, nav").getByRole("button", { name: new RegExp(`^${name}`) }).first();
 const go = (name: string) => nav(name).click();
 const nativeDialogs: string[] = [];
+const subject = `ZZUI ticket from vendor ${Date.now().toString().slice(-6)}`; // unique per run, so an earlier run's ticket is never picked up
 /** Signs out of whoever was signed in, so the next test starts as a new visitor. */
 async function reset() { await page.goto("/"); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await page.context().clearCookies(); }
 
@@ -23,20 +24,20 @@ test("Operations raises a ticket as a vendor, and Operations and the Super Admin
   await expect(page.getByText(/Verified Kitchen/).first()).toBeVisible({ timeout: 30_000 });
   await skipTour(page);
   await go("Ticket centre");
-  await page.getByLabel("Subject").fill("ZZUI ticket from vendor");
+  await page.getByLabel("Subject").fill(subject);
   await page.locator("textarea").first().fill("ZZUI the printer in my kitchen needs a code");
   await page.getByRole("button", { name: "Create ticket" }).click();
-  await expect(page.getByText("ZZUI ticket from vendor").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(subject).first()).toBeVisible({ timeout: 20_000 });
   // it is still there after a reload, so it was saved and not only shown
   await page.reload(); await skipTour(page); await go("Ticket centre");
-  await expect(page.getByText("ZZUI ticket from vendor").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(subject).first()).toBeVisible({ timeout: 30_000 });
   await reset();
 
   // Operations sees it and resolves it
   await signIn(page, "team", creds().ops);
   await expect(nav("Ticket centre")).toBeVisible({ timeout: 30_000 });
   await skipTour(page); await go("Ticket centre");
-  const card = page.locator("div.surface-card", { hasText: "ZZUI ticket from vendor" }).first();
+  const card = page.locator("div.surface-card", { hasText: subject }).first();
   await expect(card).toBeVisible({ timeout: 30_000 });
   await card.getByRole("button", { name: "Resolve" }).click();
   await expect(card.getByText("Resolved").first()).toBeVisible({ timeout: 15_000 });
@@ -46,7 +47,7 @@ test("Operations raises a ticket as a vendor, and Operations and the Super Admin
   await signIn(page, "team", creds().admin);
   await expect(nav("Executive view")).toBeVisible({ timeout: 30_000 });
   await skipTour(page); await go("Ticket centre");
-  const adminCard = page.locator("div.surface-card", { hasText: "ZZUI ticket from vendor" }).first();
+  const adminCard = page.locator("div.surface-card", { hasText: subject }).first();
   await expect(adminCard).toBeVisible({ timeout: 30_000 });
   await expect(adminCard.getByText("Resolved").first()).toBeVisible();
 });
