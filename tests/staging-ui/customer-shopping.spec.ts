@@ -41,9 +41,23 @@ test("the kitchen page says Schedule (never Subscribe) and customers can open th
   const dialog = page.getByRole("dialog").last();
   await expect(dialog.getByRole("button", { name: "Schedule", exact: true }).first()).toBeVisible();
   expect(await dialog.innerText()).not.toMatch(/\bSubscribe\b|\bSubscriptions\b/i);
+  // the kitchen page offers Schedule only: the delivery choice and address are made when scheduling
+  await expect(dialog.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
   await dialog.getByTestId("kitchen-profile-qr-button").click();
   const qr = page.getByTestId("kitchen-profile-qr-modal");
   await expect(qr).toBeVisible();
   await expect(qr.locator("img").first()).toBeVisible({ timeout: 20_000 });
   expect(await qr.innerText()).not.toMatch(/sign the|Agreement Acceptance Required/i);
+});
+
+test("scheduling asks where to deliver", async () => {
+  await page.keyboard.press("Escape");
+  await page.getByText("ZZUI Verified Kitchen").first().click();
+  const dialog = page.getByRole("dialog").last();
+  await dialog.getByRole("button", { name: "Schedule", exact: true }).first().click();
+  const picker = page.getByTestId("schedule-address");
+  await expect(picker).toBeVisible({ timeout: 20_000 });
+  await expect(picker.getByText("Deliver to")).toBeVisible();
+  await picker.getByRole("button", { name: /Use a new address/ }).click();
+  await expect(picker.getByPlaceholder(/Flat, street, landmark/)).toBeVisible();
 });

@@ -496,9 +496,15 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
   } catch { /* not deployed yet */ }
 
   try {
-    const { data, error } = await supabase.from("vendor_menu_items").select("id, food_type, description").in("id", ids);
+    // A long list of ids in one address makes the request too big for the server (HTTP 400), so they go in small groups.
+    const collected: Array<{ id: string; food_type: string | null; description: string | null }> = [];
+    for (let i = 0; i < ids.length; i += 40) {
+      const part = await supabase.from("vendor_menu_items").select("id, food_type, description").in("id", ids.slice(i, i + 40));
+      if (!part.error && Array.isArray(part.data)) collected.push(...(part.data as typeof collected));
+    }
+    const data = collected, error = null;
     if (!error && Array.isArray(data) && data.length) {
-      const itemsMap = new Map((data as Array<{ id: string; food_type: string | null; description: string | null }>).map((row) => [row.id, row]));
+      const itemsMap = new Map(data.map((row) => [row.id, row]));
       for (const row of rows) {
         const val = itemsMap.get(idOf(row));
         if (val) {
@@ -1784,7 +1790,7 @@ export async function loadLiveCommerceSnapshot() {
 
 export async function createLiveScheduledCheckout(input: {
   productId: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
-  quantity: number; unit: string; mode: string; deliveryInstructions?: string; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;
+  quantity: number; unit: string; mode: string; deliveryInstructions?: string; deliveryAddress?: string; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;
 }) {
   return commerceRequest({ action: "create_schedule", ...input });
 }
@@ -1932,6 +1938,16 @@ export async function resubmitLiveVendorVerification(input: {
   });
 }
 
+export async function loadLiveVendorMarkups() {
+  const result = await commerceRequest({ action: "vendor_markups" }) as { markups?: Record<string, number> };
+  return result.markups || {};
+}
+export async function listLiveOutlets() {
+  return commerceRequest({ action: "list_outlets" }) as Promise<{ outlets: Array<Record<string, unknown>> }>;
+}
+export async function createLiveOutlet(input: { name: string; address: string }) {
+  return commerceRequest({ action: "create_outlet", ...input }) as Promise<{ outlet: Record<string, unknown> }>;
+}
 export async function saveLiveOutletCertificate(input: { outletId: string; certificateNumber: string; certificateExpiry?: string }) {
   return commerceRequest({ action: "save_outlet_certificate", ...input });
 }
@@ -1942,6 +1958,7 @@ export async function uploadLiveCertificate(input: {
   outletId?: string;
   documentNumber?: string;
   expiryDate?: string;
+  documentType?: "food_certificate" | "government_id" | "bank_details" | "address_proof";
 }) {
   if (input.file.size <= 0) {
     throw new Error(`"${input.file.name}" is empty (0 bytes). Please upload a valid certificate file.`);
@@ -1953,6 +1970,7 @@ export async function uploadLiveCertificate(input: {
   if (input.outletId) form.append("outletId", input.outletId);
   if (input.documentNumber) form.append("documentNumber", input.documentNumber);
   if (input.expiryDate) form.append("expiryDate", input.expiryDate);
+  if (input.documentType) form.append("documentType", input.documentType);
   const response = await fetch("/api/certificate-upload", { method: "POST", headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
   const result = await response.json() as { path?: string; fileName?: string; error?: string };
   if (!response.ok) throw new Error(result.error || "Certificate upload failed.");

@@ -6,7 +6,7 @@ import { BadgeCheck, MapPin, Star, Truck, Store } from "@/components/icons";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
 import { PhotoTile, money, priceOf, vendorPhoto } from "./kit";
-import { realVendorRating, type SubCategory } from "@/lib/market-vendors";
+import { OTHER_SUB, realVendorRating, type SubCategory } from "@/lib/market-vendors";
 
 /** One line under the category name on the banner. */
 const GROUP_BLURB: Record<string, string> = {
@@ -32,7 +32,7 @@ export function MarketBanner({ category, vendorCount }: { category: string; vend
       <h2>{title}</h2>
       <p>{blurb}</p>
     </div>
-    <span className="k-mbanner-n">{vendorCount} vendor{vendorCount === 1 ? "" : "s"} near you</span>
+    <span className="k-mbanner-n" title="Vendors that are open, verified, within delivery range and have this in stock">{vendorCount} vendor{vendorCount === 1 ? "" : "s"} near you</span>
   </section>;
 }
 
@@ -41,7 +41,7 @@ export function SubCategoryChips({ category, subs, sub, total, onSelect }: { cat
   const allLabel = category === "All" ? "All items" : `All ${category}`;
   return <section className="sh k-subchips" aria-label="Sub-categories">
     <button type="button" aria-pressed={sub === "All"} className={`k-sub${sub === "All" ? " on" : ""}`} onClick={() => onSelect("All")}>{allLabel}<span>{total}</span></button>
-    {subs.map((item) => <button key={item.key} type="button" aria-pressed={sub === item.key} className={`k-sub${sub === item.key ? " on" : ""}`} onClick={() => onSelect(item.key)}>{item.key}<span>{item.count}</span></button>)}
+    {subs.map((item) => <button key={item.key} type="button" aria-pressed={sub === item.key} className={`k-sub${sub === item.key ? " on" : ""}`} onClick={() => onSelect(item.key)} title={item.key === OTHER_SUB ? "Items their vendors have not placed in a product group such as Milk or Curd" : undefined}>{item.key === OTHER_SUB ? "Other items" : item.key}<span>{item.count}</span></button>)}
   </section>;
 }
 

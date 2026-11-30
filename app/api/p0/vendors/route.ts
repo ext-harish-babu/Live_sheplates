@@ -107,7 +107,12 @@ async function findAuthUserByEmail(admin: SupabaseClient, email: string) {
 }
 
 function inviteUrl(request: Request, invitationId: string) {
-  const url = new URL("/p0/upgrade", request.url);
+  // Behind the reverse proxy request.url is the container's address, so the public site address is used for links that people open.
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  const base = process.env.NEXT_PUBLIC_APP_URL
+    || (forwardedHost ? `${request.headers.get("x-forwarded-proto") || "https"}://${forwardedHost}` : request.headers.get("origin"))
+    || request.url;
+  const url = new URL("/p0/upgrade", base);
   url.searchParams.set("invitation", invitationId);
   return url.toString();
 }

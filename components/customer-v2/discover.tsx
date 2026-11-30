@@ -54,7 +54,7 @@ export function PromoBanner({ onShop }: { onShop: () => void }) {
   return <div className="sh"><section className="promo k-promo" style={{ padding: "18px 22px" }}>
     <div className="col" style={{ gap: 6 }}>
       <span className="pill dark" style={{ width: "max-content" }}><Zap className="size-4" />Food Drops</span>
-      <h2 className="h2" style={{ fontSize: 24 }}>Today, 12 PM to 6 PM</h2>
+      <h2 className="h2" style={{ fontSize: 24 }}>Today, 6 PM to 10 PM</h2>
       <div className="s">Surplus meals from nearby kitchens at up to 50% off</div>
       <button type="button" onClick={onShop} className="btn xs accent" style={{ width: "max-content", marginTop: 6 }}>See today&apos;s drops</button>
     </div>
@@ -527,10 +527,10 @@ function DropCard({ drop, state, profile, onClaim }: { drop: FoodDrop; state: V3
               }
             }}
             className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
-              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#E1AE9B]"
+              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#8FA9AB]"
             }`}
           >
-            {busy ? "Claiming…" : status === "live" ? "Claim now" : "Available at 12 PM"}
+            {busy ? "Claiming…" : status === "live" ? "Claim now" : "Opens at 6 PM"}
           </button>
         </div>
       </div>

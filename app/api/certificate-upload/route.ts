@@ -20,6 +20,10 @@ export async function POST(request: Request) {
   const vendorId = String(form.get("vendorId") || profile.vendor_id || "");
   const outletId = String(form.get("outletId") || "");
   const documentNumber = String(form.get("documentNumber") || "").trim();
+  const requestedType = String(form.get("documentType") || "food_certificate");
+  const OWNER_PROOFS = ["government_id", "bank_details", "address_proof"];
+  const isOwnerProof = OWNER_PROOFS.includes(requestedType);
+  if (requestedType !== "food_certificate" && !isOwnerProof) return NextResponse.json({ error: "Unknown document type." }, { status: 400 });
   const expiryDate = String(form.get("expiryDate") || "").trim();
   if (expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
     const today = new Date().toISOString().slice(0, 10);
@@ -59,12 +63,14 @@ export async function POST(request: Request) {
       });
       if (permissionError || allowed !== true) return NextResponse.json({ error: "Your Operations account is not authorized to upload P0 certificates." }, { status: 403 });
     }
-    if (!documentNumber || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+    if (!isOwnerProof && (!documentNumber || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate))) {
       return NextResponse.json({ error: "P0 certificates require a certificate number and expiry date." }, { status: 400 });
     }
     if (outletId) return NextResponse.json({ error: "P0 certificates must be attached to the vendor record, not an outlet." }, { status: 400 });
   } else if (profile.role === "operations") {
     return NextResponse.json({ error: "Operations certificate upload is limited to authorized P0 vendors." }, { status: 403 });
+  } else if (isOwnerProof) {
+    return NextResponse.json({ error: "Owner documents for a subscription vendor are uploaded by the vendor from Verification." }, { status: 403 });
   }
 
   const buckets = await admin.storage.listBuckets();
@@ -80,10 +86,13 @@ export async function POST(request: Request) {
   else if (vendor.vendor_kind === "p0_connect") {
     const saved = await admin.from("vendor_documents").insert({
       vendor_id: vendorId,
-      document_type: "food_certificate",
-      document_number: documentNumber,
+      document_type: requestedType,
+      document_number: documentNumber || null,
       storage_path: path,
-      expiry_date: expiryDate,
+      file_name: file.name,
+      file_size: file.size,
+      mime_type: file.type || "application/pdf",
+      expiry_date: isOwnerProof ? null : expiryDate,
       verification_status: "submitted",
     });
     if (saved.error) return NextResponse.json({ error: "The file uploaded but its certificate record could not be saved. Retry with a new upload." }, { status: 500 });

@@ -495,7 +495,7 @@ export async function POST(request: Request) {
       // Find order and pending payment
       const { data: order, error: orderError } = await admin
         .from("orders")
-        .select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,vendor_base_total,markup_total,tax_amount,delivery_fee,status,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)")
+        .select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,status,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)")
         .eq("id", orderId)
         .eq("customer_id", profile.id)
         .maybeSingle();
@@ -569,7 +569,7 @@ export async function POST(request: Request) {
 
           const orderRow = {
             order_number: orderNumber(), schedule_id: order.schedule_id, customer_id: order.customer_id, vendor_id: order.vendor_id,
-            fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, status: "confirmed",
+            fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, delivery_address: order.delivery_address ?? null, status: "confirmed",
           };
           const created = day
             ? await insertOrderWithBilling(admin, orderRow, day)

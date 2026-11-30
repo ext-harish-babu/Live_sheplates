@@ -327,7 +327,7 @@ export async function GET(request: Request) {
 
 /**
  * Whether a Food Drop can be bought right now. The drop's own start and end times (set by the database when the drop is
- * created: 12 PM to 6 PM IST) are the only window; the database repeats this check atomically when the stock is taken.
+ * created: 6 PM to 10 PM IST) are the only window; the database repeats this check atomically when the stock is taken.
  * While a basket is only being saved (isCartSync) the remaining stock is not enforced yet, because it is checked again at payment.
  */
 function isFoodDropAvailable(drop: Record<string, unknown> | undefined, quantity: number, now: number = Date.now(), isCartSync: boolean = false): boolean {
@@ -612,6 +612,9 @@ export async function POST(request: Request) {
       if (!fulfilmentMode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
       const requestedRecurrence = recurrence(String(body.recurrence || "once"));
       const customerNotes = String(body.deliveryInstructions || "").trim();
+      // A delivery needs an address; a pick-up does not. It is saved on the first order and copied to every later delivery of the schedule.
+      const scheduleAddress = String(body.deliveryAddress || "").trim().slice(0, 500);
+      if (fulfilmentMode !== "self_pickup" && scheduleAddress.length < 8) return NextResponse.json({ error: "Choose the delivery address for this schedule." }, { status: 400 });
       if (fulfilmentMode === "third_party_delivery" && requestedRecurrence !== "once") {
         return NextResponse.json({ error: "Third-party delivery is available for one-time plans only." }, { status: 400 });
       }
@@ -662,7 +665,7 @@ export async function POST(request: Request) {
       if (scheduleInsert.error) throw scheduleInsert.error;
       const orderInsert = await insertOrderWithBilling(admin, {
         order_number: orderNumber(), schedule_id: scheduleInsert.data.id, customer_id: profile.id, vendor_id: product.vendor_id,
-        fulfilment_mode: fulfilmentMode, scheduled_date: firstDelivery.date || startDate, // the first date that fits the pattern (a Mon/Wed/Fri plan that starts on a Saturday begins on Monday)
+        fulfilment_mode: fulfilmentMode, delivery_address: fulfilmentMode === "self_pickup" ? "Store pickup" : scheduleAddress, scheduled_date: firstDelivery.date || startDate, // the first date that fits the pattern (a Mon/Wed/Fri plan that starts on a Saturday begins on Monday)
         scheduled_slot: String(body.slot || "Vendor to confirm"), status: "awaiting_payment",
       }, firstDelivery);
       if (orderInsert.error) throw orderInsert.error;
@@ -798,7 +801,7 @@ export async function POST(request: Request) {
       }
       if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
       const orderId = String(body.orderId || "");
-      const { data: order } = await admin.from("orders").select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,vendor_base_total,markup_total,tax_amount,delivery_fee,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
+      const { data: order } = await admin.from("orders").select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
       const rawSchedule = Array.isArray(order.product_schedules) ? order.product_schedules[0] : order.product_schedules;
       if (order.fulfilment_mode === "third_party_delivery" && rawSchedule && String(rawSchedule.recurrence) !== "once") {
@@ -841,7 +844,7 @@ export async function POST(request: Request) {
         const created = await admin.from("orders").insert({
           order_number: orderNumber(), schedule_id: order.schedule_id, customer_id: order.customer_id, vendor_id: order.vendor_id,
           vendor_base_total: Number(order.vendor_base_total || 0), markup_total: Number(order.markup_total || 0), tax_amount: Number(order.tax_amount || 0), delivery_fee: Number(order.delivery_fee || 0),
-          customer_total: Number(order.customer_total || 0), fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, status: "confirmed",
+          customer_total: Number(order.customer_total || 0), fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, delivery_address: order.delivery_address ?? null, status: "confirmed",
         }).select("id").single();
         if (created.error) throw created.error;
         if (!isThirdParty && secret && created.data?.id) {
@@ -1454,9 +1457,10 @@ export async function POST(request: Request) {
       if (!(["vendor", "operations", "admin"] as Role[]).includes(profile.role)) return NextResponse.json({ error: "Not authorised." }, { status: 403 });
       const orderId = String(body.orderId || "");
       const staffId = String(body.staffId || "");
-      const { data: order } = await admin.from("orders").select("id,vendor_id,customer_id").eq("id", orderId).maybeSingle();
+      const { data: order } = await admin.from("orders").select("id,vendor_id,customer_id,fulfilment_mode").eq("id", orderId).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
       if (profile.role === "vendor" && order.vendor_id !== profile.vendor_id) return NextResponse.json({ error: "This order belongs to another store." }, { status: 403 });
+      if (staffId && order.fulfilment_mode !== "vendor_delivery") return NextResponse.json({ error: "A delivery person can only be assigned to orders the store delivers itself, not to pick-ups or courier hand-overs." }, { status: 400 });
       await admin.from("delivery_assignments").delete().eq("order_id", orderId);
       if (staffId) {
         const { data: staff } = await admin.from("vendor_delivery_staff").select("id,vendor_id,full_name").eq("id", staffId).eq("vendor_id", order.vendor_id).maybeSingle();
@@ -1586,6 +1590,44 @@ export async function POST(request: Request) {
       }
 
       return NextResponse.json({ ok: true, fssaiNumber: documentNumber, expiryDate, fileName: docFileName, storagePath: docPath });
+    }
+
+    if (action === "vendor_markups") {
+      // The vendor sees what Sheplates added on top of each of their own items, so the catalogue shows the price customers pay.
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const items = await admin.from("vendor_menu_items").select("id").eq("vendor_id", profile.vendor_id);
+      if (items.error) throw items.error;
+      const ids = (items.data || []).map((row) => row.id as string);
+      const markups: Record<string, number> = {};
+      for (let i = 0; i < ids.length; i += 100) {
+        const chunk = await admin.from("vendor_item_markups").select("menu_item_id,markup_percent").in("menu_item_id", ids.slice(i, i + 100));
+        if (chunk.error) throw chunk.error;
+        for (const row of chunk.data || []) markups[String(row.menu_item_id)] = Number(row.markup_percent || 0);
+      }
+      return NextResponse.json({ markups });
+    }
+
+    if (action === "list_outlets") {
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const result = await admin.from("vendor_outlets").select("id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry").eq("vendor_id", profile.vendor_id).eq("active", true).order("created_at", { ascending: true });
+      if (result.error) throw result.error;
+      return NextResponse.json({ outlets: result.data || [] });
+    }
+
+    if (action === "create_outlet") {
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const name = String(body.name || "").trim().slice(0, 80);
+      const address = String(body.address || "").trim().slice(0, 300);
+      if (name.length < 2) return NextResponse.json({ error: "Enter the outlet or POS name." }, { status: 400 });
+      if (address.length < 8) return NextResponse.json({ error: "Enter the complete outlet address." }, { status: 400 });
+      const { data: home } = await admin.from("vendors").select("latitude,longitude,service_radius_km").eq("id", profile.vendor_id).maybeSingle();
+      const latitude = Number.isFinite(Number(body.latitude)) ? Number(body.latitude) : Number(home?.latitude ?? 0);
+      const longitude = Number.isFinite(Number(body.longitude)) ? Number(body.longitude) : Number(home?.longitude ?? 0);
+      const inserted = await admin.from("vendor_outlets").insert({ vendor_id: profile.vendor_id, name, address, latitude, longitude, service_radius_km: Number(home?.service_radius_km || 5), open_today: false }).select("id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry").single();
+      if (inserted.error) throw inserted.error;
+      const auditWrite = await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "vendor_outlet_created", entity_type: "vendor_outlets", entity_id: inserted.data.id, before_data: null, after_data: { name, address, vendor_id: profile.vendor_id } });
+      if (auditWrite.error) console.error("Could not write the outlet audit entry:", auditWrite.error.message);
+      return NextResponse.json({ ok: true, outlet: inserted.data });
     }
 
     if (action === "save_outlet_certificate") {

@@ -27,6 +27,48 @@ export const VENDOR_ONBOARDING_CATEGORIES = [
   "Other",
 ] as const;
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/** One document upload. The file row wraps on a narrow screen, so a long file name never runs into the buttons next to it. */
+function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
+  label: string; kind: "pdf" | "image"; file: File | null; error: string; onPick: (file: File) => void; onClear: () => void; inputRef?: React.RefObject<HTMLInputElement | null>;
+}) {
+  const accept = kind === "pdf" ? "application/pdf,.pdf" : "image/png,image/jpeg,image/webp";
+  const [localError, setLocalError] = useState("");
+  const own = useRef<HTMLInputElement>(null);
+  const ref = inputRef || own;
+  function choose(event: React.ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files?.[0];
+    if (!picked) return;
+    const problem = picked.size <= 0 ? "The selected file is empty (0 bytes)."
+      : kind === "pdf" && picked.type !== "application/pdf" ? "Only PDF files are accepted."
+      : kind === "image" && !["image/png", "image/jpeg", "image/webp"].includes(picked.type) ? "Choose a PNG, JPG or WebP image."
+      : picked.size > MAX_UPLOAD_BYTES ? "The file must be under 10 MB." : "";
+    setLocalError(problem);
+    if (!problem) onPick(picked);
+    event.target.value = "";
+  }
+  const shown = error || localError;
+  return <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
+    <span>{label}</span>
+    {file ? <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5">
+      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">✓</span>
+      <span className="min-w-0 flex-1 basis-32 truncate font-semibold text-emerald-800" title={file.name}>{file.name}</span>
+      <span className="shrink-0 font-mono text-[10px] text-stone-500">{(file.size / 1024).toFixed(0)} KB</span>
+      <span className="flex shrink-0 gap-2">
+        <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">Replace<input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} /></label>
+        <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
+      </span>
+    </div>
+    : <label className="mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
+      <span className="text-stone-400">↑</span>
+      <span className="min-w-0 font-normal text-stone-600">{kind === "pdf" ? "PDF only" : "PNG, JPG or WebP"} · max 10 MB</span>
+      <input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} />
+    </label>}
+    {shown && <p role="alert" className="text-xs font-semibold text-red-600">{shown}</p>}
+  </div>;
+}
+
 type Permission = "can_create" | "can_review" | "can_cancel" | "can_reactivate" | "can_upgrade" | "can_upload";
 type Permissions = Record<Permission, boolean>;
 
@@ -134,6 +176,9 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [certificate, setCertificate] = useState<File | null>(null);
   const [otherCategory, setOtherCategory] = useState("");
   const [shopImage, setShopImage] = useState<File | null>(null);
+  // A Connect vendor has no login, so Operations keeps the owner's ID, bank and address proof on the record.
+  const [proofs, setProofs] = useState<{ government_id: File | null; bank_details: File | null; address_proof: File | null }>({ government_id: null, bank_details: null, address_proof: null });
+  const [proofError, setProofError] = useState("");
   const shopImageInput = useRef<HTMLInputElement>(null);
   const certInputRef = useRef<HTMLInputElement>(null);
   // Per-field inline validation errors (kept even after submit so the user sees what to fix)
@@ -206,8 +251,11 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setFssaiError(fssaiProblem ?? "");
     setExpiryError(expiredProblem ?? "");
     if (certMissing) setCertError(certMissing);
+    const proofMissing = !proofs.government_id || !proofs.bank_details || !proofs.address_proof
+      ? `Upload the owner's ${[!proofs.government_id && "ID proof", !proofs.bank_details && "bank proof", !proofs.address_proof && "address proof"].filter(Boolean).join(", ")} to continue.` : "";
+    setProofError(proofMissing);
 
-    if (phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing) return;
+    if (phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || proofMissing) return;
 
     // Certificate file type / size checks
     if (certificate) {
@@ -271,7 +319,12 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           expiryDate: form.expiryDate,
         });
       }
+      for (const documentType of ["government_id", "bank_details", "address_proof"] as const) {
+        const proof = proofs[documentType];
+        if (proof) await uploadLiveCertificate({ vendorId: result.vendorId, file: proof, documentType });
+      }
       setNotice("P0 vendor saved as pending, inactive and hidden until authorized approval.");
+      setProofs({ government_id: null, bank_details: null, address_proof: null }); setProofError("");
       setCertificate(null);
       setShopImage(null);
       if (shopImageInput.current) shopImageInput.current.value = "";
@@ -429,7 +482,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
     {isAdmin && <section className="surface-card rounded-3xl p-5">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Operations permissions</h2><span className="text-xs text-[#55656A]">Every change is recorded in the audit log</span></div>
-      <p className="mt-3 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">The person who creates a Connect vendor can never approve it. Approval needs a different team member with the Review right. Operations users have no P0 permissions until you assign them.</p>
+      <p className="mt-3 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">An Operations team member can never approve a Connect vendor they created themselves; it needs a different team member with the Review right. The Super Admin can approve any Connect vendor, and the audit log records when it was their own. Operations users have no P0 permissions until you assign them.</p>
       <div className="mt-4 space-y-4">
         {operationsUsers.map((user) => <div key={user.id} className="rounded-[18px] bg-[#EEF2F2] p-4">
           <div className="font-semibold">{user.full_name || "Operations user"}</div>
@@ -621,33 +674,12 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         <label className="grid content-start text-xs font-bold">Longitude<input required type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Service radius (km)<input required type="number" step="0.5" min="0.5" max="100" value={form.radius} onChange={(event) => updateForm("radius", event.target.value)} className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
-        <div className="grid content-start gap-1 text-xs font-bold">
-          <span>Shop image (optional)</span>
-          {shopImage ? (
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5">
-              <span className="grid size-5 place-items-center rounded-full bg-emerald-600 text-white shrink-0">✓</span>
-              <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{shopImage.name}</span>
-              <span className="shrink-0 font-mono text-[10px] text-stone-500">{(shopImage.size / 1024).toFixed(0)} KB</span>
-              <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
-                Replace
-                <input ref={shopImageInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const f = event.target.files?.[0]; if (!f) return; if (f.size <= 0) { setShopImageError("The selected image is empty (0 bytes)."); return; } if (!["image/png","image/jpeg","image/webp"].includes(f.type)) { setShopImageError("Choose a PNG, JPG or WebP image."); return; } if (f.size > 10*1024*1024) { setShopImageError("Image must be under 10 MB."); return; } setShopImage(f); setShopImageError(""); event.target.value = ""; }} />
-              </label>
-              <button type="button" aria-label="Remove shop image" onClick={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
-            </div>
-          ) : (
-            <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
-              <span className="text-stone-400">↑</span>
-              <span className="font-normal text-stone-600">Choose PNG, JPG or WebP · max 10 MB</span>
-              <input ref={shopImageInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const f = event.target.files?.[0] || null; if (f && f.size <= 0) { setShopImageError("The selected image is empty (0 bytes)."); return; } if (f && !["image/png","image/jpeg","image/webp"].includes(f.type)) { setShopImageError("Choose a PNG, JPG or WebP image."); return; } if (f && f.size > 10*1024*1024) { setShopImageError("Image must be under 10 MB."); return; } setShopImage(f); setShopImageError(""); }} />
-            </label>
-          )}
-          {shopImageError && <p role="alert" className="text-xs font-semibold text-red-600">{shopImageError}</p>}
-        </div>
+        <UploadField label="Shop image (optional)" kind="image" file={shopImage} error={shopImageError} inputRef={shopImageInput} onPick={(f) => { setShopImage(f); setShopImageError(""); }} onClear={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} />
         <label className="grid content-start text-xs font-bold md:col-span-2">Description<textarea value={form.description} onChange={(event) => updateForm("description", event.target.value)} className={inputClass} /></label>
       </div>
       <label className="mt-4 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.fssaiRequired} onChange={(event) => updateForm("fssaiRequired", event.target.checked)} />FSSAI certificate is required for this business</label>
-      {form.fssaiRequired && <div className="mt-3 grid gap-3 sm:grid-cols-3">
-        <div className="grid content-start gap-1 text-xs font-bold">
+      {form.fssaiRequired && <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-3">
+        <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
           <label htmlFor="p0-fssai-number">FSSAI number</label>
           <input
             id="p0-fssai-number"
@@ -685,29 +717,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           />
           {expiryError && <p role="alert" className="text-xs font-semibold text-red-600">{expiryError}</p>}
         </div>
-        <div className="grid content-start gap-1 text-xs font-bold">
-          <span>Certificate file (PDF only)</span>
-          {certificate ? (
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5">
-              <span className="grid size-5 place-items-center rounded-full bg-emerald-600 text-white shrink-0">✓</span>
-              <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{certificate.name}</span>
-              <span className="shrink-0 font-mono text-[10px] text-stone-500">{(certificate.size / 1024).toFixed(0)} KB</span>
-              <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
-                Replace
-                <input ref={certInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(event) => { const f = event.target.files?.[0]; if (!f) return; if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setCertError("The selected PDF file is empty (0 bytes)."); return; } if (f.type !== "application/pdf") { setCertError("Only PDF files are accepted."); return; } if (f.size > 10*1024*1024) { setCertError("File must be under 10 MB."); return; } setCertificate(f); setCertError(""); event.target.value = ""; }} />
-              </label>
-              <button type="button" aria-label="Remove certificate" onClick={() => { setCertificate(null); setCertError(""); if (certInputRef.current) certInputRef.current.value = ""; }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
-            </div>
-          ) : (
-            <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
-              <span className="text-stone-400">↑</span>
-              <span className="font-normal text-stone-600">PDF only · max 10 MB</span>
-              <input ref={certInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(event) => { const f = event.target.files?.[0] || null; if (!f) return; if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setCertError("The selected PDF file is empty (0 bytes)."); return; } if (f.type !== "application/pdf") { setCertError("Only PDF files are accepted."); return; } if (f.size > 10*1024*1024) { setCertError("File must be under 10 MB."); return; } setCertificate(f); setCertError(""); event.target.value = ""; }} />
-            </label>
-          )}
-          {certError && <p role="alert" className="text-xs font-semibold text-red-600">{certError}</p>}
-        </div>
+        <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} onPick={(f) => { setCertificate(f); setCertError(""); }} onClear={() => { setCertificate(null); setCertError(""); if (certInputRef.current) certInputRef.current.value = ""; }} />
       </div>}
+      <fieldset className="mt-4 rounded-2xl border border-stone-200 p-4">
+        <legend className="px-1 text-sm font-bold">Owner documents <span className="text-red-600">*</span></legend>
+        <p className="mb-3 text-xs text-stone-600">Required for every Connect vendor. They are kept on the vendor record and are not shown to customers. The bank proof is visible only to staff with bank access.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <UploadField label="ID proof (PDF)" kind="pdf" file={proofs.government_id} error="" onPick={(f) => { setProofs((c) => ({ ...c, government_id: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, government_id: null }))} />
+          <UploadField label="Bank proof (PDF)" kind="pdf" file={proofs.bank_details} error="" onPick={(f) => { setProofs((c) => ({ ...c, bank_details: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, bank_details: null }))} />
+          <UploadField label="Address proof (PDF)" kind="pdf" file={proofs.address_proof} error="" onPick={(f) => { setProofs((c) => ({ ...c, address_proof: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, address_proof: null }))} />
+        </div>
+        {proofError && <p role="alert" className="mt-2 text-xs font-semibold text-red-600">{proofError}</p>}
+      </fieldset>
       {(phoneError || waError || fssaiError || expiryError || certError) && (
         <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
           Correct the highlighted fields above before creating the vendor.

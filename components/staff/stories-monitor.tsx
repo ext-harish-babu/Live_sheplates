@@ -11,6 +11,15 @@ import { keepMonitorStatus, loadMonitorShorts, loadMonitorStatuses, loadMonitorS
 const FILTERS: [MonitorFilter, string][] = [["reported", "Reported"], ["newest", "Newest"], ["most_viewed", "Most viewed"]];
 const TILE = ["#D3E8E9", "#FFF4CF", "#eaf5ec", "#edf3fd", "#fdecef"];
 
+// Time until a story disappears: "23h 40m", "12 min", or "expired".
+function expiresIn(iso: string) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return "expired";
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  if (minutes < 60) return `in ${minutes} min`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return rest ? `in ${hours}h ${rest}m` : `in ${hours}h`;
+}
 function ago(iso: string) {
   const minutes = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
@@ -88,7 +97,7 @@ export function StoriesMonitor() {
             <div className="break-words text-sm font-semibold">@{item.authorHandle} <span className="text-xs font-normal text-[#55656A]">· {ago(item.createdAt)}</span></div>
             {item.caption && <p className="break-words text-xs text-[#2F3C3F]">&ldquo;{item.caption}&rdquo;</p>}
             {item.lastReason && <p className="break-words text-xs text-[#b42332]">Reported: {item.lastReason}</p>}
-            <div className="flex min-w-0 items-start gap-1 text-xs text-[#55656A]"><Eye className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">Viewed {item.viewCount} times · expires {ago(item.expiresAt).replace(" ago", "")}</span></div>
+            <div className="flex min-w-0 items-start gap-1 text-xs text-[#55656A]"><Eye className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">Viewed {item.viewCount} times · expires {expiresIn(item.expiresAt)}</span></div>
             <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:flex-wrap">
               <button type="button" onClick={() => { setRemoving(item); setReason(item.lastReason || ""); }} className="h-9 min-w-0 rounded-full bg-white px-3 text-xs font-semibold text-[#b42332] ring-1 ring-[#f0c3c9] sm:px-4 sm:text-sm">Remove</button>
               {item.reportCount > 0 && <button type="button" onClick={() => void keep(item)} className="h-9 min-w-0 rounded-full bg-white px-3 text-xs font-semibold ring-1 ring-[#DDE3E4] sm:px-4 sm:text-sm">Keep</button>}
