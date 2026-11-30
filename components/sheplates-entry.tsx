@@ -15,6 +15,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { clearLoginFailures, loginPausedForMinutes, noteLoginFailure } from "@/lib/login-throttle";
 import { categories, categoryVisual, plans, vendors } from "@/lib/sheplates-data";
 import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
+import { passwordProblem } from "@/lib/password-rules";
 import {
   getLiveAuthSession,
   getSupabaseBrowserClient,
@@ -414,6 +415,10 @@ function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }
   const [resetSent, setResetSent] = useState(false);
   const [verificationSent, setVerificationSent] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
+  const [remainingResends, setRemainingResends] = useState<number | null>(null);
+  const [changingEmail, setChangingEmail] = useState(false);
+  const [newEmailInput, setNewEmailInput] = useState("");
+  const [emailVerifiedNotice, setEmailVerifiedNotice] = useState(false);
   const liveMode = process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured();
 
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -427,7 +432,9 @@ function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }
 
   useEffect(() => {
     if (!audience) return;
-    const isForgot = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("forgot") === "true";
+    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const isForgot = params?.get("forgot") === "true";
+    const isVerified = params?.get("verified") === "1";
     queueMicrotask(() => {
       setMode(isForgot && audience === "customer" ? "forgot" : "login");
       setEmail("");
@@ -437,6 +444,7 @@ function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }
       setPrivateAccount(false);
       setResetSent(false);
       setVerificationSent(false);
+      setEmailVerifiedNotice(Boolean(isVerified && audience === "team"));
     });
   }, [audience]);
 
@@ -449,7 +457,39 @@ function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }
     try {
       setResendingVerification(true);
       await resendVerificationEmail(targetEmail);
+      if (remainingResends !== null) {
+        setRemainingResends((prev) => (prev === null ? 4 : Math.max(0, prev - 1)));
+      } else {
+        setRemainingResends(4);
+      }
       toast.success(`Verification email resent to ${targetEmail}!`);
+    } catch (caught) {
+      toast.error(authErrorMessage(caught));
+    } finally {
+      setResendingVerification(false);
+    }
+  }
+
+  async function handleChangeVerificationEmail() {
+    const nextEmail = newEmailInput.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+      toast.error("Enter a valid new email address.");
+      return;
+    }
+    try {
+      setResendingVerification(true);
+      const res = await fetch("/api/auth/vendor-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "change_email", oldEmail: email.trim().toLowerCase(), newEmail: nextEmail }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; email?: string; remainingResends?: number; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error || "Could not change email.");
+      setEmail(json.email || nextEmail);
+      setNewEmailInput("");
+      setChangingEmail(false);
+      if (typeof json.remainingResends === "number") setRemainingResends(json.remainingResends);
+      toast.success(`Verification email sent to ${json.email || nextEmail}!`);
     } catch (caught) {
       toast.error(authErrorMessage(caught));
     } finally {
@@ -551,8 +591,9 @@ useEffect(() => {
         emailInputRef.current?.focus();
         return;
       }
-      if (password.length < 8) {
-        setError("Use a password with at least 8 characters.");
+      const passwordErr = passwordProblem(password);
+      if (passwordErr) {
+        setError(passwordErr);
         passwordInputRef.current?.focus();
         return;
       }
@@ -615,6 +656,9 @@ useEffect(() => {
         }
         const result = await liveSignUp({ name: name.trim(), email, password, role: registrationRole });
         if (result.needsEmailVerification) {
+          if ("remainingResends" in result && typeof result.remainingResends === "number") {
+            setRemainingResends(result.remainingResends);
+          }
           setVerificationSent(true);
           toast.success("Verification email sent! Please check your inbox.");
           return;
@@ -693,7 +737,14 @@ useEffect(() => {
         toursCompleted: live.profile.tours_completed || [],
       });
     } catch (caught) {
-      setError(authErrorMessage(caught));
+      const msg = authErrorMessage(caught);
+      if (audience === "team" && /email not confirmed|verify your email/i.test(msg)) {
+        setVerificationSent(true);
+        setError("");
+        toast.info("Please verify your email before signing in.");
+      } else {
+        setError(msg);
+      }
     } finally { setBusy(false); }
   }
 
@@ -780,12 +831,36 @@ useEffect(() => {
         <div className="flex flex-col gap-2 pt-2">
           <Button
             type="button"
-            disabled={resendingVerification}
+            disabled={resendingVerification || remainingResends === 0}
             onClick={handleResendVerification}
             className="h-12 w-full rounded-xl bg-[#155F65] text-sm font-black text-white hover:bg-black disabled:opacity-50"
           >
-            {resendingVerification ? "Resending email…" : "Resend verification email"}
+            {resendingVerification ? "Resending email…" : remainingResends !== null ? `Resend email (${remainingResends} left)` : "Resend email"}
           </Button>
+          {audience === "team" && liveMode && (
+            changingEmail ? (
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="email"
+                  value={newEmailInput}
+                  onChange={(e) => setNewEmailInput(e.target.value)}
+                  placeholder="New email address"
+                  className="entry-input flex-1"
+                />
+                <Button type="button" onClick={() => void handleChangeVerificationEmail()} disabled={resendingVerification} className="h-11 rounded-xl bg-stone-800 px-3 text-xs font-black text-white">
+                  Update
+                </Button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setChangingEmail(true)}
+                className="py-1 text-center text-xs font-bold text-[#155F65] hover:underline"
+              >
+                Change email
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={() => { setVerificationSent(false); setMode("login"); setError(""); }}
@@ -873,6 +948,11 @@ useEffect(() => {
       )
     ) : (
       <>
+        {emailVerifiedNotice && mode === "login" && (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-bold text-emerald-900">
+            Email verified! Sign in below to continue your vendor onboarding.
+          </div>
+        )}
         {mode === "create" && audience === "customer" && !liveMode && <div className="mt-4 rounded-xl bg-sky-50 p-3 text-xs leading-5 text-sky-900">This test account is saved in this browser only. Configure Supabase for secure sign-in across devices.</div>}
         <form onSubmit={submit} className="sp-auth-form mt-5 space-y-4">
           {mode === "create" && <InputField label="Full name"><input ref={nameInputRef} value={name} onChange={(event) => setName(event.target.value)} onFocus={revealField} autoComplete="name" className="entry-input" placeholder="Your name" /></InputField>}
@@ -897,6 +977,7 @@ mode === "login" ? (
             }
           >
             <input ref={passwordInputRef} type="password" value={password} onChange={(event) => setPassword(event.target.value)} onFocus={revealField} autoComplete={mode === "create" ? "new-password" : "current-password"} className="entry-input" />
+            {mode === "create" && <p className="mt-1.5 text-xs text-stone-500">At least 8 characters; cannot be numbers only.</p>}
           </InputField>
           {/* Supported verification flow: autoComplete="one-time-code" */}
           {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}

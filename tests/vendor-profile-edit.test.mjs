@@ -17,7 +17,7 @@ test("Vendor Profile Edit: designation options, EditVendorProfileDialog, and Rep
 
   // EditVendorProfileDialog exists and is wired
   assert.ok(sheplates.includes("export function EditVendorProfileDialog"));
-  assert.ok(sheplates.includes("Edit Store Profile") || sheplates.includes("Edit Store & Representative Profile"));
+  assert.ok(sheplates.includes("Edit Store Profile") || sheplates.includes("Edit Store & Representative Profile") || sheplates.includes("Edit Profile &amp; Branding"));
   assert.ok(sheplates.includes("Representative Designation"));
   assert.ok(sheplates.includes("saveLiveVendorProfile"));
 

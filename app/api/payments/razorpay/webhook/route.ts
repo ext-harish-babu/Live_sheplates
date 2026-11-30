@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { confirmPaidOrder } from "@/lib/payment-confirm";
+import { confirmVendorSubscriptionPayment } from "@/lib/vendor-subscription-server";
 
 /**
  * Razorpay webhook. Set it in the Razorpay dashboard to POST here for: payment.captured, order.paid, payment.failed, refund.processed,
@@ -33,6 +34,17 @@ export async function POST(request: Request) {
 
   try {
     if ((event.event === "payment.captured" || event.event === "order.paid") && payment?.id && payment.order_id) {
+      const subResult = await confirmVendorSubscriptionPayment(admin, {
+        razorpayOrderId: payment.order_id,
+        razorpayPaymentId: payment.id,
+        amountPaise: Number(payment.amount || 0),
+      });
+      if (subResult.ok) {
+        return NextResponse.json({ ok: true, alreadyPaid: subResult.alreadyPaid, subscriptionPayment: true });
+      }
+      if (subResult.reason === "amount_mismatch") {
+        return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 422 });
+      }
       const result = await confirmPaidOrder(admin, { razorpayOrderId: payment.order_id, razorpayPaymentId: payment.id, amountPaise: Number(payment.amount || 0), currency: payment.currency });
       if (!result.ok) {
         // An amount that does not match is never confirmed. Answer 200 for a payment we do not know (it is not ours to retry) and 422 for a mismatch so it is noticed.

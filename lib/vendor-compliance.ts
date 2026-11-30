@@ -67,80 +67,21 @@ export function isPdfFile(file: Pick<File, "name" | "type">): boolean {
   return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 }
 
-/** Check if a PDF buffer has no pages or no printable content (empty/blank). */
-export async function isPdfBlankOrEmpty(data: ArrayBuffer | Uint8Array | Buffer): Promise<boolean> {
-  try {
-    const { PDFDocument, PDFName } = await import("pdf-lib");
-    const pdfDoc = await PDFDocument.load(data);
-    const pages = pdfDoc.getPages();
-    if (!pages || pages.length === 0) return true;
-
-    let hasAnyContent = false;
-    for (const page of pages) {
-      const node = page.node;
-      const resources = node.Resources();
-      let hasFont = false;
-      let hasXObject = false;
-      if (resources) {
-        const font = resources.lookup(PDFName.of("Font")) as unknown as { size?: () => number } | undefined;
-        if (font && typeof font.size === "function" && font.size() > 0) hasFont = true;
-        const xObject = resources.lookup(PDFName.of("XObject")) as unknown as { size?: () => number } | undefined;
-        if (xObject && typeof xObject.size === "function" && xObject.size() > 0) hasXObject = true;
-      }
-
-      const contentsRef = node.Contents() as unknown as { sizeInBytes?: () => number; asArray?: () => unknown[] } | undefined;
-      let hasMeaningfulStream = false;
-      if (contentsRef) {
-        if (typeof contentsRef.sizeInBytes === "function" && contentsRef.sizeInBytes() > 100) {
-          hasMeaningfulStream = true;
-        } else if (contentsRef && typeof contentsRef.asArray === "function") {
-          for (const ref of contentsRef.asArray()) {
-            const stream = pdfDoc.context.lookup(ref as unknown as Parameters<typeof pdfDoc.context.lookup>[0]) as unknown as { sizeInBytes?: () => number } | undefined;
-            if (stream && typeof stream.sizeInBytes === "function" && stream.sizeInBytes() > 100) {
-              hasMeaningfulStream = true;
-              break;
-            }
-          }
-        }
-      }
-
-      if (hasFont || hasXObject || hasMeaningfulStream) {
-        hasAnyContent = true;
-        break;
-      }
-    }
-    return !hasAnyContent;
-  } catch {
-    return true;
-  }
+/** Check if a PDF buffer has no pages or no printable content. Empty PDFs are accepted across all modules. */
+export async function isPdfBlankOrEmpty(_data: ArrayBuffer | Uint8Array | Buffer): Promise<boolean> {
+  return false;
 }
 
-/** The message to show when a file cannot be used, or null when it is fine. */
+/** The message to show when a file cannot be used, or null when it is fine. Empty PDFs are accepted across all modules. */
 export function pdfProblem(file: Pick<File, "name" | "type" | "size">, label: string): string | null {
-  if (file.size <= 0) return `"${file.name}" is empty (0 bytes). Please upload a valid ${label} in PDF format.`;
-  const baseName = file.name.toLowerCase();
-  if (baseName === "blank.pdf" || baseName === "empty.pdf" || /^blank[._-]/i.test(file.name) || /^empty[._-]/i.test(file.name)) {
-    return `"${file.name}" is empty (0 bytes). Please upload a valid ${label} in PDF format.`;
-  }
   if (!isPdfFile(file)) return `"${file.name}" is not a PDF. ${label} must be in PDF format (.pdf) only.`;
   if (file.size > MAX_COMPLIANCE_PDF_BYTES) return `"${file.name}" is larger than 15 MB.`;
   return null;
 }
 
-/** Async validation that inspects file metadata and PDF contents for emptiness/blankness. */
+/** Async validation that inspects file metadata. Empty PDFs are accepted across all modules. */
 export async function validatePdfDocument(file: File, label: string): Promise<string | null> {
-  const syncProb = pdfProblem(file, label);
-  if (syncProb) return syncProb;
-  try {
-    const buf = await file.arrayBuffer();
-    const blank = await isPdfBlankOrEmpty(buf);
-    if (blank) {
-      return `"${file.name}" is empty (0 bytes). Please upload a valid ${label} in PDF format.`;
-    }
-  } catch {
-    return `"${file.name}" could not be read. Please upload a valid ${label} in PDF format.`;
-  }
-  return null;
+  return pdfProblem(file, label);
 }
 
 export const PAN_PATTERN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -148,7 +89,7 @@ export const IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 export const BANK_ACCOUNT_PATTERN = /^\d{9,18}$/;
 export const FSSAI_PATTERN = /^\d{14}$/;
 
-/** Exactly 10 digits, first digit must be 6–9 (Indian mobile numbers). */
+/** Exactly 10 digits, first digit must be 6–9 (Indian mobile numbers). Numbers starting with 0-5 are invalid in India. */
 export const INDIAN_MOBILE_PATTERN = /^[6-9]\d{9}$/;
 
 /**
@@ -168,6 +109,10 @@ export function normalizeIndianMobile(raw: string): string | null {
 /**
  * Returns an error message string when a phone/WhatsApp field value is invalid,
  * or null when it is acceptable.
+ * Enforces:
+ * - No alphabets or letters (digits only)
+ * - Must be 10 digits (Indian mobile standard)
+ * - Must NOT start with 5 (in India, mobile numbers start with 6, 7, 8, or 9)
  * @param raw   - value as typed/pasted by the user
  * @param label - "contact phone number" | "WhatsApp number" etc.
  * @param required - when false an empty value is accepted
@@ -175,13 +120,30 @@ export function normalizeIndianMobile(raw: string): string | null {
 export function phoneFieldProblem(raw: string, label = "mobile number", required = true): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return required ? `Enter a 10-digit ${label}.` : null;
+
+  // Reject any letters / alphabets immediately
+  if (/[a-zA-Z]/.test(trimmed)) {
+    return `${label.charAt(0).toUpperCase() + label.slice(1)} cannot contain letters or alphabets. Enter digits only.`;
+  }
+
+  const withoutCountryCode = trimmed.replace(/^(\+91|0091|91)/, "").replace(/[\s\-\.]/g, "");
+  if (/[^\d]/.test(withoutCountryCode)) {
+    return `${label.charAt(0).toUpperCase() + label.slice(1)} must contain digits only — no letters or symbols.`;
+  }
+
   const digits = normalizeIndianMobile(trimmed);
   if (digits === null) {
-    const stripped = trimmed.replace(/^(\+91|0091|91)/, "").replace(/[\s\-\.]/g, "");
-    if (/[^\d]/.test(stripped)) return `${label.charAt(0).toUpperCase() + label.slice(1)} must contain digits only — no letters or symbols.`;
-    return `Enter a valid 10-digit ${label} (got ${stripped.length} digit${stripped.length === 1 ? "" : "s"}).`;
+    return `Enter a valid 10-digit ${label} (got ${withoutCountryCode.length} digit${withoutCountryCode.length === 1 ? "" : "s"}).`;
   }
-  if (!INDIAN_MOBILE_PATTERN.test(digits)) return `${label.charAt(0).toUpperCase() + label.slice(1)} must start with 6, 7, 8 or 9.`;
+
+  if (digits.startsWith("5")) {
+    return `${label.charAt(0).toUpperCase() + label.slice(1)} cannot start with 5. In India, phone numbers must start with 6, 7, 8 or 9.`;
+  }
+
+  if (!INDIAN_MOBILE_PATTERN.test(digits)) {
+    return `${label.charAt(0).toUpperCase() + label.slice(1)} must start with 6, 7, 8 or 9.`;
+  }
+
   return null;
 }
 
@@ -200,16 +162,143 @@ export function fssaiFieldProblem(fssai: string, required = false): string | nul
   return null;
 }
 
-/** Format checks for whatever the vendor typed. Empty values are fine because these fields are optional. */
-export function complianceFieldProblems(fields: ComplianceFields): string[] {
+export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+export const AADHAAR_PATTERN = /^\d{12}$/;
+
+/** Format and required-field checks for an individual compliance document. */
+export function getComplianceDocProblems(
+  key: OptionalComplianceKey,
+  fields: ComplianceFields,
+  hasFile = false
+): string[] {
   const problems: string[] = [];
-  const pan = fields.panNumber.trim().toUpperCase();
-  if (pan && !PAN_PATTERN.test(pan)) problems.push("PAN must be 10 characters like ABCDE1234F.");
-  const ifsc = fields.bankIfsc.trim().toUpperCase();
-  if (ifsc && !IFSC_PATTERN.test(ifsc)) problems.push("IFSC must be 11 characters like HDFC0001234.");
-  const account = fields.bankAccountNumber.replace(/\s+/g, "");
-  if (account && !BANK_ACCOUNT_PATTERN.test(account)) problems.push("Bank account number must be 9 to 18 digits.");
-  if ((account && !ifsc) || (!account && ifsc)) problems.push("Enter both the bank account number and the IFSC code.");
+
+  switch (key) {
+    case "pan": {
+      const pan = fields.panNumber.trim().toUpperCase();
+      if (hasFile && !pan) {
+        problems.push("Please enter your 10-character PAN number for the attached document.");
+      } else if (pan && !PAN_PATTERN.test(pan)) {
+        problems.push("PAN must be 10 characters like ABCDE1234F.");
+      }
+      break;
+    }
+    case "government_id": {
+      const raw = fields.govIdNumber.trim();
+      const clean = raw.replace(/\s+/g, "");
+      const type = fields.govIdType;
+      if (hasFile && !clean) {
+        problems.push(`Please enter your ${type} number for the attached document.`);
+      } else if (clean) {
+        if (type === "Aadhaar Card" && !AADHAAR_PATTERN.test(clean)) {
+          problems.push("Aadhaar number must be exactly 12 digits.");
+        } else if (type === "Passport" && !/^[A-Za-z][0-9]{7}$/i.test(clean)) {
+          problems.push("Passport number must be 8 characters (1 letter followed by 7 digits).");
+        } else if (type === "Voter ID" && (clean.length < 6 || clean.length > 16 || /[^A-Za-z0-9/-]/.test(clean))) {
+          problems.push("Enter a valid Voter ID (EPIC) number.");
+        } else if (type === "Driving License" && (clean.length < 10 || clean.length > 20 || /[^A-Za-z0-9/-]/.test(clean))) {
+          problems.push("Enter a valid Driving Licence number.");
+        }
+      }
+      break;
+    }
+    case "address_proof": {
+      const ref = fields.addressProofRef.trim();
+      const clean = ref.replace(/\s+/g, "");
+      const type = fields.addressProofType;
+      if (hasFile && !clean) {
+        problems.push(
+          type === "Aadhaar Card"
+            ? "Please enter your 12-digit Aadhaar number for the attached document."
+            : `Please enter the reference / consumer number for ${type}.`
+        );
+      } else if (clean) {
+        if (type === "Aadhaar Card") {
+          if (!AADHAAR_PATTERN.test(clean)) {
+            problems.push("Aadhaar number must be exactly 12 digits.");
+          }
+        } else if (type === "Electricity Bill") {
+          if (clean.length < 5 || clean.length > 25 || /[^A-Za-z0-9/-]/.test(clean)) {
+            problems.push("Enter a valid consumer / CA number for Electricity Bill (5 to 25 characters).");
+          }
+        } else if (type === "Water Bill") {
+          if (clean.length < 4 || clean.length > 25 || /[^A-Za-z0-9/-]/.test(clean)) {
+            problems.push("Enter a valid connection / consumer number for Water Bill (4 to 25 characters).");
+          }
+        } else if (type === "Rent Agreement") {
+          if (clean.length < 3 || clean.length > 30 || /[^A-Za-z0-9/._-]/.test(clean)) {
+            problems.push("Enter a valid Rent Agreement reference or registration number (3 to 30 characters).");
+          }
+        } else if (type === "Property Tax Receipt") {
+          if (clean.length < 4 || clean.length > 30 || /[^A-Za-z0-9/._-]/.test(clean)) {
+            problems.push("Enter a valid Property Tax assessment or receipt number (4 to 30 characters).");
+          }
+        } else if (clean.length < 2 || clean.length > 35 || /[^A-Za-z0-9\s/._-]/.test(ref)) {
+          problems.push("Enter a valid document reference / consumer number (2 to 35 characters).");
+        }
+      }
+      break;
+    }
+    case "bank_details": {
+      const bankName = fields.bankName.trim();
+      const account = fields.bankAccountNumber.replace(/\s+/g, "");
+      const ifsc = fields.bankIfsc.trim().toUpperCase();
+
+      if (hasFile && (!account || !ifsc)) {
+        problems.push("Enter both the bank account number and the IFSC code for the attached bank proof.");
+      }
+      if (bankName && (bankName.length < 2 || /[^A-Za-z0-9\s.,&'-]/.test(bankName) || /^\d+$/.test(bankName))) {
+        problems.push("Enter a valid bank name (e.g. HDFC Bank, SBI).");
+      }
+      if (account && !BANK_ACCOUNT_PATTERN.test(account)) {
+        problems.push("Bank account number must be 9 to 18 digits.");
+      }
+      if (ifsc && !IFSC_PATTERN.test(ifsc)) {
+        problems.push("IFSC must be 11 characters like HDFC0001234.");
+      }
+      if ((account && !ifsc) || (!account && ifsc)) {
+        problems.push("Enter both the bank account number and the IFSC code.");
+      }
+      break;
+    }
+    case "business_details": {
+      const reg = fields.businessRegNumber.trim().toUpperCase();
+      const type = fields.businessRegType;
+      if (hasFile && !reg) {
+        problems.push(`Please enter the registration number / GSTIN for ${type}.`);
+      } else if (reg) {
+        if (type === "GSTIN Certificate" && !GSTIN_PATTERN.test(reg)) {
+          problems.push("GSTIN must be 15 characters like 22AAAAA0000A1Z5.");
+        } else if (reg.length < 4 || reg.length > 35 || /[^A-Za-z0-9/-]/.test(reg)) {
+          problems.push("Enter a valid business registration number.");
+        }
+      }
+      break;
+    }
+    case "product_information": {
+      const title = fields.productInfoTitle.trim();
+      if (hasFile && !title) {
+        problems.push("Enter the catalogue or menu title for the attached file.");
+      } else if (title && title.length < 2) {
+        problems.push("Catalogue / menu title must be at least 2 characters.");
+      }
+      break;
+    }
+  }
+
+  return problems;
+}
+
+/** Format checks for whatever the vendor typed. Empty values are fine because these fields are optional unless a file is attached. */
+export function complianceFieldProblems(
+  fields: ComplianceFields,
+  files?: Partial<Record<OptionalComplianceKey, File | null>>
+): string[] {
+  const problems: string[] = [];
+  for (const doc of COMPLIANCE_DOCS) {
+    const hasFile = Boolean(files?.[doc.key]);
+    problems.push(...getComplianceDocProblems(doc.key, fields, hasFile));
+  }
   return problems;
 }
 

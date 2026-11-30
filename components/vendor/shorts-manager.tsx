@@ -109,7 +109,7 @@ export function VendorShortsManager({ vendor, products, shorts }: { vendor: Mana
           </div>
         </div>
       </article>)}</div>
-        : <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><Clapperboard className="size-7" /></div><h3 className="mt-4 font-black">No Food Shorts yet</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-stone-500">Show customers nearby what is fresh today. A 15 second clip of the kitchen or the counter works well.</p></div>}
+        : <div className="surface-card flex flex-col items-center rounded-[28px] border border-dashed p-10 text-center"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><Clapperboard className="size-7" /></div><h3 className="mt-4 font-black">No Food Shorts yet</h3><p className="mx-auto mt-2 max-w-lg text-center text-sm leading-6 text-stone-500">Show customers nearby what is fresh today. A 15 second clip of the kitchen or the counter works well.</p></div>}
     </section>
   </div>;
 }

@@ -971,6 +971,41 @@ export async function POST(request: Request) {
     }
 
 
+    if (action === "staff_cancel_order") {
+      // Operations / Super Admin cancel an order with a reason. A paid order also gets a refund record for Finance to pay out; no money moves here.
+      if (profile.role !== "operations" && profile.role !== "admin") return NextResponse.json({ error: "Not authorised." }, { status: 403 });
+      const staff = { role: profile.role, team: profile.staff_team, active: profile.staff_active };
+      if (!canUpdateOrders(staff) && !canProcessCancellations(staff)) return NextResponse.json({ error: "Your team can view orders but not cancel them." }, { status: 403 });
+      const orderId = String(body.orderId || "");
+      const reason = String(body.reason || "").trim().slice(0, 500);
+      if (reason.length < 5) return NextResponse.json({ error: "Give the reason for cancelling this order (at least a few words). It is kept in the audit log." }, { status: 400 });
+      const { data: order } = await admin.from("orders").select("id,order_number,customer_id,vendor_id,status,customer_total,payments(id,status,amount,provider)").eq("id", orderId).maybeSingle();
+      if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      if (["cancelled", "completed", "delivered"].includes(String(order.status))) return NextResponse.json({ error: `This order is already ${String(order.status).replace(/_/g, " ")} and cannot be cancelled.` }, { status: 409 });
+      const pays = (Array.isArray(order.payments) ? order.payments : []) as Array<{ id: string; status?: string; amount?: number; provider?: string }>;
+      const paidPayment = pays.find((p) => ["paid", "captured", "success"].includes(String(p.status || "").toLowerCase()));
+      const now = new Date().toISOString();
+      const updated = await admin.from("orders").update({ status: "cancelled", updated_at: now }).eq("id", orderId);
+      if (updated.error) throw updated.error;
+      await admin.from("payments").update({ status: "cancelled", updated_at: now }).eq("order_id", orderId).eq("status", "pending");
+      let refundDue = 0;
+      if (paidPayment) {
+        refundDue = Number(paidPayment.amount || order.customer_total || 0);
+        const req = await admin.from("cancellation_requests").insert({ order_id: orderId, customer_id: order.customer_id, reason, ai_decision: "cancelled_by_staff", status: "approved", operations_decision_by: profile.id, operations_note: reason, decided_at: now, recommended_refund: refundDue }).select("id").single();
+        if (req.error) throw req.error;
+        const reversal = await admin.from("payment_reversals").insert({ cancellation_id: req.data.id, payment_id: paidPayment.id, amount: refundDue, status: "pending", approved_by: profile.id });
+        if (reversal.error) throw reversal.error;
+      }
+      const label = String(order.order_number || orderId.slice(0, 8));
+      const { data: vendorRow } = await admin.from("vendors").select("owner_id").eq("id", order.vendor_id).maybeSingle();
+      await admin.from("notifications").insert([
+        { recipient_id: order.customer_id, kind: "order", title: "Your order was cancelled", body: `Order ${label} was cancelled by Sheplates support. ${refundDue ? `Your payment of ₹${refundDue.toFixed(2)} will be refunded to the original payment method.` : "Nothing was charged."}`, entity_type: "order", entity_id: orderId },
+        ...(vendorRow?.owner_id ? [{ recipient_id: String(vendorRow.owner_id), kind: "order", title: "An order was cancelled", body: `Order ${label} was cancelled by Sheplates support. Reason: ${reason}`, entity_type: "order", entity_id: orderId }] : []),
+      ]).then(() => undefined, () => undefined);
+      await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "order_cancelled_by_staff", entity_type: "order", entity_id: orderId, before_data: { status: order.status, order_number: order.order_number }, after_data: { status: "cancelled", reason, refund_due: refundDue || null } }).then(() => undefined, () => undefined);
+      return NextResponse.json({ ok: true, refundDue, snapshot: await commerceSnapshot(ctx) });
+    }
+
     if (action === "update_order_status") {
       const orderId = String(body.orderId || "");
       const statusMap: Record<string, string> = {

@@ -49,6 +49,21 @@ test("Compliance rules: PDF check, field formats, and what is stored for each do
   assert.match(c.pdfProblem({ name: "a.jpg", type: "image/jpeg", size: 10 }, "PAN Card"), /PDF format/);
   assert.match(c.pdfProblem({ name: "a.pdf", type: "application/pdf", size: 16 * 1024 * 1024 }, "PAN Card"), /15 MB/);
   assert.equal(c.pdfProblem({ name: "a.pdf", type: "application/pdf", size: 1000 }, "PAN Card"), null);
+  // Empty PDFs and test files like Empty.pdf are accepted across all modules
+  assert.equal(c.pdfProblem({ name: "Empty.pdf", type: "application/pdf", size: 0 }, "Certificate"), null);
+  assert.equal(c.pdfProblem({ name: "blank.pdf", type: "application/pdf", size: 0 }, "Certificate"), null);
+  assert.equal(c.pdfProblem({ name: "test-empty.pdf", type: "application/pdf", size: 0 }, "Certificate"), null);
+
+  // Phone number validations
+  assert.match(c.phoneFieldProblem("JWBHRQKWJ876537890"), /cannot contain letters or alphabets/);
+  assert.match(c.phoneFieldProblem("5876543210"), /cannot start with 5/);
+  assert.match(c.phoneFieldProblem("4876543210"), /must start with 6, 7, 8 or 9/);
+  assert.match(c.phoneFieldProblem("12345"), /got 5 digits/);
+  assert.equal(c.phoneFieldProblem("6876543210"), null);
+  assert.equal(c.phoneFieldProblem("7876543210"), null);
+  assert.equal(c.phoneFieldProblem("8876543210"), null);
+  assert.equal(c.phoneFieldProblem("9876543210"), null);
+  assert.equal(c.phoneFieldProblem("+91 98765 43210"), null);
   const f = { ...c.EMPTY_COMPLIANCE_FIELDS };
   assert.deepEqual(c.complianceFieldProblems(f), []);
   assert.equal(c.complianceFieldProblems({ ...f, panNumber: "ABC123" }).length, 1);
@@ -62,6 +77,40 @@ test("Compliance rules: PDF check, field formats, and what is stored for each do
   assert.equal(c.documentEntry("pan", f).documentNumber, undefined, "nothing typed means nothing stored");
   assert.equal(c.documentTitle("government_id", { idType: "Passport" }), "Government ID (Passport)");
   assert.equal(c.maskNumber("ABCDE1234F"), "••••••234F");
+
+  // Per-document validation rules (getComplianceDocProblems)
+  assert.deepEqual(c.getComplianceDocProblems("pan", f, false), []);
+  assert.equal(c.getComplianceDocProblems("pan", { ...f, panNumber: "ABC12" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("pan", f, true).length, 1, "PAN file attached requires PAN number");
+
+  // Government ID validations
+  assert.deepEqual(c.getComplianceDocProblems("government_id", { ...f, govIdType: "Aadhaar Card", govIdNumber: "123456789012" }, false), []);
+  assert.equal(c.getComplianceDocProblems("government_id", { ...f, govIdType: "Aadhaar Card", govIdNumber: "12345" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("government_id", { ...f, govIdType: "Aadhaar Card", govIdNumber: "" }, true).length, 1);
+  assert.deepEqual(c.getComplianceDocProblems("government_id", { ...f, govIdType: "Passport", govIdNumber: "A1234567" }, false), []);
+  assert.equal(c.getComplianceDocProblems("government_id", { ...f, govIdType: "Passport", govIdNumber: "12345678" }, false).length, 1);
+
+  // Address proof validations
+  assert.deepEqual(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Electricity Bill", addressProofRef: "EB-123456" }, false), []);
+  assert.equal(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Electricity Bill", addressProofRef: "X" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Electricity Bill" }, true).length, 1);
+  assert.deepEqual(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Aadhaar Card", addressProofRef: "123456789012" }, false), []);
+  assert.deepEqual(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Aadhaar Card", addressProofRef: "1234 5678 9012" }, false), []);
+  assert.equal(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Aadhaar Card", addressProofRef: "567889064EF5yuytredfgXFGBNB" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Aadhaar Card" }, true).length, 1);
+  assert.deepEqual(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Rent Agreement", addressProofRef: "AGR-2024/552" }, false), []);
+  assert.deepEqual(c.getComplianceDocProblems("address_proof", { ...f, addressProofType: "Property Tax Receipt", addressProofRef: "TAX-998822" }, false), []);
+
+  // Bank details validations
+  assert.deepEqual(c.getComplianceDocProblems("bank_details", { ...f, bankAccountNumber: "50100234567890", bankIfsc: "HDFC0001234", bankName: "HDFC Bank" }, false), []);
+  assert.equal(c.getComplianceDocProblems("bank_details", { ...f, bankAccountNumber: "76545456746571190C876543", bankIfsc: "HDFC0001234" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("bank_details", { ...f, bankAccountNumber: "50100234567890", bankIfsc: "7654567891J" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("bank_details", { ...f, bankName: "iuayturyhujhnasd5436578gfe$%*" }, false).length, 1);
+
+  // Business details (GSTIN) validations
+  assert.deepEqual(c.getComplianceDocProblems("business_details", { ...f, businessRegType: "GSTIN Certificate", businessRegNumber: "22AAAAA0000A1Z5" }, false), []);
+  assert.equal(c.getComplianceDocProblems("business_details", { ...f, businessRegType: "GSTIN Certificate", businessRegNumber: "78968FSGHF4543T73" }, false).length, 1);
+  assert.equal(c.getComplianceDocProblems("business_details", { ...f, businessRegType: "GSTIN Certificate", businessRegNumber: "" }, true).length, 1);
 
   // FSSAI validation rules
   assert.equal(c.fssaiFieldProblem("", false), null, "empty FSSAI is optional during typing");

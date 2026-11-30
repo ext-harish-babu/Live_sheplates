@@ -19,7 +19,8 @@ async function mk(label, role, extra = {}) {
 
 if (process.argv[2] === "cleanup") {
   const users = (await fetch(`${URL_}/auth/v1/admin/users?per_page=1000`, { headers: sh }).then((r) => r.json())).users || [];
-  const mine = users.filter((u) => (u.email || "").startsWith(`${TAG.toLowerCase()}-`));
+  // test owners created through Operations use the mail simulator address success+zzui…@simulator.amazonses.com, so no real mailbox and no bounce
+  const mine = users.filter((u) => (u.email || "").startsWith(`${TAG.toLowerCase()}-`) || (u.email || "").startsWith(`success+${TAG.toLowerCase()}`));
   const vendors = (await rest(`vendors?name=like.${TAG}*&select=id`)).json || [];
   for (const v of vendors) {
     await rest(`vendor_menu_items?vendor_id=eq.${v.id}`, { method: "DELETE" });

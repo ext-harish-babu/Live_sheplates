@@ -24,6 +24,9 @@ test("steps 1 to 3 take the business, location and fulfilment", async () => {
   await page.getByPlaceholder("+91 98765 43210").fill("9876501234");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.locator("#vendor-store-address-input").fill("5 Test Lane, Ganapathy, Coimbatore 641006");
+  // the store pin must be confirmed on the map before the plan step; "Find typed address" places it
+  await page.getByRole("button", { name: /Find typed address/ }).click();
+  await page.waitForTimeout(4000);
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText(/Fulfilment/).first()).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
@@ -33,12 +36,9 @@ test("steps 1 to 3 take the business, location and fulfilment", async () => {
 test("the application is refused until ID proof, address proof and bank details are filled in, naming what is missing", async () => {
   await page.locator("#fssai-number-input").fill("12345678901234");
   await page.locator("#fssai-expiry-input").fill("2029-12-31");
-  // a PDF with nothing on it is refused when it is attached
-  const empty = await PDFDocument.create(); empty.addPage([400, 300]);
-  await page.locator("#fssai-file-input").setInputFiles({ name: "scan-2026.pdf", mimeType: "application/pdf", buffer: Buffer.from(await empty.save()) });
-  await expect(page.locator("[data-sonner-toast]").getByText(/empty|blank/i).first()).toBeVisible({ timeout: 15_000 });
+  // (Empty PDFs are accepted across all modules, so there is no blank-file refusal to test any more.)
   await page.locator("#fssai-file-input").setInputFiles(await pdf("fssai.pdf"));
-  const submit = page.getByRole("button", { name: /Submit|Send|Finish/i }).last();
+  const submit = page.getByRole("button", { name: /Continue to plan|Submit|Send|Finish/i }).last(); // a vendor now continues to plan & agreement instead of submitting here
   const toast = page.locator("[data-sonner-toast]");
 
   await submit.click();
@@ -53,17 +53,18 @@ test("the application is refused until ID proof, address proof and bank details 
   await expect(page.getByText(/Vendor application sent/i)).toHaveCount(0);
 
   await page.locator("#addressproof-file-input").setInputFiles(await pdf("address.pdf"));
+  await page.locator("#addressproof-ref-input").fill("100234567890"); // the address proof now needs its consumer / reference number
   await submit.click();
   await expect(toast.getByText(/bank/i).first()).toBeVisible();
   await expect(page.getByText(/Vendor application sent/i)).toHaveCount(0);
 });
 
-test("with the bank details filled in, the application is sent", async () => {
+test("with the bank details filled in, the vendor moves on to choose a plan", async () => {
   await page.locator("#bank-name-input").fill("Test Bank");
   await page.locator("#bank-account-input").fill("123456789012");
   await page.locator("#bank-ifsc-input").fill("HDFC0001234");
   await page.locator("#bank-file-input").setInputFiles(await pdf("bank.pdf"));
-  await page.getByRole("button", { name: /Submit|Send|Finish/i }).last().click();
-  await expect(page.getByText(/Vendor application sent|sent to Operations/i).first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /Continue to plan/i }).click();
+  // the details are accepted and the vendor moves on to choosing a plan and signing the agreement (payment is not exercised on staging)
+  await expect(page.getByRole("heading", { name: /Choose your subscription plan/i })).toBeVisible({ timeout: 30_000 });
 });
-

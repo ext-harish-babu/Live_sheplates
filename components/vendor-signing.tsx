@@ -12,9 +12,51 @@ import { errorMessage } from "@/lib/error-message";
 import { getAccessToken } from "@/lib/supabase";
 import { AGREEMENT_DOCUMENTS, CONSENT_TEXT } from "@/lib/agreements";
 import { STATE_LABEL, UPLOAD_MAX_BYTES, type DocState } from "@/lib/agreement-status";
+import { calculatePlanBilling } from "@/lib/vendor-onboarding-config";
+
+export type VendorAgreementDetails = {
+  id: string;
+  businessName: string;
+  ownerName?: string;
+  ownerRole?: string;
+  category?: string;
+  address?: string;
+  phone?: string;
+  ownerEmail?: string;
+  plan?: string;
+  fssaiNumber?: string;
+  expiryDate?: string;
+  termsAccepted?: boolean;
+  };
+
+function fillPartnershipAgreementText(rawText: string, v?: VendorAgreementDetails): string {
+  if (!v) return rawText;
+  const today = new Date().toISOString().slice(0, 10);
+  const billing = calculatePlanBilling(v.plan || "Crave");
+  const vendorName = (v.ownerName || "").trim() || "—";
+  const businessName = (v.businessName || "").trim() || "—";
+  const category = (v.category || "").trim() || "—";
+  const address = (v.address || "").trim() || "—";
+  const phone = (v.phone || "").trim() || "—";
+  const email = (v.ownerEmail || "").trim() || "—";
+
+  return rawText
+    .replace(/entered into on _{3,}/i, `entered into on ${today}`)
+    .replace(/Vendor Name:\s*_{3,}/gi, `Vendor Name: ${vendorName}`)
+    .replace(/Business Name:\s*_{3,}/gi, `Business Name: ${businessName}`)
+    .replace(/Vendor Category:\s*_{3,}/gi, `Vendor Category: ${category}`)
+    .replace(/Business Address:\s*_{3,}/gi, `Business Address: ${address}`)
+    .replace(/Phone:\s*_{3,}/gi, `Phone: ${phone}`)
+    .replace(/Email:\s*_{3,}/gi, `Email: ${email}`)
+    .replace(/Selected [Ss]ubscription plan:\s*_{3,}/g, `Selected Subscription plan: ${billing.planName}`)
+    .replace(/Platform commission:\s*_{3,}%/g, `Platform commission: ${billing.commissionPercent}%`)
+    .replace(/Subscription fee:\s*₹_{3,}\s*per\s*_{3,}/g, `Subscription fee: ₹${billing.baseInr} + ${billing.gstPercent}% GST per month`)
+    .replace(/Signature:\s*_{3,}/gi, `Signature: ${vendorName}`)
+    .replace(/Date:\s*_{3,}/gi, `Date: ${today}`);
+}
 
 export type SigningTab = "online" | "manual";
-type Props = { open: boolean; initialTab?: SigningTab; onChanged?: () => void; onClose: () => void; vendorId: string; vendorName: string; defaultName?: string; defaultRole?: string; live: boolean; onSigned: () => void };
+type Props = { open: boolean; initialTab?: SigningTab; onChanged?: () => void; onClose: () => void; vendorId: string; vendorName: string; defaultName?: string; defaultRole?: string; vendorDetails?: VendorAgreementDetails; live: boolean; onSigned: () => void };
 const input = "h-11 w-full rounded-2xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
 async function call(method: "GET" | "POST", query: string, body?: unknown) {
@@ -37,7 +79,7 @@ export async function fetchFilledAgreement(vendorId: string): Promise<Blob> {
   if (!response.ok) {
     const json = await response.json().catch(() => ({})) as { error?: string };
     throw new Error(json.error || "The agreement could not be prepared. Please try again.");
-  }
+}
   return response.blob();
 }
 async function downloadFilledAgreement(vendorId: string, fileName = "Sheplates-Partnership-Agreement.pdf") {
@@ -50,7 +92,7 @@ async function uploadSigned(vendorId: string, documentId: string, file: File) {
   const token = await getAccessToken();
   const form = new FormData(); form.set("vendorId", vendorId); form.set("documentId", documentId); form.set("file", file);
   const response = await fetch("/api/vendor/sign/upload", { method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
-  const json = await response.json().catch(() => ({})) as { error?: string };
+    const json = await response.json().catch(() => ({})) as { error?: string };
   if (!response.ok) throw new Error(json.error || "The upload failed. Please try again.");
 }
 const stateChip = (state: DocState) => state === "signed_online" || state === "upload_accepted" ? "bg-[#D9F5E7] text-[#21683b]" : state === "upload_pending" ? "bg-[#E4EEFB] text-[#1d4f91]" : state === "upload_rejected" ? "bg-[#FDE4E4] text-[#8a1f1f]" : "bg-[#FFF4CF] text-[#795900]";
@@ -69,7 +111,7 @@ export function SignaturePad({ onChange }: { onChange: (png: string | null) => v
 /** Mounted only while open, so every opening starts clean with the vendor's own name filled in. */
 export function AgreementSigningDialog(props: Props) { return props.open ? <SigningForm {...props} /> : null; }
 
-function SigningForm({ onClose, initialTab = "online", onChanged, vendorId, vendorName, defaultName = "", defaultRole = "Proprietor", live, onSigned }: Props) {
+function SigningForm({ onClose, initialTab = "online", onChanged, vendorId, vendorName, defaultName = "", defaultRole = "Proprietor", vendorDetails, live, onSigned }: Props) {
   const [tab, setTab] = useState<SigningTab>(initialTab);
 const [opened, setOpened] = useState<string[]>([]);
 const [preview, setPreview] = useState<string | null>(null);
@@ -94,7 +136,7 @@ useEffect(() => {
       if (live) { const r = await call("POST", "", { action: "send_code", vendorId }); setSentTo(String(r.sentTo)); toast.success(`A code was sent to ${r.sentTo}. It works for ${r.expiresInMinutes} minutes.`); }
       else { setSentTo("your email (demo)"); toast.success("Demo: use code 123456."); }
     } catch (error) { toast.error(errorMessage(error, "The code could not be sent")); } finally { setBusy(false); }
-  }
+}
   async function sign() {
     setBusy(true);
     try {
@@ -103,7 +145,7 @@ useEffect(() => {
       toast.success("Signed. A copy of the agreement is on its way to your email.");
       onSigned(); onClose();
     } catch (error) { toast.error(errorMessage(error, "Signing failed")); } finally { setBusy(false); }
-  }
+}
 
   return createPortal(<div role="dialog" aria-modal="true" aria-label="Sign your agreements" className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-3">
     <div className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-[#F6FAFA] p-5 shadow-2xl sm:p-7">
@@ -121,7 +163,8 @@ useEffect(() => {
           ? <iframe src={`${previewUrl}#toolbar=0&navpanes=0`} title={`${d.title} with your details`} data-testid="agreement-preview" className="mt-3 h-[55vh] w-full rounded-xl border border-stone-200 bg-white" />
           : previewError
             ? <p role="alert" data-testid="agreement-missing" className="mt-3 w-full rounded-xl bg-[#FFF4CF] p-3 text-sm font-semibold text-[#795900]">{previewError}</p>
-            : <p className="mt-3 w-full text-sm text-stone-500">Preparing your agreement…</p>)}</li>)}</ul>
+: <p className="mt-3 w-full text-sm text-stone-500">Preparing your agreement…</p
+>)}</li>)}</ul>
 
       <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#155F65]">2. Your details and signature</h3>
       <div className="mt-2 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Full name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" className={`${input} mt-1`} /></label><label className="text-sm font-semibold">Your role<input value={role} onChange={(e) => setRole(e.target.value)} maxLength={60} className={`${input} mt-1`} /></label></div>
@@ -146,7 +189,7 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
   const [demo, setDemo] = useState<Record<string, DocState>>({});
   const [tick, setTick] = useState(0);
   const refresh = useCallback(async () => { setTick((t) => t + 1); }, []);
-  useEffect(() => {
+useEffect(() => {
     if (!live) return;
     let alive = true;
     loadAgreementStatus(vendorId).then((r) => { if (alive) setDocs(r.documents); }).catch((error) => { if (alive) { toast.error(errorMessage(error, "Could not load your signing status")); setDocs([]); } });
@@ -166,7 +209,7 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
       setFiles((cur) => ({ ...cur, [id]: null }));
       await refresh(); onChanged();
     } catch (error) { toast.error(errorMessage(error, "The upload failed")); } finally { setBusy(null); }
-  }
+}
 
   return <div className="mt-5 space-y-3" data-testid="manual-signing">
     <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-[#2F3C3F]"><li>Download each document and print it.</li><li>Read it, then sign and date it by hand on every place marked for a signature.</li><li>Scan or photograph every page (a single PDF is best) and upload it below.</li></ol>
@@ -187,11 +230,11 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
 }
 
 /** The agreement card on the vendor's Verification page: what is signed, what is waiting, and the two ways to sign. */
-export function AgreementPanel({ vendor, live, onSigned }: { vendor: { id: string; businessName: string; ownerName?: string; ownerRole?: string; termsAccepted?: boolean }; live: boolean; onSigned: () => void }) {
+export function AgreementPanel({ vendor, live, onSigned }: { vendor: VendorAgreementDetails; live: boolean; onSigned: () => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [open, setOpen] = useState<SigningTab | null>(null), [signedHere, setSignedHere] = useState(false), [missing, setMissing] = useState<string[]>([]);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
-  useEffect(() => {
+useEffect(() => {
     if (!live) return;
     let alive = true;
     loadAgreementStatus(vendor.id).then((r) => { if (alive) { setDocs(r.documents); setMissing(r.missing || []); } }).catch(() => { if (alive) setDocs([]); });
@@ -199,7 +242,7 @@ export function AgreementPanel({ vendor, live, onSigned }: { vendor: { id: strin
   }, [live, vendor.id, tick]);
   const complete = live ? Boolean(docs && docs.length > 0 && docs.every((d) => d.state === "signed_online" || d.state === "upload_accepted")) : vendor.termsAccepted !== false || signedHere;
   const loading = live && docs === null;
-  const dialog = <AgreementSigningDialog open={open !== null} initialTab={open || "online"} vendorId={vendor.id} vendorName={vendor.businessName} defaultName={vendor.ownerName} defaultRole={vendor.ownerRole || "Proprietor"} live={live} onClose={() => setOpen(null)} onChanged={() => void refresh()} onSigned={() => { setSignedHere(true); void refresh(); onSigned(); }} />;
+  const dialog = <AgreementSigningDialog open={open !== null} initialTab={open || "online"} vendorId={vendor.id} vendorName={vendor.businessName} defaultName={vendor.ownerName} defaultRole={vendor.ownerRole || "Proprietor"} vendorDetails={vendor} live={live} onClose={() => setOpen(null)} onChanged={() => void refresh()} onSigned={() => { setSignedHere(true); void refresh(); onSigned(); }} />;
   if (loading) return null;
   if (complete && !(live && docs && docs.length)) return dialog;
   if (complete) return <section aria-label="Signed agreements" className="rounded-[28px] bg-[#EAF5EC] p-5 text-[#21683b]"><h3 className="font-black">Agreements signed</h3><ul className="mt-2 space-y-1 text-sm">{(docs || []).map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.title}</span><span>· {STATE_LABEL[d.state]}</span>{d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}{d.upload?.url && d.state === "upload_accepted" && <a href={d.upload.url} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}</li>)}</ul>{dialog}</section>;
@@ -219,7 +262,7 @@ export function AgreementPanel({ vendor, live, onSigned }: { vendor: { id: strin
 export function OpsAgreementPanel({ vendorId, live, onComplete }: { vendorId: string; live: boolean; onComplete: (vendorId: string, complete: boolean | null) => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [rejecting, setRejecting] = useState<string | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [tick, setTick] = useState(0);
   const refresh = useCallback(async () => { setTick((t) => t + 1); }, []);
-  useEffect(() => {
+useEffect(() => {
     if (!live) return;
     let alive = true;
     loadAgreementStatus(vendorId).then((r) => { if (!alive) return; setDocs(r.documents); onComplete(vendorId, r.documents.length > 0 && r.documents.every((d) => d.state === "signed_online" || d.state === "upload_accepted")); }).catch(() => { if (alive) { setDocs([]); onComplete(vendorId, null); } });
@@ -230,14 +273,14 @@ export function OpsAgreementPanel({ vendorId, live, onComplete }: { vendorId: st
   async function review(uploadId: string, decision: "accepted" | "rejected") {
     setBusy(true);
     try {
-      const token = await getAccessToken();
+  const token = await getAccessToken();
       const response = await fetch("/api/vendor/sign/review", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ uploadId, decision, note }) });
-      const json = await response.json().catch(() => ({})) as { error?: string };
+    const json = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(json.error || "The review could not be saved.");
       toast.success(decision === "accepted" ? "Signed copy accepted. The vendor was told by email." : "Rejected. The vendor was told what to fix.");
       setRejecting(null); setNote(""); await refresh();
     } catch (error) { toast.error(errorMessage(error, "The review could not be saved")); } finally { setBusy(false); }
-  }
+}
 
   return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#155F65]">Partnership Agreement</h3>
     {docs === null ? <p className="mt-2 text-sm text-[#55656A]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => <li key={d.id} className="text-sm">

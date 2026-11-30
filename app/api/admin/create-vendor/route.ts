@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { staffGuard } from "@/lib/staff-guard";
-import { REQUIRED_COMPLIANCE_KEYS, fssaiFieldProblem, isPdfBlankOrEmpty, normalizeIndianMobile } from "@/lib/vendor-compliance";
+import { REQUIRED_COMPLIANCE_KEYS, fssaiFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
 
 /**
  * Operations / Super Admin: create a complete vendor on the server, with its documents.
@@ -18,10 +18,9 @@ type DocMeta = { documentType: string; documentNumber?: string; expiryDate?: str
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 async function pdfProblem(file: File, label: string): Promise<string | null> {
-  if (file.size <= 0) return `${label} is empty (0 bytes). Upload a valid PDF.`;
   if (file.size > MAX_BYTES) return `${label} must be under 10 MB.`;
   if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) return `${label} must be a PDF.`;
-  if (await isPdfBlankOrEmpty(Buffer.from(await file.arrayBuffer()))) return `${label} looks blank. Upload a valid PDF.`;
+  // Empty PDFs are accepted across all modules (the team's rule in lib/vendor-compliance.ts), so no blank check here.
   return null;
 }
 

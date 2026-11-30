@@ -219,14 +219,6 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           <QrCode className="size-3.5" />
         </button>
       </div>
-      <button
-        type="button"
-        onClick={() => setQrOpen(true)}
-        className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white/90 px-3 py-1.5 text-xs font-bold text-stone-700 shadow-sm hover:bg-stone-50 transition"
-      >
-        <QrCode className="size-3.5 text-[#155F65]" />
-        <span>Kitchen QR</span>
-      </button>
     </div>
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><DialogTitle asChild><h2 className="flex items-center gap-1.5 text-xl font-black leading-tight tracking-[-.02em]">{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-5 text-sky-500" aria-label="Verified" />}</h2></DialogTitle>
         <div className="mt-0.5 text-sm font-bold text-stone-500">{vendor.category} · {shortArea(vendor.address)}{distance !== null ? ` · ${distance.toFixed(1)} km` : ""}</div>
@@ -288,7 +280,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
     </div>
     {qrOpen && (
       <Dialog open onOpenChange={(v) => !v && setQrOpen(false)}>
-        <DialogContent className="max-w-md rounded-[28px] p-6">
+        <DialogContent className="max-h-[92vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] p-6 sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-black">{vendor.businessName} QR Code</DialogTitle>
             <DialogDescription>Scan to view kitchen menu, schedule orders, and share with neighbours.</DialogDescription>

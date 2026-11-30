@@ -773,7 +773,7 @@ return (
       </div>
 
       {/* Store Link and Actions */}
-      <div className="w-full flex-1 space-y-4">
+      <div className="min-w-0 w-full flex-1 space-y-4">
 
         <div className="space-y-1.5">
           <label className="block text-xs font-bold text-stone-600">

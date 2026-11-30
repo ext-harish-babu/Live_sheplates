@@ -5,7 +5,7 @@
  */
 export type EmailTemplate =
   | "order_confirmed" | "order_status" | "order_cancelled" | "payment_failed" | "refund_issued"
-  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code";
+  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt";
 
 export type Rendered = { subject: string; html: string; text: string };
 
@@ -88,5 +88,23 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
     }
     case "staff_account":
       return { subject: "Your Sheplates team account", html: layout("Your team account is ready", p(`Hi ${escapeHtml(s(d.name))}, you can now sign in to Sheplates as <b>${escapeHtml(s(d.role))}</b> with this email address.`) + (d.link ? button("Set your password", s(d.link)) : "") + p("For your security, set your own password the first time you sign in.")), text: `Your Sheplates ${s(d.role)} account is ready. Set your password: ${s(d.link)}` };
+    case "vendor_subscription_receipt":
+      return {
+        subject: `Sheplates subscription receipt — ${s(d.planName)} plan`,
+        html: layout(
+          "Subscription payment received",
+          p(`Thank you! Your payment for the <b>${escapeHtml(s(d.planName))}</b> plan has been confirmed. Your store application is now with Operations for review.`) +
+            table(
+              row("Order ID", escapeHtml(s(d.orderId))) +
+                row("Payment ID", escapeHtml(s(d.paymentId))) +
+                row("Plan fee", escapeHtml(s(d.baseAmount))) +
+                row("GST", escapeHtml(s(d.gstAmount))) +
+                row("Total paid", escapeHtml(s(d.totalAmount))) +
+                row("Date", escapeHtml(s(d.paidAt))),
+            ),
+          `Questions? Write to ${BRAND.partnerSupport}.`,
+        ),
+        text: `Payment confirmed for ${s(d.planName)} plan. Order ${s(d.orderId)}, Payment ${s(d.paymentId)}, Total ${s(d.totalAmount)}.`,
+      };
   }
 }

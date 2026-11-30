@@ -32,8 +32,8 @@ test("Vendor signup and duplicate account handling validation", () => {
   assert.ok(entry.includes('Register as Vendor with Google'), "AuthDialog includes Google vendor registration label");
   assert.ok(entry.includes('Register as a Vendor'), "AuthDialog includes vendor registration title");
 
-  // 6. Direct escape hatch in CustomerOnboarding to switch immediately to vendor onboarding
-  assert.ok(app.includes('Registering as a vendor? Switch to vendor onboarding →'), "Customer setup includes 1-click vendor switch");
+  // 6. The customer setup no longer carries a vendor switch: vendors register through their own sign-up flow (email verification, details, plan, agreement, payment).
+  assert.equal(app.includes('Registering as a vendor? Switch to vendor onboarding →'), false);
 
   // 7. Role safety: only customer or vendor can be asked for, and only a customer account can become a vendor
   assert.ok(profileRoute.includes('body.preferredRole === "vendor" || body.preferredRole === "customer"'), "profile route whitelists the requested role");

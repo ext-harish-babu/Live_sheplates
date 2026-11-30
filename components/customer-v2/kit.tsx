@@ -96,7 +96,7 @@ export function SectionHeader({ title, action, onAction }: { title: string; acti
 }
 
 export function EmptyState({ emoji, title, body, action }: { emoji: string; title: string; body: string; action?: React.ReactNode }) {
-  return <div className="rounded-[28px] border border-dashed border-stone-300 bg-white/70 p-8 text-center"><div className="text-4xl" aria-hidden>{emoji}</div><h3 className="mt-3 font-black">{title}</h3><p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-stone-500">{body}</p>{action && <div className="mt-4">{action}</div>}</div>;
+  return <div className="flex flex-col items-center rounded-[28px] border border-dashed border-stone-300 bg-white/70 p-8 text-center"><div className="text-4xl" aria-hidden>{emoji}</div><h3 className="mt-3 font-black">{title}</h3><p className="mx-auto mt-1.5 max-w-md text-center text-sm leading-6 text-stone-500">{body}</p>{action && <div className="mt-4">{action}</div>}</div>;
 }
 
 /** True below the md breakpoint (768px); updates on resize/rotation. */

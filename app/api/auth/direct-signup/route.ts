@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { passwordProblem } from "@/lib/password-rules";
+import { sendVendorVerificationEmail } from "@/lib/vendor-email-verification";
 
 type DirectSignupBody = {
   name?: string;
@@ -29,8 +31,12 @@ export async function POST(request: Request) {
   const password = body.password || "";
   const role = body.role;
 
-  if (!name || !EMAIL_RE.test(email) || password.length < 8 || (role !== "customer" && role !== "vendor")) {
+  if (!name || !EMAIL_RE.test(email) || (role !== "customer" && role !== "vendor")) {
     return NextResponse.json({ error: "Enter a valid name, email and password with at least 8 characters." }, { status: 400 });
+  }
+  const passwordErr = passwordProblem(password);
+  if (passwordErr) {
+    return NextResponse.json({ error: passwordErr }, { status: 400 });
   }
 
   // Service role stays server-side. This route only permits the two public
@@ -42,10 +48,11 @@ export async function POST(request: Request) {
   // Do not reset/reconfirm an existing account from this public endpoint.
   // createUser will reject an already-registered email, so this endpoint can
   // never be used to take over or change the password of an existing user.
+  const isVendor = role === "vendor";
   const created = await admin.auth.admin.createUser({
     email,
     password,
-    email_confirm: true,
+    email_confirm: !isVendor,
     user_metadata: { full_name: name, role },
   });
   if (created.error || !created.data.user) {
@@ -65,6 +72,30 @@ export async function POST(request: Request) {
     // Avoid leaving a confirmed Auth user without a Sheplates role profile.
     await admin.auth.admin.deleteUser(userId);
     return NextResponse.json({ error: profile.error.message }, { status: 500 });
+  }
+
+  if (isVendor) {
+    await admin.from("vendor_onboarding_drafts").upsert(
+      { user_id: userId, onboarding_status: "registered", current_step: 1, details_json: { ownerName: name, email } },
+      { onConflict: "user_id" },
+    );
+    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;
+    const verifyMeta = await sendVendorVerificationEmail(admin, {
+      userId,
+      email,
+      name,
+      baseUrl,
+    }).catch(() => null);
+    return NextResponse.json(
+      {
+        userId,
+        role,
+        autoConfirmed: false,
+        requiresEmailVerification: true,
+        remainingResends: verifyMeta?.remainingResends ?? 4,
+      },
+      { status: 201 },
+    );
   }
 
   return NextResponse.json({ userId, role, autoConfirmed: true }, { status: 201 });
