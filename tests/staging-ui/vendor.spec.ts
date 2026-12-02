@@ -30,13 +30,13 @@ test("the catalogue shows the Edit and Delete buttons without scrolling sideways
   await page.getByLabel("Select ZZUI Temp B").check();
   const bar = page.getByTestId("catalog-bulk-bar");
   await expect(bar).toContainText("2 selected");
-  await bar.getByRole("button", { name: "Switch off" }).click();
+  await bar.getByRole("button", { name: "Make inactive" }).click();
   await expect(page.getByLabel("ZZUI Temp A active")).not.toBeChecked({ timeout: 15_000 });
   await expect(page.getByLabel("ZZUI Temp B active")).not.toBeChecked();
   await expect(page.getByLabel("ZZUI Temp C active")).toBeChecked();
   await page.getByLabel("Select ZZUI Temp A").check().catch(() => undefined);
   await page.getByLabel("Select ZZUI Temp B").check().catch(() => undefined);
-  await bar.getByRole("button", { name: "Switch on" }).click();
+  await bar.getByRole("button", { name: "Make active" }).click();
   await expect(page.getByLabel("ZZUI Temp A active")).toBeChecked({ timeout: 15_000 });
 });
 

@@ -6,7 +6,7 @@
 export type AgreementDocument = { id: "partnership_agreement"; title: string; version: string; file: string; url: string };
 
 export const AGREEMENT_DOCUMENTS: AgreementDocument[] = [
-  { id: "partnership_agreement", title: "Vendor Partnership Agreement", version: "1.1", file: "sheplates-vendor-partnership-agreement-v1.1.pdf", url: "/docs/sheplates-vendor-partnership-agreement-v1.1.pdf" },
+  { id: "partnership_agreement", title: "Vendor Partnership Agreement", version: "1.1", file: "sheplates-vendor-partnership-agreement-v1.1.pdf", url: "/api/docs/sheplates-vendor-partnership-agreement-v1.1.pdf" },
 ];
 
 export const CONSENT_TEXT = "I have read the Vendor Partnership Agreement. I agree to be bound by it, and I understand that typing my name, drawing my signature and entering the code sent to my email is my electronic signature under the Information Technology Act, 2000.";

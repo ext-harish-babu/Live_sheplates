@@ -55,7 +55,11 @@ test("the vendor is created on the server with every document, and is still ther
   await dialog.locator("#bank-account-input").fill("123456789012");
   await dialog.locator("#bank-ifsc-input").fill("HDFC0001234");
   await dialog.locator("#bank-file-input").setInputFiles(await pdf("bank.pdf"));
-  await dialog.getByRole("button", { name: /Submit/i }).last().click();
+  // Terms & Conditions: the submit button stays off until the box is ticked
+  await expect(dialog.getByRole("button", { name: /Submit for verification/ })).toBeDisabled();
+  await dialog.getByTestId("vendor-terms-accept").locator("input[type=checkbox]").check();
+  await expect(dialog.getByRole("button", { name: /Submit for verification/ })).toBeEnabled();
+  await dialog.getByRole("button", { name: /Submit for verification/ }).click();
   await expect(page.locator("[data-sonner-toast]").getByText(new RegExp(`invitation was emailed to ${ownerEmail.replace(/[+.]/g, "\\$&")}`, "i")).first()).toBeVisible({ timeout: 60_000 });
 
   await page.reload(); await skipTour(page);

@@ -109,3 +109,22 @@ test("the Operations P0 Connect form asks for ID, bank and address proof and kee
   expect(box && parent && box.x + box.width <= parent.x + parent.width + 1, "the file row stays inside its column").toBe(true);
   await expect(form.getByText(/Required for every Connect vendor/)).toBeVisible();
 });
+
+test("the agreement opens in the tab as a PDF (not a download), and the Users page Team access rows line up", async () => {
+  // the file is served as a PDF to show inline
+  const response = await page.request.get("/api/docs/sheplates-vendor-partnership-agreement-v1.1.pdf");
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toContain("application/pdf");
+  expect(response.headers()["content-disposition"]).toMatch(/^inline/);
+  // Users page: each Team access row keeps its team, level, employee id and button on one line on a wide screen
+  await reset();
+  await signIn(page, "team", creds().admin);
+  await skipTour(page);
+  await go("Users");
+  const row = page.locator("div.rounded-\\[18px\\]", { hasText: "ZZUI ops" }).first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  const boxes = await Promise.all([row.getByLabel(/^Team for/), row.getByLabel(/^Level for/), row.getByLabel(/^Employee ID for/), row.getByRole("button", { name: /Make (in)?active/ })].map((l) => l.boundingBox()));
+  const tops = boxes.map((b) => Math.round(b!.y));
+  expect(Math.max(...tops) - Math.min(...tops), "team, level, employee ID and button share one line").toBeLessThan(12);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), "no sideways scrolling").toBe(true);
+});

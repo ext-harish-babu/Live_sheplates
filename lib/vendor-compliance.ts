@@ -28,7 +28,7 @@ export type VendorComplianceDocument = {
 };
 
 export const VENDOR_TERMS_VERSION = "1.0";
-export const VENDOR_TERMS_PDF = "/docs/sheplates-vendor-terms-v1.0.pdf";
+export const VENDOR_TERMS_PDF = "/api/docs/sheplates-vendor-terms-v1.0.pdf"; // served inline (a PDF opens in the tab)
 export const VENDOR_TERMS_EFFECTIVE = "7 October 2026";
 export const MAX_COMPLIANCE_PDF_BYTES = 15 * 1024 * 1024;
 

@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { creds, signIn, skipTour } from "./helpers";
 
+async function reset(page: Page) { await page.goto("/"); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await page.context().clearCookies(); }
+
 // Operations can cancel an order, with a reason that is required and kept. Runs after customer-shopping, which leaves a ZZUI Food Drop order behind.
 test.describe.configure({ mode: "serial" });
 let page: Page;
@@ -27,4 +29,19 @@ test("Operations cancels an order: the reason is required, the order shows Cance
 
   await page.reload(); await skipTour(page); await nav("Orders").click();
   if (orderNumber) await expect(page.locator("div.surface-card", { hasText: orderNumber }).first().getByText("Cancelled").first()).toBeVisible({ timeout: 30_000 });
+});
+
+test("the cancellation shows on the Operations Cancellations page, and on the Super Admin's too", async () => {
+  // Operations (still signed in)
+  await nav("Cancellations").click();
+  await page.getByRole("tab", { name: /^Decided/ }).click();
+  await expect(page.getByText("ZZUI test: the kitchen closed early today").first()).toBeVisible({ timeout: 30_000 });
+  // the Super Admin sees the same entry
+  await reset(page);
+  await signIn(page, "team", creds().admin);
+  await expect(nav("Executive view")).toBeVisible({ timeout: 30_000 });
+  await skipTour(page);
+  await nav("Cancellations").click();
+  await page.getByRole("tab", { name: /^Decided/ }).click();
+  await expect(page.getByText("ZZUI test: the kitchen closed early today").first()).toBeVisible({ timeout: 30_000 });
 });

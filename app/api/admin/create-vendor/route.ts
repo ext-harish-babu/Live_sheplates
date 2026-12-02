@@ -54,6 +54,7 @@ export async function POST(request: Request) {
   const delivery = text("delivery") !== "false", pickup = text("pickup") !== "false";
   const phoneRaw = text("phone");
 
+  if (text("termsConfirmed") !== "true") return fail("Confirm the vendor has read and accepts the Vendor Terms & Conditions before submitting.");
   if (businessName.length < 2) return fail("Enter the business name.");
   if (ownerName.length < 2) return fail("Enter the owner's name.");
   if (!/^\S+@\S+\.\S+$/.test(email)) return fail("Enter the owner's email address. The invitation is sent there.");
@@ -144,7 +145,7 @@ export async function POST(request: Request) {
 
     await admin.from("audit_logs").insert({
       actor_id: authData.user.id, actor_role: callerProfile.role, action: "operations_created_vendor", entity_type: "vendors", entity_id: created.vendorId,
-      after_data: { business: businessName, owner_email: email, documents: rows.length, invited: true },
+      after_data: { business: businessName, owner_email: email, documents: rows.length, invited: true, terms_confirmed_by_operations: true },
     });
     return NextResponse.json({ ok: true, vendorId: created.vendorId, ownerId: created.userId, email, documents: rows.length });
   } catch (error) {

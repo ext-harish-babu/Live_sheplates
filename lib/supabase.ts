@@ -1948,6 +1948,8 @@ export async function loadLiveVendorMarkups() {
 export async function createVendorAsOperations(input: {
   businessName: string; ownerName: string; ownerEmail: string; phone?: string; category: string; address: string; latitude: number; longitude: number;
   radiusKm: number; delivery: boolean; pickup: boolean; fssaiNumber: string; expiryDate: string; certificate: File; documents: OnboardingComplianceDocument[];
+  /** Operations confirms the vendor has read and accepts the Vendor Terms & Conditions. Refused by the server without it. */
+  termsConfirmed: boolean;
 }): Promise<{ vendorId: string; email: string; documents: number }> {
   const token = await getAccessToken();
   if (!token) throw new Error("Sign in again to create a vendor.");
@@ -1955,7 +1957,7 @@ export async function createVendorAsOperations(input: {
   for (const [key, value] of Object.entries({
     businessName: input.businessName, ownerName: input.ownerName, ownerEmail: input.ownerEmail, phone: input.phone ?? "", category: input.category, address: input.address,
     latitude: String(input.latitude), longitude: String(input.longitude), radiusKm: String(input.radiusKm), delivery: String(input.delivery), pickup: String(input.pickup),
-    fssaiNumber: input.fssaiNumber, expiryDate: input.expiryDate,
+    fssaiNumber: input.fssaiNumber, expiryDate: input.expiryDate, termsConfirmed: String(input.termsConfirmed),
   })) form.append(key, value);
   form.append("certificate", input.certificate);
   form.append("documents", JSON.stringify(input.documents.map((doc) => ({ documentType: doc.documentType, documentNumber: doc.documentNumber, expiryDate: doc.expiryDate, metadata: doc.metadata }))));
@@ -2001,6 +2003,14 @@ export async function uploadLiveCertificate(input: {
   return result;
 }
 
+/** A customer asks Operations to cancel a paid order. */
+export async function requestLiveCancellation(orderId: string, reason: string, estimatedCharge: number) {
+  return commerceRequest({ action: "request_cancellation", orderId, reason, estimatedCharge });
+}
+/** Operations / Super Admin approve or reject a cancellation request. Approving cancels the order and, if it was paid, creates the refund record. */
+export async function decideLiveCancellation(cancellationId: string, decision: "approved" | "rejected", refundAmount?: number) {
+  return commerceRequest({ action: "decide_cancellation", cancellationId, decision, refundAmount }) as Promise<{ ok: boolean; refund: number }>;
+}
 /** Operations / Super Admin cancel an order with a reason; a paid order also gets a refund record for Finance. */
 export async function cancelLiveOrderAsStaff(orderId: string, reason: string): Promise<{ ok: boolean; refundDue: number }> {
   return commerceRequest({ action: "staff_cancel_order", orderId, reason }) as Promise<{ ok: boolean; refundDue: number }>;

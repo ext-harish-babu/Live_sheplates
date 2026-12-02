@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { insertOrderWithBilling, priceSchedule } from "@/lib/schedule-billing";
 import { canCancelOrder } from "@/lib/order-cancel-rules";
-import { canProcessCancellations, canUpdateOrders, maskOrdersForStaff } from "@/lib/staff-access";
+import { canProcessCancellations, canUpdateOrders, maskOrdersForStaff, canRead } from "@/lib/staff-access";
 import { pauseScheduleServer, resumeScheduleServer, closeScheduleServer, processScheduleDeadlines } from "@/lib/schedule-pause";
 import { createClient } from "@supabase/supabase-js";
 import { generateDeliveryVerificationCode, hashDeliveryVerificationCode } from "@/lib/third-party-delivery.mjs";
@@ -308,7 +308,13 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
   const visibleOrders = role === "operations"
     ? (maskOrdersForStaff(unmaskedOrders as unknown as Array<Record<string, unknown>>, { role, team: profile.staff_team, active: profile.staff_active }, today, tomorrow) as unknown as typeof unmaskedOrders)
     : unmaskedOrders;
-  return { orders: visibleOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems,
+  // The cancellation queue is shared: Operations and the Super Admin read the same rows, so a cancellation raised by a customer, Operations or the Super Admin shows on both pages.
+  let cancellations: unknown[] | undefined;
+  if ((role === "operations" || role === "admin") && canRead({ role, team: profile.staff_team, active: profile.staff_active }, "cancellations")) {
+    const rows = await admin.from("cancellation_requests").select("id,order_id,customer_id,reason,ai_decision,ai_confidence,recommended_refund,status,operations_note,decided_at,created_at").order("created_at", { ascending: false }).limit(300);
+    if (!rows.error) cancellations = rows.data || [];
+  }
+  return { orders: visibleOrders, schedules: schedules.data || [], staff, assignments, cart, cartItems, cancellations,
     thirdPartyDeliveries: deliveryRequests.data || [],
     thirdPartyDeliveryAvailable: !deliveryMigrationMissing,
     deliverySlots,
@@ -989,10 +995,11 @@ export async function POST(request: Request) {
       if (updated.error) throw updated.error;
       await admin.from("payments").update({ status: "cancelled", updated_at: now }).eq("order_id", orderId).eq("status", "pending");
       let refundDue = 0;
+      if (paidPayment) refundDue = Number(paidPayment.amount || order.customer_total || 0);
+      // Every staff cancellation is recorded in the shared Cancellations queue (paid or not), so Operations and the Super Admin both see it.
+      const req = await admin.from("cancellation_requests").insert({ order_id: orderId, customer_id: order.customer_id, reason, ai_decision: "cancelled_by_staff", status: "approved", operations_decision_by: profile.id, operations_note: reason, decided_at: now, recommended_refund: refundDue }).select("id,order_id,customer_id,reason,ai_decision,ai_confidence,recommended_refund,status,operations_note,decided_at,created_at").single();
+      if (req.error) throw req.error;
       if (paidPayment) {
-        refundDue = Number(paidPayment.amount || order.customer_total || 0);
-        const req = await admin.from("cancellation_requests").insert({ order_id: orderId, customer_id: order.customer_id, reason, ai_decision: "cancelled_by_staff", status: "approved", operations_decision_by: profile.id, operations_note: reason, decided_at: now, recommended_refund: refundDue }).select("id").single();
-        if (req.error) throw req.error;
         const reversal = await admin.from("payment_reversals").insert({ cancellation_id: req.data.id, payment_id: paidPayment.id, amount: refundDue, status: "pending", approved_by: profile.id });
         if (reversal.error) throw reversal.error;
       }
@@ -1003,7 +1010,54 @@ export async function POST(request: Request) {
         ...(vendorRow?.owner_id ? [{ recipient_id: String(vendorRow.owner_id), kind: "order", title: "An order was cancelled", body: `Order ${label} was cancelled by Sheplates support. Reason: ${reason}`, entity_type: "order", entity_id: orderId }] : []),
       ]).then(() => undefined, () => undefined);
       await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "order_cancelled_by_staff", entity_type: "order", entity_id: orderId, before_data: { status: order.status, order_number: order.order_number }, after_data: { status: "cancelled", reason, refund_due: refundDue || null } }).then(() => undefined, () => undefined);
-      return NextResponse.json({ ok: true, refundDue, snapshot: await commerceSnapshot(ctx) });
+      return NextResponse.json({ ok: true, refundDue, cancellation: req.data, snapshot: await commerceSnapshot(ctx) });
+    }
+
+    if (action === "request_cancellation") {
+      // A customer asks Operations to cancel a paid order. The request is saved, so Operations and the Super Admin both see it.
+      if (profile.role !== "customer") return NextResponse.json({ error: "Only the customer can request a cancellation." }, { status: 403 });
+      const orderId = String(body.orderId || "");
+      const reason = String(body.reason || "").trim().slice(0, 500);
+      if (reason.length < 3) return NextResponse.json({ error: "Tell us why you want to cancel." }, { status: 400 });
+      const { data: order } = await admin.from("orders").select("id,order_number,customer_id,status,customer_total").eq("id", orderId).maybeSingle();
+      if (!order || order.customer_id !== profile.id) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      if (["cancelled", "completed", "delivered", "cancellation_requested"].includes(String(order.status))) return NextResponse.json({ error: "This order can no longer be cancelled, or a request is already with Operations." }, { status: 409 });
+      const fee = Math.max(0, Number(body.estimatedCharge || 0));
+      const req = await admin.from("cancellation_requests").insert({ order_id: orderId, customer_id: profile.id, reason, ai_decision: `Review with estimated charge ₹${fee.toFixed(2)}`, ai_confidence: 91, status: "awaiting_operations", recommended_refund: Math.max(0, Number(order.customer_total || 0) - fee) }).select("id").single();
+      if (req.error) throw req.error;
+      await admin.from("orders").update({ status: "cancellation_requested", updated_at: new Date().toISOString() }).eq("id", orderId);
+      return NextResponse.json({ ok: true, id: req.data.id, snapshot: await commerceSnapshot(ctx) });
+    }
+
+    if (action === "decide_cancellation") {
+      if (profile.role !== "operations" && profile.role !== "admin") return NextResponse.json({ error: "Not authorised." }, { status: 403 });
+      if (!canProcessCancellations({ role: profile.role, team: profile.staff_team, active: profile.staff_active })) return NextResponse.json({ error: "Your team can view cancellations but not decide them." }, { status: 403 });
+      const id = String(body.cancellationId || "");
+      const decision = String(body.decision || "");
+      if (!["approved", "rejected"].includes(decision)) return NextResponse.json({ error: "Choose approve or reject." }, { status: 400 });
+      const { data: request } = await admin.from("cancellation_requests").select("id,order_id,customer_id,status,recommended_refund").eq("id", id).maybeSingle();
+      if (!request) return NextResponse.json({ error: "Cancellation not found." }, { status: 404 });
+      if (request.status !== "awaiting_operations") return NextResponse.json({ error: "This cancellation has already been decided." }, { status: 409 });
+      const { data: order } = await admin.from("orders").select("id,order_number,status,customer_total,payments(id,status,amount)").eq("id", request.order_id).maybeSingle();
+      const now = new Date().toISOString();
+      let refund = Math.max(0, Number(body.refundAmount ?? request.recommended_refund ?? order?.customer_total ?? 0));
+      if (order) refund = Math.min(refund, Number(order.customer_total || refund));
+      const pays = (Array.isArray(order?.payments) ? order!.payments : []) as Array<{ id: string; status?: string; amount?: number }>;
+      const paid = pays.find((p) => ["paid", "captured", "success"].includes(String(p.status || "").toLowerCase()));
+      if (decision === "approved") {
+        await admin.from("orders").update({ status: "cancelled", updated_at: now }).eq("id", request.order_id);
+        if (paid && refund > 0) {
+          const reversal = await admin.from("payment_reversals").insert({ cancellation_id: id, payment_id: paid.id, amount: refund, status: "pending", approved_by: profile.id });
+          if (reversal.error) throw reversal.error;
+        }
+      } else if (order?.status === "cancellation_requested") {
+        await admin.from("orders").update({ status: "confirmed", updated_at: now }).eq("id", request.order_id);
+      }
+      const updated = await admin.from("cancellation_requests").update({ status: decision, operations_decision_by: profile.id, operations_note: String(body.note || "").slice(0, 500) || null, decided_at: now, recommended_refund: decision === "approved" ? refund : request.recommended_refund }).eq("id", id);
+      if (updated.error) throw updated.error;
+      await admin.from("notifications").insert({ recipient_id: request.customer_id, kind: "order", title: decision === "approved" ? "Cancellation approved" : "Cancellation not approved", body: decision === "approved" ? `Order ${order?.order_number || ""} was cancelled.${refund > 0 ? ` A refund of ₹${refund.toFixed(2)} is on its way to your original payment method.` : ""}` : `Operations reviewed order ${order?.order_number || ""} and did not approve the cancellation.`, entity_type: "order", entity_id: String(request.order_id) }).then(() => undefined, () => undefined);
+      await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: decision === "approved" ? "cancellation_approved" : "cancellation_rejected", entity_type: "cancellation_requests", entity_id: id, after_data: { order_id: request.order_id, refund: decision === "approved" ? refund : null } }).then(() => undefined, () => undefined);
+      return NextResponse.json({ ok: true, refund: decision === "approved" ? refund : 0, snapshot: await commerceSnapshot(ctx) });
     }
 
     if (action === "update_order_status") {

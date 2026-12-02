@@ -38,6 +38,9 @@ test("the application is refused until ID proof, address proof and bank details 
   await page.locator("#fssai-expiry-input").fill("2029-12-31");
   // (Empty PDFs are accepted across all modules, so there is no blank-file refusal to test any more.)
   await page.locator("#fssai-file-input").setInputFiles(await pdf("fssai.pdf"));
+  // the Terms & Conditions box comes first: the button stays off until it is ticked
+  await expect(page.getByRole("button", { name: /Continue to plan/i })).toBeDisabled();
+  await page.locator("#vendor-terms-checkbox").check();
   const submit = page.getByRole("button", { name: /Continue to plan|Submit|Send|Finish/i }).last(); // a vendor now continues to plan & agreement instead of submitting here
   const toast = page.locator("[data-sonner-toast]");
 
