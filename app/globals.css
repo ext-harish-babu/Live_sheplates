@@ -1384,7 +1384,8 @@ textarea:focus-visible,
 
 .sp-portal-main>.space-y-6,
 .sp-customer-main>.space-y-6 {
-  animation: sp7-page-in .22s ease both;
+  /* not 'both': a finished transform animation that stays applied pins position:fixed sheets (the phone filters) to the page, not the screen */
+  animation: sp7-page-in .22s ease backwards;
 }
 
 @keyframes sp7-page-in {
