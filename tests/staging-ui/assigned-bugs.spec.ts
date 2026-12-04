@@ -58,8 +58,8 @@ test("the Super Admin sees vendor verification in the sidebar, a Featured produc
   await expect(verification).toBeVisible();
   await expect(verification).toContainText(/\d/); // the waiting count is shown beside it (ZZUI Pending Kitchen is waiting)
   await go("Homepage & campaigns");
-  await expect(page.getByRole("button", { name: "Featured products" })).toBeVisible();
-  await page.getByRole("button", { name: "Featured products" }).click();
+  await expect(page.getByRole("button", { name: "Featured products", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Featured products", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Featured products" })).toBeVisible();
   expect(failedRequests.filter((line) => line.startsWith("400")), "no HTTP 400 from the data service while using the admin pages").toEqual([]);
 });
