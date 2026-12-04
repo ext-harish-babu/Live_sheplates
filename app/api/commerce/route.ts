@@ -18,6 +18,8 @@ import { loadCustomerCoords, loadVendorBillingTerms } from "@/lib/billing-server
 import { validateSkuSelection } from "@/lib/sku-master";
 import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
 import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
+import { staffGuard } from "@/lib/staff-guard";
+import { outletCertificationProblem } from "@/lib/vendor-compliance";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -82,6 +84,17 @@ function orderNumber() {
 function recurrence(value: string) {
   const v = value.toLowerCase();
   return ["once", "daily", "weekly", "custom"].includes(v) ? v : "once";
+}
+
+function todayInIndia() {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
 function fulfilment(value: string) {
@@ -1696,35 +1709,99 @@ export async function POST(request: Request) {
       return NextResponse.json({ markups });
     }
 
-    if (action === "list_outlets") {
-      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
-      const result = await admin.from("vendor_outlets").select("id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry").eq("vendor_id", profile.vendor_id).eq("active", true).order("created_at", { ascending: true });
-      if (result.error) throw result.error;
-      return NextResponse.json({ outlets: result.data || [] });
-    }
-
-    if (action === "create_outlet") {
-      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
-      const name = String(body.name || "").trim().slice(0, 80);
-      const address = String(body.address || "").trim().slice(0, 300);
-      if (name.length < 2) return NextResponse.json({ error: "Enter the outlet or POS name." }, { status: 400 });
-      if (address.length < 8) return NextResponse.json({ error: "Enter the complete outlet address." }, { status: 400 });
-      const { data: home } = await admin.from("vendors").select("latitude,longitude,service_radius_km").eq("id", profile.vendor_id).maybeSingle();
-      const latitude = Number.isFinite(Number(body.latitude)) ? Number(body.latitude) : Number(home?.latitude ?? 0);
-      const longitude = Number.isFinite(Number(body.longitude)) ? Number(body.longitude) : Number(home?.longitude ?? 0);
-      const inserted = await admin.from("vendor_outlets").insert({ vendor_id: profile.vendor_id, name, address, latitude, longitude, service_radius_km: Number(home?.service_radius_km || 5), open_today: false }).select("id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry").single();
-      if (inserted.error) throw inserted.error;
-      const auditWrite = await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "vendor_outlet_created", entity_type: "vendor_outlets", entity_id: inserted.data.id, before_data: null, after_data: { name, address, vendor_id: profile.vendor_id } });
-      if (auditWrite.error) console.error("Could not write the outlet audit entry:", auditWrite.error.message);
-      return NextResponse.json({ ok: true, outlet: inserted.data });
-    }
-
     if (action === "save_outlet_certificate") {
       if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
       const outletId = String(body.outletId || "");
-      const result = await admin.from("vendor_outlets").update({ certificate_number: String(body.certificateNumber || "") || null, certificate_expiry: body.certificateExpiry ? String(body.certificateExpiry) : null, updated_at: new Date().toISOString() }).eq("id", outletId).eq("vendor_id", profile.vendor_id);
+      const certificateNumber = String(body.certificateNumber || "").trim();
+      const certificateExpiry = String(body.certificateExpiry || "").trim();
+      const certificateProblem = outletCertificationProblem(certificateNumber, certificateExpiry, todayInIndia());
+      if (certificateProblem) return NextResponse.json({ error: certificateProblem }, { status: 400 });
+      if (!outletId) return NextResponse.json({ error: "Outlet is required." }, { status: 400 });
+      const result = await admin.from("vendor_outlets").update({ certificate_number: certificateNumber, certificate_expiry: certificateExpiry, updated_at: new Date().toISOString() }).eq("id", outletId).eq("vendor_id", profile.vendor_id).select("id").maybeSingle();
       if (result.error) throw result.error;
+      if (!result.data) return NextResponse.json({ error: "Outlet not found." }, { status: 404 });
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "create_vendor_outlet") {
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const name = String(body.name || "").trim();
+      const address = String(body.address || "").trim();
+      const latitude = Number(body.latitude);
+      const longitude = Number(body.longitude);
+      const radiusKm = Number(body.radiusKm);
+      const certificateNumber = String(body.certificateNumber || "").trim();
+      const certificateExpiry = String(body.certificateExpiry || "").trim();
+      if (!name) return NextResponse.json({ error: "Outlet name is required." }, { status: 400 });
+      if (!address) return NextResponse.json({ error: "Outlet address is required." }, { status: 400 });
+      if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        return NextResponse.json({ error: "Find the outlet address on the map before submitting it." }, { status: 400 });
+      }
+      if (!Number.isFinite(radiusKm) || radiusKm < 0.5 || radiusKm > 100) {
+        return NextResponse.json({ error: "Service radius must be between 0.5 and 100 km." }, { status: 400 });
+      }
+      const certificateProblem = outletCertificationProblem(certificateNumber, certificateExpiry, todayInIndia());
+      if (certificateProblem) return NextResponse.json({ error: certificateProblem }, { status: 400 });
+      const result = await admin.from("vendor_outlets").insert({
+        vendor_id: profile.vendor_id,
+        name,
+        address,
+        latitude,
+        longitude,
+        service_radius_km: radiusKm,
+        certificate_number: certificateNumber,
+        certificate_expiry: certificateExpiry,
+        active: false,
+        open_today: false,
+      }).select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").single();
+      if (result.error) throw result.error;
+      const submitted = await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "vendor_outlet_submitted", entity_type: "vendor_outlets", entity_id: result.data.id, before_data: null, after_data: { name, address, vendor_id: profile.vendor_id } });
+      if (submitted.error) console.error("Could not write the outlet audit entry:", submitted.error.message);
+      const opsProfiles = await admin.from("profiles").select("id").in("role", ["operations", "admin"]).limit(10);
+      if (opsProfiles.data?.length) {
+        await admin.from("notifications").insert(
+          opsProfiles.data.map((ops) => ({
+            recipient_id: ops.id,
+            kind: "pos_outlet_submitted",
+            title: "New POS outlet awaiting approval",
+            body: `${name} (${address}) was submitted for verification.`,
+            entity_type: "vendor",
+            entity_id: profile.vendor_id,
+          }))
+        );
+      }
+      return NextResponse.json({ outlet: result.data });
+    }
+
+    if (action === "review_vendor_outlet") {
+      if (profile.role !== "operations" && profile.role !== "admin") {
+        return NextResponse.json({ error: "Operations access required." }, { status: 403 });
+      }
+      const denied = await staffGuard(ctx.caller, { module: "vendor_verification", need: "write" });
+      if (denied) return denied;
+      const outletId = String(body.outletId || "");
+      if (!outletId) return NextResponse.json({ error: "Outlet is required." }, { status: 400 });
+      const outlet = await admin.from("vendor_outlets")
+        .select("id,vendor_id,certificate_number,certificate_expiry")
+        .eq("id", outletId)
+        .maybeSingle();
+      if (outlet.error) throw outlet.error;
+      if (!outlet.data) return NextResponse.json({ error: "Outlet not found." }, { status: 404 });
+      const certificateProblem = outletCertificationProblem(
+        String(outlet.data.certificate_number || ""),
+        String(outlet.data.certificate_expiry || ""),
+        todayInIndia(),
+      );
+      if (certificateProblem) return NextResponse.json({ error: certificateProblem }, { status: 409 });
+      const result = await admin.from("vendor_outlets")
+        .update({ active: true, open_today: true, updated_at: new Date().toISOString() })
+        .eq("id", outletId)
+        .select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path")
+        .single();
+      if (result.error) throw result.error;
+      const approved = await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "vendor_outlet_approved", entity_type: "vendor_outlets", entity_id: outletId, before_data: { active: false }, after_data: { active: true, vendor_id: outlet.data.vendor_id } });
+      if (approved.error) console.error("Could not write the outlet audit entry:", approved.error.message);
+      return NextResponse.json({ outlet: result.data });
     }
 
     if (action === "save_delivery_slot") {

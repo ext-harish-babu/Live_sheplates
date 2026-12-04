@@ -263,6 +263,14 @@ export async function POST(request: Request) {
     }
 
     if (action === "create") {
+      const latitude = String(body.latitude ?? "").trim() === "" ? NaN : Number(body.latitude);
+      const longitude = String(body.longitude ?? "").trim() === "" ? NaN : Number(body.longitude);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || (latitude === 0 && longitude === 0)) {
+        return NextResponse.json({ error: "Pin the shop on the map before saving: without a location no customer would see it." }, { status: 400 });
+      }
+    }
+
+    if (action === "create") {
       const durationHours = Number(body.durationHours);
       if (!Number.isFinite(durationHours) || durationHours < 1 || durationHours > 24) {
         return NextResponse.json({ error: "Operating duration must be between 1 and 24 hours." }, { status: 400 });

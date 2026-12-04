@@ -67,6 +67,21 @@ export type LiveVendorRow = {
   vendor_plans?: { code: string; name: string } | { code: string; name: string }[] | null;
 };
 
+export type LiveVendorOutletRow = {
+  id: string;
+  vendor_id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  service_radius_km: number;
+  open_today: boolean;
+  active: boolean;
+  certificate_number?: string | null;
+  certificate_expiry?: string | null;
+  certificate_storage_path?: string | null;
+};
+
 export type LiveMenuItemRow = {
   food_type?: string | null;
   id: string; vendor_id: string; name: string; category: string; unit: string;
@@ -100,6 +115,16 @@ export async function googleSignInAvailable(): Promise<boolean> {
     const settings = await response.json() as { external?: { google?: boolean } };
     return settings.external?.google !== false;
   } catch { return true; }
+}
+
+/** Google sign-up leaves the site and comes back, so the acceptance is written onto the account afterwards (first time only). */
+export async function recordTermsAcceptance(version: string, acceptedAt: string) {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return;
+  const { data } = await supabase.auth.getUser();
+  if (!data.user || data.user.user_metadata?.terms_accepted_at) return;
+  const { error } = await supabase.auth.updateUser({ data: { terms_version: version, terms_accepted_at: acceptedAt } });
+  if (error) console.error("Could not record the terms acceptance:", error.message);
 }
 
 export async function liveSignInWithGoogle(role?: "customer" | "vendor") {
@@ -270,6 +295,8 @@ export async function liveSignUp(input: {
   email: string;
   password: string;
   role: "customer" | "vendor";
+  /** set when a customer ticked the Terms & Conditions box */
+  termsVersion?: string;
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
@@ -289,6 +316,7 @@ export async function liveSignUp(input: {
       data: {
         full_name: input.name.trim(),
         role: input.role,
+        ...(input.termsVersion ? { terms_version: input.termsVersion, terms_accepted_at: new Date().toISOString() } : {}),
       },
       emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}?auth_role=${input.role}${input.role === "vendor" ? "&verified=1" : ""}`,
       },
@@ -774,6 +802,7 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const vendorPromise = supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
   const documentsPromise = supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,expiry_date,verification_status").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  const outletsPromise = supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").eq("vendor_id", vendorId).order("created_at", { ascending: true });
   let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   if (productResult.error && /description/i.test(productResult.error.message || "")) {
     productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id").eq("vendor_id", vendorId).order("created_at", { ascending: false });
@@ -795,7 +824,7 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
     productRows = fallbackProducts.data as LiveMenuItemRow[] | null;
     productError = fallbackProducts.error;
 }
-  const [initialVendor, documents] = await Promise.all([vendorPromise, documentsPromise]);
+  const [initialVendor, documents, outlets] = await Promise.all([vendorPromise, documentsPromise, outletsPromise]);
   let vendor = initialVendor;
   if (vendor.error && (vendor.error.code === "42703" || /banner_url|logo_url|description/i.test(vendor.error.message || ""))) {
     vendor = await supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,description").eq("id", vendorId).single();
@@ -806,6 +835,7 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
   if (vendor.error) throw vendor.error;
   if (productError) throw productError;
   if (documents.error) throw documents.error;
+  if (outlets.error) throw outlets.error;
   const ownRows = productRows || [];
   await attachFoodTypes(supabase, ownRows, (row) => row.id);
   // The certificate is the vendor's FSSAI document; newer rows can be PAN, bank and so on.
@@ -826,7 +856,7 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
 }
 }
   } catch { /* ignore branding fetch error */ }
-  return { vendor: vendorRow, products: ownRows, document: certificate, documents: documents.data || [] };
+  return { vendor: vendorRow, products: ownRows, document: certificate, documents: documents.data || [], outlets: (outlets.data || []) as LiveVendorOutletRow[] };
 }
 
 export async function loadLiveVendorWorkspaceForOwner(userId: string) {
@@ -841,13 +871,14 @@ export async function loadLiveVendorWorkspaceForOwner(userId: string) {
 export async function loadLiveOperationsWorkspace() {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const [vendors, products, profiles, documents, homeConfig, campaigns] = await Promise.all([
+  const [vendors, products, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
     supabase.from("vendors").select("id,owner_id,vendor_kind,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
     supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
     supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,metadata,created_at").order("created_at", { ascending: false }),
     supabase.from("platform_settings").select("config").eq("setting_key", "marketplace_home").maybeSingle(),
     supabase.from("marketing_campaigns").select("*").order("created_at", { ascending: false }).limit(100),
+    supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").order("created_at", { ascending: true }),
   ]);
   let vendorRows: LiveVendorRow[];
   if (!vendors.error) {
@@ -890,7 +921,7 @@ export async function loadLiveOperationsWorkspace() {
     documentsError = fallbackDocs.error;
 }
   if (documentsError) throw documentsError;
-  for (const result of [products, profiles]) if (result.error) throw result.error;
+  for (const result of [products, profiles, outlets]) if (result.error) throw result.error;
   if (homeConfig.error) console.error("Homepage merchandising is unavailable:", homeConfig.error.message);
   if (campaigns.error) console.error("Marketing campaigns are unavailable:", campaigns.error.message);
   const config = homeConfig.error ? null : homeConfig.data?.config as { featuredProductIds?: string[]; recommendationPopupEnabled?: boolean; maxFeatured?: number } | null;
@@ -923,7 +954,7 @@ export async function loadLiveOperationsWorkspace() {
       if (row.commission_percent != null) commercial[row.vendor_id] = { ...commercial[row.vendor_id], commissionPercent: Number(row.commission_percent) };
 }
   } catch { /* tables or columns not created yet: defaults apply */ }
-  return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documentsData, markups: liveMarkups, commercial, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
+  return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documentsData, outlets: (outlets.data || []) as LiveVendorOutletRow[], markups: liveMarkups, commercial, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
 }
 
 export async function saveLiveItemMarkup(productId: string, markupPercent: number): Promise<void> {
@@ -1968,14 +1999,26 @@ export async function createVendorAsOperations(input: {
   return { vendorId: result.vendorId, email: result.email || input.ownerEmail, documents: result.documents || 0 };
 }
 
-export async function listLiveOutlets() {
-  return commerceRequest({ action: "list_outlets" }) as Promise<{ outlets: Array<Record<string, unknown>> }>;
-}
-export async function createLiveOutlet(input: { name: string; address: string }) {
-  return commerceRequest({ action: "create_outlet", ...input }) as Promise<{ outlet: Record<string, unknown> }>;
-}
 export async function saveLiveOutletCertificate(input: { outletId: string; certificateNumber: string; certificateExpiry?: string }) {
   return commerceRequest({ action: "save_outlet_certificate", ...input });
+}
+
+export async function createLiveVendorOutlet(input: {
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  radiusKm: number;
+  certificateNumber: string;
+  certificateExpiry: string;
+}): Promise<LiveVendorOutletRow> {
+  const result = await commerceRequest({ action: "create_vendor_outlet", ...input }) as { outlet: LiveVendorOutletRow };
+  return result.outlet;
+}
+
+export async function reviewLiveVendorOutlet(outletId: string): Promise<LiveVendorOutletRow> {
+  const result = await commerceRequest({ action: "review_vendor_outlet", outletId }) as { outlet: LiveVendorOutletRow };
+  return result.outlet;
 }
 
 export async function uploadLiveCertificate(input: {
@@ -1986,9 +2029,6 @@ export async function uploadLiveCertificate(input: {
   expiryDate?: string;
   documentType?: "food_certificate" | "government_id" | "bank_details" | "address_proof";
 }) {
-  if (input.file.size <= 0) {
-    throw new Error(`"${input.file.name}" is empty (0 bytes). Please upload a valid certificate file.`);
-}
   const token = await getAccessToken();
   const form = new FormData();
   form.append("file", input.file);

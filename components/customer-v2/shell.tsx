@@ -32,8 +32,8 @@ export const CUSTOMER_PHONE_TABS: { key: string; label: string; icon: Icon }[] =
   { key: "Profile", label: "Profile", icon: UserRound },
 ];
 
-const PROFILE_PAGES = ["Profile", "Profile & food", "Wishlist", "Monthly requirement", "Ticket centre"];
-const ALIAS: Record<string, string> = { Schedules: "My schedule" };
+const PROFILE_PAGES = ["Profile", "Profile & food", "Wishlist", "Ticket centre"];
+const ALIAS: Record<string, string> = { Schedules: "My schedule", "Monthly requirement": "My quotations" };
 
 /** Page name as the menu knows it (legacy names keep working as deep links). */
 export const tabOf = (active: string) => ALIAS[active] ?? active;
@@ -44,7 +44,6 @@ const ACCOUNT_LINKS: [string, Icon][] = [
   ["Wishlist", Heart],
   ["Orders", Package],
   ["My schedule", CalendarDays],
-  ["Monthly requirement", ListChecks],
   ["My quotations", ClipboardCheck],
   ["Ticket centre", TicketCheck],
 ];

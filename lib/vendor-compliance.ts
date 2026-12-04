@@ -162,6 +162,22 @@ export function fssaiFieldProblem(fssai: string, required = false): string | nul
   return null;
 }
 
+export function certificationExpiryProblem(expiryDate: string, today: string): string | null {
+  const value = expiryDate.trim();
+  if (!value) return "Certification expiry date is required.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "Enter a valid certification expiry date.";
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    return "Enter a valid certification expiry date.";
+  }
+  if (value <= today) return "Certification expiry date must be a future date.";
+  return null;
+}
+
+export function outletCertificationProblem(certificateNumber: string, expiryDate: string, today: string): string | null {
+  return fssaiFieldProblem(certificateNumber, true) || certificationExpiryProblem(expiryDate, today);
+}
+
 export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 export const AADHAAR_PATTERN = /^\d{12}$/;
 

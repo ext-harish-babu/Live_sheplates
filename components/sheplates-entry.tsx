@@ -12,8 +12,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Toaster } from "@/components/ui/sonner";
-import { clearLoginFailures, loginPausedForMinutes, noteLoginFailure } from "@/lib/login-throttle";
-import { categories, categoryVisual, plans, vendors } from "@/lib/sheplates-data";
+import {clearLoginFailures, loginPausedForMinutes, noteLoginFailure } from "@/lib/login-throttle";
+import { TermsViewerDialog } from "@/components/vendor-compliance";
+import { VENDOR_TERMS_VERSION } from "@/lib/vendor-compliance";
+import {categories, categoryVisual, plans, vendors } from "@/lib/sheplates-data";
 import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
 import { passwordProblem } from "@/lib/password-rules";
 import {
@@ -22,6 +24,7 @@ import {
   isSupabaseConfigured,
   liveSignIn,
   liveSignInWithGoogle,
+  recordTermsAcceptance,
   liveSignOut,
   liveSignUp,
   resendVerificationEmail,
@@ -276,6 +279,13 @@ export function SheplatesEntry({
 
         const live = await getLiveAuthSession(preferredRole);
         if (cancelled || !live?.user) return;
+        try {
+          const acceptedAt = sessionStorage.getItem("sheplates_terms_accepted_at");
+          if (acceptedAt) {
+            sessionStorage.removeItem("sheplates_terms_accepted_at");
+            await recordTermsAcceptance(VENDOR_TERMS_VERSION, acceptedAt);
+          }
+        } catch {}
         const isEmailVerification = typeof window !== "undefined" && (
           window.location.hash.includes("type=signup") ||
           window.location.hash.includes("type=email_verification")
@@ -419,6 +429,8 @@ function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }
   const [changingEmail, setChangingEmail] = useState(false);
   const [newEmailInput, setNewEmailInput] = useState("");
   const [emailVerifiedNotice, setEmailVerifiedNotice] = useState(false);
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const liveMode = process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured();
 
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -444,6 +456,7 @@ function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }
       setPrivateAccount(false);
       setResetSent(false);
       setVerificationSent(false);
+      setAcceptedLegal(false);
       setEmailVerifiedNotice(Boolean(isVerified && audience === "team"));
     });
   }, [audience]);
@@ -597,6 +610,10 @@ useEffect(() => {
         passwordInputRef.current?.focus();
         return;
       }
+      if (audience === "customer" && !acceptedLegal) {
+        setError("Please agree to the Terms & Conditions to create an account.");
+        return;
+      }
     }
 
     setBusy(true);
@@ -654,7 +671,7 @@ useEffect(() => {
         if (typeof window !== "undefined") {
           sessionStorage.setItem("sheplates_oauth_audience", audience || "customer");
         }
-        const result = await liveSignUp({ name: name.trim(), email, password, role: registrationRole });
+        const result = await liveSignUp({ name: name.trim(), email, password, role: registrationRole, termsVersion: registrationRole === "customer" ? VENDOR_TERMS_VERSION : undefined });
         if (result.needsEmailVerification) {
           if ("remainingResends" in result && typeof result.remainingResends === "number") {
             setRemainingResends(result.remainingResends);
@@ -749,6 +766,10 @@ useEffect(() => {
   }
 
   async function handleGoogleSignIn() {
+    if (audience === "customer" && mode === "create" && !acceptedLegal) {
+      setError("Please agree to the Terms & Conditions to create an account.");
+      return;
+    }
     try {
       setBusy(true);
       setError("");
@@ -756,6 +777,8 @@ useEffect(() => {
       if (typeof window !== "undefined") {
         sessionStorage.setItem("sheplates_oauth_audience", audience || "customer");
         sessionStorage.setItem("sheplates_oauth_mode", mode);
+        if (audience === "customer" && mode === "create") sessionStorage.setItem("sheplates_terms_accepted_at", new Date().toISOString());
+        else sessionStorage.removeItem("sheplates_terms_accepted_at");
       }
       await liveSignInWithGoogle(targetRole);
     } catch (err) {
@@ -800,6 +823,12 @@ useEffect(() => {
                 : "Continue with Google"}
             </span>
           </button>
+            {audience === "customer" && mode === "login" && (
+              <p className="mt-2 text-center text-xs leading-5 text-stone-500">
+                New here? Continuing with Google creates your account and means you agree to the{" "}
+                <button type="button" onClick={() => setTermsOpen(true)} className="font-bold text-[#155F65] underline">Terms &amp; Conditions</button>.
+              </p>
+            )}
           <div className="relative my-4 text-center">
             <div className="absolute inset-0 flex items-center">
               <div className="w-full border-t border-stone-200" />
@@ -981,6 +1010,26 @@ mode === "login" ? (
           </InputField>
           {/* Supported verification flow: autoComplete="one-time-code" */}
           {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}
+          {mode === "create" && audience === "customer" && (
+            <label className="flex items-start gap-2.5 rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5 text-xs leading-5 text-stone-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acceptedLegal}
+                onChange={(event) => setAcceptedLegal(event.target.checked)}
+                className="mt-0.5 size-4 shrink-0 rounded border-stone-300 accent-[#155F65]"
+              />
+              <span>
+                I agree to the{" "}
+                <button
+                  type="button"
+                  onClick={(event) => { event.preventDefault(); event.stopPropagation(); setTermsOpen(true); }}
+                  className="font-bold text-[#155F65] underline hover:text-[#0F4A4F]"
+                >
+                  Terms &amp; Conditions
+                </button>.
+              </span>
+            </label>
+          )}
           {mode === "create" && audience === "team" && <div className="rounded-xl bg-amber-50 p-3 text-sm leading-6 text-amber-900"><b>Vendor registration only.</b> Operations and super-admin access is created by an existing super admin.</div>}
           {error && (
             <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">
@@ -1002,6 +1051,7 @@ mode === "login" ? (
       </>
     )}
     {audience === "team" && !verificationSent && <button onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setVerificationSent(false); }} className="mt-4 w-full text-center text-sm text-stone-500">{mode === "login" ? <>Not a vendor? <span className="font-black text-[#155F65]">Be part of our vendor team</span></> : <>Already registered? <span className="font-black text-[#155F65]">Sign in</span></>}</button>}
+  <TermsViewerDialog open={termsOpen} onClose={() => setTermsOpen(false)} title="Sheplates Terms & Conditions" onAccept={() => { setAcceptedLegal(true); setTermsOpen(false); }} />
   </div></DialogContent></Dialog>;
 }
 

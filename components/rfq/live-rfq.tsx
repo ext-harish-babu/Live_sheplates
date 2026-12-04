@@ -37,7 +37,7 @@ function useLoader<T>(load: () => Promise<T>, pollMs = 15_000) {
 
 /* ---------------------------------------------------------------- customer */
 
-export function LiveCustomerRfqs() {
+export function LiveCustomerRfqs({ onCreateNew }: { onCreateNew?: () => void } = {}) {
   const { data, error, busy, reload } = useLoader(loadCustomerRfqs);
   const [confirm, setConfirm] = useState(""); const [accepting, setAccepting] = useState("");
   const [uploading, setUploading] = useState("");
@@ -73,9 +73,15 @@ export function LiveCustomerRfqs() {
   return <div className="space-y-6">
     <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">RFP / RFQ TRACKING</p><h1 className="mt-1.5 text-xl font-black tracking-[-.03em]">Vendor participation &amp; quotations</h1>
       <p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Crown vendors whose service radius covers your address are invited. Compare their sealed offers and choose the winner yourself.</p></div>
-      <Button variant="outline" onClick={() => void reload()} disabled={busy} className="rounded-xl"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div>
+      <div className="flex flex-wrap items-center gap-2">
+        {onCreateNew && (
+          <Button type="button" onClick={onCreateNew} className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">
+            + New monthly requirement
+          </Button>
+        )}
+        <Button variant="outline" onClick={() => void reload()} disabled={busy} className="rounded-xl"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div></div>
     {error && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
-    {data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#155F65]" /><h3 className="mt-3 font-black">No monthly requirements yet</h3><p className="mx-auto mt-2 max-w-md text-sm text-stone-500">Publish one under Monthly requirement and eligible vendors near you will be invited.</p></div>}
+    {data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#155F65]" /><h3 className="mt-3 font-black">No monthly requirements yet</h3><p className="mx-auto mt-2 max-w-md text-sm text-stone-500">Create and publish a monthly requirement here to invite eligible local Crown vendors.</p>{onCreateNew && <Button type="button" onClick={onCreateNew} className="mt-4 rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">Create monthly requirement</Button>}</div>}
     {(data || []).map((r: CustomerRfq) => <section key={r.id} data-testid="rfq-card" aria-label={r.title} className="surface-card rounded-[28px] p-5">
       <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-black">{r.title}</h3><p className="mt-0.5 text-xs text-stone-500">{r.items.length} item{r.items.length === 1 ? "" : "s"} · quotes close {day(r.quoteDeadline)} · delivery {day(r.deliveryDate)} · {r.locality}</p></div><Chip status={r.status} /></div>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">

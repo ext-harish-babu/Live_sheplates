@@ -18,8 +18,8 @@ test("Super Admin has every Operations page, and no credits screen", async () =>
   await expect(menu().getByRole("button", { name: /credits/i })).toHaveCount(0);
 });
 
-test("the Vendors page has no 'Paused' tab", async () => {
-  await menu().getByRole("button", { name: "Vendors", exact: true }).first().click();
+test("the Vendors and Plans page lists vendors and has no 'Paused' tab", async () => {
+  await menu().getByRole("button", { name: /^Vendors and Plans/ }).first().click();
   const tabs = page.getByRole("tablist", { name: "Vendor status" });
   await expect(tabs).toBeVisible();
   await expect(tabs.getByRole("tab", { name: /^All/ })).toBeVisible();

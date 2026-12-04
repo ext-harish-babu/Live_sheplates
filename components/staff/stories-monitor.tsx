@@ -11,18 +11,22 @@ import { keepMonitorStatus, loadMonitorShorts, loadMonitorStatuses, loadMonitorS
 const FILTERS: [MonitorFilter, string][] = [["reported", "Reported"], ["newest", "Newest"], ["most_viewed", "Most viewed"]];
 const TILE = ["#D3E8E9", "#FFF4CF", "#eaf5ec", "#edf3fd", "#fdecef"];
 
-// Time until a story disappears: "23h 40m", "12 min", or "expired".
-function expiresIn(iso: string) {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return "expired";
-  const minutes = Math.max(1, Math.round(ms / 60000));
-  if (minutes < 60) return `in ${minutes} min`;
-  const hours = Math.floor(minutes / 60), rest = minutes % 60;
-  return rest ? `in ${hours}h ${rest}m` : `in ${hours}h`;
-}
 function ago(iso: string) {
   const minutes = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   return minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`;
+}
+
+function expiresIn(iso: string) {
+  const diffMs = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return "expired";
+  const minutes = Math.max(1, Math.round(diffMs / 60000));
+  if (minutes < 60) return `expires in ${minutes} min`;
+  if (minutes < 1440) {
+    const hours = Math.floor(minutes / 60);
+    const remMins = minutes % 60;
+    return remMins > 0 ? `expires in ${hours} h ${remMins} min` : `expires in ${hours} h`;
+  }
+  return `expires in ${Math.round(minutes / 1440)} d`;
 }
 
 export function StoriesMonitor() {
@@ -88,20 +92,20 @@ export function StoriesMonitor() {
 
     {tab === "statuses" && <>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order of statuses">{FILTERS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={filter === key} onClick={() => setFilter(key)} className={`h-10 rounded-full px-4 text-sm font-semibold ${filter === key ? "bg-[#EAF4F2] text-[#202827] ring-2 ring-[#155F65]" : "bg-white text-[#2F3C3F]"}`}>{label}{key === "reported" && summary ? ` · ${summary.reported}` : ""}</button>)}</div>
-      {loading ? <p role="status" className="text-sm text-[#55656A]">Loading statuses…</p> : statuses.length ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{statuses.map((item, index) => <article key={item.id} className="surface-card overflow-hidden rounded-3xl">
-        <div className="relative grid h-44 place-items-center" style={{ background: item.thumbUrl || item.kind === "photo" ? undefined : TILE[index % TILE.length] }}>
-          {item.thumbUrl || (item.kind === "photo" && item.mediaUrl) ? <img src={item.thumbUrl || item.mediaUrl} alt="" className="h-full w-full object-cover" /> : <Play className="size-10 text-[#55656A]" />}
+      {loading ? <p role="status" className="text-sm text-[#55656A]">Loading statuses…</p> : statuses.length ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{statuses.map((item, index) => <article key={item.id} className="surface-card flex flex-col overflow-hidden rounded-3xl">
+        <div className="relative isolate grid h-44 w-full shrink-0 place-items-center overflow-hidden" style={{ height: "11rem", flex: "0 0 11rem", background: item.thumbUrl || item.kind === "photo" ? undefined : TILE[index % TILE.length] }}>
+          {item.thumbUrl || (item.kind === "photo" && item.mediaUrl) ? <img src={item.thumbUrl || item.mediaUrl} alt="" className="h-full min-h-0 w-full object-cover" /> : <Play className="size-10 text-[#55656A]" />}
           {item.reportCount > 0 && <span className="absolute left-3 top-3 rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#b42332]">{item.reportCount} report{item.reportCount === 1 ? "" : "s"}</span>}
         </div>
-          <div className="min-w-0 space-y-2 p-4">
+          <div className="relative z-10 min-w-0 flex-1 space-y-2 bg-white p-4">
             <div className="break-words text-sm font-semibold">@{item.authorHandle} <span className="text-xs font-normal text-[#55656A]">· {ago(item.createdAt)}</span></div>
             {item.caption && <p className="break-words text-xs text-[#2F3C3F]">&ldquo;{item.caption}&rdquo;</p>}
             {item.lastReason && <p className="break-words text-xs text-[#b42332]">Reported: {item.lastReason}</p>}
-            <div className="flex min-w-0 items-start gap-1 text-xs text-[#55656A]"><Eye className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">Viewed {item.viewCount} times · expires {expiresIn(item.expiresAt)}</span></div>
-            <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:flex-wrap">
-              <button type="button" onClick={() => { setRemoving(item); setReason(item.lastReason || ""); }} className="h-9 min-w-0 rounded-full bg-white px-3 text-xs font-semibold text-[#b42332] ring-1 ring-[#f0c3c9] sm:px-4 sm:text-sm">Remove</button>
-              {item.reportCount > 0 && <button type="button" onClick={() => void keep(item)} className="h-9 min-w-0 rounded-full bg-white px-3 text-xs font-semibold ring-1 ring-[#DDE3E4] sm:px-4 sm:text-sm">Keep</button>}
-              <a href={item.mediaUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 min-w-0 items-center justify-center rounded-full bg-white px-3 text-xs font-semibold ring-1 ring-[#DDE3E4] sm:px-4 sm:text-sm">Open</a>
+            <div className="flex min-w-0 items-start gap-1 text-xs text-[#55656A]"><Eye className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">Viewed {item.viewCount} times · {expiresIn(item.expiresAt)}</span></div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" onClick={() => { setRemoving(item); setReason(item.lastReason || ""); }} className="h-9 rounded-full bg-white px-3.5 text-xs font-semibold text-[#b42332] ring-1 ring-[#f0c3c9] transition hover:bg-rose-50">Remove</button>
+              {item.reportCount > 0 && <button type="button" onClick={() => void keep(item)} className="h-9 rounded-full bg-white px-3.5 text-xs font-semibold ring-1 ring-[#DDE3E4] transition hover:bg-stone-50">Keep</button>}
+              <a href={item.mediaUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center justify-center rounded-full bg-white px-3.5 text-xs font-semibold ring-1 ring-[#DDE3E4] transition hover:bg-stone-50">Open</a>
             </div>
           </div>
       </article>)}</div> : <p className="rounded-3xl bg-white p-6 text-sm text-[#55656A]">{live ? (filter === "reported" ? "No reported statuses right now." : "No live statuses.") : "No statuses to show in demo mode."}</p>}

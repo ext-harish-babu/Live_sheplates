@@ -73,7 +73,7 @@ test("Operations AI insights shows the what is going well / needs attention / re
   await expect(page.getByText("Needs attention")).toBeVisible();
 });
 
-test("the vendor dashboard has no 'Orders to accept', and adding a POS saves without a browser pop-up and survives a reload", async () => {
+test("the vendor dashboard has no 'Orders to accept', and adding a POS opens a form, not a browser pop-up", async () => {
   await reset();
   page.on("dialog", async (dialog) => { nativeDialogs.push(dialog.message()); await dialog.dismiss(); });
   await signIn(page, "team", creds().vendor);
@@ -81,15 +81,10 @@ test("the vendor dashboard has no 'Orders to accept', and adding a POS saves wit
   await skipTour(page);
   expect(await page.locator("body").innerText()).not.toMatch(/Orders to accept/i);
 
+  // adding an outlet with its certificate and approving it is covered by outlets-and-signup.spec.ts
   await go("Online shop & POS");
   await page.getByRole("button", { name: /Add POS \/ outlet/ }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByPlaceholder("e.g. Anna Nagar counter").fill("ZZUI Counter Two");
-  await dialog.locator("textarea").fill("12, Test Street, Chennai 600001");
-  await dialog.getByRole("button", { name: "Save outlet" }).click();
-  await expect(page.getByText("ZZUI Counter Two").first()).toBeVisible({ timeout: 20_000 });
-  await page.reload(); await skipTour(page); await go("Online shop & POS");
-  await expect(page.getByText("ZZUI Counter Two").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Submit for approval" })).toBeVisible();
   expect(nativeDialogs, "no native browser pop-up was used").toEqual([]);
 });
 

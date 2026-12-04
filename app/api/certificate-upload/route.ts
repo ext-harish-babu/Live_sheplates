@@ -27,8 +27,8 @@ export async function POST(request: Request) {
   const expiryDate = String(form.get("expiryDate") || "").trim();
   if (expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
     const today = new Date().toISOString().slice(0, 10);
-    if (expiryDate < today) {
-      return NextResponse.json({ error: "Expiry date cannot be in the past." }, { status: 400 });
+    if (expiryDate <= today) {
+      return NextResponse.json({ error: "Certification expiry date must be a future date." }, { status: 400 });
     }
   }
   if (!(file instanceof File) || !vendorId) return NextResponse.json({ error: "Choose a certificate file." }, { status: 400 });

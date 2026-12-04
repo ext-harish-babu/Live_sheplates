@@ -35,8 +35,18 @@ export function PdfPreviewDialog({ doc, onClose }: { doc: { title: string; fileN
   </Dialog>;
 }
 
-/** The Sheplates Terms & Conditions, readable before accepting (shown to customers when they sign up). `onAccept` adds an "Accept & close" button. */
-export function TermsViewerDialog({ open, onClose, onAccept }: { open: boolean; onClose: () => void; onAccept?: () => void }) {
+/** Document viewer dialog for Terms & Conditions or Privacy Policy. `onAccept` adds an "Accept & close" button. */
+export function TermsViewerDialog({ open, onClose, onAccept,
+  title = "Sheplates Terms & Conditions",
+  docUrl = "/docs/sheplates-vendor-terms-v1.0.txt",
+  version = VENDOR_TERMS_VERSION,
+  effectiveDate = VENDOR_TERMS_EFFECTIVE,
+}: { open: boolean; onClose: () => void; onAccept?: () => void;
+  title?: string;
+  docUrl?: string;
+  version?: string;
+  effectiveDate?: string;
+}) {
     const [termsText, setTermsText] = useState("");
 
   useEffect(() => {
@@ -44,40 +54,40 @@ export function TermsViewerDialog({ open, onClose, onAccept }: { open: boolean; 
 
     let active = true;
 
-    fetch("/docs/sheplates-vendor-terms-v1.0.txt")
+    fetch(docUrl)
       .then((response) => {
-        if (!response.ok) throw new Error("Failed to load terms");
+        if (!response.ok) throw new Error("Failed to load document");
         return response.text();
       })
       .then((text) => {
         if (active) setTermsText(text);
       })
       .catch(() => {
-        if (active) toast.error("Could not load Terms & Conditions");
+        if (active) toast.error(`Could not load ${title}`);
       });
 
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, docUrl, title]);
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent data-testid="terms-viewer" className="max-h-[94vh] w-[95vw] max-w-4xl overflow-hidden rounded-[28px] p-0 sm:max-w-4xl">
       <div className="flex h-[85vh] flex-col">
         <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
           <div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><FileText className="size-5" /></div>
-            <div className="min-w-0"><DialogTitle className="text-lg font-black text-[#202827]">Sheplates Terms & Conditions</DialogTitle><DialogDescription className="text-xs text-stone-500">Version {VENDOR_TERMS_VERSION} · Effective Date: {VENDOR_TERMS_EFFECTIVE}</DialogDescription></div></div>
+            <div className="min-w-0"><DialogTitle className="text-lg font-black text-[#202827]">{title}</DialogTitle><DialogDescription className="text-xs text-stone-500">Version {version} · Effective Date: {effectiveDate}</DialogDescription></div></div>
         </div>
 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-5 sm:px-8">
   <h2 className="mb-2 text-xl font-black text-[#155F65]">
-    Sheplates Terms & Conditions
+    {title}
   </h2>
 
   <p className="mb-5 text-xs text-stone-500">
-    Version 1.0 · Effective Date: 7 October 2026
+    Version {version} · Effective Date: {effectiveDate}
   </p>
 
   <div className="whitespace-pre-wrap break-words text-sm leading-7 text-[#2F3C3F]">
-    {termsText || "Loading Terms & Conditions..."}
+    {termsText || `Loading ${title}...`}
         </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 bg-white px-5 py-3">
@@ -87,6 +97,19 @@ export function TermsViewerDialog({ open, onClose, onAccept }: { open: boolean; 
         </div>
     </DialogContent>
   </Dialog>;
+}
+
+/** In-app viewer for the Sheplates Privacy Policy. */
+export function PrivacyPolicyDialog({ open, onClose, onAccept }: { open: boolean; onClose: () => void; onAccept?: () => void }) {
+  return (
+    <TermsViewerDialog
+      open={open}
+      onClose={onClose}
+      onAccept={onAccept}
+      title="Sheplates Privacy Policy"
+      docUrl="/docs/sheplates-privacy-policy-v1.0.txt"
+    />
+  );
 }
 
 type UploadProps = { inputId: string; label: string; file: File | null; setFile: (file: File | null) => void; uploadLabel: string; onPreview: (file: File, title: string) => void; previewTitle: string };

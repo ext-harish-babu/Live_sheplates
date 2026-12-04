@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken, normalizeWhatsAppNumber, uploadLiveCertificate } from "@/lib/supabase";
 import { fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
@@ -300,8 +301,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       request.append("description", form.description);
       request.append("locality", form.locality);
       request.append("address", form.address);
-      request.append("latitude", String(Number(form.latitude)));
-      request.append("longitude", String(Number(form.longitude)));
+      // The pin decides which customers see the shop. It may be left blank, and is then found from the address.
+      let latNum = form.latitude.trim() === "" ? NaN : Number(form.latitude);
+      let lngNum = form.longitude.trim() === "" ? NaN : Number(form.longitude);
+      if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
+        const query = [form.address.trim(), form.locality.trim()].filter(Boolean).join(", ");
+        const place = query ? await fetch(`/api/geocode?q=${encodeURIComponent(query)}`).then(async (res) => res.ok ? await res.json() as { latitude?: number; longitude?: number } : null).catch(() => null) : null;
+        latNum = Number(place?.latitude);
+        lngNum = Number(place?.longitude);
+      }
+      if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || (latNum === 0 && lngNum === 0)) return setError("We could not find this address on the map. Pin the shop on the map, or enter its latitude and longitude.");
+      request.append("latitude", String(latNum));
+      request.append("longitude", String(lngNum));
       request.append("serviceRadiusKm", String(Number(form.radius)));
       request.append("contactName", form.contactName);
       request.append("contactPhone", contactPhone);
@@ -652,11 +663,44 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           updateForm("latitude", "");
           updateForm("longitude", "");
         }} className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold md:col-span-2">Address<textarea value={form.address} onChange={(event) => {
+        <div className="grid content-start gap-2 text-xs font-bold md:col-span-2">
+          <label className="grid content-start gap-1">
+            Address<textarea value={form.address} onChange={(event) => {
           updateForm("address", event.target.value);
           updateForm("latitude", "");
           updateForm("longitude", "");
         }} className={inputClass} /></label>
+        <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const trimmed = form.address.trim();
+                if (!trimmed) {
+                  toast.error("Please enter an address first.");
+                  return;
+                }
+                if (!form.latitude.trim() || !form.longitude.trim()) {
+                  try {
+                    const q = [trimmed, form.locality.trim()].filter(Boolean).join(", ");
+                    const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+                    const place = (await res.json()) as { latitude?: number; longitude?: number };
+                    if (res.ok && Number.isFinite(place.latitude) && Number.isFinite(place.longitude)) {
+                      updateForm("latitude", String(place.latitude));
+                      updateForm("longitude", String(place.longitude));
+                    }
+                  } catch {
+                    // Coordinates are optional; saving address proceeds even if geocode fails
+                  }
+                }
+                setNotice("Address Saved");
+                toast.success("Address Saved");
+              }}
+              className="inline-flex items-center justify-center rounded-xl bg-[#155F65] px-4 py-2 text-xs font-black text-white transition hover:bg-[#0F4A4F]"
+            >
+              Save address
+            </button>
+          </div>
+        </div>
         <P0VendorLocationPicker
           address={form.address}
           locality={form.locality}
@@ -667,11 +711,12 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
             updateForm("address", place.address);
             updateForm("latitude", String(place.latitude));
             updateForm("longitude", String(place.longitude));
-            setNotice(`Vendor pin saved: ${place.address}`);
+            setNotice("Address Saved");
+            toast.success("Address Saved");
           }}
         />
-        <label className="grid content-start text-xs font-bold">Latitude<input required type="number" step="any" min="-90" max="90" value={form.latitude} onChange={(event) => updateForm("latitude", event.target.value)} className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold">Longitude<input required type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} className={inputClass} /></label>
+        <label className="grid content-start text-xs font-bold">Latitude (optional)<input type="number" step="any" min="-90" max="90" value={form.latitude} onChange={(event) => updateForm("latitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
+        <label className="grid content-start text-xs font-bold">Longitude (optional)<input type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Service radius (km)<input required type="number" step="0.5" min="0.5" max="100" value={form.radius} onChange={(event) => updateForm("radius", event.target.value)} className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
         <UploadField label="Shop image (optional)" kind="image" file={shopImage} error={shopImageError} inputRef={shopImageInput} onPick={(f) => { setShopImage(f); setShopImageError(""); }} onClear={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} />

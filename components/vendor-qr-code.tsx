@@ -3,6 +3,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import QRCode from "qrcode";
 import Image from "next/image";
 import { QrCode, Download, Copy, Check, Sparkles, BadgeCheck, Store, MapPin } from "@/components/icons";
+import { Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { loadAgreementStatus } from "@/components/vendor-signing";
 import { isLiveSupabaseMode } from "@/lib/supabase";
@@ -560,7 +561,7 @@ export function VendorQrCode({
   vendorAddress,
   vendorBio,
   onOpenStore,
-  publicView = false,
+  customerView = false,
 }: {
   vendorId: string;
   vendorName: string;
@@ -571,7 +572,7 @@ export function VendorQrCode({
   vendorBio?: string;
   onOpenStore?: ((vendorId: string) => void) | (() => void);
   /** True when a customer is looking at a kitchen. Customers only see verified kitchens, and the signing records are private to the vendor and staff, so nothing is checked here. */
-  publicView?: boolean;
+  customerView?: boolean;
 }) {
   const [dataUrl, setDataUrl] = useState("");
   const [brochureUrl, setBrochureUrl] = useState("");
@@ -585,17 +586,20 @@ export function VendorQrCode({
   const resolvedLogo = vendor?.logoUrl || vendorLogo || "";
   const resolvedCategory = vendor?.category || vendorCategory || "Bakery";
   const resolvedAddress = vendor?.address || vendorAddress || "";
-  // QR access is enabled only after both agreements are accepted.
+  // QR access is enabled when viewing a verified/public store or after both agreements are accepted.
 useEffect(() => {
   let active = true;
 
   async function checkAgreements() {
+    if (customerView || vendor?.verification === "Verified") {
+      if (active) setAgreementStatus("accepted");
+      return;
+    }
+
     setAgreementStatus("loading");
 
     try {
-      if (publicView) {
-        if (active) setAgreementStatus("accepted");
-      } else if (isLiveSupabaseMode()) {
+      if (isLiveSupabaseMode()) {
         const result = await loadAgreementStatus(vendorId);
 
         if (active) {
@@ -620,7 +624,7 @@ useEffect(() => {
   return () => {
     active = false;
   };
-}, [vendorId, vendor?.termsAccepted, publicView]);
+}, [vendorId, vendor?.termsAccepted, vendor?.verification, customerView]);
 
  useEffect(() => {
     if (agreementStatus !== "accepted") {
@@ -711,6 +715,23 @@ useEffect(() => {
     }
   }, [onOpenStore, vendorId, shopUrl]);
 
+  const shareToFriends = useCallback(async () => {
+    if (!shopUrl) return;
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({
+          title: vendorName,
+          text: `Check out ${vendorName} on Sheplates`,
+          url: shopUrl,
+        });
+        return;
+      } catch {
+        // Fallback to copying link
+      }
+    }
+    copyLink();
+  }, [shopUrl, vendorName, copyLink]);
+
   const fileSlug = vendorName.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
 return (
   <div
@@ -720,31 +741,35 @@ return (
   
 {agreementStatus === "accepted" ? (
   <>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200/70 pb-4">
+    <div className={`flex flex-wrap items-center gap-3 border-b border-stone-200/70 pb-4 ${customerView ? "justify-center text-center" : "justify-between"}`}>
       <div>
-        <div className="flex items-center gap-2 text-[#202827]">
+        <div className={`flex items-center gap-2 text-[#202827] ${customerView ? "justify-center" : ""}`}>
           <QrCode className="size-5 text-[#155F65]" />
           <h3 className="text-lg font-black tracking-[-.02em]">
             Store QR Code
           </h3>
         </div>
-        <p className="mt-1 text-xs text-stone-500 sm:text-sm">
+        {!customerView && (
+          <p className="mt-1 text-xs text-stone-500 sm:text-sm">
           Share your unique store QR code with customers for instant access
           to your store, products and shopping experience.
         </p>
+        )}
       </div>
 
-      <div className="flex items-center gap-1.5 rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-bold text-[#155F65]">
+      {!customerView && (
+        <div className="flex items-center gap-1.5 rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-bold text-[#155F65]">
         <Sparkles className="size-3.5" />
         Direct Store Access
       </div>
+      )}
     </div>
 
-    <div className="mt-6 flex flex-col items-center gap-6 md:flex-row md:items-start">
+    <div className={`mt-6 flex flex-col items-center ${customerView ? "gap-5" : "gap-6 md:flex-row md:items-start"}`}>
 
       {/* QR Code */}
       <div className="flex shrink-0 flex-col items-center">
-        <div className="relative flex size-48 items-center justify-center rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
+        <div className="relative flex size-52 items-center justify-center rounded-2xl border border-stone-200 bg-white p-3.5 shadow-sm">
 
           <div className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 rounded-tl border-l-2 border-t-2 border-[#155F65]" />
           <div className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 rounded-tr border-r-2 border-t-2 border-[#155F65]" />
@@ -755,8 +780,8 @@ return (
             <Image
               src={dataUrl}
               alt={`QR code for ${vendorName}`}
-              width={160}
-              height={160}
+              width={176}
+              height={176}
               unoptimized
               className="size-full object-contain"
             />
@@ -767,13 +792,16 @@ return (
           )}
         </div>
 
-        <p className="mt-2 text-xs font-semibold text-stone-500">
+        <p className="mt-2.5 text-xs font-semibold text-stone-500">
           Scan to visit store
         </p>
       </div>
 
       {/* Store Link and Actions */}
-      <div className="min-w-0 w-full flex-1 space-y-4">
+      <div className={customerView ? "flex w-full justify-center" : "min-w-0 w-full flex-1 space-y-4"}>
+
+        {!customerView && (
+          <>
 
         <div className="space-y-1.5">
           <label className="block text-xs font-bold text-stone-600">
@@ -812,7 +840,21 @@ return (
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+        </>
+        )}
+
+        <div className={`flex flex-wrap items-center gap-2.5 ${customerView ? "w-full justify-center" : "pt-1"}`}>
+          {customerView ? (
+            <button
+              type="button"
+              onClick={() => void shareToFriends()}
+              className="inline-flex h-11 w-full max-w-[240px] items-center justify-center gap-2 rounded-full border-0 bg-[#155F65] px-6 text-sm font-bold text-white shadow-sm outline-none ring-0 transition hover:bg-[#0F4A4F] active:scale-[0.99]"
+            >
+              <Share2 className="size-4" />
+              Share to your friends
+            </button>
+          ) : (
+            <>
 
           {dataUrl && (
             <a
@@ -846,6 +888,8 @@ return (
             <span>Visit Store Now →</span>
           </button>
 
+        </>
+          )}
         </div>
       </div>
     </div>

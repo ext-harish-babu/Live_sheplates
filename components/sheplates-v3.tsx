@@ -11,7 +11,7 @@ import { errorMessage } from "@/lib/error-message";
 import { createPortal } from "react-dom";
 import type * as React from "react";
 import {
-  Activity, AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Bell, CalendarDays,
+  Activity, AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Bell, CalendarDays, Camera,
   Check, ClipboardCheck, FileCheck2, HeartPulse, Info,
   IndianRupee, LayoutDashboard, ListChecks, LocateFixed, LogOut, MapPin, Menu,
   MessageSquareText, Package, Pause, Percent, Play, Plus, RefreshCcw, Search, Send, Settings,
@@ -40,7 +40,7 @@ import { DownloadInvoiceButton, WeeklyStatements } from "@/components/invoice-bu
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
 import { WeeklyMenuManager, type PlanPreset } from "@/components/weekly-menu";
 import { dayPrice, isOrderable, orderItemLabel, parsePlanName, weekdayOfDate, withMarkup, type MenuCell } from "@/lib/weekly-menu";
-import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
+import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
 import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, readCatalogueText, rowProblems, type CatalogueDraftRow } from "@/lib/catalogue-import";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -74,16 +74,16 @@ import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
 import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
 import {
   acceptLiveThirdPartyDelivery, issueLiveThirdPartyDeliveryCode, verifyLiveThirdPartyDeliveryCode,
-  decideLiveVendorVerification, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
+  decideLiveVendorVerification, createLiveVendorOutlet, reviewLiveVendorOutlet, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, listLiveOutlets, createLiveOutlet, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup,
   loadLiveGuestVendorStore,
-  type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type MarketplaceDiagnostics,
+  type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type LiveVendorOutletRow, type MarketplaceDiagnostics,
   subscribeLiveNotifications,
 } from "@/lib/supabase";
 import {
@@ -262,7 +262,7 @@ export type Vendor = {
     requestedAt: string;
 };
 };
-type VendorOutlet = { id: string; name: string; address: string; latitude?: number; longitude?: number; radiusKm: number; openToday: boolean; certificateNumber?: string; certificateName?: string; certificateExpiry?: string };
+type VendorOutlet = { id: string; name: string; address: string; latitude?: number; longitude?: number; radiusKm: number; openToday: boolean; active?: boolean; certificateNumber?: string; certificateName?: string; certificateExpiry?: string };
 type Schedule = {
   id: string; customerEmail: string; productId: string; vendorId: string; startDate: string;
   endDate: string; recurrence: "Once" | "Daily" | "Weekly" | "Custom"; weekdays: string[];
@@ -604,7 +604,7 @@ const nav: Record<Role, string[]> = {
   customer: ["Marketplace", "Search", "Maps", "Schedules", "Food Drops", "Stories", "Profile", "Cart", "Wishlist", "My schedule", "Monthly requirement", "My quotations", "Orders", "Profile & food", "Ticket centre", "Notifications"],
   vendor: ["Dashboard", "AI insights", "Online shop & POS", "Store & radius", "Verification", "Catalog", "Food Drops", "Food Shorts", "Quote opportunities", "Orders", "Delivery team", "People followers", "Settlements", "Ticket centre", "Notifications"],
   operations: ["Command centre", "Notifications", "AI insights", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
-  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendor plans", "Item pricing", "Pricing policies", "Orders", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
+  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
 };
 const navIcons: Record<string, typeof Store> = {
   "Stories monitor": Play,
@@ -615,7 +615,7 @@ const navIcons: Record<string, typeof Store> = {
   "Command centre": LayoutDashboard, "Vendor onboarding": UserPlus, "Vendor verification": FileCheck2,
   "P0 Connect vendors": MapPinned,
   "Item pricing": Percent, "RFQ desk": ClipboardCheck, Cancellations: RefreshCcw, "Executive view": LayoutDashboard,
-  Users, Vendors: Store, "Vendor plans": WalletCards, "Pricing policies": Settings, "Audit log": Activity, "Ticket centre": TicketCheck, "AI insights": Sparkles, "Homepage & campaigns": Megaphone,
+  Users, "Vendors and Plans": WalletCards, "Pricing policies": Settings, "Audit log": Activity, "Ticket centre": TicketCheck, "AI insights": Sparkles, "Homepage & campaigns": Megaphone,
   Settlements: WalletCards, "Vendor payments": IndianRupee, Reports: FileSpreadsheet,
   Notifications: Bell,
 };
@@ -834,7 +834,7 @@ function complianceDocumentsFromLive(rows: Array<Record<string, unknown>> | unde
 };
       });
 }
-function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: string }, document?: Record<string, unknown>, documents?: Array<Record<string, unknown>>): Vendor {
+function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: string }, document?: Record<string, unknown>, documents?: Array<Record<string, unknown>>, outlets?: LiveVendorOutletRow[]): Vendor {
   const sortedDocs = [...(documents || [])].sort((a, b) => {
     const tA = new Date(String(a.updated_at || a.created_at || 0)).getTime();
     const tB = new Date(String(b.updated_at || b.created_at || 0)).getTime();
@@ -862,7 +862,20 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     termsAcceptedAt: row.terms_accepted_at || undefined,
     termsDocumentReference: row.terms_document_reference || undefined,
     documents: documents ? complianceDocumentsFromLive(sortedDocs) : undefined,
-};
+    outlets: outlets?.filter((outlet) => outlet.vendor_id === row.id).map((outlet) => ({
+      id: outlet.id,
+      name: outlet.name,
+      address: outlet.address,
+      latitude: Number(outlet.latitude),
+      longitude: Number(outlet.longitude),
+      radiusKm: Number(outlet.service_radius_km),
+      openToday: outlet.open_today,
+      active: outlet.active,
+      certificateNumber: outlet.certificate_number || undefined,
+      certificateExpiry: outlet.certificate_expiry || undefined,
+      certificateName: outlet.certificate_storage_path?.split("/").pop() || undefined,
+    })),
+  };
 }
 function productFromLive(row: LiveMenuItemRow): Product {
   return {
@@ -1852,7 +1865,7 @@ export function SheplatesV3() {
         const vendorMarkups = await loadLiveVendorMarkups().catch(() => ({} as Record<string, number>));
         if (!cancelled) setState((current) => {
           const existing = current.vendors.find((v) => v.id === syncSession.vendorId);
-          const live = vendorFromLive(workspace.vendor, { email: syncSession.email, name: syncSession.name }, workspace.document || undefined, workspace.documents as Array<Record<string, unknown>> | undefined);
+          const live = vendorFromLive(workspace.vendor, { email: syncSession.email, name: syncSession.name }, workspace.document || undefined, workspace.documents as Array<Record<string, unknown>> | undefined, workspace.outlets);
           if (!live.logoUrl && existing?.logoUrl) live.logoUrl = existing.logoUrl;
           if (!live.bannerUrl && existing?.bannerUrl) live.bannerUrl = existing.bannerUrl;
           if (!live.ownerRole && existing?.ownerRole) live.ownerRole = existing.ownerRole;
@@ -1878,7 +1891,7 @@ export function SheplatesV3() {
             const profile = workspace.profiles.find((item) => item.vendor_id === row.id || item.id === row.owner_id);
             const own = workspace.documents.filter((item) => item.vendor_id === row.id);
             const terms = workspace.commercial?.[row.id];
-            const built = vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>);
+            const built = vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>, workspace.outlets);
             return terms ? { ...built, ...(terms.commissionPercent != null ? { commissionPercent: terms.commissionPercent } : {}), ...(terms.gstMode ? { gstMode: normalizeGstMode(terms.gstMode, row.category) } : {}), ...(terms.deliveryFeeOverride != null ? { deliveryFeeOverride: terms.deliveryFeeOverride } : {}) } : built;
     }),
             products: workspace.products.map(productFromLive),
@@ -2520,7 +2533,7 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
     } catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); }
 }
 return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><div className="flex items-center gap-4"><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[#155F65]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions hidden={Number.isFinite(coords.lat)} query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={() => void saveOnboardingAddress()} disabled={mapBusy} className="h-11 rounded-xl bg-[#155F65]"><Check />Save address</Button></div>{address.trim().length >= 3 && !Number.isFinite(coords.lat) && <p role="status" data-testid="address-not-saved" className="rounded-2xl bg-[#FFF4CF] p-3 text-sm font-semibold text-[#795900]">Your address is typed but not saved yet. Choose one of the suggestions, or tap "Find typed address", then check the pin on the map.</p>}<MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input ref={householdRef} id="customer-household-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field></div>}
-  {step === 2 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Food preferences</h2><Field label="Diet"><Select value={diet} onValueChange={setDiet}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STANDARD_DIETS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><ChoiceGroup label="Allergies" options={STANDARD_ALLERGIES as unknown as string[]} value={allergies} setValue={setAllergies} /><ChoiceGroup label="Health goals" options={STANDARD_GOALS as unknown as string[]} value={goals} setValue={setGoals} /><Field label="Household size"><input ref={householdStep2Ref} id="customer-household-step2-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field><Field label="Dislikes or instructions"><input value={dislikes} onChange={(e) => setDislikes(e.target.value)} className={inputClass} placeholder="Example: no coriander, mild spice" /></Field></div>}
+  {step === 2 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Food preferences</h2><Field label="Diet"><Select value={diet} onValueChange={setDiet}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STANDARD_DIETS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><ChoiceGroup label="Allergies" options={STANDARD_ALLERGIES as unknown as string[]} value={allergies} setValue={setAllergies} includeNone /><ChoiceGroup label="Health goals" options={STANDARD_GOALS as unknown as string[]} value={goals} setValue={setGoals} includeNone /><Field label="Household size"><input ref={householdStep2Ref} id="customer-household-step2-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field><Field label="Dislikes or instructions"><input value={dislikes} onChange={(e) => setDislikes(e.target.value)} className={inputClass} placeholder="Example: no coriander, mild spice" /></Field></div>}
   {step === 3 && <div className="mt-5"><h2 className="text-lg font-black">Review your food profile</h2><div className="mt-5 space-y-3 rounded-2xl bg-[#EEF2F2] p-5 text-sm"><Review label="Address" value={address} /><Review label="Household" value={`${household} people`} /><Review label="Diet" value={diet} /><Review label="Allergies" value={allergies.join(", ") || "None selected"} /><Review label="Goals" value={goals.join(", ") || "None selected"} /></div><div className="mt-4 space-y-3 rounded-2xl border border-stone-200 bg-white p-4"><div><h3 className="text-sm font-black">Customer account privacy</h3><p className="mt-1 text-xs leading-5 text-stone-500">Choose whether other customers can follow you directly or need your approval first.</p></div><div className="grid gap-2 sm:grid-cols-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><b className="block text-sm">Public</b><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><b className="block text-sm">Private</b><span className="mt-1 block text-xs text-stone-500">Approve follow requests before they follow you.</span></button></div></div><div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900"><b>Important:</b> calorie and nutrition values are estimates, not medical advice. Verify labels and allergens with the vendor.</div></div>}
   {step === 3 && <div className="mt-4 rounded-2xl border border-stone-200 bg-white p-4" data-testid="customer-terms">
     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><h3 className="text-sm font-black">Terms &amp; Conditions</h3><p className="mt-1 text-xs leading-5 text-stone-500">Please read how ordering, payment, cancellation and delivery work on Sheplates before you start.</p></div><Button type="button" variant="outline" size="sm" onClick={() => setTermsOpen(true)} className="shrink-0 rounded-xl"><FileText className="size-4" />Read Terms &amp; Conditions</Button></div>
@@ -2530,7 +2543,16 @@ return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div classNam
   <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 3 ? <Button onClick={continueSetup} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : <Button onClick={finish} disabled={!termsAccepted} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><Check />Save profile</Button>}</div></div></div></div>;
 }
 
-function ChoiceGroup({ label, options, value, setValue }: { label: string; options: string[]; value: string[]; setValue: (next: string[]) => void }) { return <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">{label}</div><div className="flex flex-wrap gap-2">{options.map((option) => <button type="button" key={option} onClick={() => setValue(value.includes(option) ? value.filter((x) => x !== option) : [...value, option])} className={`rounded-full border px-3 py-2 text-sm font-bold ${value.includes(option) ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : "bg-white text-stone-500"}`}>{option}</button>)}</div></div>; }
+function ChoiceGroup({ label, options, value, setValue, includeNone = false }: { label: string; options: string[]; value: string[]; setValue: (next: string[]) => void; includeNone?: boolean }) { return <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">{label}</div><div className="flex flex-wrap gap-2">{includeNone && (
+      <button
+        type="button"
+        onClick={() => setValue([])}
+        className={`rounded-full border px-3 py-2 text-sm font-bold ${value.length === 0 ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : "bg-white text-stone-500"}`}
+      >
+        None
+      </button>
+    )}
+    {options.map((option) => <button type="button" key={option} onClick={() => setValue(value.includes(option) ? value.filter((x) => x !== option) : [...value, option])} className={`rounded-full border px-3 py-2 text-sm font-bold ${value.includes(option) ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : "bg-white text-stone-500"}`}>{option}</button>)}</div></div>; }
 function Review({ label, value }: { label: string; value: string }) { return <div className="sp-review flex min-w-0 justify-between gap-4 border-b border-stone-200/70 pb-3 last:border-0 last:pb-0"><span className="shrink-0 text-stone-500">{label}</span><b className="min-w-0 wrap-break-word text-right">{value}</b></div>; }
 function OrderDetail({ label, value }: { label: string; value: React.ReactNode }) { return <div className="flex h-full min-h-20 min-w-0 flex-col items-start gap-2 rounded-2xl border border-stone-100 bg-stone-50/80 px-3.5 py-3"><span className="text-[11px] font-black uppercase tracking-wide text-stone-500">{label}</span><b className="min-w-0 w-full wrap-break-word text-left text-sm leading-5 text-stone-800">{value}</b></div>; }
 
@@ -2627,7 +2649,7 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
       close?.();
     } catch (caught) { toast.error(errorMessage(caught, "Application could not be submitted")); } finally { setBusy(false); }
 }
-  async function persistOnboardingDraft(nextStep: number, finalize = false) {
+  async function persistOnboardingDraft(nextStep: number, finalize = false, addressOverride?: string, pin?: { lat: number; lng: number }) {
     if (operationsCreated || !isLiveSupabaseMode()) return;
       const token = await getAccessToken();
         if (!token) return;
@@ -2646,9 +2668,9 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
           ownerRole: form.ownerRole || "Proprietor",
           phone: form.phone,
           email: form.ownerEmail,
-          address: form.address,
-          latitude: form.lat,
-          longitude: form.lng,
+          address: addressOverride ?? form.address,
+          latitude: pin?.lat ?? form.lat,
+          longitude: pin?.lng ?? form.lng,
           radiusKm: form.radius,
           delivery: form.delivery,
           pickup: form.pickup,
@@ -2718,6 +2740,7 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
 }
   function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
+  const [savingAddress, setSavingAddress] = useState(false);
   async function saveStoreAddress() {
     const trimmed = form.address.trim();
     if (!trimmed) {
@@ -2726,21 +2749,31 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
       return toast.error("Enter the store address first");
 }
     setAddressError("");
-    if (!Number.isFinite(form.lat) || !Number.isFinite(form.lng)) {
-      setMapBusy(true);
+    setSavingAddress(true);
       try {
-        const place = await findLocation({ address: trimmed });
-        set("address", place.address);
-        set("lat", place.latitude);
-        set("lng", place.longitude);
-  } catch {
-        // Keep manually entered store address even if geocoding is unavailable.
+      // No pin yet: find it from the typed address, so the vendor is not stopped at the end for a missing location.
+      let pin: { lat: number; lng: number } | undefined;
+      let address = trimmed;
+      if (!Number.isFinite(form.lat) || !Number.isFinite(form.lng)) {
+        try {
+          const place = await findLocation({ address: trimmed });
+          pin = { lat: place.latitude, lng: place.longitude };
+          address = place.address || trimmed;
+          set("address", address);
+          set("lat", place.latitude);
+          set("lng", place.longitude);
+        } catch {
+          // keep the typed address; the pin can still be set on the map
+        }
+      }
+      await persistOnboardingDraft(step, false, address, pin);
+      toast.success("Address saved");
+} catch (error) {
+      toast.error(errorMessage(error, "Address could not be saved"));
     } finally {
-        setMapBusy(false);
-}
-}
-    toast.success("Store address saved");
-}
+      setSavingAddress(false);
+    }
+  }
   return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[#EEF2F2] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}<div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Food certification"][step - 1]}</h1></div>
   {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2">
     <Field label="Business name">
@@ -2755,7 +2788,7 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
       <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-28 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
       {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
     </Field>
-    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
 {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-3"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /><div className="surface-card-muted rounded-3xl p-5"><Store className="text-[#155F65]" /><h3 className="mt-4 font-black">Operating duration: 7 hours</h3><p className="mt-2 text-sm leading-6 text-stone-500">No fixed opening or closing time was provided.</p><p className="mt-3 text-xs font-bold text-stone-500">Closed until verified. After approval, you can open or close for the day without changing your profile.</p></div></div>}
   {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[#155F65] underline">Vendor Terms &amp; Conditions</button>. The button below stays off until this is ticked.</label></div>}
@@ -2822,8 +2855,8 @@ function CustomerArea({
 }) {
   if (active === "Cart") return <CartView session={session} state={state} setState={setState} navigate={navigate} />;
   if (active === "My schedule") return <SchedulesV4 session={session} state={state} setState={setState} navigate={navigate} />;
-  if (active === "Monthly requirement") return <RequirementsV4 session={session} state={state} setState={setState} />;
-  if (active === "My quotations") return isLiveSupabaseMode() ? <LiveCustomerRfqs /> : <CustomerQuotesV4 session={session} state={state} setState={setState} />;
+  if (active === "Monthly requirement") return <CustomerQuotationsHub session={session} state={state} setState={setState} initialTab="new" />;
+  if (active === "My quotations") return <CustomerQuotationsHub session={session} state={state} setState={setState} />;
   if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="customer" />;
   if (active === "Profile & food") return <CustomerProfileV4 session={session} state={state} setState={setState} />;
   if (active === "Ticket centre") return <TicketCentre session={session} state={state} setState={setState} />;
@@ -2950,21 +2983,50 @@ function Marketplace({
   const [refreshing, setRefreshing] = useState(false);
   const [diagnostics, setDiagnostics] = useState<MarketplaceDiagnostics | null>(null);
   const [catalogueError, setCatalogueError] = useState("");
-  const [maxPrice, setMaxPrice] = useState(profile.agentMemory?.lastBudget || 0);
-  const [maxCalories, setMaxCalories] = useState(profile.agentMemory?.calorieTarget || 0);
-  const [minProtein, setMinProtein] = useState(profile.agentMemory?.minProtein || 0);
-  const [dietary, setDietary] = useState("All");
-  const [sortBy, setSortBy] = useState("Recommended");
-  const [deliveryDate, setDeliveryDate] = useState(tomorrow());
-  const [periodDays, setPeriodDays] = useState(1);
-  const [draftMaxPrice, setDraftMaxPrice] = useState(profile.agentMemory?.lastBudget || 0);
-  const [draftMaxCalories, setDraftMaxCalories] = useState(profile.agentMemory?.calorieTarget || 0);
-  const [draftMinProtein, setDraftMinProtein] = useState(profile.agentMemory?.minProtein || 0);
-  const [draftDietary, setDraftDietary] = useState("All");
-  const [draftSortBy, setDraftSortBy] = useState("Recommended");
-  const [draftDeliveryDate, setDraftDeliveryDate] = useState(tomorrow());
-  const [draftPeriodDays, setDraftPeriodDays] = useState(1);
+  const filterStorageKey = `sheplates_marketplace_filters_${session.email}`;
+  const savedFilters = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.sessionStorage.getItem(filterStorageKey);
+      return raw ? (JSON.parse(raw) as {
+        maxPrice?: number;
+        maxCalories?: number;
+        minProtein?: number;
+        dietary?: string;
+        sortBy?: string;
+        deliveryDate?: string;
+        periodDays?: number;
+      }) : null;
+    } catch {
+      return null;
+    }
+  }, [filterStorageKey]);
+  const initialMaxPrice = savedFilters?.maxPrice ?? (profile.agentMemory?.lastBudget || 0);
+  const initialMaxCalories = savedFilters?.maxCalories ?? (profile.agentMemory?.calorieTarget || 0);
+  const initialMinProtein = savedFilters?.minProtein ?? (profile.agentMemory?.minProtein || 0);
+  const initialDietary = savedFilters?.dietary ?? "All";
+  const initialSortBy = savedFilters?.sortBy ?? "Recommended";
+  const initialDeliveryDate = savedFilters?.deliveryDate && savedFilters.deliveryDate >= tomorrow() ? savedFilters.deliveryDate : tomorrow();
+  const initialPeriodDays = savedFilters?.periodDays ?? 1;
+
+  const [maxPrice, setMaxPrice] = useState(initialMaxPrice);
+  const [maxCalories, setMaxCalories] = useState(initialMaxCalories);
+  const [minProtein, setMinProtein] = useState(initialMinProtein);
+  const [dietary, setDietary] = useState(initialDietary);
+  const [sortBy, setSortBy] = useState(initialSortBy);
+  const [deliveryDate, setDeliveryDate] = useState(initialDeliveryDate);
+  const [periodDays, setPeriodDays] = useState(initialPeriodDays);
+
+  const [draftCategory, setDraftCategory] = useState(category);
+  const [draftMaxPrice, setDraftMaxPrice] = useState(initialMaxPrice);
+  const [draftMaxCalories, setDraftMaxCalories] = useState(initialMaxCalories);
+  const [draftMinProtein, setDraftMinProtein] = useState(initialMinProtein);
+  const [draftDietary, setDraftDietary] = useState(initialDietary);
+  const [draftSortBy, setDraftSortBy] = useState(initialSortBy);
+  const [draftDeliveryDate, setDraftDeliveryDate] = useState(initialDeliveryDate);
+  const [draftPeriodDays, setDraftPeriodDays] = useState(initialPeriodDays);
   const [dateFilterError, setDateFilterError] = useState("");
+  useEffect(() => { setDraftCategory(category); }, [category]);
 
   function validatePlanningDate(value: string): string {
     if (!value) return "Please choose a planning date.";
@@ -2982,6 +3044,7 @@ function Marketplace({
         return;
 }
     setDateFilterError("");
+    setCategory(draftCategory);
     setMaxPrice(draftMaxPrice);
     setMaxCalories(draftMaxCalories);
     setMinProtein(draftMinProtein);
@@ -2989,6 +3052,22 @@ function Marketplace({
     setSortBy(draftSortBy);
     setDeliveryDate(draftDeliveryDate);
     setPeriodDays(draftPeriodDays);
+    try {
+      window.sessionStorage.setItem(
+        filterStorageKey,
+        JSON.stringify({
+          maxPrice: draftMaxPrice,
+          maxCalories: draftMaxCalories,
+          minProtein: draftMinProtein,
+          dietary: draftDietary,
+          sortBy: draftSortBy,
+          deliveryDate: draftDeliveryDate,
+          periodDays: draftPeriodDays,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
     setFiltersOpen(false);
     toast.success("Filters applied");
 }
@@ -2996,6 +3075,12 @@ function Marketplace({
   function clearAllFilters(clearQueryToo = false) {
     const defDate = tomorrow();
     setDateFilterError("");
+    try {
+      window.sessionStorage.removeItem(filterStorageKey);
+    } catch {
+      // ignore storage errors
+    }
+    setDraftCategory("All");
     setDraftMaxPrice(0);
     setDraftMaxCalories(0);
     setDraftMinProtein(0);
@@ -3007,6 +3092,10 @@ function Marketplace({
     setMaxCalories(0);
     setMinProtein(0);
     setDietary("All");
+    setRadiusKm(0);
+    setWantDelivery(false);
+    setWantPickup(false);
+    setMinRating(0);
     setSortBy("Recommended");
     setDeliveryDate(defDate);
     setPeriodDays(1);
@@ -3015,6 +3104,7 @@ function Marketplace({
 }
 
   const hasPendingFilterChanges =
+    draftCategory !== category ||
     draftMaxPrice !== maxPrice ||
     draftMaxCalories !== maxCalories ||
     draftMinProtein !== minProtein ||
@@ -3203,9 +3293,47 @@ function Marketplace({
 
   // The Vegetarian / Non-vegetarian / Contains egg choices come from the mark each vendor set on the product (never guessed), so a product with
   // no mark is never listed as vegetarian. Other dietary tags (for example "High protein") still filter by tag.
-  const foodTypeOptions = FOOD_TYPES.filter((type) => serviceable.some((product) => product.foodType === type.value));
-  const tagOptions = Array.from(new Set(serviceable.flatMap((product) => product.dietaryTags))).filter((tag) => tag && tag !== "ai-estimate" && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
+  // Available filter options update dynamically according to the selected category (draftCategory).
+  const categoryScopedProducts = useMemo(
+    () => serviceable.filter((product) => groupMatches(draftCategory, product.category)),
+    [serviceable, draftCategory],
+  );
+  const foodTypeOptions = FOOD_TYPES.filter((type) => categoryScopedProducts.some((product) => product.foodType === type.value));
+  const tagOptions = Array.from(new Set(categoryScopedProducts.flatMap((product) => product.dietaryTags))).filter((tag) => tag && tag !== "ai-estimate" && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
   const dietaryOptions = [...foodTypeOptions.map((type) => type.label), ...tagOptions];
+  const hasCalorieData = draftCategory === "All" || categoryScopedProducts.some((p) => p.calories > 0);
+  const hasProteinData = draftCategory === "All" || categoryScopedProducts.some((p) => p.protein > 0);
+  const sortOptions = useMemo(() => {
+    const opts = ["Recommended", "Nearest", "Top rated", "Price low"];
+    if (hasProteinData) opts.push("Protein high");
+    if (hasCalorieData) opts.push("Calories low");
+    return opts;
+  }, [hasProteinData, hasCalorieData]);
+  const quickBudgetOptions = useMemo(() => {
+    const defaults = [150, 300, 500, 1000];
+    if (!categoryScopedProducts.length) return defaults;
+    const prices = categoryScopedProducts.map((p) => finalPrice(p, state)).filter((p) => p > 0);
+    if (!prices.length) return defaults;
+    const minP = Math.min(...prices);
+    const maxP = Math.max(...prices);
+    const tiers = [100, 150, 300, 500, 1000, 2000].filter((t) => t >= minP && (t <= maxP || t === [100, 150, 300, 500, 1000, 2000].find((x) => x >= maxP)));
+    return tiers.length ? tiers.slice(0, 4) : defaults;
+  }, [categoryScopedProducts, state]);
+
+  function handleDraftCategoryChange(nextCategory: string) {
+    setDraftCategory(nextCategory);
+    const nextScoped = serviceable.filter((p) => groupMatches(nextCategory, p.category));
+    const nextFoodTypes = FOOD_TYPES.filter((type) => nextScoped.some((p) => p.foodType === type.value)).map((t) => t.label);
+    const nextTags = Array.from(new Set(nextScoped.flatMap((p) => p.dietaryTags))).filter((tag) => tag && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
+    const nextDietaryOpts = [...nextFoodTypes, ...nextTags];
+    if (draftDietary !== "All" && !nextDietaryOpts.includes(draftDietary)) setDraftDietary("All");
+    const nextHasCalories = nextCategory === "All" || nextScoped.some((p) => p.calories > 0);
+    const nextHasProtein = nextCategory === "All" || nextScoped.some((p) => p.protein > 0);
+    if (!nextHasCalories) setDraftMaxCalories(0);
+    if (!nextHasProtein) setDraftMinProtein(0);
+    if ((draftSortBy === "Calories low" && !nextHasCalories) || (draftSortBy === "Protein high" && !nextHasProtein)) setDraftSortBy("Recommended");
+  }
+
   const matchesDietary = (product: Product, choice: string) => {
     const type = FOOD_TYPES.find((item) => item.label === choice);
     return type ? product.foodType === type.value : product.dietaryTags.includes(choice);
@@ -3321,8 +3449,7 @@ function Marketplace({
       <div className="k-pr-act">
         <div className="k-pr-price"><b>{money(finalPrice(product, state))}</b><span>per pack</span></div>
         <div className="k-pr-btns">
-          <button type="button" className="btn xs" onClick={() => addToCart(product)}><ShoppingCart className="size-4" />Add</button>
-          <button type="button" className="btn xs sec" onClick={() => openProduct(product)}><CalendarDays className="size-4" />Plan</button>
+          <button type="button" className="btn xs" onClick={() => openProduct(product)}>Schedule</button>
           <button type="button" onClick={() => setState((s) => ({ ...s, wishlist: isWishlisted ? s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...s.wishlist] }))} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} className={`ibtn sm round${isWishlisted ? " o" : ""}`}><Heart className="size-5" /></button>
       </div>
       </div>
@@ -3345,10 +3472,21 @@ function Marketplace({
       <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); }} />
       <SubCategoryChips category={category} subs={subOptions} sub={sub} total={subTotal} onSelect={(key) => setSubPick({ category, sub: key })} />
     </>}
-    {view === "search" ? <div className="k-search-layout">
+    {view === "search" ? <>
+      <div className="k-search-layout">
       <aside className={`k-filters sh${filtersOpen ? " open" : ""}`} aria-label="Filters"><div className="k-filters-head"><h2>Filters</h2><button type="button" className="k-filters-x" onClick={() => setFiltersOpen(false)} aria-label="Close filters"><X className="size-5" /></button></div>
       <div className="grid gap-3">
-        <Field label="Radius"><Select value={String(radiusKm)} onValueChange={(value) => setRadiusKm(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">Any distance</SelectItem>{[1, 2, 5, 10].map((km) => <SelectItem key={km} value={String(km)}>Within {km} km</SelectItem>)}</SelectContent></Select></Field>
+        <Field label="Category">
+            <Select value={draftCategory} onValueChange={handleDraftCategoryChange}>
+              <SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All categories</SelectItem>
+                {MARKET_GROUPS.map((group) => <SelectItem key={group.key} value={group.key}>{group.key}</SelectItem>)}
+                {draftCategory !== "All" && !MARKET_GROUPS.some((g) => g.key === draftCategory) && <SelectItem value={draftCategory}>{draftCategory}</SelectItem>}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Radius"><Select value={String(radiusKm)} onValueChange={(value) => setRadiusKm(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">Any distance</SelectItem>{[1, 2, 5, 10].map((km) => <SelectItem key={km} value={String(km)}>Within {km} km</SelectItem>)}</SelectContent></Select></Field>
         <fieldset className="grid gap-2"><legend className="mb-1 text-xs font-black uppercase tracking-wider text-stone-500">Delivery / fulfilment</legend>
           <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={wantDelivery} onChange={(e) => setWantDelivery(e.target.checked)} className="size-4 accent-[#155F65]" />Home delivery</label>
           <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={wantPickup} onChange={(e) => setWantPickup(e.target.checked)} className="size-4 accent-[#155F65]" />Self pickup</label>
@@ -3377,21 +3515,21 @@ max="10000" step="1" value={draftMaxPrice
 || ""} onChange={(e) => 
 setDraftMaxPrice(clampFilter(e.target.value, 10000))}
 placeholder="Any ₹ (up to 10,000)" className={inputClass} /></Field>
-        <Field label="Max calories / pack"><input type="number" inputMode="numeric" min="0" 
+          {hasCalorieData && <Field label="Max calories / pack"><input type="number" inputMode="numeric" min="0" 
 max="3000" step="1" value={draftMaxCalories
 || ""} onChange={(e) => 
 setDraftMaxCalories(clampFilter(e.target.value, 3000))}
-placeholder="Any kcal (up to 3,000)" className={inputClass} /></Field>
-        <Field label="Min protein"><input type="number" inputMode="numeric" min="0" 
+placeholder="Any kcal (up to 3,000)" className={inputClass} /></Field>}
+          {hasProteinData && <Field label="Min protein"><input type="number" inputMode="numeric" min="0" 
 max="150" step="1" value={draftMinProtein
 || ""} onChange={(e) => 
 setDraftMinProtein(clampFilter(e.target.value, 150))}
-placeholder="Any grams (up to 150)" className={inputClass} /></Field>
-        <Field label="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></Field>
-        <Field label="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{["Recommended", "Nearest", "Top rated", "Price low", "Protein high", "Calories low"].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
+placeholder="Any grams (up to 150)" className={inputClass} /></Field>}
+          {dietaryOptions.length > 0 && <Field label="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></Field>}
+          <Field label="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
         <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-black text-stone-500">Quick:</span>
-            {[150, 300, 500, 1000].map((budget) => {
+            {quickBudgetOptions.map((budget) => {
               const selectedBudget = draftMaxPrice === budget;
   return (
                 <button key={budget} type="button"
@@ -3435,10 +3573,11 @@ placeholder="Any grams (up to 150)" className={inputClass} /></Field>
       {!visible.length && !kitchenHits.length && !dropHits.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => 
 clearAllFilters(true)} 
 variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[#155F65]"><LocateFixed />Detect my location</Button>} />)}
-    </div></div> : <>
+    </div></div>
+    </> : <>
     <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<PromoBanner onShop={() => navigate("Food Drops")} />} />
-    <VendorRow title="Nearby kitchens" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
+    <VendorRow title="Nearby Businesses" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <VendorRow title="Home Meals" vendors={popularVendors.filter((v) => v.category === "Home food")} state={state} profile={profile} onOpen={openVendor} />
 
       <TasteOnboardingBanner state={state} setState={setState} session={session} />
@@ -3631,22 +3770,10 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
     {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#EEF2F2] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#EEF2F2] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p><div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+  const [selected, setSelected] = useState<Product | null>(null);
   const items = state.wishlist.filter((w) => w.customerEmail === session.email);
   function remove(productId: string) {
     setState((s) => ({ ...s, wishlist: s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === productId)) }));
-}
-  async function addToCart(product: Product) {
-  const own = state.cart.filter((item) => item.customerEmail === session.email);
-  const existing = own.find((item) => item.productId === product.id && !item.foodDropId);
-  const nextOwn = existing ? own.map((item) => item.id === existing.id ? { ...item, quantity: item.quantity + 1 } : item) : [{ id: id("CART"), customerEmail: session.email, productId: product.id, quantity: 1 }, ...own];
-  setState((current) => ({ ...current, cart: [...current.cart.filter((item) => item.customerEmail !== session.email), ...nextOwn] }));
-      try {
-      if (isLiveSupabaseMode()) {
-      const saved = await syncLiveCart({ items: nextOwn.map((item) => ({ productId: item.productId, quantity: item.quantity, foodDropId: item.foodDropId })) });
-      if (saved.snapshot) setState((current) => mergeLiveCommerce(current, saved.snapshot as LiveCommerceStateSnapshot, session));
-}
-    toast.success(`${product.name} added to cart`);
-    } catch (error) { toast.error(errorMessage(error, "Cart could not be saved")); }
 }
   return <div className="space-y-6"><Heading eyebrow="SAVED FOR LATER" title="Your wishlist" body="Products you've liked while browsing the marketplace, all in one place." />
     {items.length ? <div className="k-plist">{items.map((item) => {
@@ -3659,9 +3786,10 @@ function WishlistView({ session, state, setState }: { session: DemoSession; stat
         <div className="k-pr-body"><h3 className="break-words [overflow-wrap:anywhere]"><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</h3><p className="s m">{vendor?.businessName || "Vendor"} · {product.baseUnit}</p>
           {rating && <div className="k-pr-tags"><span className="rate"><Star className="size-4" />{rating.average.toFixed(1)} ({rating.count})</span></div>}</div>
         <div className="k-pr-act"><div className="k-pr-price"><b>{money(finalPrice(product, state))}</b><span>per pack</span></div>
-          <div className="k-pr-btns"><button type="button" className="btn xs" onClick={() => void addToCart(product)}><ShoppingCart className="size-4" />Add</button><button type="button" onClick={() => remove(product.id)} aria-label="Remove from wishlist" className="ibtn sm round o"><Heart className="size-5" /></button></div></div>
+          <div className="k-pr-btns"><button type="button" className="btn xs" onClick={() => setSelected(product)}>Schedule</button><button type="button" onClick={() => remove(product.id)} aria-label="Remove from wishlist" className="ibtn sm round o"><Heart className="size-5" /></button></div></div>
     </article>;
     })}</div> : <Empty icon={Heart} title="Your wishlist is empty" body="Tap the heart on any product in Marketplace to save it here for later." />}
+  <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} />
   </div>;
 }
 function Schedules({ session, state }: { session: DemoSession; state: V3State }) { const items = state.schedules.filter((x) => x.customerEmail === session.email); return <div className="space-y-6"><Heading eyebrow="RECURRING PLAN" title="My product schedules" body="Each product keeps its own quantity unit, recurrence, dates and time window." />{items.length ? <div className="grid gap-4 lg:grid-cols-2">{items.map((schedule) => { const product = state.products.find((x) => x.id === schedule.productId); return <div key={schedule.id} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-3"><div className="grid size-12 place-items-center rounded-2xl" style={{ background: product ? categoryVisual(product.category).bg : "#f1f6e8" }}>{product ? <ProductGlyph category={product.category} /> : <Package className="size-6 text-stone-400" />}</div><div className="flex-1"><div className="font-black">{product?.name || "Product"}</div><div className="text-xs text-stone-500">{schedule.id}</div></div><Status>{schedule.recurrence}</Status></div><div className="mt-5 grid grid-cols-2 gap-3 text-sm"><Review label="Starts" value={schedule.startDate} /><Review label="Quantity" value={`${schedule.quantity} ${schedule.unit}`} /><Review label="Time" value={schedule.timeSlot} /><Review label="Mode" value={schedule.mode} /></div></div>; })}</div> : <Empty icon={CalendarDays} title="No schedules yet" body="Open Marketplace and schedule a product from a verified vendor." />}</div>; }
@@ -4242,6 +4370,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   const items = [...storedSchedules, ...syntheticSchedules].sort((a, b) => b.startDate.localeCompare(a.startDate));
   const firstUpcoming = paidDeliveries.find((order) => order.date >= todayISO())?.date || todayISO();
   const [selectedDate, setSelectedDate] = useState(firstUpcoming);
+  const [scheduleTab, setScheduleTab] = useState<"live" | "past">("live");
   const [rescheduling, setRescheduling] = useState<Schedule | null>(null);
   const [pausingSchedule, setPausingSchedule] = useState<Schedule | null>(null);
   const [pausingBusy, setPausingBusy] = useState(false);
@@ -4415,7 +4544,41 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   </div>;
       })}</div></div> : <div className="mt-4 rounded-2xl bg-stone-50 p-3 text-sm text-stone-500">No confirmed delivery on this date.</div>}
       </div>
-    {items.length ? <div className="grid gap-4 lg:grid-cols-2">{items.map((schedule) => {
+    {(() => {
+      const isSchedulePast = (schedule: Schedule) => {
+        const scheduleOrders = groupedOrders.get(schedule.id) || [];
+        const status = schedule.status || "Active";
+        const upcoming = scheduleOrders.filter((order) => order.date >= todayISO()).map((order) => order.date);
+        const isClosed = status === "Closed";
+        const isExpiredSchedule = isClosed || (schedule.endDate < todayISO() && !upcoming.length) || status === "Expired";
+        return isExpiredSchedule || status === "Cancelled" || status === "Completed";
+      };
+      const liveSchedules = items.filter((s) => !isSchedulePast(s));
+      const pastSchedules = items.filter((s) => isSchedulePast(s));
+      const visibleSchedules = scheduleTab === "live" ? liveSchedules : pastSchedules;
+      return (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1" role="tablist" aria-label="Schedule status">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scheduleTab === "live"}
+              onClick={() => setScheduleTab("live")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${scheduleTab === "live" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Live schedules · {liveSchedules.length}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scheduleTab === "past"}
+              onClick={() => setScheduleTab("past")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${scheduleTab === "past" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Past schedules · {pastSchedules.length}
+            </button>
+          </div>
+          {visibleSchedules.length ? <div className="grid gap-4 lg:grid-cols-2">{visibleSchedules.map((schedule) => {
       const product = schedule.productId ? state.products.find((x) => x.id === schedule.productId) : undefined;
       const scheduleOrders = groupedOrders.get(schedule.id) || [];
       const status = schedule.status || "Active";
@@ -4447,13 +4610,12 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
         <button
           type="button"
                 onClick={() => void handleCancelSchedule(schedule)}
-                className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-700 hover:bg-red-100 transition shadow-2xs"
-                title="Cancel expired schedule (X)"
+                className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
+                title="Cancel expired schedule"
                 aria-label="Cancel expired schedule"
         >
-                <X className="size-3 text-red-600" />
-                <span>(X)</span>
-            </button>
+                <X className="size-3.5" />
+                </button>
         )}
       </div>
       </div>
@@ -4485,18 +4647,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
 
         <div className="mt-2 rounded-2xl bg-[#EEF2F2] p-3 text-xs text-stone-500"><MessageSquareText className="mr-2 inline size-4" />Reminder is prepared for one hour before each delivery.</div>
 
-        {isExpiredSchedule && status !== "Cancelled" ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => void handleCancelSchedule(schedule)} className="rounded-xl border-red-300 bg-red-50 text-red-700 hover:bg-red-100 font-bold">
-              <X className="mr-1 size-3.5 text-red-600" />Cancel expired schedule (X)
-            </Button>
-            {isClosed && isStaff && (
-              <Button size="sm" variant="outline" onClick={() => { setAdminReopeningSchedule(schedule); setAdminReason(""); }} className="border-[#155F65] text-[#155F65]">
-                <Play className="mr-1 size-3.5" />Reopen (Admin)
-            </Button>
-        )}
-      </div>
-        ) : persisted && !finished ? (
+        {persisted && !finished ? (
           <div className="mt-4 flex flex-wrap gap-2">
         {isPaused ? (
               <Button size="sm" onClick={() => executeResume(schedule)} disabled={actionBusyId === schedule.id} className="bg-[#155F65] text-white">
@@ -4519,7 +4670,10 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
           <div className="mt-4 text-xs font-bold text-stone-400">Schedule definition is syncing; the confirmed delivery dates above are already active.</div>
         ) : null}
   </div>;
-    })}</div> : <Empty icon={CalendarDays} title="No active paid schedules" body={pendingOrders.length ? "You have a schedule waiting in Cart for payment." : "Schedule a product, complete payment, and every confirmed delivery date will appear here."} action={pendingOrders.length ? <Button onClick={() => navigate("Cart")} className="rounded-xl bg-[#155F65]"><CreditCard />Go to checkout</Button> : <Button onClick={() => navigate("Marketplace")} variant="outline" className="rounded-xl"><ShoppingBag />Explore marketplace</Button>} />}
+    })}</div> : <Empty icon={CalendarDays} title={scheduleTab === "live" ? "No active live schedules" : "No past schedules"} body={scheduleTab === "live" ? (pendingOrders.length ? "You have a schedule waiting in Cart for payment." : "Schedule a product, complete payment, and every confirmed delivery date will appear here.") : "Expired, completed, or cancelled schedules will appear here."} action={scheduleTab === "live" ? (pendingOrders.length ? <Button onClick={() => navigate("Cart")} className="rounded-xl bg-[#155F65]"><CreditCard />Go to checkout</Button> : <Button onClick={() => navigate("Marketplace")} variant="outline" className="rounded-xl"><ShoppingBag />Explore marketplace</Button>) : undefined} />}
+        </div>
+      );
+    })()}
 
     {/* Pause Confirmation Dialog with 15-day warning */}
     <Dialog open={Boolean(pausingSchedule)} onOpenChange={(open) => !open && setPausingSchedule(null)}>
@@ -4613,20 +4767,71 @@ function RescheduleDialog({ schedule, close, session, setState }: { schedule: Sc
 
 const REQUIREMENT_UNITS = ["kg", "g", "litre", "ml", "piece", "pack", "dozen"];
 
-function RequirementsV4({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+function CustomerQuotationsHub({ session, state, setState, initialTab = "quotes" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialTab?: "quotes" | "new" }) {
+  const [tab, setTab] = useState<"quotes" | "new">(initialTab);
+  const [refreshKey, setRefreshKey] = useState(0);
+  return (
+    <div className="space-y-5">
+      <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1">
+        <button
+          type="button"
+          onClick={() => setTab("quotes")}
+          className={`rounded-xl px-4 py-2 text-sm font-bold transition ${tab === "quotes" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+        >
+          My quotations
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("new")}
+          className={`rounded-xl px-4 py-2 text-sm font-bold transition ${tab === "new" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+        >
+          Monthly requirement
+        </button>
+      </div>
+      {tab === "new" ? (
+        <RequirementsV4
+          session={session}
+          state={state}
+          setState={setState}
+          onPublished={() => {
+            setRefreshKey((k) => k + 1);
+            setTab("quotes");
+          }}
+        />
+      ) : isLiveSupabaseMode() ? (
+        <LiveCustomerRfqs key={refreshKey} onCreateNew={() => setTab("new")} />
+      ) : (
+        <CustomerQuotesV4 session={session} state={state} setState={setState} onCreateNew={() => setTab("new")} />
+      )}
+    </div>
+  );
+}
+
+function RequirementsV4({ session, state, setState, onPublished }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPublished?: () => void }) {
   const [title, setTitle] = useState("Monthly household groceries"), [deliveryDate, setDeliveryDate] = useState(tomorrow()), [closingDate, setClosingDate] = useState(tomorrow()), [sourceFileName, setSourceFileName] = useState(""), [items, setItems] = useState<RequirementItem[]>([{ id: id("ITM"), name: "", quantity: 1, unit: "kg", brand: "Any" }]);
+  const [scanningPhoto, setScanningPhoto] = useState(false);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState("");
+  useEffect(() => () => { if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl); }, [photoPreviewUrl]);
   async function upload(file?: File) {
     if (!file) return;
     setSourceFileName(file.name);
-      try {
-      const parsed = await readRequirementFile(file);
-      if (!parsed.length) return toast.error("No list rows were found. Upload an XLSX, CSV, PDF, or TXT file with one item per row.");
+    const isPhoto = /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name) || file.type.startsWith("image/");
+    if (isPhoto) {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+      setPhotoPreviewUrl(URL.createObjectURL(file));
+      setScanningPhoto(true);
+    }
+    try {
+      const parsed = await readRequirementFile(file, isLiveSupabaseMode() ? await getAccessToken() : null);
+      if (!parsed.length) return toast.error(isPhoto ? "No grocery items were detected in that photo. Try a clearer photo or add items manually." : "No list rows were found. Upload an XLSX, CSV, PDF, or TXT file with one item per row.");
       setItems(parsed.map((item) => ({ id: id("ITM"), ...item })));
-      toast.success(`${parsed.length} item(s) extracted. Review before sending.`);
+      toast.success(`${parsed.length} item(s) ${isPhoto ? "scanned from photo" : "extracted"}. Review before sending.`);
         } catch (err) {
       toast.error(errorMessage(err, `Could not read "${file.name}".`));
-}
-}
+} finally {
+      setScanningPhoto(false);
+    }
+  }
   async function submit() {
     const valid = items.filter((x) => x.name.trim()); if (!valid.length) return toast.error("Add at least one item");
     const missingQty = valid.find((x) => !(x.quantity > 0));
@@ -4641,17 +4846,41 @@ function RequirementsV4({ session, state, setState }: { session: DemoSession; st
         const result = await publishRequirement({ title, locality: shortArea(profile.address), latitude: profile.latitude!, longitude: profile.longitude!, deliveryDate, closingDate, items: valid.map((x) => ({ name: x.name, quantity: x.quantity, unit: x.unit, brand: x.brand })) });
         toast.success(result.invited ? `RFQ sent to ${result.invited} Crown vendor${result.invited === 1 ? "" : "s"} near you. Track replies under My quotations` : "RFQ saved. No Crown vendor covers your address yet");
         setItems([{ id: id("ITM"), name: "", quantity: 1, unit: "kg", brand: "Any" }]); setSourceFileName("");
+        onPublished?.();
       } catch (error) { toast.error(errorMessage(error, "The RFQ could not be published")); }
         return;
     } const eligible = state.vendors.filter((v) => v.verification === "Verified" && v.operational === "Active" && v.plan === "Crown" && (!profile || distanceKm(profile.latitude, profile.longitude, v.latitude, v.longitude) === null || distanceKm(profile.latitude, profile.longitude, v.latitude, v.longitude)! <= v.radiusKm)); const requirement: Requirement = { id: id("RFQ"), customerEmail: session.email, title, deliveryDate, closingDate, sourceFileName, items: valid, status: "Quoting", invitedVendorIds: eligible.map((x) => x.id) }; setState((s) => ({ ...s, requirements: [requirement, ...s.requirements], notifications: [notice(session.email, "customer", "RFQ published", `${eligible.length} serviceable Crown vendor(s) were invited. Quotes close ${closingDate}.`), ...eligible.map((v) => notice(v.ownerEmail, "vendor", "New local RFQ", `${title} closes ${closingDate}.`)), ...s.notifications] })); toast.success("RFQ sent to eligible local vendors");
-}
-  return <div className="space-y-6"><Heading eyebrow="MONTHLY RFQ" title="Upload or build your monthly list" body="She Agent structures XLSX, CSV, PDF, or TXT lists, you review them, set the quote closing date, then eligible local Crown vendors are invited." /><label className="grid min-h-28 cursor-pointer place-items-center rounded-[28px] border-2 border-dashed border-[#C5E3E4] bg-[#F2F8F8] p-5 text-center"><input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.pdf,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /><Upload className="size-8 text-[#155F65]" /><b>{sourceFileName || "Upload monthly list (XLSX, CSV, PDF, TXT or TSV)"}</b><span className="text-xs text-stone-500">Example: Rice, 5 kg, preferred brand</span></label><div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">Your list · {items.length} item{items.length === 1 ? "" : "s"}</h3><Button variant="outline" onClick={() => setItems((x) => [...x, { id: id("ITM"), name: "", quantity: 1, unit: "pack", brand: "Any" }])}><Plus />Add row</Button></div><div className="mt-4 space-y-3">{items.map((item, index) => { const unitOptions = item.unit && !REQUIREMENT_UNITS.includes(item.unit) ? [item.unit, ...REQUIREMENT_UNITS] : REQUIREMENT_UNITS; return <div key={item.id} className="grid gap-2 rounded-3xl bg-[#EEF2F2] p-3.5 md:grid-cols-[1.5fr_.5fr_.55fr_1fr_auto]"><input aria-label={`Item ${index + 1}`} value={item.name} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, name: e.target.value } : x))} placeholder="Product name" className={inputClass} /><input type="number" min=".1" step=".1" placeholder="Qty" value={item.quantity > 0 ? item.quantity : ""} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, quantity: Number(e.target.value) || 0 } : x))} className={inputClass} /><Select value={item.unit} onValueChange={(value) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, unit: value } : x))}><SelectTrigger className="h-11 rounded-xl"><SelectValue placeholder="Unit" /></SelectTrigger><SelectContent>{unitOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select><input value={item.brand} placeholder="Brand (optional)" onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, brand: e.target.value } : x))} className={inputClass} /><Button variant="ghost" onClick={() => setItems((list) => list.filter((x) => x.id !== item.id))}><X /></Button></div>; })}</div></div><aside className="surface-card h-fit space-y-3 rounded-3xl p-5"><h3 className="text-lg font-semibold">Send for quotes</h3><div className="grid gap-3"><Field label="Request title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field><Field label="Quotes close on"><input type="date" min={tomorrow()} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputClass} /></Field><Field label="Delivery needed on"><input type="date" min={closingDate || tomorrow()} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={inputClass} /></Field></div><div className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Only vendors on the Crown plan whose service radius covers your address are invited.</div><Button onClick={submit} className="h-12 w-full"><Send />Publish RFQ</Button></aside></div></div>;
+    onPublished?.();
+  }
+  return <div className="space-y-6"><Heading eyebrow="MONTHLY RFQ" title="Upload or build your monthly list" body="Take a photo or upload an image, XLSX, CSV, PDF, or TXT list. She Agent scans and structures your items so you can review them before inviting eligible local Crown vendors." /><div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+      <label className={`grid min-h-28 cursor-pointer place-items-center rounded-[28px] border-2 border-dashed border-[#C5E3E4] bg-[#F2F8F8] p-5 text-center transition hover:border-[#155F65] ${scanningPhoto ? "pointer-events-none opacity-70" : ""}`}><input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.heic,.heif,image/*,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /><Upload className="size-8 text-[#155F65]" /><b>{scanningPhoto ? "Scanning photo…" : sourceFileName || "Upload list or image (Photo, XLSX, CSV, PDF, TXT)"}</b><span className="text-xs text-stone-500">Example: Photo of handwritten list, or Rice, 5 kg, preferred brand</span></label><label className={`flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-[28px] border-2 border-[#155F65] bg-[#155F65] px-6 py-5 text-center text-white shadow-sm transition hover:bg-[#0F4A4F] ${scanningPhoto ? "pointer-events-none opacity-70" : ""}`}>
+        <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+        <Camera className="size-7" />
+        <span className="text-sm font-black">{scanningPhoto ? "Scanning…" : "Take photo"}</span>
+        <span className="text-[11px] text-white/80">Use mobile camera</span>
+      </label>
+    </div>
+    {photoPreviewUrl && (
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <img src={photoPreviewUrl} alt="Scanned monthly requirement" className="size-14 shrink-0 rounded-xl object-cover border border-stone-200" />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold text-stone-800">{sourceFileName || "Captured photo"}</div>
+            <div className="text-xs text-stone-500">{scanningPhoto ? "Scanning items from photo…" : "Photo scanned — review extracted items below."}</div>
+          </div>
+        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { URL.revokeObjectURL(photoPreviewUrl); setPhotoPreviewUrl(""); setSourceFileName(""); }} aria-label="Clear photo">
+          <X className="size-4" />
+        </Button>
+      </div>
+    )}
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">Your list · {items.length} item{items.length === 1 ? "" : "s"}</h3><Button variant="outline" onClick={() => setItems((x) => [...x, { id: id("ITM"), name: "", quantity: 1, unit: "pack", brand: "Any" }])}><Plus />Add row</Button></div><div className="mt-4 space-y-3">{items.map((item, index) => { const unitOptions = item.unit && !REQUIREMENT_UNITS.includes(item.unit) ? [item.unit, ...REQUIREMENT_UNITS] : REQUIREMENT_UNITS; return <div key={item.id} className="grid gap-2 rounded-3xl bg-[#EEF2F2] p-3.5 md:grid-cols-[1.5fr_.5fr_.55fr_1fr_auto]"><input aria-label={`Item ${index + 1}`} value={item.name} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, name: e.target.value } : x))} placeholder="Product name" className={inputClass} /><input type="number" min=".1" step=".1" placeholder="Qty" value={item.quantity > 0 ? item.quantity : ""} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, quantity: Number(e.target.value) || 0 } : x))} className={inputClass} /><Select value={item.unit} onValueChange={(value) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, unit: value } : x))}><SelectTrigger className="h-11 rounded-xl"><SelectValue placeholder="Unit" /></SelectTrigger><SelectContent>{unitOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select><input value={item.brand} placeholder="Brand (optional)" onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, brand: e.target.value } : x))} className={inputClass} /><Button variant="ghost" onClick={() => setItems((list) => list.filter((x) => x.id !== item.id))}><X /></Button></div>; })}</div></div><aside className="surface-card h-fit space-y-3 rounded-3xl p-5"><h3 className="text-lg font-semibold">Send for quotes</h3><div className="grid gap-3"><Field label="Request title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field><Field label="Quotes close on"><input type="date" min={tomorrow()} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputClass} /></Field><Field label="Delivery needed on"><input type="date" min={closingDate || tomorrow()} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={inputClass} /></Field></div><div className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Only vendors on the Crown plan whose service radius covers your address are invited.</div><Button onClick={submit} className="h-12 w-full"><Send />Publish RFQ</Button></aside></div></div>;
 }
 
-function CustomerQuotesV4({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+function CustomerQuotesV4({ session, state, setState, onCreateNew }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onCreateNew?: () => void }) {
   const requirements = state.requirements.filter((x) => x.customerEmail === session.email);
   function selectQuote(quote: Quote) { const req = state.requirements.find((x) => x.id === quote.requirementId); if (!req) return; const order: Order = { id: id("ORD"), customerEmail: session.email, vendorId: quote.vendorId, description: req.title, quantity: req.items.length, unit: "items", total: quote.total + quote.deliveryFee, date: req.deliveryDate, slot: "Vendor to confirm", mode: "Vendor delivery", status: "Awaiting payment", payment: "Pending", cancellationFee: 0 }; setState((s) => ({ ...s, quotes: s.quotes.map((x) => x.requirementId === quote.requirementId ? { ...x, status: x.id === quote.id ? "Selected" : "Not selected" } : x), requirements: s.requirements.map((x) => x.id === req.id ? { ...x, status: "Awarded" } : x), orders: [order, ...s.orders], notifications: [notice(session.email, "customer", "Quotation selected", `${money(order.total)} order created for ${order.date}. Complete payment to confirm order.`), ...s.notifications] })); toast.success("Quotation selected. Complete payment to confirm order."); }
-  return <div className="space-y-5"><Heading eyebrow="RFP / RFQ TRACKING" title="My quotations" body="Compare the sealed offers from invited Crown vendors and award the winner yourself." />
+  return <div className="space-y-5"><Heading eyebrow="RFP / RFQ TRACKING" title="My quotations" body="Compare the sealed offers from invited Crown vendors and award the winner yourself." action={onCreateNew ? <Button type="button" onClick={onCreateNew} className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">+ New monthly requirement</Button> : undefined} />
     {requirements.length ? requirements.map((req) => {
       const invited = req.invitedVendorIds || []; const quotes = state.quotes.filter((x) => x.requirementId === req.id && (state.vendors.find((v) => v.id === x.vendorId)?.plan === "Crown"));
       const best = quotes.length ? Math.min(...quotes.map((q) => q.total + q.deliveryFee)) : 0;
@@ -4668,7 +4897,7 @@ function CustomerQuotesV4({ session, state, setState }: { session: DemoSession; 
         })}</div></>
           : <div className="rounded-3xl bg-[#FFF4CF] p-4 text-sm text-[#795900]">No vendor has accepted yet. Responses remain open until {req.closingDate || "the closing date"}.</div>}
   </section>;
-    }) : <Empty icon={ClipboardCheck} title="No RFQs yet" body="Upload a monthly list and publish it to serviceable local vendors." />}</div>;
+    }) : <Empty icon={ClipboardCheck} title="No RFQs yet" body="Create a monthly requirement here to invite serviceable local Crown vendors." action={onCreateNew ? <Button type="button" onClick={onCreateNew} className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">Create monthly requirement</Button> : undefined} />}</div>;
 }
 
 function CustomerProfileV4({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
@@ -5040,6 +5269,16 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
           <div className="sp-field block">
             <span className="mb-2 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Allergies</span>
             <div className="flex flex-wrap gap-2 mb-2">
+              <button
+                type="button"
+                onClick={() => { setSelectedAllergies([]); setCustomAllergies(""); }}
+                className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${selectedAllergies.length === 0 && !customAllergies.trim()
+                  ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]"
+                  : "border-stone-200 bg-white text-stone-600 hover:border-stone-300"
+                  }`}
+              >
+                {selectedAllergies.length === 0 && !customAllergies.trim() ? "✓ None" : "None"}
+              </button>
               {STANDARD_ALLERGIES.map((option) => {
                 const selected = selectedAllergies.includes(option);
   return (
@@ -5069,6 +5308,16 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
           <div className="sp-field block">
             <span className="mb-2 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Health goals</span>
             <div className="flex flex-wrap gap-2 mb-2">
+              <button
+                type="button"
+                onClick={() => { setSelectedGoals([]); setCustomGoals(""); }}
+                className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${selectedGoals.length === 0 && !customGoals.trim()
+                  ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]"
+                  : "border-stone-200 bg-white text-stone-600 hover:border-stone-300"
+                  }`}
+              >
+                {selectedGoals.length === 0 && !customGoals.trim() ? "✓ None" : "None"}
+              </button>
               {STANDARD_GOALS.map((option) => {
                 const selected = selectedGoals.includes(option);
   return (
@@ -5747,23 +5996,20 @@ function readImage(file: File, done: (value: string) => void, maxWidth = 800, ma
 
 function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession; onOpenVendorProfile?: () => void }) {
   const [editProfileOpen, setEditProfileOpen] = useState(false);
-  const [outletDialog, setOutletDialog] = useState(false);
-  const [outletName, setOutletName] = useState(""), [outletAddress, setOutletAddress] = useState(""), [outletBusy, setOutletBusy] = useState(false);
-  const [savedOutlets, setSavedOutlets] = useState<VendorOutlet[]>([]); // kept here, so a background account refresh cannot wipe them
-  const outletFromRow = (row: Record<string, unknown>): VendorOutlet => ({ id: String(row.id), name: String(row.name || "Outlet"), address: String(row.address || ""), latitude: Number.isFinite(Number(row.latitude)) ? Number(row.latitude) : undefined, longitude: Number.isFinite(Number(row.longitude)) ? Number(row.longitude) : undefined, radiusKm: Number(row.service_radius_km || vendor.radiusKm), openToday: Boolean(row.open_today), certificateNumber: row.certificate_number ? String(row.certificate_number) : undefined, certificateExpiry: row.certificate_expiry ? String(row.certificate_expiry) : undefined });
-  // In live mode the outlets come from the database, so they survive a refresh and are visible to Operations.
-  useEffect(() => {
-    if (!isLiveSupabaseMode()) return;
-    let cancelled = false;
-    void listLiveOutlets().then((result) => {
-      if (cancelled || !result?.outlets?.length) return;
-      setSavedOutlets(result.outlets.map(outletFromRow));
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vendor.id]);
-  const baseOutlets = vendor.outlets || [{ id: `${vendor.id}-main`, name: "Main outlet", address: vendor.address, latitude: vendor.latitude, longitude: vendor.longitude, radiusKm: vendor.radiusKm, openToday: vendor.openToday, certificateNumber: vendor.fssaiNumber, certificateName: vendor.certificateName, certificateExpiry: vendor.expiryDate }];
-  const outlets = [...baseOutlets, ...savedOutlets.filter((saved) => !baseOutlets.some((o) => o.id === saved.id))];
+  const [addOutletOpen, setAddOutletOpen] = useState(false);
+  const [savingOutlet, setSavingOutlet] = useState(false);
+  const [findingOutletLocation, setFindingOutletLocation] = useState(false);
+  const [locatingOutlet, setLocatingOutlet] = useState(false);
+  const [pendingOutletFiles, setPendingOutletFiles] = useState<Record<string, File | null>>({});
+  const [uploadingOutletFileId, setUploadingOutletFileId] = useState("");
+  const [certificateOutlet, setCertificateOutlet] = useState<VendorOutlet | null>(null);
+  const [certificateNumber, setCertificateNumber] = useState("");
+  const [certificateExpiry, setCertificateExpiry] = useState("");
+  const [savingCertificate, setSavingCertificate] = useState(false);
+  const [outletDraft, setOutletDraft] = useState({ name: "", address: "", latitude: undefined as number | undefined, longitude: undefined as number | undefined, radiusKm: vendor.radiusKm, certificateNumber: "", certificateExpiry: "", certificateFile: null as File | null });
+  const mainOutletId = `${vendor.id}-main`;
+  // The store itself is always listed first, followed by the extra outlets saved in the database.
+  const outlets: VendorOutlet[] = [(vendor.outlets || []).find((o) => o.id === mainOutletId) || { id: `${vendor.id}-main`, name: "Main outlet", address: vendor.address, latitude: vendor.latitude, longitude: vendor.longitude, radiusKm: vendor.radiusKm, openToday: vendor.openToday, certificateNumber: vendor.fssaiNumber, certificateName: vendor.certificateName, certificateExpiry: vendor.expiryDate }, ...(vendor.outlets || []).filter((o) => o.id !== mainOutletId)];
   function asset(kind: "logoUrl" | "bannerUrl", file?: File) {
     if (!file) return;
     const maxW = kind === "logoUrl" ? 256 : 960;
@@ -5773,62 +6019,201 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
         ...s,
         vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, [kind]: dataUrl } : x),
         audit: [audit(session, `Updated storefront ${kind === "logoUrl" ? "logo" : "cover banner"}`, vendor.businessName), ...s.audit],
-  }));
+      }));
       toast.success(kind === "logoUrl" ? "Updating store logo…" : "Updating cover banner…");
       try {
         let finalUrl = dataUrl;
-      if (isLiveSupabaseMode()) {
+        if (isLiveSupabaseMode()) {
           finalUrl = await uploadLiveVendorImage(vendor.id, dataUrl);
           await saveLiveVendorBranding({ vendorId: vendor.id, [kind]: finalUrl });
-}
-      setState((s) => ({
-        ...s,
+        }
+        setState((s) => ({
+          ...s,
           vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, [kind]: finalUrl } : x),
-  }));
+        }));
         toast.success(kind === "logoUrl" ? "Store logo saved!" : "Cover banner saved!");
-    } catch (error) {
+      } catch (error) {
         console.error("Could not persist storefront image to server:", error);
         toast.error(errorMessage(error, "Could not save storefront image to server"));
-}
+      }
     }, maxW, maxH, 0.85);
-}
+  }
+  function openAddOutlet() {
+    setOutletDraft({ name: "", address: "", latitude: undefined, longitude: undefined, radiusKm: vendor.radiusKm, certificateNumber: "", certificateExpiry: "", certificateFile: null });
+    setAddOutletOpen(true);
+  }
+  function detectOutletLocation() {
+    if (!navigator.geolocation) return toast.error("Location is unavailable");
+    setLocatingOutlet(true);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const point = { lat: Number(position.coords.latitude.toFixed(6)), lng: Number(position.coords.longitude.toFixed(6)) };
+        setOutletDraft((current) => ({
+          ...current,
+          latitude: point.lat,
+          longitude: point.lng,
+          address: current.address.trim() || `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add outlet details`,
+        }));
+        try {
+          const place = await findLocation(point);
+          setOutletDraft((current) => ({ ...current, address: place.address || current.address, latitude: place.latitude, longitude: place.longitude }));
+          toast.success("Current GPS location pinned on the map");
+        } catch (error) {
+          toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the outlet details.");
+        } finally {
+          setLocatingOutlet(false);
+        }
+      },
+      () => {
+        setLocatingOutlet(false);
+        toast.info("Allow precise location in your browser, or search the complete outlet address");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  }
+  async function findOutletLocation() {
+    if (!outletDraft.address.trim()) return toast.error("Enter the complete outlet address first.");
+    setFindingOutletLocation(true);
+    try {
+      const place = await findLocation({ address: outletDraft.address.trim() });
+      setOutletDraft((current) => ({ ...current, address: place.address || current.address, latitude: place.latitude, longitude: place.longitude }));
+      toast.success("Outlet address pinned on the map");
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not find that outlet address"));
+    } finally {
+      setFindingOutletLocation(false);
+    }
+  }
+  function saveOutletAddressDraft() {
+    const trimmed = outletDraft.address.trim();
+    if (!trimmed) return toast.error("Please enter the outlet address.");
+    setOutletDraft((current) => ({ ...current, address: trimmed }));
+    if (Number.isFinite(outletDraft.latitude) && Number.isFinite(outletDraft.longitude)) {
+      toast.success("Outlet address and pin saved.");
+    } else {
+      toast.success("Outlet address saved. Pin it on the map before submitting.");
+    }
+  }
+  async function saveOutletCertificateFile(outlet: VendorOutlet) {
+    const file = pendingOutletFiles[outlet.id];
+    if (!file) return toast.error("Choose a PDF certificate file first.");
+    const problem = pdfProblem(file, "Outlet certificate");
+    if (problem) return toast.error(problem);
+    setUploadingOutletFileId(outlet.id);
+    try {
+      let savedName = file.name;
+      if (isLiveSupabaseMode()) {
+        const uploaded = await uploadLiveCertificate({
+          vendorId: vendor.id,
+          outletId: outlet.id.endsWith("-main") ? undefined : outlet.id,
+          file,
+          documentNumber: outlet.certificateNumber,
+          expiryDate: outlet.certificateExpiry,
+        });
+        savedName = uploaded.fileName || file.name;
+      }
+      updateOutlet(outlet.id, { certificateName: savedName });
+      setPendingOutletFiles((current) => ({ ...current, [outlet.id]: null }));
+      toast.success("Outlet certificate file saved.");
+    } catch (error) {
+      toast.error(errorMessage(error, "Certificate file could not be saved"));
+    } finally {
+      setUploadingOutletFileId("");
+    }
+  }
   async function addOutlet() {
-    const name = outletName.trim(), address = outletAddress.trim();
-    if (name.length < 2) return toast.error("Enter the outlet or POS name.");
-    if (address.length < 8) return toast.error("Enter the complete outlet address.");
-    setOutletBusy(true);
-      try {
-      let outlet: VendorOutlet = { id: id("POS"), name, address, radiusKm: vendor.radiusKm, openToday: false };
-      if (isLiveSupabaseMode()) outlet = outletFromRow((await createLiveOutlet({ name, address })).outlet);
-      setSavedOutlets((current) => [...current, outlet]);
-      setState((s) => ({ ...s, audit: [audit(session, "Added POS / outlet", `${vendor.businessName} · ${name}`), ...s.audit] }));
-      setOutletDialog(false); setOutletName(""); setOutletAddress("");
-      toast.success("Outlet added. Add its certification and exact location before opening.");
-    } catch (error) { toast.error(errorMessage(error, "The outlet could not be saved. Please try again.")); }
-    finally { setOutletBusy(false); }
-}
-  function updateOutlet(outletId: string, patch: Partial<VendorOutlet>) {
-    setSavedOutlets((current) => current.map((outlet) => outlet.id === outletId ? { ...outlet, ...patch } : outlet));
-    setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, outlets: outlets.map((outlet) => outlet.id === outletId ? { ...outlet, ...patch } : outlet) } : x), audit: [audit(session, "Updated outlet", `${vendor.businessName} · ${outletId}`), ...s.audit] }));
-}
-  async function editCertification(outlet: VendorOutlet) {
-    const number = prompt("Certification / licence number", outlet.certificateNumber || "") ?? (outlet.certificateNumber || "");
-    const expiry = prompt("Expiry date (YYYY-MM-DD)", outlet.certificateExpiry || "") ?? (outlet.certificateExpiry || "");
-      try {
-      // an outlet saved in the database keeps its certificate details there; the brand's main outlet uses the store's own certificate
-      if (isLiveSupabaseMode() && savedOutlets.some((saved) => saved.id === outlet.id)) await saveLiveOutletCertificate({ outletId: outlet.id, certificateNumber: number, certificateExpiry: expiry || undefined });
-      updateOutlet(outlet.id, { certificateNumber: number, certificateExpiry: expiry });
-      toast.success("Outlet certification saved");
-    } catch (error) { toast.error(errorMessage(error, "The certification could not be saved")); }
-}
-  return <div className="space-y-6"><Heading eyebrow="ONLINE SHOP" title="Brand storefront & POS locations" body="Manage the brand and each physical POS/outlet. Each outlet can keep its own certification details." action={<div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={() => setEditProfileOpen(true)} className="h-9 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1" />Edit Profile &amp; Branding</Button>{onOpenVendorProfile && <Button size="sm" variant="outline" onClick={onOpenVendorProfile} className="h-9 rounded-xl text-xs font-bold text-[#155F65] bg-white"><Eye className="size-3.5 mr-1" />Preview Store</Button>}<Button onClick={() => setOutletDialog(true)} className="bg-[#155F65]"><Plus />Add POS / outlet</Button></div>} />
+    const name = outletDraft.name.trim();
+    const address = outletDraft.address.trim();
+    if (!name) return toast.error("Outlet name is required.");
+    if (!address) return toast.error("Outlet address is required.");
+    if (!Number.isFinite(outletDraft.latitude) || !Number.isFinite(outletDraft.longitude)) return toast.error("Find and confirm the outlet location on the map.");
+    const certificateProblem = outletCertificationProblem(outletDraft.certificateNumber, outletDraft.certificateExpiry, todayISO());
+    if (certificateProblem) return toast.error(certificateProblem);
+    if (outletDraft.certificateFile) {
+      const fileProblem = pdfProblem(outletDraft.certificateFile, "Outlet certificate");
+      if (fileProblem) return toast.error(fileProblem);
+    }
+    setSavingOutlet(true);
+    try {
+      const outlet = isLiveSupabaseMode()
+        ? await createLiveVendorOutlet({
+          name,
+          address,
+          latitude: outletDraft.latitude!,
+          longitude: outletDraft.longitude!,
+          radiusKm: outletDraft.radiusKm,
+          certificateNumber: outletDraft.certificateNumber.trim(),
+          certificateExpiry: outletDraft.certificateExpiry,
+        })
+        : {
+          id: id("POS"), vendor_id: vendor.id, name, address, latitude: outletDraft.latitude!,
+          longitude: outletDraft.longitude!, service_radius_km: outletDraft.radiusKm,
+          open_today: false, active: false, certificate_number: outletDraft.certificateNumber.trim(),
+          certificate_expiry: outletDraft.certificateExpiry, certificate_storage_path: null,
+        };
+      let uploadedFileName: string | undefined = outletDraft.certificateFile?.name;
+      if (outletDraft.certificateFile && isLiveSupabaseMode()) {
+        const uploaded = await uploadLiveCertificate({
+          vendorId: vendor.id,
+          outletId: outlet.id,
+          file: outletDraft.certificateFile,
+          documentNumber: outletDraft.certificateNumber.trim(),
+          expiryDate: outletDraft.certificateExpiry,
+        });
+        uploadedFileName = uploaded.fileName || outletDraft.certificateFile.name;
+      }
+      setState((current) => ({
+        ...current,
+        vendors: current.vendors.map((item) => item.id === vendor.id ? {
+          ...item,
+          outlets: [...(item.outlets || []), {
+            id: outlet.id, name: outlet.name, address: outlet.address,
+            latitude: Number(outlet.latitude), longitude: Number(outlet.longitude),
+            radiusKm: Number(outlet.service_radius_km), openToday: outlet.open_today, active: outlet.active,
+            certificateNumber: outlet.certificate_number || undefined, certificateExpiry: outlet.certificate_expiry || undefined,
+            certificateName: uploadedFileName || outlet.certificate_storage_path?.split("/").pop() || undefined,
+          }],
+        } : item),
+        notifications: [notice("operations@sheplates.demo", "operations", "New POS outlet submitted", `${vendor.businessName} submitted POS "${name}" for approval.`), ...current.notifications],
+        audit: [audit(session, "Submitted POS outlet for approval", `${vendor.businessName} · ${name}`), ...current.audit],
+      }));
+      setAddOutletOpen(false);
+      toast.success("POS submitted. It will open after Operations approval.");
+    } catch (error) {
+      toast.error(errorMessage(error, "POS could not be saved"));
+    } finally {
+      setSavingOutlet(false);
+    }
+  }
+  function updateOutlet(outletId: string, patch: Partial<VendorOutlet>) { setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, outlets: outlets.map((outlet) => outlet.id === outletId ? { ...outlet, ...patch } : outlet) } : x), audit: [audit(session, "Updated outlet", `${vendor.businessName} · ${outletId}`), ...s.audit] })); }
+  function editCertification(outlet: VendorOutlet) {
+    setCertificateOutlet(outlet);
+    setCertificateNumber(outlet.certificateNumber || "");
+    setCertificateExpiry(outlet.certificateExpiry || "");
+  }
+  async function saveCertification() {
+    if (!certificateOutlet) return;
+    const problem = outletCertificationProblem(certificateNumber, certificateExpiry, todayISO());
+    if (problem) return toast.error(problem);
+    setSavingCertificate(true);
+    try {
+      if (isLiveSupabaseMode() && !certificateOutlet.id.endsWith("-main")) await saveLiveOutletCertificate({ outletId: certificateOutlet.id, certificateNumber: certificateNumber.trim(), certificateExpiry });
+      updateOutlet(certificateOutlet.id, { certificateNumber: certificateNumber.trim(), certificateExpiry });
+      setCertificateOutlet(null);
+      toast.success("Outlet certification saved.");
+    } catch (error) {
+      toast.error(errorMessage(error, "Outlet certification could not be saved"));
+    } finally {
+      setSavingCertificate(false);
+    }
+  }
+  return <div className="space-y-6"><Heading eyebrow="ONLINE SHOP" title="Brand storefront & POS locations" body="Manage the brand and each physical POS/outlet. Each outlet can keep its own certification details." action={<div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={() => setEditProfileOpen(true)} className="h-9 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1" />Edit Profile &amp; Branding</Button>{onOpenVendorProfile && <Button size="sm" variant="outline" onClick={onOpenVendorProfile} className="h-9 rounded-xl text-xs font-bold text-[#155F65] bg-white"><Eye className="size-3.5 mr-1" />Preview Store</Button>}<Button onClick={openAddOutlet} className="bg-[#155F65]"><Plus />Add POS / outlet</Button></div>} />
     <div className="surface-card overflow-hidden rounded-4xl"><div className="relative h-40 bg-linear-to-r from-[#155F65] to-[#155F65] sm:h-52">{vendor.bannerUrl && <img src={vendor.bannerUrl} alt="Store banner" className="h-full w-full object-cover" />}<div className="absolute inset-0 bg-linear-to-t from-black/25 via-transparent to-transparent" /><label className="absolute right-3 top-3 flex cursor-pointer items-center gap-2 rounded-full border border-white/60 bg-white/92 px-3 py-2 text-[11px] font-black text-[#202827] shadow-lg backdrop-blur"><input type="file" accept="image/*" className="hidden" onChange={(e) => asset("bannerUrl", e.target.files?.[0])} /><ImageUp className="size-4" /><span className="hidden sm:inline">Update cover</span></label></div><div className="relative p-5 pt-12 sm:p-6 sm:pt-14"><div className="absolute -top-10 left-5 size-20 sm:-top-12 sm:left-6 sm:size-24"><div className="grid h-full w-full place-items-center overflow-hidden rounded-3xl border-4 border-white bg-[#EAF4F2] text-3xl font-black text-[#155F65] shadow-xl">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="Store logo" className="h-full w-full object-cover" /> : vendor.businessName[0]}</div><button type="button" onClick={() => { const el = document.getElementById("vendor-store-qr"); if (el) el.scrollIntoView({ behavior: "smooth" }); else toast.info("Store QR Code is available below"); }} className="absolute -top-2 -right-2 grid size-8 place-items-center rounded-full border-2 border-white bg-white text-[#155F65] shadow-lg hover:bg-stone-50" title="View Store QR Code"><QrCode className="size-4" /></button><label className="absolute -bottom-2 -right-2 grid size-9 cursor-pointer place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow-lg" title="Update logo"><input type="file" accept="image/*" className="hidden" onChange={(e) => asset("logoUrl", e.target.files?.[0])} /><Pencil className="size-3.5" /></label></div><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-black">{vendor.businessName}</h2><p className="mt-0.5 text-xs font-bold text-[#155F65]">{vendor.ownerRole || "Proprietor"}: <span className="font-semibold text-stone-800">{vendor.ownerName}</span>{vendor.phone ? ` · 📞 ${vendor.phone}` : ""}</p><p className="mt-1 text-sm text-stone-500">{vendor.category} · {state.products.filter((x) => x.vendorId === vendor.id && x.active).length} published products · {vendor.radiusKm} km radius</p></div></div>{vendor.bio && <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-stone-600 bg-stone-50 p-2.5 rounded-xl border border-stone-200/60">“{vendor.bio}”</p>}</div></div>
-    <div className="grid gap-4 lg:grid-cols-2">{outlets.map((outlet) => <div key={outlet.id} className="surface-card rounded-[26px] p-5"><div className="flex items-start gap-3"><div className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Building2 /></div><div className="min-w-0 flex-1"><b>{outlet.name}</b><p className="mt-1 text-sm text-stone-500">{outlet.address}</p></div><Status>{outlet.openToday ? "Open" : "Closed"}</Status></div><div className="mt-3 text-xs text-stone-500">Service radius: {outlet.radiusKm} km · {Number.isFinite(outlet.latitude) ? "Pinned" : "Needs map pin"}</div><div className="mt-4 rounded-2xl bg-[#EEF2F2] p-3 text-sm"><div className="flex items-center justify-between gap-3"><div><b>Outlet certification</b><div className="mt-1 text-xs text-stone-500">{outlet.certificateNumber || "Not added"}{outlet.certificateExpiry ? ` · expires ${outlet.certificateExpiry}` : ""}</div></div><Button size="sm" variant="outline" onClick={() => void editCertification(outlet)}><Pencil />Edit</Button></div><label className="mt-3 inline-flex cursor-pointer items-center text-xs font-black text-[#155F65]"><input type="file" className="hidden" accept=".pdf,image/*" onChange={(e) => updateOutlet(outlet.id, { certificateName: e.target.files?.[0]?.name || outlet.certificateName })} /><Upload className="mr-1 size-3.5" />{outlet.certificateName || "Upload certificate"}</label></div></div>)}</div>
+    <div className="grid gap-4 lg:grid-cols-2">{outlets.map((outlet) => { const pendingFile = pendingOutletFiles[outlet.id] || null; const isUploading = uploadingOutletFileId === outlet.id; return <div key={outlet.id} className="surface-card rounded-[26px] p-5"><div className="flex items-start gap-3"><div className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Building2 /></div><div className="min-w-0 flex-1"><b>{outlet.name}</b><p className="mt-1 text-sm text-stone-500">{outlet.address}</p></div><Status>{outlet.active === false ? "Pending approval" : outlet.openToday ? "Open" : "Closed"}</Status></div><div className="mt-3 text-xs text-stone-500">Service radius: {outlet.radiusKm} km · {Number.isFinite(outlet.latitude) ? "Pinned" : "Needs map pin"}</div><div className="mt-4 rounded-2xl bg-[#EEF2F2] p-3 text-sm"><div className="flex items-center justify-between gap-3"><div><b>Outlet certification</b><div className="mt-1 text-xs text-stone-500">{outlet.certificateNumber || "Not added"}{outlet.certificateExpiry ? ` · expires ${outlet.certificateExpiry}` : ""}</div></div><Button size="sm" variant="outline" onClick={() => editCertification(outlet)}><Pencil />Edit</Button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><label className="inline-flex cursor-pointer items-center text-xs font-black text-[#155F65] hover:underline"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setPendingOutletFiles((current) => ({ ...current, [outlet.id]: next })); }} /><Upload className="mr-1 size-3.5" />{pendingFile ? pendingFile.name : (outlet.certificateName || "Choose certificate PDF")}</label><Button type="button" size="sm" variant="outline" disabled={!pendingFile || isUploading} onClick={() => void saveOutletCertificateFile(outlet)} className="h-8 rounded-xl bg-white text-xs font-bold"><Check className="size-3.5" />{isUploading ? "Saving…" : "Save file"}</Button></div></div></div>; })}</div>
     <div id="vendor-store-qr"><VendorQrCode vendorId={vendor.id} vendorName={vendor.businessName} vendor={vendor} onOpenStore={onOpenVendorProfile} /></div>
     {editProfileOpen && <EditVendorProfileDialog open onClose={() => setEditProfileOpen(false)} vendor={vendor} setState={setState} session={session} />}
-    <Dialog open={outletDialog} onOpenChange={(open) => { if (!outletBusy) setOutletDialog(open); }}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle>Add a POS / outlet</DialogTitle><DialogDescription>Each outlet keeps its own certification details. You can add them after saving.</DialogDescription></DialogHeader>
-      <div className="grid gap-3"><Field label="Outlet / POS name"><input value={outletName} onChange={(e) => setOutletName(e.target.value)} maxLength={80} placeholder="e.g. Anna Nagar counter" className={inputClass} /></Field><Field label="Complete outlet address"><Textarea value={outletAddress} onChange={(e) => setOutletAddress(e.target.value)} maxLength={300} placeholder="Shop number, street, area, city and PIN" className="min-h-20 rounded-xl" /></Field></div>
-      <DialogFooter><Button variant="outline" disabled={outletBusy} onClick={() => setOutletDialog(false)}>Cancel</Button><Button disabled={outletBusy} onClick={() => void addOutlet()} className="bg-[#155F65]">{outletBusy ? "Saving…" : "Save outlet"}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={addOutletOpen} onOpenChange={setAddOutletOpen}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-5xl"><DialogHeader><DialogTitle className="text-xl font-black">Add POS / outlet</DialogTitle><DialogDescription>Save the outlet details and certification. Operations will review it before the outlet opens to customers.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-4"><Field label="Outlet name"><input className={inputClass} value={outletDraft.name} onChange={(event) => setOutletDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Downtown store" /></Field><Field label="Full outlet address"><Textarea className="min-h-24 rounded-xl" value={outletDraft.address} onChange={(event) => setOutletDraft((current) => ({ ...current, address: event.target.value, latitude: undefined, longitude: undefined }))} placeholder="Street, area, city and PIN" /></Field><LocationSuggestions query={outletDraft.address} onSelect={(place) => setOutletDraft((current) => ({ ...current, address: place.address, latitude: place.latitude, longitude: place.longitude }))} /><div className="flex flex-wrap gap-2"><Button type="button" onClick={detectOutletLocation} disabled={locatingOutlet} variant="outline" className="rounded-xl"><LocateFixed className={locatingOutlet ? "animate-spin" : ""} />{locatingOutlet ? "Finding GPS…" : "Use current GPS location"}</Button><Button type="button" onClick={() => void findOutletLocation()} disabled={findingOutletLocation} variant="outline" className="rounded-xl"><Search className={findingOutletLocation ? "animate-pulse" : ""} />{findingOutletLocation ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={saveOutletAddressDraft} variant="outline" className="rounded-xl"><Check />Save address</Button></div><Field label={`Service radius · ${outletDraft.radiusKm} km`} hint="Choose a radius between 0.5 and 100 km."><input className={inputClass} type="number" min="0.5" max="100" step="0.5" value={outletDraft.radiusKm} onChange={(event) => setOutletDraft((current) => ({ ...current, radiusKm: Number(event.target.value) }))} /></Field><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={outletDraft.certificateNumber} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateNumber: event.target.value.replace(/\D/g, "").slice(0, 14) }))} placeholder="14-digit FSSAI number" /></Field><Field label="Certification expiry date"><input className={`${inputClass} ${outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={outletDraft.certificateExpiry} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateExpiry: event.target.value }))} />{outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><Field label="Certification file (PDF)"><label className="flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setOutletDraft((current) => ({ ...current, certificateFile: next })); }} /><Upload className="mr-2 size-4" />{outletDraft.certificateFile ? outletDraft.certificateFile.name : "Choose certificate PDF"}</label></Field><div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setAddOutletOpen(false)}>Cancel</Button><Button type="button" disabled={savingOutlet} onClick={() => void addOutlet()} className="rounded-xl bg-[#155F65]">{savingOutlet ? "Saving…" : "Submit for approval"}</Button></div></div><div className="min-w-0"><MapPreview lat={outletDraft.latitude} lng={outletDraft.longitude} radius={outletDraft.radiusKm} label="POS outlet pin" onPinChange={async (point) => { const next = { latitude: Number(point.lat.toFixed(6)), longitude: Number(point.lng.toFixed(6)) }; setOutletDraft((current) => ({ ...current, ...next })); try { const place = await findLocation({ lat: next.latitude, lng: next.longitude }); if (place.address) setOutletDraft((current) => ({ ...current, address: place.address, ...next })); } catch (error) { console.error("Could not resolve POS map pin:", error); } }} /></div></div></DialogContent></Dialog>
+    <Dialog open={Boolean(certificateOutlet)} onOpenChange={(open) => !open && !savingCertificate && setCertificateOutlet(null)}><DialogContent className="rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Edit outlet certification</DialogTitle><DialogDescription>Use a valid 14-digit FSSAI number and a future expiry date.</DialogDescription></DialogHeader><div className="space-y-4"><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={certificateNumber} onChange={(event) => setCertificateNumber(event.target.value.replace(/\D/g, "").slice(0, 14))} /></Field><Field label="Expiry date"><input className={`${inputClass} ${certificateExpiry && certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={certificateExpiry} onChange={(event) => setCertificateExpiry(event.target.value)} />{certificateExpiry && certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><DialogFooter><Button type="button" variant="outline" disabled={savingCertificate} onClick={() => setCertificateOutlet(null)}>Cancel</Button><Button type="button" disabled={savingCertificate} onClick={() => void saveCertification()} className="rounded-xl bg-[#155F65]">{savingCertificate ? "Saving…" : "Save certification"}</Button></DialogFooter></div></DialogContent></Dialog>
   </div>;
 }
 
@@ -5854,8 +6239,8 @@ function orderStatusTone(status: Order["status"]): string {
     case "Cancellation requested":
       return "border-rose-200 bg-rose-50 text-rose-700";
     default:
-    return "";
-}
+      return "";
+  }
 }
 
 type TimelineStep = {
@@ -5867,76 +6252,81 @@ type TimelineStep = {
 
 function getOrderTimeline(order: Order): TimelineStep[] {
   const isPickup = order.mode === "Self pickup";
-  const step3Label = isPickup ? "Ready for Pickup" : "Out for Delivery";
-  const step4Label = isPickup ? "Picked Up" : "Delivered";
+  const isFoodDrop = Boolean(order.foodDropId || order.paymentProvider === "food_drop_pickup");
+
+  const stages: { key: string; label: string; captions?: Partial<Record<TimelineStep["state"], string>> }[] = isFoodDrop
+    ? [
+        { key: "confirmed", label: "Confirmed", captions: { completed: "Booked", current: "Slot booked" } },
+        { key: "ready_for_pickup", label: "Ready for Pickup", captions: { completed: "Ready", current: "Ready to pick" } },
+        { key: "delivered", label: "Picked Up", captions: { completed: "Collected" } },
+      ]
+    : isPickup
+      ? [
+          { key: "scheduled", label: "Scheduled", captions: { completed: "Recorded", current: "Awaiting vendor" } },
+          { key: "confirmed", label: "Confirmed", captions: { completed: "Accepted", current: "Slot booked" } },
+          { key: "preparing", label: "Preparing", captions: { completed: "Prepared", current: "In kitchen" } },
+          { key: "ready_for_pickup", label: "Ready for Pickup", captions: { completed: "Ready", current: "Ready to pick" } },
+          { key: "delivered", label: "Picked Up", captions: { completed: "Collected" } },
+        ]
+      : [
+          { key: "scheduled", label: "Scheduled", captions: { completed: "Recorded", current: "Awaiting vendor" } },
+          { key: "confirmed", label: "Confirmed", captions: { completed: "Accepted", current: "Slot booked" } },
+          { key: "preparing", label: "Preparing", captions: { completed: "Prepared", current: "In kitchen" } },
+          { key: "ready", label: "Ready", captions: { completed: "Packed", current: "Packed & ready" } },
+          { key: "out_for_delivery", label: "Out for Delivery", captions: { completed: "Dispatched", current: "On the way" } },
+          { key: "delivered", label: "Delivered", captions: { completed: "Fulfilled" } },
+        ];
 
   if (order.status === "Cancelled" || order.status === "Cancellation requested") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed", caption: "Received" },
-      { key: "confirmed", label: order.status === "Cancelled" ? "Cancelled" : "Cancellation Pending", state: "cancelled", caption: "Stopped" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-];
-}
+    return stages.map((stage, idx) => {
+      if (idx === 0) return { key: stage.key, label: stage.label, state: "completed", caption: "Received" };
+      if (idx === 1) {
+        return {
+          key: stage.key,
+          label: order.status === "Cancelled" ? "Cancelled" : "Cancellation Pending",
+          state: "cancelled",
+          caption: "Stopped",
+        };
+      }
+      return { key: stage.key, label: stage.label, state: "upcoming" };
+    });
+  }
 
-  if (order.status === "Delivered" || order.status === "Completed") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed", caption: "Confirmed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed", caption: "Prepared" },
-      { key: "transit", label: step3Label, state: "completed", caption: isPickup ? "Ready" : "Dispatched" },
-      { key: "delivered", label: step4Label, state: "completed", caption: isPickup ? "Collected" : "Fulfilled" },
-];
-}
+  const statusToKey: Record<string, string> = {
+    Scheduled: "scheduled",
+    Confirmed: "confirmed",
+    Preparing: "preparing",
+    Ready: isPickup || isFoodDrop ? "ready_for_pickup" : "ready",
+    "Ready for pickup": isPickup || isFoodDrop ? "ready_for_pickup" : "ready",
+    "Out for delivery": "out_for_delivery",
+    Delivered: "delivered",
+    Completed: "delivered",
+  };
 
-  if (order.status === "Out for delivery") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed" },
-      { key: "transit", label: step3Label, state: "current", caption: "On the way" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-];
-}
+  const activeKey = statusToKey[order.status] || stages[0].key;
+  const activeIdx = Math.max(0, stages.findIndex((s) => s.key === activeKey));
+  const isFinal = order.status === "Delivered" || order.status === "Completed";
 
-  if (order.status === "Ready" || order.status === "Ready for pickup") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed" },
-      { key: "transit", label: step3Label, state: "current", caption: isPickup ? "Ready to pick" : "Packed & ready" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-];
-}
-
-  if (order.status === "Preparing") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "current", caption: "In kitchen" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-];
-}
-
-  if (order.status === "Confirmed") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed", caption: "Slot booked" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-];
-}
-
-  // Default / Scheduled
-    return [
-    { key: "placed", label: "Order Placed", state: "completed", caption: "Recorded" },
-    { key: "confirmed", label: "Vendor Confirmed", state: "current", caption: "Awaiting slot" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-];
+  return stages.map((stage, idx) => {
+    const state: TimelineStep["state"] =
+      idx < activeIdx || (idx === activeIdx && isFinal)
+        ? "completed"
+        : idx === activeIdx
+          ? "current"
+          : "upcoming";
+    return {
+      key: stage.key,
+      label: stage.label,
+      state,
+      caption: stage.captions?.[state],
+    };
+  });
 }
 
 function CompactDeliveryTimeline({ timeline }: { timeline: TimelineStep[] }) {
   return (
-    <div className="w-full">
-      <div className="relative flex items-center justify-between">
+    <div className="w-full overflow-x-auto pb-1">
+      <div className={`relative flex items-center justify-between ${timeline.length > 4 ? "min-w-[460px]" : ""}`}>
         {timeline.map((step, idx) => {
           const isLast = idx === timeline.length - 1;
           const isCompleted = step.state === "completed";
@@ -6819,13 +7209,12 @@ function CustomerOrderCard({
         <button
           type="button"
               onClick={() => onCancelOrder(order)}
-              className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-xs font-bold text-red-700 hover:bg-red-100 hover:border-red-400 transition shadow-2xs"
-              title="Cancel expired scheduled order (X)"
-              aria-label="Cancel expired scheduled order"
+              className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
+              title="Close this missed order"
+              aria-label="Close this missed order"
         >
-              <X className="size-3.5 text-red-600" />
-              <span>Cancel (X)</span>
-            </button>
+              <X className="size-3.5" />
+              </button>
         )}
       </div>
       </div>
@@ -6979,18 +7368,7 @@ function CustomerOrderCard({
       </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isExpired && onCancelOrder && (
-            <Button
-          size="sm"
-            variant="outline"
-              onClick={() => onCancelOrder(order)}
-              className="rounded-xl border-red-300 bg-red-50 text-red-700 hover:bg-red-100 font-bold"
-        >
-              <X className="mr-1.5 size-4 text-red-600" />
-              Cancel (X)
-            </Button>
-        )}
-            <Button
+          <Button
           size="sm"
             variant="outline"
             disabled={["Completed", "Delivered", "Cancelled", "Cancellation requested", "Preparing", "Out for delivery"].includes(order.status)}
@@ -7023,6 +7401,8 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
     const sched = state.schedules.find((s) => s.id === x.scheduleId);
     return !sched || (sched.status !== "Paused" && sched.status !== "Closed");
 };
+
+  const [orderTab, setOrderTab] = useState<"live" | "past">("live");
 
   const baseOrders = (scope === "customer"
     ? state.orders.filter((x) => x.customerEmail === session.email && x.payment !== "Pending" && x.status !== "Awaiting payment")
@@ -7104,8 +7484,8 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const [dateMode, setDateMode] = useState<"today" | "tomorrow" | "all" | "custom">(scope === "customer" ? "all" : "today");
   const [customDate, setCustomDate] = useState(todayISO());
   const targetDate = dateMode === "today" ? todayISO() : dateMode === "tomorrow" ? tomorrow() : dateMode === "custom" ? customDate : "";
-  const [stage, setStage] = useState<"All" | "To accept" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed">("All");
-  const stageOf = (order: Order) => order.status === "Scheduled" ? "To accept" : order.status === "Confirmed" || order.status === "Preparing" ? "Preparing" : order.status === "Ready" || order.status === "Ready for pickup" ? "Ready" : order.status === "Out for delivery" ? "Out for delivery" : order.status === "Completed" ? "Completed" : "";
+  const [stage, setStage] = useState<"All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed">("All");
+  const stageOf = (order: Order) => order.status === "Confirmed" || order.status === "Preparing" ? "Preparing" : order.status === "Ready" || order.status === "Ready for pickup" ? "Ready" : order.status === "Out for delivery" ? "Out for delivery" : order.status === "Completed" ? "Completed" : "";
   const dated = targetDate ? baseOrders.filter((item) => item.date === targetDate) : baseOrders;
   const unassigned = (order: Order) => order.mode === "Vendor delivery" && !["Completed", "Cancelled"].includes(order.status) && !state.assignments.some((a) => a.orderId === order.id);
   const orders = (scope === "vendor" || scope === "operations") && stage !== "All" ? dated.filter((item) => stage === "Unassigned" ? unassigned(item) : stageOf(item) === stage) : dated;
@@ -7198,27 +7578,26 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   async function assign(order: Order, staffId: string) { try { if (isLiveSupabaseMode()) await assignLiveDeliveryStaff(order.id, staffId === "unassigned" ? undefined : staffId); const nextAssignments = staffId === "unassigned" ? state.assignments.filter((x) => x.orderId !== order.id) : [{ id: id("ASN"), orderId: order.id, staffId, assignedAt: now() }, ...state.assignments.filter((x) => x.orderId !== order.id)]; setState((s) => ({ ...s, assignments: nextAssignments, notifications: staffId === "unassigned" ? s.notifications : [notice(order.customerEmail, "customer", "Delivery person assigned", `${state.staff.find((x) => x.id === staffId)?.name || "Your delivery person"} will handle ${order.id}.`), ...s.notifications] })); toast.success(staffId === "unassigned" ? "Delivery assignment cleared" : "Delivery person assigned"); } catch (error) { toast.error(errorMessage(error, "Delivery assignment could not be saved")); } }
 
   async function handleCancelOrder(order: Order) {
-      try {
+    const label = order.orderNumber || order.id.slice(0, 8);
+    if (!confirm(`Close order #${label}? Its date has passed. It will be marked cancelled and kept under Past orders. Missed deliveries are not refunded: if the vendor did not deliver, raise a ticket in the Ticket centre.`)) return;
+    try {
       if (isLiveSupabaseMode()) await updateLiveOrderStatus(order.id, "Cancelled");
       setState((s) => ({
         ...s,
         orders: s.orders.map((x) => x.id === order.id ? { ...x, status: "Cancelled" } : x),
-              notifications: [
-          notice(session.email, "customer", "Order cancelled", `Expired scheduled order #${order.orderNumber || order.id.slice(0, 8)} has been cancelled.`),
-          ...s.notifications,
-              ],
-  }));
-      toast.success("Expired scheduled order cancelled");
+        notifications: [notice(session.email, "customer", "Order closed", `Order #${label} was closed after its date passed.`), ...s.notifications],
+      }));
+      toast.success("Order closed. It is under Past orders.");
     } catch (error) {
-      toast.error(errorMessage(error, "Failed to cancel expired order"));
-}
-}
+      toast.error(errorMessage(error, "The order could not be closed"));
+    }
+  }
 
   const customerSchedules = scope === "customer" ? state.schedules.filter((item) => item.customerEmail === session.email && (item.status || "Active") === "Active").length : 0;
   const customerOpenRequirements = scope === "customer" ? state.requirements.filter((item) => item.customerEmail === session.email && item.status !== "Awarded").length : 0;
 
   return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={Package} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={CalendarDays} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={ListChecks} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={CreditCard} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[#155F65] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
-    {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "To accept", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "To accept" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
+    {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
     {scope === "customer" && (() => {
       const live = orders.find((o) => o.status === "Out for delivery");
       if (!live) return null;
@@ -7227,15 +7606,42 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
       return <div className="grid gap-3 lg:grid-cols-[1.6fr_1fr]"><div className="flex items-center justify-between gap-4 rounded-[28px] bg-[#155F65] px-6 py-5 text-white"><div><div className="text-xs text-white/80">Almost there! · {live.slot} slot</div><div className="text-[32px] font-bold leading-tight text-[#D9F5E7]">Arriving by {(live.slot.split(/[–-]| to /).pop() || live.slot).trim()}</div></div><span className="grid size-14 shrink-0 place-items-center rounded-full bg-[#155F65] text-white"><Truck className="size-7" /></span></div>
         <div className="flex items-center gap-3 rounded-[28px] bg-[#EEF2F2] p-4"><span className="grid size-12 shrink-0 place-items-center rounded-full bg-[#155F65] text-lg font-bold">{(partner?.name || kitchen?.businessName || "D").slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate font-semibold">{partner ? `${partner.name} · Delivery partner` : "Delivery partner not assigned yet"}</div><div className="truncate text-xs text-[#55656A]">{kitchen?.businessName || "Your kitchen"} team</div></div>{partner?.phone && <a href={`tel:${partner.phone}`} aria-label={`Call ${partner.name}`} className="grid size-11 shrink-0 place-items-center rounded-full bg-[#155F65] text-white"><PhoneCall className="size-5" /></a>}</div></div>;
     })()}
-    {orders.length ? <div className="space-y-4">
-      {[...orders].sort((a, b) => {
+    {scope === "customer" && (() => {
+      const sortedCustomerOrders = [...orders].sort((a, b) => {
         const bTime = getOrderTimestamp(b);
         const aTime = getOrderTimestamp(a);
         if (bTime !== aTime) return bTime - aTime;
     return (b.id || "").localeCompare(a.id || "");
-      }).map((order) => {
-        if (scope === "customer") {
-  return (
+      });
+      const isPastOrder = (o: Order) => ["Completed", "Delivered", "Cancelled", "Rejected"].includes(o.status) || o.date < todayISO();
+      const liveOrders = sortedCustomerOrders.filter((o) => !isPastOrder(o));
+      const pastOrders = sortedCustomerOrders.filter((o) => isPastOrder(o));
+      const visibleCustomerOrders = orderTab === "live" ? liveOrders : pastOrders;
+      return (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1" role="tablist" aria-label="Order history">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={orderTab === "live"}
+              onClick={() => setOrderTab("live")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${orderTab === "live" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Live orders · {liveOrders.length}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={orderTab === "past"}
+              onClick={() => setOrderTab("past")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${orderTab === "past" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Past orders · {pastOrders.length}
+            </button>
+          </div>
+          {visibleCustomerOrders.length ? (
+            <div className="space-y-4">
+              {visibleCustomerOrders.map((order) => (
             <CustomerOrderCard
               key={order.id}
               order={order}
@@ -7256,9 +7662,26 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
               deliveryCodes={deliveryCodes}
               deliveryActionId={deliveryActionId}
         />
-          );
-}
-  const assignment = state.assignments.find((item) => item.orderId === order.id);
+          ))}
+            </div>
+          ) : (
+            <Empty
+              icon={Package}
+              title={orderTab === "live" ? "No live orders" : "No past orders"}
+              body={orderTab === "live" ? "Active and upcoming orders will appear here." : "Delivered, cancelled, or expired orders will appear here."}
+            />
+          )}
+        </div>
+      );
+    })()}
+    {scope !== "customer" && (orders.length ? <div className="space-y-4">
+      {[...orders].sort((a, b) => {
+        const bTime = getOrderTimestamp(b);
+        const aTime = getOrderTimestamp(a);
+        if (bTime !== aTime) return bTime - aTime;
+        return (b.id || "").localeCompare(a.id || "");
+      }).map((order) => {
+        const assignment = state.assignments.find((item) => item.orderId === order.id);
   const person = state.staff.find((item) => item.id === assignment?.staffId);
   const thirdPartyDelivery = state.thirdPartyDeliveries.find((request) => request.orderId === order.id);
         const available = state.staff.filter((item) => item.vendorId === order.vendorId && item.active);
@@ -7364,7 +7787,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
       </div>
   </div>;
         })}
-    </div> : <Empty icon={Package} title="No orders for this selection" body={scope === "vendor" ? "Try Tomorrow or All dates. Unpaid schedules stay with the customer until payment is completed." : "No paid orders are available in this view."} />}
+    </div> : <Empty icon={Package} title="No orders for this selection" body={scope === "vendor" ? "Try Tomorrow or All dates. Unpaid schedules stay with the customer until payment is completed." : "No paid orders are available in this view."} />)}
     <OrderDetailsDialog order={detailsOrder} close={handleCloseDetails} state={state} session={session} />
     <OrderTrackingDialog order={trackingOrder} close={handleCloseTracking} state={state} />
     <Dialog open={Boolean(staffCancelling)} onOpenChange={(open) => { if (!open && !staffCancelBusy) setStaffCancelling(null); }}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle>Cancel this order?</DialogTitle><DialogDescription>{staffCancelling ? `Order ${staffCancelling.orderNumber || staffCancelling.id.slice(0, 8)} · ${money(staffCancelling.total)}. The customer and the vendor are told. ${staffCancelling.payment === "Paid" ? "It was paid, so a refund is created for Finance to pay out to the customer." : "It was not paid, so nothing is refunded."}` : ""}</DialogDescription></DialogHeader>
@@ -7654,7 +8077,7 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
     <p className="rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">Need a change before the kitchen accepts? Contact Support with your order number: 9600037836 (9:30 AM to 7 PM).</p>
     <div className="flex flex-wrap justify-center gap-2"><Button onClick={() => { close(); onPaid?.(); }}>Track my order</Button><Button variant="secondary" onClick={() => close()}>Back to home</Button></div></DialogContent></Dialog>;
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay Test Mode. All test payment methods (UPI, Cards, Net banking) are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
       <div className="space-y-4">
       <div className="rounded-2xl bg-[#EEF2F2] p-4 text-sm space-y-1">
         <Review label="Order" value={order.description} />
@@ -7677,7 +8100,6 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         <Review label="Amount payable" value={money(order.totalAmount ?? order.total)} />
       </div>
       {!isLive && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Demo Mode Simulated Payment</div><div className="grid grid-cols-3 gap-2">{(["UPI", "Card", "Net banking"] as const).map((item) => <button type="button" key={item} onClick={() => setMethod(item)} className={`h-11 rounded-full text-sm font-semibold ${method === item ? "bg-[#155F65] text-white" : "bg-[#EEF2F2] text-[#2F3C3F]"}`}>{item}</button>)}</div></div>}
-      {isLive && <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 flex items-center gap-2"><CreditCard className="size-4 shrink-0 text-emerald-600" /><span>Test Mode: Complete payment securely using Razorpay standard checkout popup.</span></div>}
       <Button onClick={() => void pay()} disabled={busy} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(order.total)} with Razorpay` : `Pay ${money(order.total)}`)}</Button>
       <p className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Payments are processed securely. Sheplates never stores your card or UPI details.</p><p className="text-[11px] leading-5 text-stone-400">A {PLATFORM_COMMISSION_PERCENT}% platform commission is retained; the rest is scheduled to reach the vendor {PAYOUT_CYCLE_DAYS} days after collection.</p>
       </div>
@@ -10201,13 +10623,47 @@ function OperationsStoreRadius({ session, state, setState }: { session: DemoSess
   const list = state.vendors.filter((vendor) => vendor.vendorKind !== "p0_connect");
   const [pickId, setPickId] = useState("");
   const [onlyOpen, setOnlyOpen] = useState(false);
-  const shown = onlyOpen ? list.filter((vendor) => vendor.openToday) : list;
-  const picked = shown.find((vendor) => vendor.id === pickId) || shown[0];
+  const [searchInput, setSearchInput] = useState("");
+    const [searchQuery, setSearchQuery] = useState("");
+    const q = searchQuery.trim().toLowerCase();
+    const baseList = onlyOpen ? list.filter((vendor) => vendor.openToday) : list;
+  const shown = q
+      ? baseList.filter((vendor) =>
+          vendor.businessName.toLowerCase().includes(q) ||
+          (vendor.address || "").toLowerCase().includes(q) ||
+          (vendor.category || "").toLowerCase().includes(q) ||
+          (vendor.ownerName || "").toLowerCase().includes(q)
+        )
+      : baseList;
+    const picked = shown.find((vendor) => vendor.id === pickId) || shown[0];
   return <div className="space-y-5">
     <Heading eyebrow="VENDOR COVERAGE" title="Store and radius" body="See every vendor's store pin and fix a wrong pin or radius on their behalf. Every change is written to the audit log with your name." />
     {list.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-      <div className="space-y-3"><div className="flex flex-wrap gap-2"><button type="button" onClick={() => setOnlyOpen(false)} className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>All vendors · {list.length}</button><button type="button" onClick={() => setOnlyOpen(true)} className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>Open today · {list.filter((vendor) => vendor.openToday).length}</button></div>
-        {shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`block w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="flex items-start justify-between gap-2"><b>{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#EEF2F2] text-[#55656A]"}`}>{vendor.openToday ? "Open today" : "Closed"}</span></div><div className="mt-1 text-xs text-[#55656A]">{vendor.address || "Address not provided"} · {vendor.radiusKm} km</div></button>)}</div>
+      <div className="space-y-3"><form onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput); setPickId(""); }} className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => { const val = e.target.value; setSearchInput(val); setSearchQuery(val); }}
+                placeholder="Search vendors..."
+                aria-label="Search vendors"
+                className={`${inputClass} pr-8`}
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => { setSearchInput(""); setSearchQuery(""); setPickId(""); }}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
+            <Button type="submit" className="h-11 shrink-0 rounded-xl bg-[#155F65]"><Search className="size-4" />Search</Button>
+          </form>
+          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setOnlyOpen(false)} className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>All vendors · {list.length}</button><button type="button" onClick={() => setOnlyOpen(true)} className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>Open today · {list.filter((vendor) => vendor.openToday).length}</button></div>
+        {shown.length ? shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`block w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="flex items-start justify-between gap-2"><b>{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#EEF2F2] text-[#55656A]"}`}>{vendor.openToday ? "Open today" : "Closed"}</span></div><div className="mt-1 text-xs text-[#55656A]">{vendor.address || "Address not provided"} · {vendor.radiusKm} km</div></button>) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors match &ldquo;{searchQuery}&rdquo;.</p>}</div>
       {picked && <OperationsVendorRadius key={picked.id} vendor={picked} session={session} setState={setState} />}
     </div> : <Empty icon={Store} title="No vendors yet" body="Vendors appear here once they have a store pin." />}
   </div>;
@@ -10359,9 +10815,39 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
 };
   }, [vendors, tab]);
 
-  const tabs = ["All", "Submitted", "Under review", "Changes required"] as const;
-  const shown = tab === "All" ? vendors : vendors.filter((vendor) => vendor.verification === tab);
-  const picked = shown.find((vendor) => vendor.id === pickedId) || shown[0];
+  const [approvingOutletId, setApprovingOutletId] = useState("");
+    async function approveOutlet(targetVendor: Vendor, outlet: VendorOutlet) {
+      setApprovingOutletId(outlet.id);
+      try {
+        const approved = isLiveSupabaseMode()
+          ? await reviewLiveVendorOutlet(outlet.id)
+          : { ...outlet, active: true, open_today: true };
+        setState((current) => ({
+          ...current,
+          vendors: current.vendors.map((item) => item.id === targetVendor.id ? {
+            ...item,
+            outlets: (item.outlets || []).map((saved) => saved.id === outlet.id
+              ? { ...saved, active: approved.active, openToday: approved.open_today }
+              : saved),
+          } : item),
+          audit: [audit(session, "Approved and opened POS outlet", `${targetVendor.businessName} · ${outlet.name}`), ...current.audit],
+        }));
+        toast.success(`${outlet.name} approved and opened`);
+      } catch (error) {
+        toast.error(errorMessage(error, "POS outlet could not be approved"));
+      } finally {
+        setApprovingOutletId("");
+      }
+    }
+
+    const tabs = ["All", "Submitted", "Under review", "Changes required"] as const;
+  const filtered = tab === "All" ? vendors : vendors.filter((vendor) => vendor.verification === tab);
+  const shown = [...filtered].sort((a, b) => {
+      const aPendingPos = (a.outlets || []).some((o) => o.active === false) ? 1 : 0;
+      const bPendingPos = (b.outlets || []).some((o) => o.active === false) ? 1 : 0;
+      return bPendingPos - aPendingPos;
+    });
+    const picked = shown.find((vendor) => vendor.id === pickedId) || shown[0];
   const agreementDone = picked && agreement?.vendorId === picked.id ? agreement.done : null; // for the vendor shown now; null until it is known
 
   const pickedDocs = picked
@@ -10445,7 +10931,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
         />
     {vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
       <div className="space-y-3"><div className="flex flex-wrap gap-2" role="tablist" aria-label="Verification status">{tabs.map((name) => <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => { setTab(name); setPickedId(""); }} className={`h-10 rounded-full px-4 text-sm font-semibold ${tab === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {name === "All" ? vendors.length : vendors.filter((vendor) => vendor.verification === name).length}</button>)}</div>
-        {shown.length ? shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#155F65]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#eaf5ec] text-[#21683b]" : vendor.verification === "Rejected" ? "bg-[#fdecef] text-[#b42332]" : vendor.verification === "Changes required" ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#edf3fd] text-[#285fba]"}`}>{vendor.verification}</span></div><div className="mt-1 truncate text-xs text-[#55656A]">{vendor.category} · {vendor.address}</div></div></button>) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors in this status.</p>}</div>
+        {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#155F65]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#eaf5ec] text-[#21683b]" : vendor.verification === "Rejected" ? "bg-[#fdecef] text-[#b42332]" : vendor.verification === "Changes required" ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#edf3fd] text-[#285fba]"}`}>{vendor.verification}</span></div></div><div className="mt-1 truncate text-xs text-[#55656A]">{vendor.category} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors in this status.</p>}</div>
       {picked && (() => {
         const fssaiDoc = picked.documents?.find((d) => d.documentType === "food_certificate" || (d.documentType as string) === "fssai");
         const effectiveFssaiNumber = (fssaiDoc?.documentNumber && !/^(verified|submitted)$/i.test(fssaiDoc.documentNumber)) ? fssaiDoc.documentNumber : picked.fssaiNumber;
@@ -10453,7 +10939,39 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
         const effectiveFileName = fssaiDoc?.fileName || (picked.certificateName && !picked.certificateName.includes("/") ? picked.certificateName : undefined) || "Food Certificate PDF";
         return <section className="surface-card h-fit space-y-4 rounded-3xl p-5"><div className="flex flex-wrap items-start justify-between gap-2"><div className="flex items-center gap-3"><div className="size-12 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{picked.logoUrl ? <img src={picked.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-lg text-[#155F65]">{picked.businessName[0] || "V"}</span>}</div><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-xl font-semibold">{picked.businessName}</h3>{onOpenVendorProfile && <Button type="button" size="sm" variant="outline" onClick={() => onOpenVendorProfile(picked.id)} className="h-8 rounded-xl text-xs font-bold text-[#155F65]"><Eye className="size-3.5 mr-1 text-[#155F65]" />Preview Store</Button>}<Button type="button" size="sm" variant="outline" onClick={() => setEditingProfileVendor(picked)} className="h-8 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1 text-[#155F65]" />Edit Profile &amp; Branding</Button></div><p className="text-xs text-[#55656A]">{picked.ownerRole || "Proprietor"}: <span className="font-semibold text-stone-800">{picked.ownerName}</span> · {picked.ownerEmail}{picked.phone ? ` · 📞 ${picked.phone}` : ""} · {picked.plan} plan</p>{picked.bio && <p className="mt-1 text-xs text-stone-600 italic">“{picked.bio}”</p>}</div></div><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold">{picked.verification}</span></div>
           <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[#55656A]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[#55656A]">Expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[#55656A]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[#55656A]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {picked.radiusKm} km radius</div></div></div>
-          <div className="space-y-2">
+            {(picked.outlets || []).length > 0 && (
+              <div className="space-y-2 rounded-2xl bg-white p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#55656A]">POS / Outlets ({(picked.outlets || []).length})</span>
+                  {(picked.outlets || []).some((o) => o.active === false) && (
+                    <span className="rounded-full bg-[#FFF4CF] px-2.5 py-0.5 text-[11px] font-bold text-[#795900]">Awaiting approval</span>
+                  )}
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {[...(picked.outlets || [])].sort((a, b) => Number(a.active === false ? 0 : 1) - Number(b.active === false ? 0 : 1)).map((outlet) => (
+                    <div key={outlet.id} className={`rounded-2xl border p-3 text-xs ${outlet.active === false ? "border-amber-200 bg-amber-50/70" : "border-stone-200 bg-stone-50/60"}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <b className="text-sm text-stone-900">{outlet.name}</b>
+                          <p className="mt-0.5 text-stone-600">{outlet.address}</p>
+                          <p className="mt-1 text-stone-500">Radius: {outlet.radiusKm} km</p>
+                          <p className="mt-1 text-stone-600">FSSAI: {outlet.certificateNumber || "Not added"} · Expires: {outlet.certificateExpiry || "Not set"}</p>
+                          <p className="mt-0.5 truncate text-stone-500" title={outlet.certificateName || ""}>File: {outlet.certificateName || "No file uploaded"}</p>
+                        </div>
+                        {outlet.active === false ? (
+                          <Button type="button" size="sm" disabled={Boolean(approvingOutletId)} onClick={() => void approveOutlet(picked, outlet)} className="shrink-0 rounded-xl bg-[#155F65] text-xs">
+                            <Check className="size-3.5" />{approvingOutletId === outlet.id ? "Approving…" : "Approve & open"}
+                          </Button>
+                        ) : (
+                          <span className="shrink-0 rounded-full bg-[#eaf5ec] px-2.5 py-0.5 text-[11px] font-semibold text-[#21683b]">Active</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="space-y-2">
         <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-[#55656A]">Document Verification Checklist</span>
               {picked.verification !== "Verified" && pickedDocs.length > 0 && (
@@ -10895,14 +11413,13 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile, onNa
   if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="operations" />;
   if (active === "Homepage & campaigns") return <HomepageCampaigns session={session} state={state} setState={setState} />;
   if (active === "Users") return <UsersView session={session} state={state} setState={setState} />;
-  if (active === "Vendors") return <AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
   // Super Admin can do everything Operations can: approve or reject vendors, onboard them, set their radius, handle cancellations and RFQs.
   if (active === "Vendor verification") return <OperationsVerification session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
   if (active === "Vendor onboarding") return <OperationsOnboard session={session} state={state} setState={setState} />;
   if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
   if (active === "Cancellations") return <Cancellations session={session} state={state} setState={setState} />;
   if (active === "RFQ desk") return isLiveSupabaseMode() ? <LiveRfqDesk /> : <RFQDesk state={state} />;
-  if (active === "Vendor plans") return <Plans session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
+  if (active === "Vendors and Plans") return <Plans session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
   if (active === "Item pricing") return <ItemPricing session={session} state={state} setState={setState} />;
   if (active === "Pricing policies") return <AdminPricing state={state} />;
   if (active === "Stories monitor") return <StoriesMonitor />;
@@ -10944,11 +11461,14 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [prefill, setPrefill] = useState<Partial<Campaign> | null>(null);
-  const [pickQuery, setPickQuery] = useState(""), [pickVendor, setPickVendor] = useState("all");
+  const [pickQuery, setPickQuery] = useState(""), [pickVendor, setPickVendor] = useState("all"), [onlyFeatured, setOnlyFeatured] = useState(false);
   const [suggestions, setSuggestions] = useState<Array<{ name: string; audience: string; offer: string; rationale: string; channel: string }>>([]);
   const eligibleProducts = state.products.filter((product) => product.active && product.stock > 0).slice(0, 80);
   const featured = state.merchandising.featuredProductIds;
-  const pickable = eligibleProducts.filter((product) => (pickVendor === "all" || product.vendorId === pickVendor) && (!pickQuery.trim() || product.name.toLowerCase().includes(pickQuery.trim().toLowerCase())));
+  const sourceProducts = onlyFeatured
+      ? state.products.filter((product) => featured.includes(product.id))
+      : eligibleProducts;
+    const pickable = sourceProducts.filter((product) => (pickVendor === "all" || product.vendorId === pickVendor) && (!pickQuery.trim() || product.name.toLowerCase().includes(pickQuery.trim().toLowerCase())));
   async function saveHome(next = state.merchandising) {
     // Persist first: the UI must not show a featured product as saved when the write
     // actually failed (this previously happened silently whenever platform_settings
@@ -11004,7 +11524,7 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
 }
   return <div className="space-y-7"><Heading eyebrow="MARKETPLACE GROWTH" title="Homepage & campaigns" body="Super Admin controls which products are featured on the customer marketplace, can create offers manually, and can ask AI to propose behaviour-based campaigns. AI never sends a campaign automatically; a human approves every activation." action={<div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => document.getElementById("featured-products")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="rounded-xl"><Star />Featured products</Button><Button variant="outline" onClick={() => { setPrefill(null); setCreateOpen(true); }} className="rounded-xl"><Plus />Create campaign</Button><Button onClick={generateCampaigns} disabled={busy} className="rounded-xl bg-[#155F65]"><Sparkles />{busy ? "Analysing…" : "AI suggest campaigns"}</Button></div>} />
     {state.merchandisingError && <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><AlertTriangle className="mt-0.5 size-5 shrink-0" /><div><b>Homepage merchandising is not connected to the database.</b><p className="mt-1 leading-5">Featuring a product will not save and featured products will not appear to customers until this is fixed. Ask an engineer to run <code className="rounded bg-red-100 px-1 py-0.5 font-mono text-xs">supabase/V4_6_AGENTIC_COMMERCE.sql</code> in the Supabase SQL Editor. Database says: “{state.merchandisingError}”.</p></div></div>}
-    <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_.85fr]"><section id="featured-products" className="surface-card scroll-mt-24 rounded-[28px] p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-black">Featured products</h3><p className="mt-1 text-sm text-stone-500">Feature up to {state.merchandising.maxFeatured} active products. Featured products appear before algorithmic recommendations.</p></div><label className="flex items-center gap-2 rounded-full bg-[#EAF4F2] px-3 py-2 text-xs font-black text-[#155F65]"><Switch checked={state.merchandising.recommendationPopupEnabled} onCheckedChange={(value) => void saveHome({ ...state.merchandising, recommendationPopupEnabled: value })} />AI recommendation popup</label></div><div className="mt-4 flex flex-wrap items-center gap-2"><span className="rounded-full bg-[#155F65] px-4 py-2 text-sm font-semibold text-white">Featured · {featured.length} of {state.merchandising.maxFeatured}</span><input value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="Search products" aria-label="Search products to feature" className="h-10 min-w-0 flex-1 rounded-full bg-[#EEF2F2] px-4 text-sm outline-none" /><Select value={pickVendor} onValueChange={setPickVendor}><SelectTrigger aria-label="Filter by vendor" className="h-10 w-48 rounded-full bg-[#EEF2F2]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{state.vendors.filter((v) => eligibleProducts.some((p) => p.vendorId === v.id)).map((v) => <SelectItem key={v.id} value={v.id}>{v.businessName}</SelectItem>)}</SelectContent></Select></div><div className="mt-4 grid max-h-[560px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">{pickable.map((product) => { const selected = featured.includes(product.id); const vendor = state.vendors.find((item) => item.id === product.vendorId); return <button key={product.id} data-testid="featured-toggle" onClick={() => toggleFeatured(product.id)} className={`rounded-[22px] border p-3 text-left transition ${selected ? "border-[#155F65] bg-[#EAF4F2] ring-2 ring-[#155F65]/10" : "bg-white hover:border-stone-300"}`}><div className="flex items-center gap-3"><div className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="line-clamp-2 font-black leading-tight">{product.name}</div><div className="truncate text-xs text-stone-500">{vendor?.businessName || "Vendor"} · {money(finalPrice(product, state))}</div></div><span className={`grid size-6 place-items-center rounded-full ${selected ? "bg-[#155F65] text-white" : "border"}`}>{selected ? <Check className="size-3" /> : <Plus className="size-3" />}</span></div></button>; })}</div>{!eligibleProducts.length && <Empty icon={ShoppingBag} title="No active products" body="Verify vendors and publish products before choosing homepage features." />}</section>
+    <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_.85fr]"><section id="featured-products" className="surface-card scroll-mt-24 rounded-[28px] p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-black">Featured products</h3><p className="mt-1 text-sm text-stone-500">Feature up to {state.merchandising.maxFeatured} active products. Featured products appear before algorithmic recommendations.</p></div><label className="flex items-center gap-2 rounded-full bg-[#EAF4F2] px-3 py-2 text-xs font-black text-[#155F65]"><Switch checked={state.merchandising.recommendationPopupEnabled} onCheckedChange={(value) => void saveHome({ ...state.merchandising, recommendationPopupEnabled: value })} />AI recommendation popup</label></div><div className="mt-4 flex flex-wrap items-center gap-2"><span className="rounded-full bg-[#155F65] px-4 py-2 text-sm font-semibold text-white">Featured · {featured.length} of {state.merchandising.maxFeatured}</span><button type="button" aria-pressed={onlyFeatured} onClick={() => setOnlyFeatured((v) => !v)} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${onlyFeatured ? "bg-[#155F65] text-white shadow-sm" : "border border-[#155F65]/30 bg-[#EAF4F2] text-[#155F65] hover:bg-[#D9F5E7]"}`}>Featured products ({featured.length})</button><input value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="Search products" aria-label="Search products to feature" className="h-10 min-w-0 flex-1 rounded-full bg-[#EEF2F2] px-4 text-sm outline-none" /><Select value={pickVendor} onValueChange={setPickVendor}><SelectTrigger aria-label="Filter by vendor" className="h-10 w-48 rounded-full bg-[#EEF2F2]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{state.vendors.filter((v) => eligibleProducts.some((p) => p.vendorId === v.id)).map((v) => <SelectItem key={v.id} value={v.id}>{v.businessName}</SelectItem>)}</SelectContent></Select></div><div className="mt-4 grid max-h-[560px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">{pickable.map((product) => { const selected = featured.includes(product.id); const vendor = state.vendors.find((item) => item.id === product.vendorId); return <button key={product.id} data-testid="featured-toggle" onClick={() => toggleFeatured(product.id)} className={`rounded-[22px] border p-3 text-left transition ${selected ? "border-[#155F65] bg-[#EAF4F2] ring-2 ring-[#155F65]/10" : "bg-white hover:border-stone-300"}`}><div className="flex items-center gap-3"><div className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="line-clamp-2 font-black leading-tight">{product.name}</div><div className="truncate text-xs text-stone-500">{vendor?.businessName || "Vendor"} · {money(finalPrice(product, state))}</div></div><span className={`grid size-6 place-items-center rounded-full ${selected ? "bg-[#155F65] text-white" : "border"}`}>{selected ? <Check className="size-3" /> : <Plus className="size-3" />}</span></div></button>; })}</div>{onlyFeatured && !pickable.length && <div className="mt-4 rounded-2xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500"><p>{featured.length ? "No featured products match the current search or vendor filter." : "No products are featured yet."}</p><button type="button" onClick={() => setOnlyFeatured(false)} className="mt-2 font-bold text-[#155F65] underline">Show all products</button></div>}{!onlyFeatured && !eligibleProducts.length && <Empty icon={ShoppingBag} title="No active products" body="Verify vendors and publish products before choosing homepage features." />}</section>
       <section className="surface-dark rounded-[28px] p-6 text-white"><Megaphone className="text-[#D9F5E7]" /><h3 className="mt-4 text-xl font-black">AI campaign guardrails</h3><p className="mt-2 text-sm leading-6 text-white/60">Campaign suggestions use commerce behaviour such as category affinity, purchase recency, frequency and budget bands. Sheplates does not ask AI to infer sensitive personal traits. Every draft requires Super Admin approval before activation.</p><div className="mt-5 space-y-2 text-xs text-white/70"><div className="rounded-xl bg-white/8 p-3">✓ Behavioural segmentation only</div><div className="rounded-xl bg-white/8 p-3">✓ Offers remain editable</div><div className="rounded-xl bg-white/8 p-3">✓ No automatic send or payment action</div></div></section></div>
     {suggestions.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[#155F65]">AI suggestions</p><h3 className="mt-1 text-lg font-black">Campaign drafts to consider</h3></div><button onClick={() => setSuggestions([])} className="text-xs font-black text-stone-500">Clear suggestions</button></div><div className="mt-4 grid gap-4 lg:grid-cols-3">{suggestions.map((suggestion, index) => <div key={`${suggestion.name}-${index}`} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-2"><Sparkles className="size-4 text-[#155F65]" /><Status>AI proposed</Status></div><h4 className="mt-3 text-lg font-black">{suggestion.name}</h4><div className="mt-4 space-y-3 text-sm"><Review label="Audience" value={suggestion.audience} /><Review label="Offer" value={suggestion.offer} /><Review label="Channel" value={suggestion.channel} /></div><p className="mt-4 rounded-xl bg-[#EEF2F2] p-3 text-xs leading-5 text-stone-600">{suggestion.rationale}</p><Button onClick={() => { setPrefill({ name: suggestion.name, offer: suggestion.offer, channel: suggestion.channel, aiRationale: suggestion.rationale }); setCreateOpen(true); }} className="mt-4 w-full rounded-xl bg-[#155F65]"><Plus />Edit and use</Button></div>)}</div></section>}
     <CampaignManager campaigns={state.campaigns} categories={MARKET_GROUPS.map((group) => group.key)} vendors={state.vendors.filter((v) => v.verification === "Verified").map((v) => ({ id: v.id, name: v.businessName }))} products={eligibleProducts.map((p) => ({ id: p.id, name: p.name, vendor: state.vendors.find((v) => v.id === p.vendorId)?.businessName || "Vendor" }))} createOpen={createOpen} onCreateOpenChange={setCreateOpen} prefill={prefill} onPrefillUsed={() => setPrefill(null)} onSave={saveCampaign} onStatus={setCampaignStatus} onDelete={removeCampaign} />
@@ -11353,7 +11873,7 @@ function PlanFeatureTable() {
 ];
   return <section className="surface-card overflow-x-auto rounded-3xl p-5"><h3 className="text-lg font-semibold">What each plan includes</h3><table className="mt-3 w-full min-w-[520px] border-separate border-spacing-y-2 text-sm"><thead><tr className="text-left text-xs uppercase tracking-[.06em] text-[#55656A]"><th className="px-3 py-1 font-semibold">Feature</th>{plans.map((plan) => <th key={plan} className="px-3 py-1 text-center font-semibold">{plan}</th>)}</tr></thead><tbody>{rows.map(([feature, has]) => <tr key={feature}><td className="rounded-l-[18px] bg-[#EEF2F2] px-3 py-3 font-medium">{feature}</td>{has.map((yes, i) => <td key={plans[i]} className={`bg-[#EEF2F2] px-3 py-3 text-center ${i === 3 ? "rounded-r-[18px]" : ""}`}>{yes ? <span aria-label="Included" className="inline-grid size-6 place-items-center rounded-full bg-[#155F65]"><Check className="size-4" /></span> : <span aria-label="Not included" className="text-[#5F6F74]">No</span>}</td>)}</tr>)}</tbody></table></section>;
 }
-function Plans({ session, state, setState, onOpenVendorProfile }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) { return <div className="space-y-6"><Heading eyebrow="VENDOR SUBSCRIPTIONS" title="Vendor plans" body="Monthly rates are exclusive of GST. Taster is the WhatsApp listing plan; Crave, Thrive and Crown are the ordering plans." /><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[{ name: "Taster", price: 499, text: "Business listing, catalogue and leads through WhatsApp. No platform commission." }, { name: "Crave", price: 699, text: "Pre-orders, subscriptions, delivery fleet management, Food Stories and Food Drops (2/day)." }, { name: "Thrive", price: 799, text: "Everything in Crave, plus 5 daily Food Drops." }, { name: "Crown", price: 999, text: "Everything in Thrive (15 Food Drops/day), plus Request for Quote (RFQ) with AI assistance." }].map((plan) => <div key={plan.name} className="surface-card rounded-[28px] p-6"><div className="flex justify-between"><h3 className="text-xl font-black">{plan.name}</h3></div><div className="mt-5 text-lg font-black">{money(plan.price)}<span className="text-sm font-bold text-stone-500"> / month + GST</span></div><p className="mt-3 text-sm leading-6 text-stone-500">{plan.text}</p><p className="mt-2 text-xs font-semibold text-[#55656A]">{state.vendors.filter((v) => v.plan === plan.name && v.vendorKind !== "p0_connect").length} vendor(s) on this plan</p></div>)}</div><PlanFeatureTable /><AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} /></div>; }
+function Plans({ session, state, setState, onOpenVendorProfile }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) { return <div className="space-y-6"><Heading eyebrow="VENDOR SUBSCRIPTIONS" title="Vendors and Plans" body="Monthly rates are exclusive of GST. Taster is the WhatsApp listing plan; Crave, Thrive and Crown are the ordering plans." /><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[{ name: "Taster", price: 499, text: "Business listing, catalogue and leads through WhatsApp. No platform commission." }, { name: "Crave", price: 699, text: "Pre-orders, subscriptions, delivery fleet management, Food Stories and Food Drops (2/day)." }, { name: "Thrive", price: 799, text: "Everything in Crave, plus 5 daily Food Drops." }, { name: "Crown", price: 999, text: "Everything in Thrive (15 Food Drops/day), plus Request for Quote (RFQ) with AI assistance." }].map((plan) => <div key={plan.name} className="surface-card rounded-[28px] p-6"><div className="flex justify-between"><h3 className="text-xl font-black">{plan.name}</h3></div><div className="mt-5 text-lg font-black">{money(plan.price)}<span className="text-sm font-bold text-stone-500"> / month + GST</span></div><p className="mt-3 text-sm leading-6 text-stone-500">{plan.text}</p><p className="mt-2 text-xs font-semibold text-[#55656A]">{state.vendors.filter((v) => v.plan === plan.name && v.vendorKind !== "p0_connect").length} vendor(s) on this plan</p></div>)}</div><PlanFeatureTable /><AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} /></div>; }
 function AdminPricing({ state }: { state: V3State }) {
   const [vendorId, setVendorId] = useState("all"), [q, setQ] = useState(""), [onlyCustom, setOnlyCustom] = useState(false);
   const pct = (id: string) => state.markups[id] || 0;
