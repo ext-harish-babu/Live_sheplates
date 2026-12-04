@@ -32,7 +32,7 @@ test("a new outlet waits for approval, the vendor cannot open it by hand, and Op
   await dialog.getByPlaceholder("e.g. Downtown store").fill(name);
   await dialog.locator("textarea").fill("12, Test Street, T Nagar, Chennai 600017");
   await dialog.getByRole("button", { name: "Use current GPS location" }).click();
-  await expect(dialog.getByRole("button", { name: "Use current GPS location" })).toBeEnabled({ timeout: 30_000 });
+  await expect(vendor.getByText(/pinned on the map|exact GPS pin/i).first()).toBeVisible({ timeout: 30_000 });
   await dialog.getByPlaceholder("14-digit FSSAI number").fill("12423008000401");
   await dialog.locator("input[type=date]").fill(new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10));
   await dialog.getByRole("button", { name: "Submit for approval" }).click();
@@ -55,8 +55,7 @@ test("a new outlet waits for approval, the vendor cannot open it by hand, and Op
   await skipTour(ops);
   await nav(ops, "Vendor verification").click();
   await ops.getByRole("tab", { name: /^All/ }).click();
-  await ops.getByLabel("Search vendors").fill("ZZUI");
-  await ops.getByRole("button", { name: /outlet|POS/i }).filter({ hasText: /ZZUI/ }).first().click();
+  await ops.getByRole("button").filter({ hasText: "ZZUI" }).filter({ hasText: "POS pending" }).first().click();
   const card = ops.locator("div.rounded-2xl.border", { hasText: name }).last();
   await card.getByRole("button", { name: /Approve & open/ }).click();
   await expect(card.getByText("Active")).toBeVisible({ timeout: 20_000 });
