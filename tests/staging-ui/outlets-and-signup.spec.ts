@@ -98,3 +98,17 @@ test("a P0 Connect vendor is not saved without a map location", async ({ page })
   expect(response.status()).toBe(400);
   expect(((await response.json()) as { error: string }).error).toContain("Pin the shop on the map");
 });
+
+test("on a phone the search bar has its own line and its filter button opens the filters", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  await signIn(page, "customer", creds().customer);
+  await skipTour(page);
+  const search = page.locator("header .k-search");
+  await expect(search).toBeVisible({ timeout: 30_000 });
+  expect((await search.boundingBox())!.width).toBeGreaterThan(320);
+  // a normal tap: it fails if anything else covers the button
+  await search.getByRole("button", { name: /filter/i }).tap();
+  await expect(page.locator("aside.k-filters")).toBeInViewport({ timeout: 15_000 });
+  await context.close();
+});

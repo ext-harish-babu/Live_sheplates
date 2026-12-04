@@ -127,6 +127,7 @@ export function CustomerHeader({
       </button>
 
       <CustomerSearchBar
+        className="k-search-wrap"
         query={searchQuery}
         onQueryChange={onSearchQueryChange ?? (() => undefined)}
         onNavigateToSearch={onNavigateToSearch ?? (() => onNavigate("Search"))}

@@ -70,6 +70,8 @@ body { overflow-x: hidden; }
   .k-actions { margin-left: auto; gap: 8px; }
   .k-actions .ibtn { width: 38px; height: 38px; }
   .k-top .k-search { width: 100%; flex: 1 1 100%; height: 44px; order: 10; margin-top: 2px; }
+  /* the search bar sits in a wrapper, so the wrapper takes the second line; otherwise it is squeezed and the bell covers the filter button */
+  .k-top .k-search-wrap { flex: 1 1 100%; width: 100%; order: 10; }
   .k-pill { display: flex; position: fixed; left: 12px; right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 58; height: 72px; border-radius: 36px; background: var(--surface-soft); align-items: center; justify-content: space-around; padding: 0 8px; box-shadow: 0 0 0 1px var(--border), 0 14px 36px rgba(32, 40, 39, 0.12); }
   .k-pill .it { border: 0; background: transparent; cursor: pointer; height: 52px; min-width: 52px; border-radius: 26px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--text-secondary); font: 700 15px "Outfit", sans-serif; }
   .k-pill .it.on { background: var(--selected); color: var(--on-brand); padding: 0 20px; }
