@@ -1612,19 +1612,20 @@ export async function POST(request: Request) {
           expiry_date: expiryDate,
           verification_status: isResubmit ? "submitted" : "draft",
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         };
         const insRes = await admin.from("vendor_documents").insert(insertPayload);
         if (insRes.error && /file_name/i.test(insRes.error.message)) {
           delete insertPayload.file_name;
-          await admin.from("vendor_documents").insert(insertPayload);
+          const retryRes = await admin.from("vendor_documents").insert(insertPayload);
+          if (retryRes.error) throw retryRes.error;
+        } else if (insRes.error) {
+          throw insRes.error;
         }
       } else if (existing?.id) {
         // Update the current document
         const updatePayload: Record<string, unknown> = {
           document_number: documentNumber,
           expiry_date: expiryDate,
-          updated_at: new Date().toISOString(),
         };
         if (docPath && docPath !== "pending-upload") updatePayload.storage_path = docPath;
         if (docFileName) updatePayload.file_name = docFileName;
@@ -1633,7 +1634,10 @@ export async function POST(request: Request) {
         const updRes = await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
         if (updRes.error && /file_name/i.test(updRes.error.message)) {
           delete updatePayload.file_name;
-          await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
+          const retryRes = await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
+          if (retryRes.error) throw retryRes.error;
+        } else if (updRes.error) {
+          throw updRes.error;
         }
       } else {
         // First time adding document
@@ -1646,12 +1650,14 @@ export async function POST(request: Request) {
           expiry_date: expiryDate,
           verification_status: isResubmit ? "submitted" : "draft",
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         };
         const insRes = await admin.from("vendor_documents").insert(insertPayload);
         if (insRes.error && /file_name/i.test(insRes.error.message)) {
           delete insertPayload.file_name;
-          await admin.from("vendor_documents").insert(insertPayload);
+          const retryRes = await admin.from("vendor_documents").insert(insertPayload);
+          if (retryRes.error) throw retryRes.error;
+        } else if (insRes.error) {
+          throw insRes.error;
         }
       }
 
@@ -1802,6 +1808,204 @@ export async function POST(request: Request) {
       const approved = await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: "vendor_outlet_approved", entity_type: "vendor_outlets", entity_id: outletId, before_data: { active: false }, after_data: { active: true, vendor_id: outlet.data.vendor_id } });
       if (approved.error) console.error("Could not write the outlet audit entry:", approved.error.message);
       return NextResponse.json({ outlet: result.data });
+    }
+
+    if (action === "request_category_change") {
+      if (profile.role !== "vendor" || !profile.vendor_id) {
+        return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      }
+      const requestedCategory = String(body.requestedCategory || "").trim();
+      if (!requestedCategory) {
+        return NextResponse.json({ error: "Requested business category is required." }, { status: 400 });
+      }
+      if (requestedCategory.length > 60) {
+        return NextResponse.json({ error: "Business category must be 60 characters or fewer." }, { status: 400 });
+      }
+      const { data: vendorRow, error: vendorErr } = await admin
+        .from("vendors")
+        .select("id,name,category")
+        .eq("id", profile.vendor_id)
+        .maybeSingle();
+      if (vendorErr) throw vendorErr;
+      if (!vendorRow) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+      if (requestedCategory === vendorRow.category) {
+        return NextResponse.json({ error: "That is already your business category." }, { status: 400 });
+      }
+
+      const nowIso = new Date().toISOString();
+      // The shop stays open under its current category; vendors.category changes only when Operations or Admin approves.
+
+      // Mark any previous pending category change request as superseded
+      await admin
+        .from("vendor_documents")
+        .update({ verification_status: "rejected" })
+        .eq("vendor_id", profile.vendor_id)
+        .eq("document_type", "category_change_request")
+        .eq("verification_status", "submitted");
+
+      const docRes = await admin.from("vendor_documents").insert({
+        vendor_id: profile.vendor_id,
+        document_type: "category_change_request",
+        document_number: requestedCategory,
+        storage_path: "category-change",
+        verification_status: "submitted",
+        metadata: {
+          previousCategory: vendorRow.category,
+          requestedCategory,
+          requestedBy: ctx.user.id,
+          requestedAt: nowIso,
+        },
+        created_at: nowIso,
+      });
+      if (docRes.error) throw docRes.error;
+
+      const opsAndAdmin = await admin.from("profiles").select("id").in("role", ["operations", "admin"]).limit(20);
+      if (opsAndAdmin.data?.length) {
+        await admin.from("notifications").insert(
+          opsAndAdmin.data.map((recipient) => ({
+            recipient_id: recipient.id,
+            kind: "category_change_request",
+            title: "Business category change pending approval",
+            body: `${vendorRow.name} requested to change category from ${vendorRow.category} to ${requestedCategory}. The shop stays open under the current category until approved.`,
+            entity_type: "vendor",
+            entity_id: profile.vendor_id,
+          }))
+        );
+      }
+      return NextResponse.json({ ok: true, pendingCategory: requestedCategory });
+    }
+
+    if (action === "decide_category_change") {
+      if (profile.role !== "operations" && profile.role !== "admin") {
+        return NextResponse.json({ error: "Operations or Admin access required." }, { status: 403 });
+      }
+      const denied = await staffGuard(ctx.caller, { module: "vendor_verification", need: "write" });
+      if (denied) return denied;
+      const vendorId = String(body.vendorId || "");
+      const approved = Boolean(body.approved);
+      if (!vendorId) return NextResponse.json({ error: "Vendor is required." }, { status: 400 });
+
+      const { data: reqDoc, error: reqErr } = await admin
+        .from("vendor_documents")
+        .select("id,document_number,metadata")
+        .eq("vendor_id", vendorId)
+        .eq("document_type", "category_change_request")
+        .eq("verification_status", "submitted")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (reqErr) throw reqErr;
+
+      const requestedCategory = String(reqDoc?.document_number || body.requestedCategory || "").trim();
+      if (!requestedCategory && approved) {
+        return NextResponse.json({ error: "No pending category change found." }, { status: 404 });
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: vendorRow } = await admin.from("vendors").select("id,owner_id,name,verification_status").eq("id", vendorId).maybeSingle();
+
+      if (!vendorRow) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+      if (!reqDoc) return NextResponse.json({ error: "No pending category change found." }, { status: 404 });
+
+      // Only the category changes; whether the shop is open stays with the vendor.
+      if (approved) {
+        const upd = await admin.from("vendors").update({ category: requestedCategory, updated_at: nowIso }).eq("id", vendorId);
+        if (upd.error) throw upd.error;
+      }
+
+      if (reqDoc?.id) {
+        await admin
+          .from("vendor_documents")
+          .update({ verification_status: approved ? "verified" : "rejected" })
+          .eq("id", reqDoc.id);
+      }
+
+      if (vendorRow?.owner_id) {
+        await admin.from("notifications").insert({
+          recipient_id: vendorRow.owner_id,
+          kind: "category_change_decision",
+          title: approved ? "Business category change approved" : "Business category change rejected",
+          body: approved
+            ? `Your business category is now ${requestedCategory}.`
+            : `Your request to change business category to ${requestedCategory || "the new category"} was not approved.`,
+          entity_type: "vendor",
+          entity_id: vendorId,
+        });
+      }
+      return NextResponse.json({ ok: true, approved, category: approved ? requestedCategory : undefined });
+    }
+
+    if (action === "submit_campaign_request") {
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const clip = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
+      const campaignName = clip(body.campaignName, 120);
+      const offer = clip(body.offer, 300);
+      if (!campaignName) return NextResponse.json({ error: "Campaign name is required." }, { status: 400 });
+      if (!offer) return NextResponse.json({ error: "Offer or promotion details are required." }, { status: 400 });
+      const { data: vendorRow, error: vendorErr } = await admin.from("vendors").select("id,name").eq("id", profile.vendor_id).maybeSingle();
+      if (vendorErr) throw vendorErr;
+      if (!vendorRow) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+      // a handful of open requests is plenty; this also stops a loop from flooding the Super Admin
+      const open = await admin.from("campaign_requests").select("id", { count: "exact", head: true }).eq("vendor_id", vendorRow.id).eq("status", "pending");
+      if (open.error) throw open.error;
+      if ((open.count || 0) >= 5) return NextResponse.json({ error: "You already have 5 campaign requests waiting for review. Please wait for Admin to review them." }, { status: 429 });
+      const inserted = await admin.from("campaign_requests").insert({
+        vendor_id: vendorRow.id,
+        vendor_name: vendorRow.name || "",
+        contact_email: ctx.user.email || null,
+        campaign_name: campaignName,
+        offer,
+        audience: clip(body.audience, 200) || "All local customers",
+        channel: clip(body.channel, 60),
+        notes: clip(body.notes, 1000) || null,
+        created_by: ctx.user.id,
+      }).select("*").single();
+      if (inserted.error) throw inserted.error;
+      const admins = await admin.from("profiles").select("id").eq("role", "admin").limit(20);
+      if (admins.data?.length) {
+        const sent = await admin.from("notifications").insert(admins.data.map((recipient) => ({
+          recipient_id: recipient.id,
+          kind: "campaign_request",
+          title: "New vendor campaign request",
+          body: `${vendorRow.name} requested campaign "${campaignName}" (${offer}). Review in Homepage & campaigns.`,
+          entity_type: "campaign_request",
+          entity_id: inserted.data.id,
+        })));
+        if (sent.error) console.error("Could not notify admins about a campaign request:", sent.error.message);
+      }
+      return NextResponse.json({ request: inserted.data });
+    }
+
+    if (action === "decide_campaign_request") {
+      if (profile.role !== "admin") return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+      const requestId = String(body.requestId || "");
+      const approved = Boolean(body.approved);
+      if (!requestId) return NextResponse.json({ error: "Campaign request is required." }, { status: 400 });
+      const updated = await admin.from("campaign_requests")
+        .update({ status: approved ? "approved" : "rejected", admin_note: String(body.adminNote || "").trim().slice(0, 500) || null, reviewed_by: ctx.user.id, reviewed_at: new Date().toISOString() })
+        .eq("id", requestId)
+        .eq("status", "pending")
+        .select("*")
+        .maybeSingle();
+      if (updated.error) throw updated.error;
+      if (!updated.data) return NextResponse.json({ error: "This campaign request was already reviewed or no longer exists." }, { status: 409 });
+      const { data: vendorRow } = await admin.from("vendors").select("owner_id").eq("id", updated.data.vendor_id).maybeSingle();
+      if (vendorRow?.owner_id) {
+        const sent = await admin.from("notifications").insert({
+          recipient_id: vendorRow.owner_id,
+          kind: "campaign_decision",
+          title: approved ? "Campaign request approved" : "Campaign request declined",
+          body: approved
+            ? `Super Admin approved "${updated.data.campaign_name}" and is setting up the campaign.`
+            : `Super Admin declined your campaign request "${updated.data.campaign_name}".`,
+          entity_type: "campaign_request",
+          entity_id: updated.data.id,
+        });
+        if (sent.error) console.error("Could not notify the vendor about a campaign decision:", sent.error.message);
+      }
+      const logged = await admin.from("audit_logs").insert({ actor_id: profile.id, actor_role: profile.role, action: approved ? "campaign_request_approved" : "campaign_request_rejected", entity_type: "campaign_requests", entity_id: updated.data.id, before_data: { status: "pending" }, after_data: { status: updated.data.status } });
+      if (logged.error) console.error("Could not write the campaign request audit entry:", logged.error.message);
+      return NextResponse.json({ request: updated.data });
     }
 
     if (action === "save_delivery_slot") {

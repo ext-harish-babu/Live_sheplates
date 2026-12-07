@@ -44,6 +44,9 @@ test("the vendor is created on the server with every document, and is still ther
   await dialog.locator("#fssai-number-input").fill("12345678901234");
   await dialog.locator("#fssai-expiry-input").fill("2029-12-31");
   await dialog.locator("#fssai-file-input").setInputFiles(await pdf("fssai.pdf"));
+  await dialog.getByRole("button", { name: /^PAN Card/ }).click();
+  await dialog.locator("#pan-number-input").fill("ABCDE1234F");
+  await dialog.locator("#pan-file-input").setInputFiles(await pdf("pan.pdf"));
   await dialog.getByRole("button", { name: /^Govt ID/ }).click();
   await dialog.locator("#govid-number-input").fill("123412341234");
   await dialog.locator("#govid-file-input").setInputFiles(await pdf("id.pdf"));

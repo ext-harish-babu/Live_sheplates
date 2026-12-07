@@ -33,7 +33,7 @@ test("Compliance documents: every document must be a PDF, in the form, the clien
 
 test("Compliance documents: the form has all seven PDF-only uploads and a preview", () => {
   const ui = read("components/vendor-compliance.tsx") + read("lib/vendor-compliance.ts");
-  for (const id of ["fssai-file-input", "pan-file-input", "govid-file-input", "addressproof-file-input", "bank-file-input", "business-file-input", "productinfo-file-input"]) assert.ok(ui.includes(id), id);
+  for (const id of ["fssai-file-input", "pan-file-input", "govid-file-input", "addressproof-file-input", "bank-file-input", "gst-certificate-file-input", "productinfo-file-input"]) assert.ok(ui.includes(id), id);
   assert.ok(ui.includes('accept=".pdf,application/pdf"'));
   assert.ok(ui.includes("Strict Document Format Requirement: PDF Only"));
   assert.ok(ui.includes("PdfPreviewDialog"));

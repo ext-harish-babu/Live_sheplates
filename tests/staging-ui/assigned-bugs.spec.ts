@@ -26,6 +26,9 @@ test("Operations raises a ticket as a vendor, and Operations and the Super Admin
   await go("Ticket centre");
   await page.getByLabel("Subject").fill(subject);
   await page.locator("textarea").first().fill("ZZUI the printer in my kitchen needs a code");
+  // a PDF attachment is uploaded as a real file, so staff can open it from another computer
+  await page.locator('input[type=file][accept*="pdf"]').first().setInputFiles({ name: "zzui-ticket-note.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n") });
+  await expect(page.getByText("zzui-ticket-note.pdf").first()).toBeVisible();
   await page.getByRole("button", { name: "Create ticket" }).click();
   await expect(page.getByText(subject).first()).toBeVisible({ timeout: 20_000 });
   // it is still there after a reload, so it was saved and not only shown
@@ -39,8 +42,29 @@ test("Operations raises a ticket as a vendor, and Operations and the Super Admin
   await skipTour(page); await go("Ticket centre");
   const card = page.locator("div.surface-card", { hasText: subject }).first();
   await expect(card).toBeVisible({ timeout: 30_000 });
+  // the attachment opens for Operations through a short-lived private link
+  await card.getByRole("button", { name: "zzui-ticket-note.pdf" }).click();
+  const viewer = page.getByRole("dialog");
+  await expect(viewer.locator("iframe")).toHaveAttribute("src", /ticket-attachments/, { timeout: 15_000 });
+  await expect(viewer.getByText(/no file preview data was saved/)).toHaveCount(0);
+  await viewer.getByRole("button", { name: "Close" }).first().click();
+  // resolving needs remarks, which the vendor then sees
   await card.getByRole("button", { name: "Resolve" }).click();
+  const resolveDialog = page.getByRole("dialog");
+  await resolveDialog.getByRole("button", { name: "Resolve ticket" }).click();
+  await expect(page.locator("[data-sonner-toast]").getByText(/enter resolution remarks/i).first()).toBeVisible();
+  await resolveDialog.locator("#ticket-resolution-remarks").fill("ZZUI printer code sent by email");
+  await resolveDialog.getByRole("button", { name: "Resolve ticket" }).click();
   await expect(card.getByText("Resolved").first()).toBeVisible({ timeout: 15_000 });
+  await page.reload(); await skipTour(page); await go("Ticket centre");
+  await expect(page.locator("div.surface-card", { hasText: subject }).first().getByText("Resolved").first()).toBeVisible({ timeout: 30_000 });
+  await reset();
+
+  // the vendor sees the resolution remarks on their ticket
+  await signIn(page, "team", creds().vendor);
+  await expect(page.getByText(/Verified Kitchen/).first()).toBeVisible({ timeout: 30_000 });
+  await skipTour(page); await go("Ticket centre");
+  await expect(page.locator("div.surface-card", { hasText: subject }).first().getByText("ZZUI printer code sent by email")).toBeVisible({ timeout: 30_000 });
   await reset();
 
   // the Super Admin sees the same ticket, already resolved

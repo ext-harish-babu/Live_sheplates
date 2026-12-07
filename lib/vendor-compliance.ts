@@ -2,8 +2,8 @@
  * Vendor onboarding compliance documents: which documents exist, what each one asks for, and the checks that run
  * before anything is uploaded. Pure (no network, no React), so the rules are easy to test.
  *
- * Required to submit: the Food Safety Certificate (FSSAI), a Government ID proof, an Address proof and the Bank details. The other three
- * (PAN, business registration, catalogue) are optional, but Operations may ask for them.
+ * Required to submit: the Food Safety Certificate (FSSAI), the PAN card, a Government ID proof, an Address proof and the Bank details.
+ * The catalogue is optional. The GST certificate is asked separately ("Are you GST-registered?") and is stored as business_details.
  * Every document must be a PDF. The numbers a vendor types (PAN, bank account, registration) are stored with the
  * document in vendor_documents, which only the vendor and Operations/Super Admin can read, never on the public vendor row.
  */
@@ -51,7 +51,7 @@ export const EMPTY_COMPLIANCE_FIELDS: ComplianceFields = {
 };
 
 /** Documents a vendor must attach before the application can be sent (the FSSAI certificate has its own fields). */
-export const REQUIRED_COMPLIANCE_KEYS: OptionalComplianceKey[] = ["government_id", "address_proof", "bank_details"];
+export const REQUIRED_COMPLIANCE_KEYS: OptionalComplianceKey[] = ["pan", "government_id", "address_proof", "bank_details"];
 export function isRequiredCompliance(key: OptionalComplianceKey): boolean { return REQUIRED_COMPLIANCE_KEYS.includes(key); }
 
 export const COMPLIANCE_DOCS: Array<{ key: OptionalComplianceKey; order: number; title: string; short: string; hint: string; inputId: string; uploadLabel: string }> = [
@@ -59,8 +59,7 @@ export const COMPLIANCE_DOCS: Array<{ key: OptionalComplianceKey; order: number;
   { key: "government_id", order: 2, title: "Government Identity Proof", short: "Govt ID", hint: "Official government issued identity card", inputId: "govid-file-input", uploadLabel: "Upload ID PDF" },
   { key: "address_proof", order: 3, title: "Address Proof", short: "Address Proof", hint: "Utility bill, rent agreement or property tax receipt", inputId: "addressproof-file-input", uploadLabel: "Upload address proof PDF" },
   { key: "bank_details", order: 4, title: "Bank Details (Cheque / Passbook)", short: "Bank Details", hint: "Bank account and cancelled cheque or passbook, used for payouts", inputId: "bank-file-input", uploadLabel: "Upload bank proof PDF" },
-  { key: "business_details", order: 5, title: "Business Details (GSTIN / MSME)", short: "Business Reg", hint: "GST certificate, MSME Udyam, Shop & Establishment or trade licence", inputId: "business-file-input", uploadLabel: "Upload registration PDF" },
-  { key: "product_information", order: 6, title: "Product Information / Catalogue", short: "Product Info", hint: "Menu, product descriptions or a pricing sheet", inputId: "productinfo-file-input", uploadLabel: "Upload catalogue PDF" },
+  { key: "product_information", order: 5, title: "Product Information / Catalogue", short: "Product Info", hint: "Menu, product descriptions or a pricing sheet", inputId: "productinfo-file-input", uploadLabel: "Upload catalogue PDF" },
 ];
 
 export function isPdfFile(file: Pick<File, "name" | "type">): boolean {
@@ -315,6 +314,8 @@ export function complianceFieldProblems(
     const hasFile = Boolean(files?.[doc.key]);
     problems.push(...getComplianceDocProblems(doc.key, fields, hasFile));
   }
+  // the GST certificate (business_details) sits under the GST question, not in the list above
+  if (files?.business_details || fields.businessRegNumber.trim()) problems.push(...getComplianceDocProblems("business_details", fields, Boolean(files?.business_details)));
   return problems;
 }
 
@@ -327,6 +328,8 @@ export type RequiredComplianceProblem = { key: OptionalComplianceKey; message: s
 export function requiredComplianceProblems(files: Partial<Record<OptionalComplianceKey, { name: string; size: number; type: string } | null | undefined>>, fields: ComplianceFields): RequiredComplianceProblem[] {
   const out: RequiredComplianceProblem[] = [];
   const add = (key: OptionalComplianceKey, message: string, inputId: string) => out.push({ key, message, inputId });
+  if (!fields.panNumber.trim()) add("pan", "Enter your PAN number.", "pan-number-input");
+  if (!files.pan) add("pan", "Attach your PAN card (PDF).", "pan-file-input");
   if (!fields.govIdNumber.trim()) add("government_id", "Enter the number on your Government ID proof.", "govid-number-input");
   if (!files.government_id) add("government_id", "Attach your Government ID proof (PDF).", "govid-file-input");
   if (!files.address_proof) add("address_proof", "Attach your Address proof (PDF).", "addressproof-file-input");

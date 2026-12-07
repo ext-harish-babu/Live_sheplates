@@ -1805,6 +1805,18 @@ export type LiveCommerceSnapshot = {
   deliverySlots?: Array<Record<string, unknown>>;
 };
 
+async function parseJsonSafe<T extends Record<string, unknown>>(response: Response, fallbackError: string): Promise<T> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    if (response.status === 413 || /payload too large/i.test(text)) {
+      throw new Error("File is too large for the server (413 Payload Too Large). Please upload a smaller PDF (under 4 MB).");
+    }
+    throw new Error(text.trim() || fallbackError);
+  }
+}
+
 async function commerceRequest(body?: Record<string, unknown>) {
   const token = await getAccessToken();
   const response = await fetch("/api/commerce", {
@@ -1812,7 +1824,7 @@ async function commerceRequest(body?: Record<string, unknown>) {
     headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const result = await response.json() as Record<string, unknown> & { error?: string };
+  const result = await parseJsonSafe<Record<string, unknown> & { error?: string }>(response, "The latest commerce data could not be saved.");
   if (!response.ok) throw new Error(result.error || "The latest commerce data could not be saved.");
   return result;
 }
@@ -2021,6 +2033,67 @@ export async function reviewLiveVendorOutlet(outletId: string): Promise<LiveVend
   return result.outlet;
 }
 
+export async function requestLiveCategoryChange(requestedCategory: string): Promise<{ ok: boolean; pendingCategory: string }> {
+  return commerceRequest({ action: "request_category_change", requestedCategory }) as Promise<{ ok: boolean; pendingCategory: string }>;
+}
+
+export async function decideLiveCategoryChange(vendorId: string, approved: boolean, requestedCategory?: string): Promise<{ ok: boolean; approved: boolean; category?: string }> {
+  return commerceRequest({ action: "decide_category_change", vendorId, approved, requestedCategory }) as Promise<{ ok: boolean; approved: boolean; category?: string }>;
+}
+
+export type LiveCampaignRequest = {
+  id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string;
+  status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string;
+};
+
+function campaignRequestFromRow(row: Record<string, unknown>): LiveCampaignRequest {
+  const status = String(row.status || "pending");
+  return {
+    id: String(row.id), vendorId: String(row.vendor_id), vendorName: String(row.vendor_name || "Vendor"), vendorEmail: String(row.contact_email || ""),
+    campaignName: String(row.campaign_name || ""), audience: String(row.audience || ""), offer: String(row.offer || ""), channel: String(row.channel || ""),
+    notes: (row.notes as string | null) || undefined, status: status === "approved" ? "Approved" : status === "rejected" ? "Rejected" : "Pending",
+    adminNote: (row.admin_note as string | null) || undefined, createdAt: new Date(String(row.created_at)).toLocaleString("en-IN"),
+    reviewedBy: (row.reviewed_by as string | null) || undefined, reviewedAt: row.reviewed_at ? new Date(String(row.reviewed_at)).toLocaleString("en-IN") : undefined,
+  };
+}
+
+/** The vendor's own campaign requests, or every request for the Super Admin (row rules decide). */
+export async function loadLiveCampaignRequests(): Promise<LiveCampaignRequest[]> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { data, error } = await supabase.from("campaign_requests").select("*").order("created_at", { ascending: false }).limit(200);
+  if (error) throw error;
+  return (data || []).map((row) => campaignRequestFromRow(row as Record<string, unknown>));
+}
+
+export async function submitLiveCampaignRequest(input: { campaignName: string; offer: string; audience?: string; channel?: string; notes?: string }): Promise<LiveCampaignRequest> {
+  const result = await commerceRequest({ action: "submit_campaign_request", ...input });
+  return campaignRequestFromRow(result.request as Record<string, unknown>);
+}
+
+export async function decideLiveCampaignRequest(requestId: string, approved: boolean, adminNote?: string): Promise<LiveCampaignRequest> {
+  const result = await commerceRequest({ action: "decide_campaign_request", requestId, approved, adminNote });
+  return campaignRequestFromRow(result.request as Record<string, unknown>);
+}
+
+/** A vendor adds one more private document to its own record (for example an outlet's GST certificate). Nothing is left half-saved. */
+export async function saveLiveVendorDocument(input: { vendorId: string; userId: string; file: File; documentType: "business_details"; documentNumber?: string; metadata?: Record<string, unknown> }) {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const path = `${input.userId}/${crypto.randomUUID()}-${input.file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+  const stored = await supabase.storage.from("vendor-certificates").upload(path, input.file, { upsert: false, contentType: "application/pdf" });
+  if (stored.error) throw new Error(stored.error.message || "The document could not be uploaded.");
+  const saved = await supabase.from("vendor_documents").insert({
+    vendor_id: input.vendorId, document_type: input.documentType, document_number: input.documentNumber || null, storage_path: path,
+    file_name: input.file.name, file_size: input.file.size, mime_type: "application/pdf", verification_status: "submitted", metadata: input.metadata || {},
+  });
+  if (saved.error) {
+    await supabase.storage.from("vendor-certificates").remove([path]);
+    throw saved.error;
+  }
+  return path;
+}
+
 export async function uploadLiveCertificate(input: {
   vendorId: string;
   file: File;
@@ -2038,7 +2111,7 @@ export async function uploadLiveCertificate(input: {
   if (input.expiryDate) form.append("expiryDate", input.expiryDate);
   if (input.documentType) form.append("documentType", input.documentType);
   const response = await fetch("/api/certificate-upload", { method: "POST", headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
-  const result = await response.json() as { path?: string; fileName?: string; error?: string };
+  const result = await parseJsonSafe<{ path?: string; fileName?: string; error?: string }>(response, "Certificate upload failed.");
   if (!response.ok) throw new Error(result.error || "Certificate upload failed.");
   return result;
 }

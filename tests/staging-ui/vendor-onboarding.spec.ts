@@ -33,7 +33,7 @@ test("steps 1 to 3 take the business, location and fulfilment", async () => {
   await expect(page.locator("#fssai-number-input")).toBeVisible();
 });
 
-test("the application is refused until ID proof, address proof and bank details are filled in, naming what is missing", async () => {
+test("the application is refused until PAN, ID proof, address proof and bank details are filled in, naming what is missing", async () => {
   await page.locator("#fssai-number-input").fill("12345678901234");
   await page.locator("#fssai-expiry-input").fill("2029-12-31");
   // (Empty PDFs are accepted across all modules, so there is no blank-file refusal to test any more.)
@@ -44,6 +44,13 @@ test("the application is refused until ID proof, address proof and bank details 
   const submit = page.getByRole("button", { name: /Continue to plan|Submit|Send|Finish/i }).last(); // a vendor now continues to plan & agreement instead of submitting here
   const toast = page.locator("[data-sonner-toast]");
 
+  await submit.click();
+  await expect(toast.getByText(/PAN/i).first()).toBeVisible();
+  await expect(page.getByText(/Vendor application sent/i)).toHaveCount(0);
+
+  // the PAN card comes first
+  await page.locator("#pan-number-input").fill("ABCDE1234F");
+  await page.locator("#pan-file-input").setInputFiles(await pdf("pan.pdf"));
   await submit.click();
   await expect(toast.getByText(/ID number|Government ID/i).first()).toBeVisible();
   await expect(page.getByText(/Vendor application sent/i)).toHaveCount(0);

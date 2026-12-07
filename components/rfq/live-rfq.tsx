@@ -165,13 +165,85 @@ export function LiveVendorRfqs({ vendor }: { vendor: VendorLite }) {
 
 /* ---------------------------------------------------------------- operations */
 
+function formatResponseTime(minutes: number | null): string {
+  if (minutes === null || !Number.isFinite(minutes) || minutes < 0) return "Pending";
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return `${hrs}h ${mins}m`;
+}
+
+function participationChipClass(status: string): string {
+  if (status.startsWith("Accepted")) return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (status.startsWith("Quoted")) return "border-sky-200 bg-sky-50 text-sky-800";
+  if (status.startsWith("Not accepted") || status === "Declined") return "border-rose-200 bg-rose-50 text-rose-700";
+  return "border-amber-200 bg-amber-50 text-amber-800";
+}
+
 export function LiveRfqDesk() {
   const { data, error } = useLoader(loadOpsRfqs, 30_000);
   return <div className="space-y-6">
-    <div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">RFQ CONTROL</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Monthly requirement desk</h1><p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Every customer requirement, how many Crown vendors were invited and how many quoted. An RFQ with no invited vendor needs attention.</p></div>
+    <div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">RFQ CONTROL</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Monthly requirement desk</h1><p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Every customer requirement, invited Crown vendors, acceptance status, response time, and quoted amounts (INR).</p></div>
     {error && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
     {data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#155F65]" /><h3 className="mt-3 font-black">No RFQs yet</h3><p className="mt-2 text-sm text-stone-500">Customer monthly requirements will appear here.</p></div>}
-    {(data || []).map((r) => <div key={r.id} data-testid="ops-rfq" className="surface-card rounded-[26px] p-5"><div className="flex flex-wrap justify-between gap-2"><div><b>{r.title}</b><div className="text-xs text-stone-500">{r.items} items · {r.locality} · delivery {day(r.deliveryDate)}</div></div><Chip status={r.status} /></div>
-      <div className="mt-3 flex flex-wrap gap-4 text-sm"><span>{r.invited} vendor{r.invited === 1 ? "" : "s"} invited</span><span>{r.quotes} quotation{r.quotes === 1 ? "" : "s"} received</span>{r.invited === 0 && r.status === "quoting" && <span className="font-black text-amber-700">No Crown vendor covers this address</span>}</div></div>)}
+    {(data || []).map((r) => (
+      <div key={r.id} data-testid="ops-rfq" className="surface-card rounded-[26px] p-5">
+        <div className="flex flex-wrap justify-between gap-2">
+          <div>
+            <b>{r.title}</b>
+            <div className="text-xs text-stone-500">
+              {r.items} items · {r.locality} · delivery {day(r.deliveryDate)}
+              {r.quoteDeadline ? ` · closes ${day(r.quoteDeadline)}` : ""}
+            </div>
+          </div>
+          <Chip status={r.status} />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-4 text-sm">
+          <span><b>{r.invited}</b> vendor{r.invited === 1 ? "" : "s"} invited</span>
+          <span><b>{r.quotes}</b> quotation{r.quotes === 1 ? "" : "s"} received</span>
+          {r.invited === 0 && r.status === "quoting" && <span className="font-black text-amber-700">No Crown vendor covers this address</span>}
+        </div>
+        {r.vendors.length > 0 && (
+          <div className="mt-4 overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-stone-200 bg-stone-50 text-[11px] font-black uppercase tracking-wider text-stone-500">
+                <tr>
+                  <th className="px-3.5 py-2.5">Invited vendor</th>
+                  <th className="px-3.5 py-2.5">Status</th>
+                  <th className="px-3.5 py-2.5">Response time</th>
+                  <th className="px-3.5 py-2.5 text-right">Quoted amount (INR)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {r.vendors.map((v) => (
+                  <tr key={v.vendorId} className="hover:bg-stone-50/70">
+                    <td className="px-3.5 py-2.5 font-bold text-[#202827]">{v.vendorName}</td>
+                    <td className="px-3.5 py-2.5">
+                      <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${participationChipClass(v.participationStatus)}`}>
+                        {v.participationStatus}
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-stone-600">{formatResponseTime(v.responseMinutes)}</td>
+                    <td className="px-3.5 py-2.5 text-right font-bold text-[#202827]">
+                      {v.totalQuotedAmount !== null ? (
+                        <div>
+                          <span>{money(v.totalQuotedAmount)}</span>
+                          {v.deliveryFee && v.deliveryFee > 0 ? (
+                            <div className="text-[10px] font-normal text-stone-400">
+                              Items {money(v.quotedAmount || 0)} + Delivery {money(v.deliveryFee)}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <span className="font-normal text-stone-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    ))}
   </div>;
 }

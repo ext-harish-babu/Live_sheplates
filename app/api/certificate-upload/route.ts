@@ -101,14 +101,16 @@ export async function POST(request: Request) {
       expiry_date: expiryDate || null,
       verification_status: "submitted",
       created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
     };
     const docRes = await admin.from("vendor_documents").insert(newDoc);
     if (docRes.error && /file_name|file_size|mime_type/i.test(docRes.error.message)) {
       delete newDoc.file_name;
       delete newDoc.file_size;
       delete newDoc.mime_type;
-      await admin.from("vendor_documents").insert(newDoc);
+      const retryRes = await admin.from("vendor_documents").insert(newDoc);
+      if (retryRes.error) return NextResponse.json({ error: retryRes.error.message }, { status: 500 });
+    } else if (docRes.error) {
+      return NextResponse.json({ error: docRes.error.message }, { status: 500 });
     }
   }
   return NextResponse.json({ path, fileName: file.name });
