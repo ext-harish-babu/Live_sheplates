@@ -10,8 +10,8 @@ import { mergeMarketplaceAndConnectPins, uniqueById } from "@/lib/connect-map";
 import { BadgeCheck, InfoIcon as Info, List, MapPin, Search, Timer, Zap, MessageCircle, Soup, BowlFood, Fish, Carrot, Basket, Croissant, ChefHat, Drop, Cookie, Sparkles, Star } from "@/components/icons";
 import { toast } from "sonner";
 import { MARKET_GROUPS } from "@/lib/market-groups";
-import { FOOD_DROP_CLOSE_HOUR, FOOD_DROP_OPEN_HOUR, claimedPercent, discountPercent, dropDisplayStatus, foodDropSchedule, formatCountdown, type FoodDrop } from "@/lib/food-drops";
-import { canCreateFoodDrop } from "@/lib/plans";
+import { calculateBillingSummary } from "@/lib/billing";
+import { claimedPercent, discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
 import type { NearbyVendorsMap as NearbyVendorsMapComponent, MapVendor, MapPerson } from "@/components/nearby-vendors-map";
 import type { Vendor, V3State } from "@/components/sheplates-v3";
 import type { SocialApi } from "@/lib/social";
@@ -48,18 +48,6 @@ export function CategoryGrid({ selected, onSelect }: { selected: string; onSelec
       return <button key={group.key} type="button" aria-label={group.key} aria-pressed={active} onClick={() => onSelect(active ? "All" : group.key)} className={`chip${active ? " on" : ""}`}><Icon className="size-5" />{group.key}</button>;
     })}
   </section>;
-}
-
-export function PromoBanner({ onShop }: { onShop: () => void }) {
-  return <div className="sh"><section className="promo k-promo" style={{ padding: "18px 22px" }}>
-    <div className="col" style={{ gap: 6 }}>
-      <span className="pill dark" style={{ width: "max-content" }}><Zap className="size-4" />Food Drops</span>
-      <h2 className="h2" style={{ fontSize: 24 }}>Today, 6 PM to 10 PM</h2>
-      <div className="s">Surplus meals from nearby kitchens at up to 50% off</div>
-      <button type="button" onClick={onShop} className="btn xs accent" style={{ width: "max-content", marginTop: 6 }}>See today&apos;s drops</button>
-    </div>
-    <div className="k-promo-ic"><Zap className="size-10" /></div>
-  </section></div>;
 }
 
 export function VendorMiniCard({ state, vendor, profile, onOpen }: { state: V3State; vendor: Vendor; profile: Coords; onOpen: (id: string) => void }) {
@@ -268,9 +256,7 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
 
   const rows = useMemo(() => {
     const activity = (vendorId: string) => {
-      const v = state.vendors.find((item) => item.id === vendorId);
-      const dropsAllowed = v && canCreateFoodDrop(v.plan).allowed;
-      return (shortsByVendor.get(vendorId)?.length || 0) * 2 + (dropsAllowed ? state.foodDrops.filter((d) => d.vendorId === vendorId && dropDisplayStatus(d) === "live").length * 3 : 0) + state.orders.filter((o) => o.vendorId === vendorId).length * 0.2;
+      return (shortsByVendor.get(vendorId)?.length || 0) * 2 + state.foodDrops.filter((d) => d.vendorId === vendorId && dropDisplayStatus(d) === "live").length * 3 + state.orders.filter((o) => o.vendorId === vendorId).length * 0.2;
     };
     let vendors = state.vendors.filter((v) => Number.isFinite(v.latitude) && Number.isFinite(v.longitude));
     const q = query.trim().toLowerCase(); if (q) vendors = vendors.filter((v) => `${v.businessName} ${v.category}`.toLowerCase().includes(q));
@@ -413,160 +399,179 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
 
 /* ---------- Food Drops tab ---------- */
 
-type DropScope = "Nearby" | "Following" | "Trending" | "Across City";
+const DROP_SCOPES = ["Nearby", "Following", "Trending", "Across City"] as const;
+type DropScope = (typeof DROP_SCOPES)[number];
 
-/** Live window banner (W17): counts down to the close while Food Drops are open, or to the opening otherwise. */
-function DropWindowBanner() {
+const formatDateShort = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+function DiscountDropCard({
+  drop,
+  state,
+  profile,
+  onPreorder,
+}: {
+  drop: FoodDrop;
+  state: V3State;
+  profile: Coords;
+  onPreorder: (drop: FoodDrop) => void;
+}) {
   const now = useTicker();
-  const ist = new Date(now + 5.5 * 3600_000);
+  const product = state.products.find((p) => p.id === drop.productId);
+  const vendor = state.vendors.find((v) => v.id === drop.vendorId);
+  const distance = vendor ? vendorDistanceKm(profile, vendor) : null;
+  const status = dropDisplayStatus(drop, new Date(now));
+  const left = drop.remainingQuantity;
+  const pct = discountPercent(drop);
 
-  const sec =
-    ist.getUTCHours() * 3600 +
-    ist.getUTCMinutes() * 60 +
-    ist.getUTCSeconds();
+  const gstSummary = calculateBillingSummary({
+    items: [{ name: drop.title, price: drop.dropPrice, quantity: 1, category: product?.category }],
+    mode: "self_pickup",
+    gstMode: vendor?.gstMode,
+    vendorCategory: vendor?.category,
+    vendorPlan: vendor?.plan,
+    commissionPercentOverride: vendor?.commissionPercent,
+  });
 
-  const OPEN = FOOD_DROP_OPEN_HOUR * 3600;
-  const CLOSE = FOOD_DROP_CLOSE_HOUR * 3600;
-
-  const live = sec >= OPEN && sec < CLOSE;
-
-  const remaining = live
-    ? CLOSE - sec
-    : sec < OPEN
-      ? OPEN - sec
-      : 86400 - sec + OPEN;
-
-  const clock = [
-    Math.floor(remaining / 3600),
-    Math.floor((remaining % 3600) / 60),
-    remaining % 60,
-  ]
-    .map((n) => String(n).padStart(2, "0"))
-    .join(":");
+  const priceWithGst = Math.round((drop.dropPrice + gstSummary.gstAmount) * 100) / 100;
 
   return (
-    <div className="flex items-center justify-between gap-4 rounded-[28px] bg-[#155F65] px-6 py-5 text-white">
-      <div>
-        <div className="text-xs text-white/80">
-          {live ? "Live now · closes at 10 PM" : "Opens at 6 PM"}
-        </div>
-        <div className="text-[40px] font-bold leading-tight tabular-nums text-[#D9F5E7]">
-          {clock}
-        </div>
-      </div>
-      <span className="grid size-14 shrink-0 place-items-center rounded-full bg-[#155F65] text-white">
-        <Timer className="size-7" />
-      </span>
-    </div>
-  );
-}
-
-const DROP_SCOPES = ["Nearby", "Following", "Trending", "Across City"] as const;
-
-function dropTag(drop: FoodDrop) {
-  const text = `${drop.title} ${drop.description || ""}`;
-  if (/blemish/i.test(text)) return "Slightly blemished";
-  if (/surplus/i.test(text)) return "Surplus";
-  return null;
-}
-
-function DropCard({ drop, state, profile, onClaim }: { drop: FoodDrop; state: V3State; profile: Coords; onClaim: (drop: FoodDrop, quantity: number) => Promise<void> }) {
-  const now = useTicker();
-  const [busy, setBusy] = useState(false);
-  const [quantity, setQuantity] = useState(1);
-  const product = state.products.find((p) => p.id === drop.productId); const vendor = state.vendors.find((v) => v.id === drop.vendorId);
-  const distance = vendor ? vendorDistanceKm(profile, vendor) : null; const tag = dropTag(drop);
-  const status = dropDisplayStatus(drop, new Date(now));
-  const schedule = foodDropSchedule(drop);
-  const left = drop.remainingQuantity; const urgent = schedule.endsAt.getTime() - now < 3_600_000;
-  const currentQuantity = Math.min(Math.max(1, quantity), Math.max(1, left));
-  return <article className="overflow-hidden rounded-[26px] border border-stone-200/70 bg-white shadow-sm">
-    <PhotoTile imageUrl={product?.imageUrl} category={product?.category} className="h-48 sm:h-52" emojiSize={64}>
-      <span className={`absolute left-3 top-3 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black text-white shadow-lg ${status === "live" && urgent ? "bg-[#155F65]" : "bg-[#202827]/85"}`}><Timer className="size-3.5" /><span>{status === "live" ? <><span className="block text-[9px] font-bold uppercase leading-none opacity-80">LIVE · Closes in</span>{formatCountdown(schedule.endsAt.toISOString(), new Date(now))}</> : <><span className="block text-[9px] font-bold uppercase leading-none opacity-80">Scheduled</span>Starts at 12:00 PM</>}</span></span>
-      {tag && <span className="absolute right-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-black text-[#155F65] shadow">{tag}</span>}
-      <span className="absolute bottom-3 right-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-black text-[#155F65] shadow">{discountPercent(drop)}% off</span>
-    </PhotoTile>
-    <div className="p-4"><h3 className="font-black leading-snug">{drop.title}</h3>
-      <p className="mt-0.5 text-xs font-bold text-stone-500">{vendor?.businessName || "Local vendor"}{distance !== null ? ` · ${distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}` : ""}</p>
-      <div className="mt-3 flex items-end justify-between gap-3">
-        <div><div className="flex items-baseline gap-2"><span className="text-xl font-black">{money(drop.dropPrice)}</span><span className="text-xs font-bold text-stone-400 line-through">{money(drop.originalPrice)}</span></div><div className="mt-0.5 text-xs font-bold text-stone-500">{left} pack{left === 1 ? "" : "s"} left</div></div>
-        <div className="flex items-center gap-2">
-          {status === "live" && left > 0 && (
-            <div className="inline-flex items-center rounded-full border border-stone-200 bg-stone-50 px-2 py-1 text-xs font-bold">
-              <button
-                type="button"
-                disabled={busy || currentQuantity <= 1}
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="grid size-6 place-items-center rounded-full text-stone-600 hover:bg-stone-200 disabled:opacity-30"
-                aria-label="Decrease quantity"
-              >
-                −
-              </button>
-              <span className="w-5 text-center font-black text-stone-800">{currentQuantity}</span>
-              <button
-                type="button"
-                disabled={busy || currentQuantity >= left}
-                onClick={() => setQuantity((q) => Math.min(left, q + 1))}
-                className="grid size-6 place-items-center rounded-full text-stone-600 hover:bg-stone-200 disabled:opacity-30"
-                aria-label="Increase quantity"
-              >
-                +
-              </button>
+    <article className="overflow-hidden rounded-[26px] border border-stone-200/70 bg-white shadow-sm">
+      <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="h-48 sm:h-52" emojiSize={64}>
+        <span
+          className={`absolute left-3 top-3 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black text-white shadow-lg ${
+            status === "live" ? "bg-[#155F65]" : "bg-[#202827]/85"
+          }`}
+        >
+          <Timer className="size-3.5" />
+          <span>
+            {status === "live" ? (
+              <>
+                <span className="block text-[9px] font-bold uppercase leading-none opacity-80">Ends in</span>
+                {formatCountdown(drop.endsAt, new Date(now))}
+              </>
+            ) : (
+              <>
+                <span className="block text-[9px] font-bold uppercase leading-none opacity-80">Starts</span>
+                {formatDateShort(drop.startsAt)}
+              </>
+            )}
+          </span>
+        </span>
+        {pct > 0 && (
+          <span className="absolute bottom-3 right-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-black text-[#155F65] shadow">
+            {pct}% off
+          </span>
+        )}
+      </PhotoTile>
+      <div className="p-4">
+        <h3 className="font-black leading-snug">{drop.title}</h3>
+        <p className="mt-0.5 text-xs font-bold text-stone-500">
+          {vendor?.businessName || "Local vendor"}
+          {distance !== null ? ` · ${distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}` : ""}
+        </p>
+        <p className="mt-1 text-[11px] font-medium text-stone-500">
+          Valid: {formatDateShort(drop.startsAt)} – {formatDateShort(drop.endsAt)}
+        </p>
+        <div className="mt-3 flex items-end justify-between gap-3">
+          <div>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xl font-black">{money(drop.dropPrice)}</span>
+              {drop.originalPrice > drop.dropPrice && (
+                <span className="text-xs font-bold text-stone-400 line-through">{money(drop.originalPrice)}</span>
+              )}
             </div>
-          )}
+            <div className="mt-0.5 text-[11px] font-bold text-[#155F65]">
+              {gstSummary.gstAmount > 0
+                ? `+ ${money(gstSummary.gstAmount)} GST (${gstSummary.gstRate}%) · ${money(priceWithGst)} incl. GST`
+                : "0% GST"}
+            </div>
+            <div className="mt-0.5 text-xs font-bold text-stone-500">
+              {left} pack{left === 1 ? "" : "s"} left
+            </div>
+          </div>
           <button
             type="button"
-            aria-label="Claim Food Drop"
-            disabled={busy || left <= 0 || status !== "live"}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await onClaim(drop, currentQuantity);
-              } finally {
-                setBusy(false);
-              }
-            }}
+            aria-label={`Preorder ${drop.title}`}
+            disabled={left <= 0 || status !== "live"}
+            onClick={() => onPreorder(drop)}
             className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
               status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#8FA9AB]"
             }`}
           >
-            {busy ? "Claiming…" : status === "live" ? "Claim now" : "Opens at 6 PM"}
+            {status === "live" ? "Preorder" : "Upcoming"}
           </button>
         </div>
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
+          <div className="h-full rounded-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} />
+        </div>
       </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100"><div className="h-full rounded-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} /></div>
-    </div>
-  </article>;
+    </article>
+  );
 }
 
-export function FoodDropsTab({ state, profile, social, onClaim, onRefresh }: { state: V3State; profile: Coords; social: SocialApi; onClaim: (drop: FoodDrop, quantity: number) => Promise<void>; onRefresh: () => void }) {
+export function FoodDropsTab({
+  state,
+  profile,
+  social,
+  onPreorder,
+  onRefresh,
+}: {
+  state: V3State;
+  profile: Coords;
+  social: SocialApi;
+  onPreorder: (drop: FoodDrop) => void;
+  onRefresh: () => void;
+}) {
   const [scope, setScope] = useState<DropScope>("Nearby");
-  useEffect(() => { onRefresh(); const id = window.setInterval(onRefresh, 30_000); return () => window.clearInterval(id); }, [onRefresh]);
+  useEffect(() => {
+    onRefresh();
+    const id = window.setInterval(onRefresh, 30_000);
+    return () => window.clearInterval(id);
+  }, [onRefresh]);
+
   const drops = useMemo(() => {
-    const known = (d: FoodDrop) => {
-      const v = state.vendors.find((item) => item.id === d.vendorId);
-      if (!v) return null;
-      if (!canCreateFoodDrop(v.plan).allowed) return null;
-      return v;
+    const known = (d: FoodDrop) => state.vendors.find((item) => item.id === d.vendorId) || null;
+    const active = state.foodDrops.filter((d) => ["live", "scheduled"].includes(dropDisplayStatus(d)) && Boolean(known(d)));
+    const km = (d: FoodDrop) => {
+      const v = known(d);
+      return v ? vendorDistanceKm(profile, v) ?? 99 : 99;
     };
-    const live = state.foodDrops.filter((d) => ["live", "scheduled"].includes(dropDisplayStatus(d)) && Boolean(known(d)));
-    const km = (d: FoodDrop) => { const v = known(d); return v ? vendorDistanceKm(profile, v) ?? 99 : 99; };
-    if (scope === "Nearby") return live.filter((d) => known(d) && km(d) <= 8).sort((a, b) => new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime());
-    if (scope === "Following") return live.filter((d) => social.followed.includes(d.vendorId));
-    if (scope === "Trending") return [...live].sort((a, b) => claimedPercent(b) - claimedPercent(a) || a.remainingQuantity - b.remainingQuantity);
-    return [...live].sort((a, b) => new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime());
+    if (scope === "Nearby") return active.filter((d) => km(d) <= 12).sort((a, b) => new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime());
+    if (scope === "Following") return active.filter((d) => social.followed.includes(d.vendorId));
+    if (scope === "Trending") return [...active].sort((a, b) => claimedPercent(b) - claimedPercent(a) || discountPercent(b) - discountPercent(a));
+    return [...active].sort((a, b) => new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime());
   }, [state.foodDrops, state.vendors, scope, social.followed, profile]);
-  return <div className="space-y-4">
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-      <div><h1 className="text-[28px] font-bold leading-tight">Food Drops</h1><p className="mt-1 text-sm text-[#55656A]">Surplus and limited batches from kitchens you can reach, every evening from 6 PM to 10 PM.</p></div>
-      <span className="inline-flex w-max items-center gap-2 rounded-full bg-[#EAF4F2] px-3 py-1.5 text-xs font-semibold text-[#155F65]"><span className="size-2 rounded-full bg-[#155F65]" />6 PM to 10 PM</span>
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-[28px] font-bold leading-tight">Food Drops</h1>
+          <p className="mt-1 text-sm text-[#55656A]">
+            Discounted products from nearby kitchens with applicable GST. Tap Preorder to schedule your order.
+          </p>
+        </div>
+        <span className="inline-flex w-max items-center gap-2 rounded-full bg-[#EAF4F2] px-3 py-1.5 text-xs font-semibold text-[#155F65]">
+          <Zap className="size-3.5" />
+          Discounted Preorders
+        </span>
+      </div>
+      <SegTabs tabs={DROP_SCOPES} value={scope} onChange={setScope} />
+      {drops.length ? (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {drops.map((drop) => (
+            <DiscountDropCard key={drop.id} drop={drop} state={state} profile={profile} onPreorder={onPreorder} />
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          emoji={scope === "Following" ? "💛" : "⚡"}
+          title={scope === "Following" ? "No discounted products from vendors you follow" : "No discounted products right now"}
+          body={scope === "Following" ? "Follow vendors from their profile and their discounted offers appear here first." : "Vendors publish discounted products here with start and end dates. Check back soon or try Across City."}
+        />
+      )}
     </div>
-    <DropWindowBanner />
-    <SegTabs tabs={DROP_SCOPES} value={scope} onChange={setScope} />
-    {drops.length ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{drops.map((drop) => <DropCard key={drop.id} drop={drop} state={state} profile={profile} onClaim={onClaim} />)}</div>
-      : <EmptyState emoji={scope === "Following" ? "💛" : "⚡"} title={scope === "Following" ? "No drops from vendors you follow" : "No drops here right now"} body={scope === "Following" ? "Follow vendors from their profile and their drops land here first." : "Vendors post drops when they have surplus or a limited batch. Check back soon, or try Across City."} />}
-    <div className="flex items-start gap-3 rounded-3xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]"><Info className="mt-0.5 size-5 shrink-0" />A Food Drop can be claimed only on the evening it is created, between 6 PM and 10 PM IST.</div>
-  </div>;
+  );
 }
 
 /* ---------- Schedules tab ---------- */
