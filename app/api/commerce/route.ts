@@ -697,6 +697,29 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Enter delivery instructions (up to 1,000 characters) for third-party delivery." }, { status: 400 });
       }
       const quantity = Math.max(0.001, Number(body.quantity || 1));
+      const foodDropId = body.foodDropId ? String(body.foodDropId) : "";
+      let overrideUnitPrice: number | undefined = undefined;
+      let activeDrop: { id: string; remaining_quantity: number; drop_price: number } | null = null;
+      if (foodDropId) {
+        const { data: dropRow } = await admin
+          .from("food_drops")
+          .select("id,product_id,drop_price,remaining_quantity,starts_at,ends_at,status")
+          .eq("id", foodDropId)
+          .maybeSingle();
+        const nowMs = Date.now();
+        if (
+          !dropRow ||
+          dropRow.status !== "active" ||
+          String(dropRow.product_id) !== productId ||
+          Number(dropRow.remaining_quantity) < quantity ||
+          nowMs < new Date(dropRow.starts_at).getTime() ||
+          nowMs >= new Date(dropRow.ends_at).getTime()
+        ) {
+          return NextResponse.json({ error: "This discounted offer is no longer available." }, { status: 409 });
+        }
+        overrideUnitPrice = Number(dropRow.drop_price);
+        activeDrop = { id: String(dropRow.id), remaining_quantity: Number(dropRow.remaining_quantity), drop_price: Number(dropRow.drop_price) };
+      }
       const startDate = String(body.startDate || "");
       const endDate = body.endDate ? String(body.endDate) : "";
       if (!isFutureDate(startDate)) return NextResponse.json({ error: "Choose a first delivery date after today." }, { status: 400 });
@@ -705,7 +728,7 @@ export async function POST(request: Request) {
       // The subscription is priced on the server, delivery by delivery, exactly like a cart order: product price (a home-food plan has
       // its own price per weekday), plus GST, plus the delivery fee. The browser's prices are never used.
       const weekdayNumbers: number[] = Array.isArray(body.weekdays) ? body.weekdays.map((d) => weekdayMap[String(d)]).filter((n) => Number.isInteger(n)) : [];
-      const priced = await priceSchedule(admin, { customerId: profile.id, vendorId: product.vendor_id, menuItem: { id: product.id, name: product.name, vendor_base_price: Number(product.vendor_base_price) }, quantity, fulfilmentMode, dates: scheduleDates({ start_date: startDate, end_date: endDate || null, recurrence: requestedRecurrence, weekdays: weekdayNumbers }) });
+      const priced = await priceSchedule(admin, { customerId: profile.id, vendorId: product.vendor_id, menuItem: { id: product.id, name: product.name, vendor_base_price: Number(product.vendor_base_price) }, quantity, fulfilmentMode, dates: scheduleDates({ start_date: startDate, end_date: endDate || null, recurrence: requestedRecurrence, weekdays: weekdayNumbers }), overrideUnitPrice });
       if (priced.isPlan && (!priced.deliveries.length || priced.deliveries[0].date !== startDate)) return NextResponse.json({ error: "The kitchen is not cooking on that day. Choose a day shown on its weekly menu." }, { status: 409 });
       if (!priced.deliveries.length) return NextResponse.json({ error: "This schedule has no delivery dates." }, { status: 400 });
       if (!priced.withinRadius && fulfilmentMode === "vendor_delivery") return NextResponse.json({ error: priced.warning || "Your delivery address is beyond this vendor's delivery radius." }, { status: 400 });
@@ -750,6 +773,12 @@ export async function POST(request: Request) {
       });
       if (itemInsert.error) throw itemInsert.error;
       await admin.from("payments").insert({ order_id: orderInsert.data.id, customer_id: profile.id, amount: priced.total, status: "pending", provider: "checkout" });
+      if (activeDrop) {
+        await admin
+          .from("food_drops")
+          .update({ remaining_quantity: Math.max(0, activeDrop.remaining_quantity - quantity), updated_at: new Date().toISOString() })
+          .eq("id", activeDrop.id);
+      }
       await admin.from("notifications").insert({ recipient_id: profile.id, kind: "payment", title: "Complete payment", body: `${product.name} is reserved for ${startDate}. Complete payment to send the order to the vendor.`, entity_type: "order", entity_id: orderInsert.data.id });
       await admin.from("communication_outbox").insert({ recipient_id: profile.id, channel: "in_app", template_key: "payment_reminder", payload: { orderId: orderInsert.data.id, orderNumber: orderInsert.data.order_number }, scheduled_for: new Date(Date.now() + 30 * 60 * 1000).toISOString() });
       return NextResponse.json({ ok: true, scheduleId: scheduleInsert.data.id, orderId: orderInsert.data.id, orderNumber: orderInsert.data.order_number });

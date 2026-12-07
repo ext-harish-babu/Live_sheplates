@@ -1918,7 +1918,7 @@ export async function loadLiveCommerceSnapshot() {
 }
 
 export async function createLiveScheduledCheckout(input: {
-  productId: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
+  productId: string; foodDropId?: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
   quantity: number; unit: string; mode: string; deliveryInstructions?: string; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;
 }) {
   return commerceRequest({ action: "create_schedule", ...input });
@@ -2179,13 +2179,16 @@ export async function fetchLiveFoodAttributes(products: { id: string; name: stri
 // the RPC and surfaces whatever Postgres decided.
 type FoodDropRow = {
   id: string; vendor_id: string; product_id: string; title: string; description: string | null;
+  image_url?: string | null;
   drop_price: number; original_price: number; total_quantity: number; remaining_quantity: number;
   starts_at: string; ends_at: string; status: "active" | "cancelled";
 };
 function mapFoodDropRow(row: FoodDropRow): import("@/lib/food-drops").FoodDrop {
   const raw: import("@/lib/food-drops").FoodDrop = {
     id: row.id, vendorId: row.vendor_id, productId: row.product_id, title: row.title,
-    description: row.description || undefined, dropPrice: Number(row.drop_price), originalPrice: Number(row.original_price),
+    description: row.description || undefined,
+    imageUrl: row.image_url || undefined,
+    dropPrice: Number(row.drop_price), originalPrice: Number(row.original_price),
     totalQuantity: row.total_quantity, remainingQuantity: row.remaining_quantity,
     startsAt: row.starts_at, endsAt: row.ends_at, status: row.status,
   };
@@ -2196,51 +2199,54 @@ function mapFoodDropRow(row: FoodDropRow): import("@/lib/food-drops").FoodDrop {
     endsAt: normalized.endsAt.toISOString(),
   };
 }
-const FOOD_DROP_COLUMNS = "id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
+const FOOD_DROP_COLUMNS_BASE = "id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
+const FOOD_DROP_COLUMNS = `${FOOD_DROP_COLUMNS_BASE},image_url`;
+const isMissingImageCol = (err: { message?: string } | null | undefined) => Boolean(err && /image_url/i.test(err.message || ""));
 
-/** Marketplace-facing: today's drops, including those still waiting for the 8 PM opening.
+/** Marketplace-facing: active discounted products for Food Drops.
  * Returns null (not []) when the list couldn't be fetched, so callers keep
  * what they already have instead of blanking the screen on a network error. */
 export async function loadLiveFoodDrops(): Promise<import("@/lib/food-drops").FoodDrop[] | null> {
-  // Demo mode keeps its own sample drops and must never read (or be overwritten by) the real table.
   if (!isLiveSupabaseMode()) return null;
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return null;
-  const result = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("status", "active").gt("ends_at", new Date().toISOString()).order("ends_at", { ascending: true });
-  if (result.error || !result.data) return null;
-  return (result.data as FoodDropRow[]).map(mapFoodDropRow);
+  const nowIso = new Date().toISOString();
+  const primary = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
+  let rows = primary.data as FoodDropRow[] | null;
+  let error = primary.error;
+  if (isMissingImageCol(error)) {
+    const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
+    rows = fallback.data as FoodDropRow[] | null;
+    error = fallback.error;
+  }
+  if (error || !rows) return null;
+  return rows.map(mapFoodDropRow);
 }
 
-/** Vendor-facing: every drop this vendor has ever created, for management/history. */
+/** Vendor-facing: every discount/drop this vendor has ever created, for management/history. */
 export async function loadLiveVendorFoodDrops(vendorId: string): Promise<import("@/lib/food-drops").FoodDrop[]> {
   if (!isLiveSupabaseMode()) return [];
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return [];
-  const result = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("vendor_id", vendorId).order("created_at", { ascending: false });
-  if (result.error || !result.data) return [];
-  return (result.data as FoodDropRow[]).map(mapFoodDropRow);
+  const primary = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  let rows = primary.data as FoodDropRow[] | null;
+  let error = primary.error;
+  if (isMissingImageCol(error)) {
+    const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("vendor_id", vendorId).order("created_at", { ascending: false });
+    rows = fallback.data as FoodDropRow[] | null;
+    error = fallback.error;
+  }
+  if (error || !rows) return [];
+  return rows.map(mapFoodDropRow);
 }
 
 export async function createLiveFoodDrop(input: {
-  vendorId: string; productId: string; title: string; description?: string;
-  dropPrice: number; originalPrice: number; totalQuantity: number;
+  vendorId: string; productId: string; title: string; description?: string; imageUrl?: string;
+  dropPrice: number; originalPrice: number; totalQuantity: number; startsAt?: string; endsAt?: string;
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const { data: vRow } = await supabase.from("vendors").select("plan_id,vendor_plans(code)").eq("id", input.vendorId).maybeSingle();
-  const planCode = extractPlanCode(vRow?.vendor_plans) || "crave";
-  const dropCheck = canCreateFoodDrop(planCode);
-  if (!dropCheck.allowed) {
-    throw new Error(dropCheck.message);
-  }
-  const istMidnight = getIstMidnightDate();
-  const { count } = await supabase.from("food_drops").select("id", { count: "exact", head: true }).eq("vendor_id", input.vendorId).gte("created_at", istMidnight.toISOString());
-  const dailyCheck = canCreateFoodDrop(planCode, count || 0);
-  if (!dailyCheck.allowed) {
-    throw new Error(dailyCheck.message);
-  }
 
-  // 1. Check Product Stock
   const { data: prodRow, error: prodErr } = await supabase.from("vendor_menu_items").select("id, name, stock_quantity, active").eq("id", input.productId).maybeSingle();
   if (prodErr || !prodRow) throw new Error("Product not found");
 
@@ -2250,23 +2256,13 @@ export async function createLiveFoodDrop(input: {
   }
   const validQty = validation.quantity!;
 
-  // 2. Try stored procedure if available, else standard transaction
-  try {
-    const { data: rpcDrop, error: rpcErr } = await supabase.rpc("create_food_drop_with_stock", {
-      p_vendor_id: input.vendorId,
-      p_product_id: input.productId,
-      p_title: input.title.trim(),
-      p_drop_price: input.dropPrice,
-      p_original_price: input.originalPrice,
-      p_total_quantity: validQty,
-      p_description: input.description || null,
-    });
-    if (!rpcErr && rpcDrop) {
-      return mapFoodDropRow(rpcDrop as FoodDropRow);
-    }
-  } catch {}
+  const fallbackWindow = nextFoodDropWindow();
+  const startsAt = input.startsAt ? new Date(input.startsAt) : fallbackWindow.startsAt;
+  const endsAt = input.endsAt ? new Date(input.endsAt) : fallbackWindow.endsAt;
+  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= startsAt.getTime()) {
+    throw new Error("End date and time must be after the start date and time.");
+  }
 
-  // Reserve stock
   const { data: updatedProd, error: stockErr } = await supabase
     .from("vendor_menu_items")
     .update({ stock_quantity: (prodRow.stock_quantity ?? 0) - validQty, updated_at: new Date().toISOString() })
@@ -2279,64 +2275,58 @@ export async function createLiveFoodDrop(input: {
     throw new Error(`You entered ${validQty} units, but only ${prodRow.stock_quantity ?? 0} are in stock for ${prodRow.name}. Please enter ${prodRow.stock_quantity ?? 0} or fewer, or update your stock first.`);
   }
 
-  const { startsAt, endsAt } = nextFoodDropWindow();
-  const result = await supabase.from("food_drops").insert({
-    vendor_id: input.vendorId, product_id: input.productId, title: input.title, description: input.description || null,
-    drop_price: input.dropPrice, original_price: input.originalPrice,
-    total_quantity: validQty, remaining_quantity: validQty,
-    starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(),
-  }).select(FOOD_DROP_COLUMNS).single();
+  const basePayload = {
+    vendor_id: input.vendorId,
+    product_id: input.productId,
+    title: input.title,
+    description: input.description || null,
+    drop_price: input.dropPrice,
+    original_price: input.originalPrice,
+    total_quantity: validQty,
+    remaining_quantity: validQty,
+    starts_at: startsAt.toISOString(),
+    ends_at: endsAt.toISOString(),
+  };
+  let result = await supabase
+    .from("food_drops")
+    .insert({ ...basePayload, ...(input.imageUrl ? { image_url: input.imageUrl } : {}) })
+    .select(FOOD_DROP_COLUMNS)
+    .single();
+  if (isMissingImageCol(result.error)) {
+    result = await supabase.from("food_drops").insert(basePayload).select(FOOD_DROP_COLUMNS_BASE).single();
+  }
   if (result.error || !result.data) {
-    // Rollback stock reservation
     await supabase.from("vendor_menu_items").update({ stock_quantity: prodRow.stock_quantity }).eq("id", input.productId);
     const failure = result.error;
     if (failure && (failure.code === "42501" || /row-level security|permission denied/i.test(failure.message || ""))) {
-      // The database only lets a store publish a Food Drop when its plan includes the feature. Say which of the two it is.
-      const entitled = await supabase.rpc("vendor_has_entitlement", { p_vendor: input.vendorId, p_key: "food_drops" });
-      if (!entitled.error && entitled.data === false) throw new Error("Your store's plan does not include Food Drops in the database yet. Ask Operations to confirm the Crave, Thrive or Crown plan on your store, then try again.");
-      throw new Error("You are not allowed to publish a Food Drop for this store. Sign in with the store owner's account, or ask Operations for help.");
+      throw new Error("You are not allowed to publish a product discount for this store. Sign in with the store owner's account, or ask Operations for help.");
     }
-    if (failure && /food_drops|schema cache|does not exist/i.test(failure.message || "") && !/violates/i.test(failure.message || "")) throw new Error("Food Drops are not set up in the database yet. Ask the Super Admin to run the Food Drops update (V8_2 and V9_12).");
-    throw failure || new Error("Drop could not be created");
+    if (failure && /food_drops|schema cache|does not exist/i.test(failure.message || "") && !/violates/i.test(failure.message || "")) {
+      throw new Error("Food Drops are not set up in the database yet. Ask the Super Admin to run the Food Drops update (V8_2 and V11_1).");
+    }
+    throw failure || new Error("Discount could not be created");
   }
-  const created = result.data as FoodDropRow;
-  if (created.starts_at !== startsAt.toISOString()) {
-    try {
-      await supabase.from("food_drops").update({
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
-      }).eq("id", created.id);
-      created.starts_at = startsAt.toISOString();
-      created.ends_at = endsAt.toISOString();
-    } catch {}
-  }
-  return mapFoodDropRow(created);
+  return mapFoodDropRow(result.data as FoodDropRow);
 }
 
 export async function updateLiveFoodDrop(input: {
   dropId: string;
   title?: string;
+  imageUrl?: string | null;
   dropPrice?: number;
   totalQuantity: number;
+  startsAt?: string;
+  endsAt?: string;
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
 
-  // Try RPC first
-  try {
-    const { data: rpcDrop, error: rpcErr } = await supabase.rpc("update_food_drop_with_stock", {
-      p_drop_id: input.dropId,
-      p_title: input.title || null,
-      p_drop_price: input.dropPrice ?? null,
-      p_new_quantity: input.totalQuantity,
-    });
-    if (!rpcErr && rpcDrop) {
-      return mapFoodDropRow(rpcDrop as FoodDropRow);
-    }
-  } catch {}
-
-  const { data: dropRow, error: dropErr } = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("id", input.dropId).maybeSingle();
-  if (dropErr || !dropRow) throw new Error("Food Drop not found");
+  let dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("id", input.dropId).maybeSingle();
+  if (isMissingImageCol(dropFetch.error)) {
+    dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("id", input.dropId).maybeSingle();
+  }
+  const { data: dropRow, error: dropErr } = dropFetch;
+  if (dropErr || !dropRow) throw new Error("Discounted offer not found");
 
   const { data: prodRow, error: prodErr } = await supabase.from("vendor_menu_items").select("id, name, stock_quantity").eq("id", dropRow.product_id).maybeSingle();
   if (prodErr || !prodRow) throw new Error("Product not found");
@@ -2371,10 +2361,18 @@ export async function updateLiveFoodDrop(input: {
   };
   if (input.title) updates.title = input.title;
   if (typeof input.dropPrice === "number") updates.drop_price = input.dropPrice;
+  if (input.startsAt) updates.starts_at = new Date(input.startsAt).toISOString();
+  if (input.endsAt) updates.ends_at = new Date(input.endsAt).toISOString();
+  if (input.imageUrl !== undefined) updates.image_url = input.imageUrl || null;
 
-  const { data: updated, error: updateErr } = await supabase.from("food_drops").update(updates).eq("id", input.dropId).select(FOOD_DROP_COLUMNS).single();
-  if (updateErr || !updated) throw updateErr || new Error("Failed to update Food Drop");
-  return mapFoodDropRow(updated);
+  let updateRes = await supabase.from("food_drops").update(updates).eq("id", input.dropId).select(FOOD_DROP_COLUMNS).single();
+  if (isMissingImageCol(updateRes.error)) {
+    const rest = { ...updates };
+    delete rest.image_url;
+    updateRes = await supabase.from("food_drops").update(rest).eq("id", input.dropId).select(FOOD_DROP_COLUMNS_BASE).single();
+  }
+  if (updateRes.error || !updateRes.data) throw updateRes.error || new Error("Failed to update discounted offer");
+  return mapFoodDropRow(updateRes.data as FoodDropRow);
 }
 
 export async function cancelLiveFoodDrop(dropId: string): Promise<void> {

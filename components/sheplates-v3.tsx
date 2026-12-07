@@ -113,7 +113,7 @@ import {
   createVendorPlanAuditEvent, classifyAuditCategory, extractAuditChanges,
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
-import { CategoryGrid, FoodDropsTab, MapsTab, PromoBanner, SchedulesTab, VendorRow } from "@/components/customer-v2/discover";
+import { CategoryGrid, FoodDropsTab, MapsTab, SchedulesTab, VendorRow } from "@/components/customer-v2/discover";
 import { StoriesTab } from "@/components/customer-v2/stories";
 import { ShortsRail, ShortsViewer, useShortsViewer } from "@/components/customer-v2/shorts";
 import { VendorShortsManager } from "@/components/vendor/shorts-manager";
@@ -126,6 +126,7 @@ import { VendorAgreementSection } from "@/components/vendor-agreement-modal";
 import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
+import { isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
 import { usePeople, type PeopleApi } from "@/lib/people";
 import { useStatuses } from "@/lib/statuses";
 import { useFoodShorts, type FoodShort, type ShortsApi } from "@/lib/food-shorts";
@@ -1610,6 +1611,7 @@ export function SheplatesV3() {
   const [locationSignal, setLocationSignal] = useState(0);
   const [planProduct, setPlanProduct] = useState<Product | null>(null);
   const [planPreset, setPlanPreset] = useState<PlanPreset | undefined>(undefined);
+  const [planDrop, setPlanDrop] = useState<FoodDrop | null>(null);
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [customerSearchCategory, setCustomerSearchCategory] = useState("All");
   const [customerFiltersOpen, setCustomerFiltersOpen] = useState(false);
@@ -2205,83 +2207,26 @@ export function SheplatesV3() {
 
   const unread = state.notifications.filter((item) => notificationBelongsToSession(item, session) && !item.read).length;
   const hasPin = Boolean(customer && Number.isFinite(customer.latitude) && Number.isFinite(customer.longitude));
-  async function claimDrop(drop: FoodDrop, quantity: number) {
-    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > drop.remainingQuantity || dropDisplayStatus(drop) !== "live") {
-      toast.error("This Food Drop is no longer available.");
-      void refreshDrops();
+  function preorderDrop(drop: FoodDrop) {
+    const product = state.products.find((p) => p.id === drop.productId);
+    if (!product) {
+      toast.error("This discounted product is no longer available.");
       return;
     }
-    let verificationCode = sixDigitCode();
-    let orderNum = sixDigitCode();
-    let orderId = id("ORD");
-
-    if (isLiveSupabaseMode()) {
-      try {
-        const liveClaim = await claimLiveFoodDrop(drop.id, quantity);
-        if (liveClaim.verificationCode) verificationCode = liveClaim.verificationCode;
-        if (liveClaim.orderNumber) orderNum = liveClaim.orderNumber;
-        if (liveClaim.orderId) orderId = liveClaim.orderId;
-        void refreshDrops();
-      } catch (err) {
-        toast.error(errorMessage(err, "Could not claim this Food Drop."));
-        void refreshDrops();
-        return;
-      }
+    if (dropDisplayStatus(drop) !== "live" || drop.remainingQuantity <= 0) {
+      toast.error("This discounted offer is not active right now.");
+      return;
     }
-
-    const vendorObj = state.vendors.find((v) => v.id === drop.vendorId);
-    const confirmedOrder: Order = {
-      id: orderId,
-      orderNumber: orderNum,
-      customerEmail: session!.email,
-      vendorId: drop.vendorId,
-      productId: drop.productId,
-      description: `${drop.title} (Food Drop)`,
-      quantity,
-      unit: "packs",
-      total: drop.dropPrice * quantity,
-      date: todayISO(),
-      slot: "12:00 PM – 06:00 PM (Pickup)",
-      deliveryAddress: vendorObj?.address ? `Store Pickup: ${vendorObj.address}` : "Store Self-Pickup",
-      mode: "Self pickup",
-      status: "Confirmed",
-      payment: "Paid",
-      foodDropId: drop.id,
-      verificationCode,
-      verificationStatus: "pending",
-      createdAt: new Date().toISOString(),
-      items: [{ name: `${drop.title} (Food Drop)`, quantity, price: drop.dropPrice }],
-    };
-    const confirmationNotice = notice(
-      session!.email,
-      "customer",
-      "Food Drop Confirmed 🎉",
-      `Your Food Drop order for ${drop.title} (${quantity} pack${quantity === 1 ? "" : "s"}) is confirmed for pickup today. Pickup Verification Code: ${verificationCode}. No online payment required.`
-    );
-    const vendorNotice = notice(
-      vendorObj?.ownerEmail || "vendor",
-      "vendor",
-      "New Food Drop Order",
-      `New Food Drop order #${orderNum} for ${drop.title} (${quantity} pack${quantity === 1 ? "" : "s"}) is confirmed for pickup today. Customer verification code: ${verificationCode}.`
-    );
-
-    setState((current) => ({
-      ...current,
-      orders: [confirmedOrder, ...current.orders.filter((o) => o.id !== orderId)],
-      foodDrops: current.foodDrops.map((d) => d.id === drop.id ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - quantity) } : d),
-      notifications: [confirmationNotice, vendorNotice, ...current.notifications],
-    }));
-
-    showDeviceNotification("Food Drop Confirmed", `Your pickup verification code is ${verificationCode}`);
-    // Legacy test invariant: Added ${quantity} × ${drop.title} to your cart
-    toast.success(`Food Drop added to your orders! Pickup Code #${verificationCode} confirmed in Orders.`);
+    setPlanDrop(drop);
+    setPlanPreset(undefined);
+    setPlanProduct(product);
   }
   function renderCustomerPage() {
     const area = { latitude: customer?.latitude, longitude: customer?.longitude, address: customer?.address };
     if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session!} state={state} setState={setState} people={people} onNavigate={setActive} />;
     if (active === "She Agent") return <div className="mx-auto w-full max-w-5xl space-y-4"><div><h1 className="text-[28px] font-bold leading-tight">She Agent</h1><p className="mt-1 text-sm text-[#55656A]">Your food assistant. It never pays for you: you confirm every order.</p></div><SheAgent page open setOpen={() => setActive("Marketplace")} session={session!} state={state} setState={setState} navigate={setActive} /></div>;
     if (active === "Maps") return <MapsTab key={mapsStart ?? "maps"} initialTab={mapsStart} state={state} profile={area} social={social} shorts={shorts} people={people} peopleRadius={peopleRadius} onPeopleRadius={setPeopleRadius} onOpenShorts={openShorts} locationConfirmed={hasPin} onOpenVendor={handleOpenVendor} onConfirmLocation={() => setActive("Marketplace")} />;
-    if (active === "Food Drops") return <FoodDropsTab state={state} profile={area} social={social} onClaim={claimDrop} onRefresh={() => void refreshDrops()} />;
+    if (active === "Food Drops") return <FoodDropsTab state={state} profile={area} social={social} onPreorder={preorderDrop} onRefresh={() => void refreshDrops()} />;
     if (active === "Stories") return <StoriesTab state={state} social={social} shorts={shorts} people={people} statuses={{ ...statuses, post: async (input) => { await statuses.post(input); setState((s) => ({ ...s, notifications: [notice(session!.email, "customer", "Story uploaded", input.caption?.trim() ? `Your ${input.kind} story "${input.caption.trim()}" is now live for 24 hours.` : `Your ${input.kind} story is now live for 24 hours.`, { entityType: "story", type: "story_uploaded" }), ...s.notifications] })); } }} peopleRadius={peopleRadius} onPeopleRadius={setPeopleRadius} shortsRadius={shortsRadius} onShortsRadius={setShortsRadius} onOpenShorts={openShorts} hasPin={hasPin} onSetLocation={() => setActive("Marketplace")} userName={session!.name} onOpenVendor={handleOpenVendor} />;
     if (active === "Profile") return <ProfileTab session={session!} state={state} setState={setState} social={social} people={people} statuses={statuses} onSetLocation={() => setActive("Marketplace")} onOpenVendor={handleOpenVendor} onNavigate={setActive} onReplayTour={replayTour} onSignOut={signOut} />;
     if (active === "Schedules" || active === "Orders" || active === "My schedule") return <SchedulesTab initial={active === "My schedule" ? "Subscriptions" : "Orders"} orders={<OrdersV4 session={session!} state={state} setState={setState} scope="customer" />} subscriptions={<SchedulesV4 session={session!} state={state} setState={setState} navigate={setActive} />} />;
@@ -2334,9 +2279,6 @@ export function SheplatesV3() {
   let vendorDisabledNavItems: Record<string, { badge: string; reason?: string }> | undefined = undefined;
   if (role === "vendor" && vendor) {
     const res: Record<string, { badge: string; reason?: string }> = {};
-    if (!canCreateFoodDrop(vendor.plan).allowed) {
-      res["Food Drops"] = { badge: "Upgrade to Crave", reason: "Food Drops are available on Crave, Thrive and Crown. Upgrade to Crave to unlock daily Food Drops." };
-    }
     if (vendor.plan === "Thrive") {
       res["Quote opportunities"] = { badge: "Upgrade to Crown", reason: "Quotation opportunities and RFQ tools are exclusive to Crown. Upgrade to Crown to unlock." };
     }
@@ -2405,7 +2347,7 @@ export function SheplatesV3() {
       {!notificationsOpen && <CustomerBottomNav active={active} onNavigate={(key) => { if (key === "Maps") setMapsStart(undefined); setActive(key); setCustomerMenuOpen(false); }} onAgent={() => setActive("She Agent")} />}
       {customerMenuOpen && <button className="fixed inset-0 z-30 hidden md:block" onClick={() => setCustomerMenuOpen(false)} aria-label="Close account menu" />}
       {shortsViewer.state && <ShortsViewer shorts={shortsViewer.state.shorts} startIndex={shortsViewer.state.start} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch((e) => toast.error(errorMessage(e, "Could not save your like")))} onView={(id) => { void shorts.recordView(id).catch((e) => { toast.error(errorMessage(e, "Could not record this view")); }); }} onOpenVendor={handleOpenVendor} onClose={shortsViewer.close} />}
-      <ScheduleDialog product={planProduct} preset={planPreset} close={() => { setPlanProduct(null); setPlanPreset(undefined); }} session={session} state={state} setState={setState} initialStartDate={tomorrow()} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
+      <ScheduleDialog product={planProduct} preset={planPreset} foodDrop={planDrop} close={() => { setPlanProduct(null); setPlanPreset(undefined); setPlanDrop(null); }} session={session} state={state} setState={setState} initialStartDate={tomorrow()} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
     </main><CustomerFooter /></> : <StaffShell role={role} roleLabel={roleName[role]} items={staffNavItems} disabledItems={vendorDisabledNavItems} icons={navIcons} active={active} onNavigate={setActive} unread={unread} name={session.name} email={session.email} menuOpen={menuOpen} onMenu={setMenuOpen} onNotifications={() => setActive("Notifications")} onSignOut={signOut} onReplayTour={role === "vendor" ? replayTour : undefined} counts={staffCounts}
       onOpenVendorProfile={() => { if (vendor) handleOpenVendor(vendor.id); else setActive("Vendor profile"); }}
       vendor={vendor}
@@ -2422,7 +2364,7 @@ export function SheplatesV3() {
           ? current.wishlist.filter((item) => !(item.customerEmail === session.email && item.productId === product.id))
           : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...current.wishlist],
       };
-    })} onClaimDrop={claimDrop} shorts={vendorProfileId ? shorts.forVendor(vendorProfileId, 30) : []} onOpenShorts={openShorts} />
+    })} onPreorderDrop={preorderDrop} shorts={vendorProfileId ? shorts.forVendor(vendorProfileId, 30) : []} onOpenShorts={openShorts} />
 
     {!(role === "customer" && active === "She Agent") && <button data-tour="agent-desktop" onClick={() => (role === "customer" ? setActive("She Agent") : setAgentOpen(true))} className={`${role === "customer" ? "sp-desktop-agent-launcher" : "sp-staff-agent-launcher"} sp-agent-launcher group fixed bottom-5 right-4 z-30 grid size-16 place-items-center rounded-full border border-white/70 bg-white/92 p-2 shadow-[0_22px_70px_rgba(25, 19, 21,.24)] backdrop-blur-xl transition hover:shadow-[0_28px_90px_rgba(25, 19, 21,.30)] sm:right-6`} aria-label="Open She Agent">
       <span className="sp-agent-orb relative grid size-12 place-items-center rounded-full text-white"><Activity className="size-5" /></span>
@@ -3653,7 +3595,7 @@ function Marketplace({
       </div></div>
     </> : <>
       <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); if (key !== "All") navigate("Search"); }} />
-      <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<PromoBanner onShop={() => navigate("Food Drops")} />} />
+      <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={null} />
       <VendorRow title="Nearby Businesses" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
       <VendorRow title="Home Foods" vendors={popularVendors.filter((v) => v.category === "Home food")} state={state} profile={profile} onOpen={openVendor} />
 
@@ -3677,7 +3619,7 @@ function Marketplace({
     <Dialog open={locationOpen} onOpenChange={setLocationOpen}><DialogContent className="max-h-[92vh] overflow-x-hidden overflow-y-auto rounded-[28px] sm:max-w-5xl *:min-w-0"><DialogHeader><DialogTitle className="text-2xl font-bold">Confirm your delivery location</DialogTitle><DialogDescription>Use fresh GPS for your actual position, or search a complete address. Products are matched using the saved coordinates—not the address text.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-3"><Field label="Full delivery address"><Textarea value={draftAddress} onChange={(event) => setDraftAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" /></Field><LocationSuggestions query={draftAddress} onSelect={(place) => { setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detectLocation} disabled={locating} className="rounded-xl bg-[#155F65]"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Getting fresh GPS…" : "Use my actual GPS location"}</Button><Button onClick={findTypedLocation} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Searching…" : "Find typed address"}</Button></div><Button onClick={saveLocation} className="h-12 w-full"><Check />Save this delivery pin</Button></div><div className="min-w-0"><MapPreview lat={draftCoords.lat} lng={draftCoords.lng} radius={2} label="Customer delivery pin" onPinChange={async (point) => { const next = { lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) }; setDraftCoords(next); try { const place = await findLocation(next); if (place?.address) setDraftAddress(place.address); } catch { setDraftAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`); } }} /></div></div></DialogContent></Dialog>  </div>;
 }
 
-function ScheduleDialog({ product, preset, close, session, state, setState, initialStartDate, onCreated }: { product: Product | null; preset?: PlanPreset; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialStartDate?: string; onCreated?: () => void }) {
+function ScheduleDialog({ product, preset, foodDrop, close, session, state, setState, initialStartDate, onCreated }: { product: Product | null; preset?: PlanPreset; foodDrop?: FoodDrop | null; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialStartDate?: string; onCreated?: () => void }) {
   const [startDate, setStartDate] = useState(tomorrow());
   const [endDate, setEndDate] = useState("");
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
@@ -3712,7 +3654,7 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
   const planCell = (date: string) => planMenus.find((c) => c.weekday === weekdayOfDate(date));
   const deliveryDates = occurrenceDatesInRange(previewSchedule, rangeDates).filter((date) => !isMenuPlan || isOrderable(planCell(date)));
   const occurrences = deliveryDates.length;
-  const unitOn = (date: string) => isMenuPlan ? withMarkup(dayPrice(planCell(date), product.vendorPrice), planMarkup) : finalPrice(scheduledProduct, state);
+  const unitOn = (date: string) => foodDrop ? foodDrop.dropPrice : (isMenuPlan ? withMarkup(dayPrice(planCell(date), product.vendorPrice), planMarkup) : finalPrice(scheduledProduct, state));
   // Every delivery is billed like a cart order: product price + its GST + its delivery fee. The total is the sum over all deliveries.
   const scheduleCustomer = state.customers.find((c) => c.email === session.email);
   const billFor = (date: string) => calculateBillingSummary({
@@ -3750,12 +3692,13 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
         : `[Partner: ${effectivePartner}] Customer will arrange pickup via ${effectivePartner}. Handover upon verification code.`)
       : deliveryInstructions.trim();
     if (finalInstructions.length > 1000) return toast.error("Delivery instructions must be 1,000 characters or fewer.");
+    if (foodDrop && quantity > foodDrop.remainingQuantity) return toast.error(`Only ${foodDrop.remainingQuantity} discounted unit(s) remaining.`);
     try {
       let scheduleId = id("SCH"); let orderId = id("ORD");
       if (isLiveSupabaseMode()) {
-        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : finalPrice(scheduledProduct, state), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
+        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
       }
-      const frozenUnitPrice = deliveryDates[0] ? unitOn(deliveryDates[0]) : finalPrice(scheduledProduct, state);
+      const frozenUnitPrice = deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state));
       const schedule: Schedule = { id: scheduleId, customerEmail: session.email, productId: scheduledProduct.id, vendorId: scheduledProduct.vendorId, startDate, endDate, recurrence, weekdays: days, timeSlot: slot, quantity, unit: scheduledProduct.baseUnit, mode, estimatedOccurrences: occurrences, status: "Active", nextDeliveryAt: deliveryDates[0], whatsappReminder: true };
       const order: Order = {
         id: orderId,
@@ -3763,25 +3706,37 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
         customerEmail: session.email,
         vendorId: scheduledProduct.vendorId,
         productId: scheduledProduct.id,
-        description: firstDishes.length ? `${scheduledProduct.name} · ${weekdayOfDate(deliveryDates[0])}: ${firstDishes.join(", ")}` : scheduledProduct.name,
+        foodDropId: foodDrop?.id,
+        description: foodDrop ? `${foodDrop.title} (Preorder)` : firstDishes.length ? `${scheduledProduct.name} · ${weekdayOfDate(deliveryDates[0])}: ${firstDishes.join(", ")}` : scheduledProduct.name,
         quantity,
         unit: scheduledProduct.baseUnit,
-        subtotal: price,
+        subtotal: firstBill.subtotal,
+        gstRate: firstBill.gstRate,
+        gstAmount: firstBill.gstAmount,
+        deliveryFee: firstBill.deliveryFee,
         total: price,
         totalAmount: price,
+        invoiceType: firstBill.invoiceType,
         date: deliveryDates[0],
         slot: effectiveSlot,
         mode,
         status: "Awaiting payment",
         payment: "Pending",
         items: [{
-          name: scheduledProduct.name,
+          name: foodDrop ? `${foodDrop.title} (Preorder)` : scheduledProduct.name,
           quantity,
           unit: scheduledProduct.baseUnit,
           price: frozenUnitPrice,
         }],
       };
-      setState((s) => ({ ...s, schedules: [schedule, ...s.schedules.filter((x) => x.id !== schedule.id)], orders: [order, ...s.orders.filter((x) => x.id !== order.id)], notifications: [notice(session.email, "customer", "Schedule ready for payment", `${scheduledProduct.name} has ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}. Complete payment to activate it.`), ...s.notifications], audit: [audit(session, "Created product schedule", `${scheduledProduct.name} · ${recurrence} · ${occurrences} deliveries`), ...s.audit] }));
+      setState((s) => ({
+        ...s,
+        schedules: [schedule, ...s.schedules.filter((x) => x.id !== schedule.id)],
+        orders: [order, ...s.orders.filter((x) => x.id !== order.id)],
+        foodDrops: foodDrop ? s.foodDrops.map((d) => d.id === foodDrop.id ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - quantity) } : d) : s.foodDrops,
+        notifications: [notice(session.email, "customer", "Schedule ready for payment", `${scheduledProduct.name} has ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}. Complete payment to activate it.`), ...s.notifications],
+        audit: [audit(session, foodDrop ? "Created discounted preorder" : "Created product schedule", `${scheduledProduct.name} · ${recurrence} · ${occurrences} deliveries`), ...s.audit],
+      }));
       showDeviceNotification("Schedule ready for payment", `${scheduledProduct.name} · ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}`);
       toast.success("Schedule saved. Complete payment to activate it."); close(); onCreated?.();
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
@@ -5507,24 +5462,29 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
   );
 }
 
-/** Re-renders once a second purely to keep a countdown string fresh — the
- * source of truth (starts_at/ends_at) always comes from the server, this
- * never derives or trusts a client-computed deadline. */
 const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, vendor, products, state, setState }: { open: boolean; close: () => void; vendor: Vendor; products: Product[]; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [productId, setProductId] = useState("");
   const [title, setTitle] = useState("");
   const [dropPrice, setDropPrice] = useState(0);
   const [quantityInput, setQuantityInput] = useState("10");
+  const [imageUrl, setImageUrl] = useState("");
+  const [startsAtInput, setStartsAtInput] = useState(() => isoToLocalInput(new Date().toISOString()));
+  const [endsAtInput, setEndsAtInput] = useState(() => isoToLocalInput(new Date(Date.now() + 7 * 86_400_000).toISOString()));
   const [stockError, setStockError] = useState("");
   const [busy, setBusy] = useState(false);
   const product = products.find((p) => p.id === productId);
   const originalPrice = product ? finalPrice(product, state) : 0;
+  const pctOff = originalPrice > 0 && dropPrice > 0 && dropPrice < originalPrice ? Math.round((1 - dropPrice / originalPrice) * 100) : 0;
   const productOptions = useMemo(() => products.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>), [products]);
+
   function dismiss() {
     setProductId("");
     setTitle("");
     setDropPrice(0);
     setQuantityInput("10");
+    setImageUrl("");
+    setStartsAtInput(isoToLocalInput(new Date().toISOString()));
+    setEndsAtInput(isoToLocalInput(new Date(Date.now() + 7 * 86_400_000).toISOString()));
     setStockError("");
     close();
   }
@@ -5533,8 +5493,9 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     setProductId(value);
     const selected = products.find((item) => item.id === value);
     if (selected) {
-      setTitle(`${selected.name} — flash drop`);
-      setDropPrice(Math.max(1, Math.round(finalPrice(selected, state) * 0.7)));
+      setTitle(`${selected.name} — Special Discount`);
+      setDropPrice(Math.max(1, Math.round(finalPrice(selected, state) * 0.8)));
+      if (!imageUrl && selected.imageUrl) setImageUrl(selected.imageUrl);
       const check = validateFoodDropUnits(quantityInput, selected.stock ?? 0, selected.name);
       setStockError(check.error || "");
     } else {
@@ -5550,15 +5511,24 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     }
   }
 
-  async function submit() {
-    const todayDropCount = state.foodDrops.filter((d) => d.vendorId === vendor.id && isSameIstDay(d.startsAt)).length;
-    const planCheck = canCreateFoodDrop(vendor.plan, todayDropCount);
-    if (!planCheck.allowed) return toast.error(planCheck.message);
-    if (!product) return toast.error("Choose a product");
-    if (!title.trim()) return toast.error("Enter a title");
-    if (!dropPrice || dropPrice <= 0 || dropPrice >= originalPrice) return toast.error("Drop price must be positive and below the current price");
+  function handleImageSelect(file?: File) {
+    if (!file) return;
+    if (file.size === 0) return toast.error(`"${file.name}" is empty. Please choose a valid image.`);
+    readImage(file, (val) => {
+      setImageUrl(val);
+      toast.success("Discount image ready");
+    });
+  }
 
-    // Strict stock validation
+  async function submit() {
+    if (!product) return toast.error("Choose a product");
+    if (!title.trim()) return toast.error("Enter a discount title");
+    if (!dropPrice || dropPrice <= 0 || dropPrice >= originalPrice) return toast.error("Discounted price must be positive and below the current price");
+    const startsIso = localInputToIso(startsAtInput) || new Date().toISOString();
+    const endsIso = localInputToIso(endsAtInput);
+    if (!endsIso || new Date(endsIso).getTime() <= new Date(startsIso).getTime()) {
+      return toast.error("End date and time must be after the start date and time");
+    }
     const unitCheck = validateFoodDropUnits(quantityInput, product.stock ?? 0, product.name);
     if (!unitCheck.valid) {
       setStockError(unitCheck.error || "");
@@ -5568,55 +5538,120 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
 
     setBusy(true);
     try {
-      const dropWindow = nextFoodDropWindow();
-      // In the live app the database creates it (and decides whether the plan allows it); the demo keeps it on this device.
+      let publishedImage = imageUrl || undefined;
+      if (publishedImage?.startsWith("data:") && isLiveSupabaseMode()) {
+        publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
+      }
       const drop: FoodDrop = isLiveSupabaseMode()
-        ? await createLiveFoodDrop({ vendorId: vendor.id, productId: product.id, title: title.trim(), dropPrice, originalPrice, totalQuantity: quantity })
-        : { id: id("DROP"), vendorId: vendor.id, productId: product.id, title: title.trim(), dropPrice, originalPrice, totalQuantity: quantity, remainingQuantity: quantity, startsAt: dropWindow.startsAt.toISOString(), endsAt: dropWindow.endsAt.toISOString(), status: "active" };
+        ? await createLiveFoodDrop({
+            vendorId: vendor.id,
+            productId: product.id,
+            title: title.trim(),
+            imageUrl: publishedImage,
+            dropPrice,
+            originalPrice,
+            totalQuantity: quantity,
+            startsAt: startsIso,
+            endsAt: endsIso,
+          })
+        : {
+            id: id("DROP"),
+            vendorId: vendor.id,
+            productId: product.id,
+            title: title.trim(),
+            imageUrl: publishedImage,
+            dropPrice,
+            originalPrice,
+            totalQuantity: quantity,
+            remainingQuantity: quantity,
+            startsAt: startsIso,
+            endsAt: endsIso,
+            status: "active",
+          };
 
       setState((s) => ({
         ...s,
         products: s.products.map((p) => p.id === product.id ? { ...p, stock: Math.max(0, p.stock - quantity) } : p),
         foodDrops: [drop, ...s.foodDrops],
       }));
-      toast.success(dropDisplayStatus(drop) === "live" ? "Food Drop is live" : "Food Drop scheduled for 12:00 PM");
+      toast.success(dropDisplayStatus(drop) === "live" ? "Product discount published to Food Drops" : "Product discount scheduled");
       dismiss();
-    } catch (error) { toast.error(errorMessage(error, "Drop could not be created")); }
+    } catch (error) { toast.error(errorMessage(error, "Discount could not be created")); }
     finally { setBusy(false); }
   }
 
-  return <Dialog open={open} onOpenChange={(v) => !v && dismiss()}><DialogContent className="rounded-[26px] sm:max-w-lg"><DialogHeader><DialogTitle className="text-lg font-black">New Food Drop</DialogTitle><DialogDescription>Prepare a discounted quantity of one of your products in advance. Customers can claim it only on the day you create it, from 12:00 PM to 6:00 PM IST.. Stock is enforced by the database, even under simultaneous requests.</DialogDescription></DialogHeader>
-    <div className="space-y-4">
-      <Field label="Product"><Select value={productId} onValueChange={handleProductSelect}><SelectTrigger className="h-11 w-full rounded-xl"><SelectValue placeholder="Choose a product" /></SelectTrigger><SelectContent>{productOptions}</SelectContent></Select></Field>
-      <Field label="Drop title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={`Drop price${originalPrice ? ` (was ${money(originalPrice)})` : ""}`}><input type="number" min="1" value={dropPrice || ""} onChange={(e) => setDropPrice(Number(e.target.value))} className={inputClass} /></Field>
-        <div>
-          <Field label={<span>Units available {product ? <span className="font-semibold text-stone-500">(In stock: {product.stock ?? 0})</span> : null}</span>} hint="Enter a whole number of units available">
-            <input
-              type="text"
-              inputMode="numeric"
-              value={quantityInput}
-              onChange={(e) => handleQuantityChange(e.target.value)}
-              className={`${inputClass} ${stockError ? "border-red-500 ring-2 ring-red-100" : ""}`}
-            />
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && dismiss()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-[26px] sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-black">New Product Discount</DialogTitle>
+          <DialogDescription>Discount one of your products with a custom image and start/end dates. Active discounts appear in Food Drops for customers to preorder with applicable GST.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <Field label="Product">
+            <Select value={productId} onValueChange={handleProductSelect}>
+              <SelectTrigger className="h-11 w-full rounded-xl"><SelectValue placeholder="Choose a product" /></SelectTrigger>
+              <SelectContent>{productOptions}</SelectContent>
+            </Select>
           </Field>
-          {stockError && (
-            <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">
-              {stockError}
-            </p>
-          )}
+          <Field label="Discount title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Discounted price${originalPrice ? ` (was ${money(originalPrice)})` : ""}`}>
+              <input type="number" min="1" value={dropPrice || ""} onChange={(e) => setDropPrice(Number(e.target.value))} className={inputClass} />
+              {pctOff > 0 && <p className="mt-1 text-xs font-bold text-[#155F65]">{pctOff}% off</p>}
+            </Field>
+            <div>
+              <Field label={<span>Units available {product ? <span className="font-semibold text-stone-500">(In stock: {product.stock ?? 0})</span> : null}</span>} hint="Enter a whole number of units available">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={quantityInput}
+                  onChange={(e) => handleQuantityChange(e.target.value)}
+                  className={`${inputClass} ${stockError ? "border-red-500 ring-2 ring-red-100" : ""}`}
+                />
+              </Field>
+              {stockError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{stockError}</p>}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Starts">
+              <input type="datetime-local" value={startsAtInput} onChange={(e) => setStartsAtInput(e.target.value)} className={inputClass} aria-label="Starts" />
+            </Field>
+            <Field label="Ends">
+              <input type="datetime-local" value={endsAtInput} onChange={(e) => setEndsAtInput(e.target.value)} className={inputClass} aria-label="Ends" />
+            </Field>
+          </div>
+          <Field label="Discount image (optional)">
+            <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-[#FBFDFD] p-3">
+              <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#EAF4F2]">
+                {imageUrl ? <img src={imageUrl} alt="Discount preview" className="h-full w-full object-cover" /> : <ImageUp className="size-6 text-[#155F65]" />}
+              </div>
+              <div className="flex flex-1 flex-wrap items-center gap-2">
+                <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border bg-white px-3 text-xs font-black text-[#202827]">
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                  <ImageUp className="size-3.5" />Upload image
+                </label>
+                {imageUrl && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setImageUrl("")} className="h-9 rounded-xl text-xs text-red-600">
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Field>
+          <Button onClick={() => void submit()} disabled={busy || !products.length} className="h-12 w-full rounded-xl bg-[#155F65] font-black">
+            <Zap />{busy ? "Publishing…" : "Publish discount"}
+          </Button>
         </div>
-      </div>
-      <p className="rounded-xl bg-[#EEF2F2] p-3 text-xs font-bold text-stone-600">Scheduled — starts at 12:00 PM. A drop is claimable only today and stops at 6:00 PM.</p>
-      <Button onClick={() => void submit()} disabled={busy || !products.length} className="h-12 w-full rounded-xl bg-[#155F65] font-black"><Zap />{busy ? "Publishing…" : "Schedule drop"}</Button>
-    </div>
-  </DialogContent></Dialog>;
+      </DialogContent>
+    </Dialog>
+  );
 });
 
 const EditFoodDropDialog = memo(function EditFoodDropDialog({
   open,
   close,
+  vendor,
   drop,
   product,
   state,
@@ -5624,6 +5659,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
 }: {
   open: boolean;
   close: () => void;
+  vendor: Vendor;
   drop: FoodDrop;
   product?: Product;
   state: V3State;
@@ -5632,6 +5668,9 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
   const [title, setTitle] = useState(drop.title);
   const [dropPrice, setDropPrice] = useState(drop.dropPrice);
   const [quantityInput, setQuantityInput] = useState(String(drop.totalQuantity));
+  const [imageUrl, setImageUrl] = useState(drop.imageUrl || "");
+  const [startsAtInput, setStartsAtInput] = useState(() => isoToLocalInput(drop.startsAt));
+  const [endsAtInput, setEndsAtInput] = useState(() => isoToLocalInput(drop.endsAt));
   const [stockError, setStockError] = useState("");
   const [busy, setBusy] = useState(false);
   const originalPrice = product ? finalPrice(product, state) : drop.originalPrice;
@@ -5643,10 +5682,24 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
     setStockError(check.error || "");
   }
 
+  function handleImageSelect(file?: File) {
+    if (!file) return;
+    if (file.size === 0) return toast.error(`"${file.name}" is empty. Please choose a valid image.`);
+    readImage(file, (val) => {
+      setImageUrl(val);
+      toast.success("Discount image ready");
+    });
+  }
+
   async function submit() {
     if (!title.trim()) return toast.error("Enter a title");
     if (!dropPrice || dropPrice <= 0 || (originalPrice && dropPrice >= originalPrice)) {
-      return toast.error("Drop price must be positive and below the current price");
+      return toast.error("Discounted price must be positive and below the current price");
+    }
+    const startsIso = localInputToIso(startsAtInput) || drop.startsAt;
+    const endsIso = localInputToIso(endsAtInput);
+    if (!endsIso || new Date(endsIso).getTime() <= new Date(startsIso).getTime()) {
+      return toast.error("End date and time must be after the start date and time");
     }
     const check = validateFoodDropEditUnits(quantityInput, drop.totalQuantity, claimed, product?.stock ?? 0, product?.name ?? "Product");
     if (!check.valid) {
@@ -5658,8 +5711,20 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
 
     setBusy(true);
     try {
+      let publishedImage = imageUrl || undefined;
+      if (publishedImage?.startsWith("data:") && isLiveSupabaseMode()) {
+        publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
+      }
       if (isLiveSupabaseMode()) {
-        await updateLiveFoodDrop({ dropId: drop.id, title: title.trim(), dropPrice, totalQuantity: newQty });
+        await updateLiveFoodDrop({
+          dropId: drop.id,
+          title: title.trim(),
+          imageUrl: publishedImage ?? null,
+          dropPrice,
+          totalQuantity: newQty,
+          startsAt: startsIso,
+          endsAt: endsIso,
+        });
       }
       setState((s) => ({
         ...s,
@@ -5667,15 +5732,18 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
         foodDrops: s.foodDrops.map((d) => d.id === drop.id ? {
           ...d,
           title: title.trim(),
+          imageUrl: publishedImage,
           dropPrice,
           totalQuantity: newQty,
           remainingQuantity: d.remainingQuantity + diff,
+          startsAt: startsIso,
+          endsAt: endsIso,
         } : d),
       }));
-      toast.success("Food Drop updated");
+      toast.success("Discount updated");
       close();
     } catch (error) {
-      toast.error(errorMessage(error, "Could not update drop"));
+      toast.error(errorMessage(error, "Could not update discount"));
     } finally {
       setBusy(false);
     }
@@ -5683,17 +5751,17 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && close()}>
-      <DialogContent className="rounded-[26px] sm:max-w-lg">
+      <DialogContent className="max-h-[92vh] overflow-y-auto rounded-[26px] sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-lg font-black">Edit Food Drop</DialogTitle>
-          <DialogDescription>Update drop pricing or adjust units. Additional units are reserved from your available stock.</DialogDescription>
+          <DialogTitle className="text-lg font-black">Edit Product Discount</DialogTitle>
+          <DialogDescription>Update discount price, units, image, or start/end dates.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          <Field label="Drop title">
+          <Field label="Discount title">
             <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={`Drop price${originalPrice ? ` (was ${money(originalPrice)})` : ""}`}>
+            <Field label={`Discounted price${originalPrice ? ` (was ${money(originalPrice)})` : ""}`}>
               <input type="number" min="1" value={dropPrice || ""} onChange={(e) => setDropPrice(Number(e.target.value))} className={inputClass} />
             </Field>
             <div>
@@ -5706,14 +5774,36 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
                   className={`${inputClass} ${stockError ? "border-red-500 ring-2 ring-red-100" : ""}`}
                 />
               </Field>
-              {claimed > 0 && <p className="mt-0.5 text-[11px] text-stone-500">{claimed} unit(s) already claimed</p>}
-              {stockError && (
-                <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">
-                  {stockError}
-                </p>
-              )}
+              {claimed > 0 && <p className="mt-0.5 text-[11px] text-stone-500">{claimed} unit(s) already preordered</p>}
+              {stockError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{stockError}</p>}
             </div>
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Starts">
+              <input type="datetime-local" value={startsAtInput} onChange={(e) => setStartsAtInput(e.target.value)} className={inputClass} aria-label="Starts" />
+            </Field>
+            <Field label="Ends">
+              <input type="datetime-local" value={endsAtInput} onChange={(e) => setEndsAtInput(e.target.value)} className={inputClass} aria-label="Ends" />
+            </Field>
+          </div>
+          <Field label="Discount image (optional)">
+            <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-[#FBFDFD] p-3">
+              <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#EAF4F2]">
+                {imageUrl ? <img src={imageUrl} alt="Discount preview" className="h-full w-full object-cover" /> : <ImageUp className="size-6 text-[#155F65]" />}
+              </div>
+              <div className="flex flex-1 flex-wrap items-center gap-2">
+                <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border bg-white px-3 text-xs font-black text-[#202827]">
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                  <ImageUp className="size-3.5" />Upload image
+                </label>
+                {imageUrl && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setImageUrl("")} className="h-9 rounded-xl text-xs text-red-600">
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Field>
           <Button onClick={() => void submit()} disabled={busy} className="h-12 w-full rounded-xl bg-[#155F65] font-black">
             {busy ? "Saving…" : "Save changes"}
           </Button>
@@ -5726,51 +5816,52 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
 const VendorFoodDropCard = memo(function VendorFoodDropCard({
   drop,
   product,
-  claims,
   onEdit,
   onCancel,
 }: {
   drop: FoodDrop;
   product?: Product;
-  claims: FoodDropClaim[];
   onEdit: (drop: FoodDrop) => void;
   onCancel: (drop: FoodDrop) => void;
 }) {
   const now = useTicker();
   const currentTime = new Date(now);
   const status = dropDisplayStatus(drop, currentTime);
-  const dropClaims = claims.filter((c) => c.dropId === drop.id);
-  const revenue = dropClaims.reduce((sum, c) => sum + c.totalPrice, 0);
   const claimedUnits = drop.totalQuantity - drop.remainingQuantity;
   const tone = status === "live" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : status === "sold_out" ? "border-amber-200 bg-amber-50 text-amber-800" : status === "scheduled" ? "border-sky-200 bg-sky-50 text-sky-800" : "border-stone-200 bg-stone-50 text-stone-500";
-  const statusLabel = status === "live" ? "LIVE" : status === "scheduled" ? "Scheduled — Starts at 12:00 PM" : status === "sold_out" ? "Sold out" : "Ended";
+  const statusLabel = status === "live" ? "LIVE" : status === "scheduled" ? "Scheduled" : status === "sold_out" ? "Sold out" : status === "cancelled" ? "Cancelled" : "Ended";
+  const fmt = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
   return (
     <div key={drop.id} className="surface-card rounded-[26px] p-5">
       <div className="flex items-start justify-between gap-3">
-        <div><h3 className="font-black">{drop.title}</h3><p className="mt-1 text-xs text-stone-500">{product?.name || "Product"}</p></div>
+        <div className="flex items-center gap-3 min-w-0">
+          <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="size-14 shrink-0 rounded-2xl" emojiSize={24} />
+          <div className="min-w-0">
+            <h3 className="truncate font-black">{drop.title}</h3>
+            <p className="mt-0.5 text-xs text-stone-500">{product?.name || "Product"}</p>
+          </div>
+        </div>
         <Status className={tone}>{statusLabel}</Status>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
-        <Review label="Price" value={`${money(drop.dropPrice)} (was ${money(drop.originalPrice)})`} />
-        <Review label="Discount" value={`${discountPercent(drop)}%`} />
-        <Review label="Claimed" value={`${claimedUnits} / ${drop.totalQuantity}`} />
-        <Review label="Revenue" value={money(revenue)} />
+        <Review label="Discount price" value={`${money(drop.dropPrice)} (was ${money(drop.originalPrice)})`} />
+        <Review label="Discount" value={`${discountPercent(drop)}% off`} />
+        <Review label="Starts" value={fmt(drop.startsAt)} />
+        <Review label="Ends" value={fmt(drop.endsAt)} />
+        <Review label="Preordered" value={`${claimedUnits} / ${drop.totalQuantity}`} />
+        <Review label="Remaining" value={String(drop.remainingQuantity)} />
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-stone-100">
         <div className="h-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} />
       </div>
-      {status === "live" && (
-        <p className="mt-3 text-xs font-bold text-stone-500">
-          <Timer className="mr-1 inline size-3.5" />Closes at 6:00 PM· {formatCountdown(foodDropSchedule(drop).endsAt.toISOString(), currentTime)}
-        </p>
-      )}
       {(status === "live" || status === "scheduled") && (
         <div className="mt-4 flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => onEdit(drop)} className="rounded-xl">
-            <Pencil className="mr-1 size-3.5" />Edit drop
+            <Pencil className="mr-1 size-3.5" />Edit discount
           </Button>
           <Button size="sm" variant="outline" onClick={() => onCancel(drop)} className="rounded-xl text-red-600 hover:text-red-700">
-            End drop now
+            End discount
           </Button>
         </div>
       )}
@@ -5787,8 +5878,6 @@ function FoodDropsManager({ vendor, state, setState }: { vendor: Vendor; state: 
   const handleEditDrop = useCallback((drop: FoodDrop) => setEditingDrop(drop), []);
 
   const drops = useMemo(() => state.foodDrops.filter((d) => d.vendorId === vendor.id).sort((a, b) => b.startsAt.localeCompare(a.startsAt)), [state.foodDrops, vendor.id]);
-  const dropIds = useMemo(() => drops.map((d) => d.id), [drops]);
-  const claims = useMemo(() => state.foodDropClaims.filter((c) => dropIds.includes(c.dropId)), [state.foodDropClaims, dropIds]);
   const products = useMemo(() => state.products.filter((p) => p.vendorId === vendor.id && p.active), [state.products, vendor.id]);
 
   useEffect(() => {
@@ -5797,16 +5886,11 @@ function FoodDropsManager({ vendor, state, setState }: { vendor: Vendor; state: 
     void loadLiveVendorFoodDrops(vendor.id).then((remote) => {
       if (!remote.length) return;
       setState((s) => ({ ...s, foodDrops: [...remote, ...s.foodDrops.filter((d) => d.vendorId !== vendor.id)] }));
-      void loadLiveFoodDropClaims(remote.map((d) => d.id)).then((claimRows) => {
-        if (!claimRows.length) return;
-        const remoteIds = new Set(remote.map((d) => d.id));
-        setState((s) => ({ ...s, foodDropClaims: [...claimRows, ...s.foodDropClaims.filter((c) => !remoteIds.has(c.dropId))] }));
-      });
     });
   }, [vendor.id, setState]);
 
   const cancel = useCallback(async (drop: FoodDrop) => {
-    if (!confirm(`End "${drop.title}" now? Customers will no longer be able to claim it.`)) return;
+    if (!confirm(`End "${drop.title}" now? Customers will no longer see it in Food Drops.`)) return;
     try {
       if (isLiveSupabaseMode()) await cancelLiveFoodDrop(drop.id);
       setState((s) => ({
@@ -5814,48 +5898,52 @@ function FoodDropsManager({ vendor, state, setState }: { vendor: Vendor; state: 
         products: s.products.map((p) => p.id === drop.productId ? { ...p, stock: p.stock + drop.remainingQuantity } : p),
         foodDrops: s.foodDrops.map((d) => d.id === drop.id ? { ...d, status: "cancelled" as const } : d),
       }));
-      toast.success("Drop ended. Unclaimed units returned to stock.");
-    } catch (error) { toast.error(errorMessage(error, "Drop could not be ended")); }
+      toast.success("Discount ended. Unclaimed units returned to stock.");
+    } catch (error) { toast.error(errorMessage(error, "Discount could not be ended")); }
   }, [setState]);
 
-  const isPlanAllowed = ["Crave", "Thrive", "Crown"].includes(vendor.plan);
-  return <div className="space-y-6">
-    <Heading eyebrow="FLASH OFFERS" title="Food Drops" body="Surplus or special batches at a better price. Stock is enforced by the database: once claims reach your quantity, the drop stops selling." action={isPlanAllowed ? <Button onClick={() => setCreating(true)} disabled={!products.length}><Plus />New drop</Button> : <Button disabled variant="outline" className="opacity-60 cursor-not-allowed">Upgrade to Crave to create</Button>} />
-    {!isPlanAllowed && (
-      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 font-semibold flex items-center gap-2">
-        <Info className="size-5 text-amber-700 shrink-0" />
-        Your store is on the {vendor.plan} plan. Your Food Drop history and details remain saved below, but active drops are paused and hidden from customers. Upgrade to Crave to publish daily Food Drops.
-      </div>
-    )}
-    <p className="rounded-3xl bg-[#edf3fd] p-4 text-sm font-medium leading-relaxed text-[#285fba]">
-      How it works: Food Drops run 12:00 PM – 6:00 PM IST. Each drop is available only on the day it is created, and unclaimed units do not carry over.
-    </p>
-    {!products.length && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Add an active product in your Catalog first — a drop always discounts an existing product.</div>}
-    {drops.length ? <div className="grid gap-4 lg:grid-cols-2">{drops.map((drop) => {
-      const product = state.products.find((p) => p.id === drop.productId);
-      return (
-        <VendorFoodDropCard
-          key={drop.id}
-          drop={drop}
-          product={product}
-          claims={claims}
-          onEdit={handleEditDrop}
-          onCancel={cancel}
-        />
-      );
-    })}</div> : <Empty icon={Zap} title="No drops yet" body="Create a flash offer on one of your products to drive same-day demand." />}
-    {creating && <CreateFoodDropDialog open close={handleCloseCreate} vendor={vendor} products={products} state={state} setState={setState} />}
-    {editingDrop && (
-      <EditFoodDropDialog
-        open
-        close={handleCloseEdit}
-        drop={editingDrop}
-        product={state.products.find((p) => p.id === editingDrop.productId)}
-        state={state}
-        setState={setState}
+  return (
+    <div className="space-y-6">
+      <Heading
+        eyebrow="PRODUCT DISCOUNTS"
+        title="Food Drops"
+        body="Give discounts on your products with custom images and start/end dates. Active discounted products appear in Food Drops with applicable GST for customers to preorder."
+        action={<Button onClick={() => setCreating(true)} disabled={!products.length} className="rounded-xl bg-[#155F65]"><Plus />Add discount</Button>}
       />
-    )}
-  </div>;
+      {!products.length && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Add an active product in your Catalog first — a discount always applies to an existing product.
+        </div>
+      )}
+      {drops.length ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {drops.map((drop) => (
+            <VendorFoodDropCard
+              key={drop.id}
+              drop={drop}
+              product={state.products.find((p) => p.id === drop.productId)}
+              onEdit={handleEditDrop}
+              onCancel={cancel}
+            />
+          ))}
+        </div>
+      ) : (
+        <Empty icon={Zap} title="No product discounts yet" body="Create a discount on one of your products with start and end dates to feature it in Food Drops." />
+      )}
+      {creating && <CreateFoodDropDialog open close={handleCloseCreate} vendor={vendor} products={products} state={state} setState={setState} />}
+      {editingDrop && (
+        <EditFoodDropDialog
+          open
+          close={handleCloseEdit}
+          vendor={vendor}
+          drop={editingDrop}
+          product={state.products.find((p) => p.id === editingDrop.productId)}
+          state={state}
+          setState={setState}
+        />
+      )}
+    </div>
+  );
 }
 
 function VendorArea({ active, session, state, setState, shorts, onOpenVendorProfile, onNavigate }: { active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; shorts: ShortsApi; onOpenVendorProfile?: () => void; onNavigate?: (view: string) => void }) {
