@@ -6060,7 +6060,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
                 <div className="flex flex-wrap items-center gap-2">
                   <b>{req.campaignName}</b>
                   <Status>{req.status}</Status>
-                  <span className="ml-auto font-mono text-xs text-stone-400">{req.id}</span>
+                  <span className="ml-auto font-mono text-xs text-stone-400">{req.id.slice(0, 8)}</span>
                 </div>
                 <div className="mt-2 grid gap-2 text-sm text-stone-600 sm:grid-cols-3">
                   <div><span className="text-xs font-bold uppercase text-stone-400">Offer</span><div>{req.offer}</div></div>
@@ -12357,7 +12357,7 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
                   <div className="flex flex-wrap items-center gap-2">
                     <b className="text-base">{req.campaignName}</b>
                     <Status>{req.status}</Status>
-                    <span className="ml-auto font-mono text-xs text-stone-400">{req.id}</span>
+                    <span className="ml-auto font-mono text-xs text-stone-400">{req.id.slice(0, 8)}</span>
                   </div>
                   <div className="mt-1 text-xs font-semibold text-[#155F65]">{req.vendorName} · {req.vendorEmail}</div>
                   <div className="mt-2 space-y-1 text-xs text-stone-600">

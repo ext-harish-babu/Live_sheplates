@@ -31,10 +31,18 @@ test("a new outlet waits for approval, the vendor cannot open it by hand, and Op
   const dialog = vendor.getByRole("dialog");
   await dialog.getByPlaceholder("e.g. Downtown store").fill(name);
   await dialog.locator("textarea").fill("12, Test Street, T Nagar, Chennai 600017");
-  await dialog.getByRole("button", { name: "Use current GPS location" }).click();
-  await expect(vendor.getByText(/pinned on the map|exact GPS pin/i).first()).toBeVisible({ timeout: 30_000 });
+  // the outlet is pinned from its typed address (the "use my GPS" button was removed: the vendor is often not at the outlet)
+  await dialog.getByRole("button", { name: "Find typed address" }).click();
+  await expect(dialog.getByText(/Exact pin \d/).first()).toBeVisible({ timeout: 30_000 });
   await dialog.getByPlaceholder("14-digit FSSAI number").fill("12423008000401");
   await dialog.locator("input[type=date]").fill(new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10));
+  // GST-registered outlet: the certificate is required and is saved with the vendor's documents
+  await dialog.getByRole("group", { name: "Are you GST-registered?" }).getByRole("button", { name: "Yes" }).click();
+  await dialog.getByPlaceholder(/15-character GSTIN/).first().fill("33ABCDE1234F1Z5");
+  await dialog.getByRole("button", { name: "Submit for approval" }).click();
+  await expect(vendor.locator("[data-sonner-toast]").getByText(/Attach the GST certificate PDF/).first()).toBeVisible();
+  await dialog.locator('input[type=file][accept=".pdf,application/pdf"]').last().setInputFiles({ name: "zzui-gst.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n") });
+  await expect(dialog.getByText("zzui-gst.pdf")).toBeVisible();
   await dialog.getByRole("button", { name: "Submit for approval" }).click();
   await expect(vendor.getByText(name).first()).toBeVisible({ timeout: 30_000 });
   await expect(vendor.getByText("Pending approval").first()).toBeVisible();
@@ -42,6 +50,8 @@ test("a new outlet waits for approval, the vendor cannot open it by hand, and Op
 
   // by hand, with the vendor's own sign-in: the switches stay off
   const headers = { apikey: keys.apikey, authorization: keys.authorization, "content-type": "application/json", prefer: "return=representation" };
+  const gstDocs = await (await vendor.request.get(`${keys.url}/rest/v1/vendor_documents?document_type=eq.business_details&select=document_number,metadata`, { headers })).json() as Array<{ document_number: string; metadata: { outletName?: string } }>;
+  expect(gstDocs.some((d) => d.document_number === "33ABCDE1234F1Z5" && d.metadata?.outletName === name), "the outlet's GST certificate was saved").toBe(true);
   const target = `${keys.url}/rest/v1/vendor_outlets?name=eq.${encodeURIComponent(name)}`;
   const forced = await vendor.request.patch(target, { headers, data: { active: true, open_today: true } });
   const rows = (await forced.json()) as Array<{ active: boolean; open_today: boolean }>;

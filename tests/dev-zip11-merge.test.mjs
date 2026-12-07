@@ -50,6 +50,7 @@ test("Campaign requests are saved on the server with role checks; the open notif
   const sql = read("supabase/V9_43_CAMPAIGN_REQUESTS_AND_CATEGORY_LOCK.sql");
   assert.match(sql, /enable row level security/);
   assert.match(sql, /revoke insert, update, delete on public\.campaign_requests from anon, authenticated/);
+  assert.match(sql, /grant select, insert, update, delete on public\.campaign_requests to service_role/, "the server routes can write it");
   assert.doesNotMatch(read("components/sheplates-v3.tsx"), /notify_campaign/);
 });
 

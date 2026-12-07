@@ -416,8 +416,8 @@ export function ComplianceStep(p: ComplianceStepProps) {
         </div>
 
       <div className="space-y-4 rounded-2xl bg-[#F7FAFA] p-4 border border-stone-200/80">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col gap-3">
+          <div className="min-w-0">
             <label htmlFor="compliance-doc-select" className="mb-1 block text-xs font-black uppercase tracking-[.12em] text-stone-600">
               Select Document to Fill &amp; Upload
             </label>
@@ -442,7 +442,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
         </div>
         </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 md:pt-4">
+          <div className="flex flex-wrap items-center gap-1.5">
                 {COMPLIANCE_DOCS.map((doc) => {
               const isSelected = activeDocKey === doc.key;
                   const hasFile = Boolean(p.files[doc.key]);

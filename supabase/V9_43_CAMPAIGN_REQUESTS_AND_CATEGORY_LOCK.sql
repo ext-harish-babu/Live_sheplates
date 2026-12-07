@@ -30,6 +30,12 @@ create policy campaign_requests_read on public.campaign_requests for select to a
   using (public.owns_vendor(vendor_id) or coalesce(public.current_app_role()::text, '') = 'admin');
 revoke insert, update, delete on public.campaign_requests from anon, authenticated;
 grant select on public.campaign_requests to authenticated;
+-- the server routes use the service role; a table made by supabase_admin does not get it by default on self-hosted databases
+grant select, insert, update, delete on public.campaign_requests to service_role;
+grant all on public.campaign_requests to postgres;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'dev_readonly') then execute 'grant select on public.campaign_requests to dev_readonly'; end if;
+end $$;
 
 create or replace function public.guard_vendor_category() returns trigger
 language plpgsql

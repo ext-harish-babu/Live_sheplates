@@ -92,9 +92,8 @@ test("Operations approves the category change, and the vendor's category is upda
   await expect(nav("Vendor verification")).toBeVisible({ timeout: 30_000 });
   await skipTour(page); await go("Vendor verification");
   await page.getByText(/ZZUI Verified Kitchen/).first().click();
-  const panel = page.locator("div", { hasText: "Business category change pending approval" }).filter({ hasText: newCategory }).last();
-  await expect(panel).toBeVisible({ timeout: 30_000 });
-  await panel.getByRole("button", { name: "Approve change" }).click();
+  await expect(page.getByText(`Requested: ${newCategory}`).first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Approve change" }).click();
   await expect(page.locator("[data-sonner-toast]").first()).toBeVisible({ timeout: 20_000 });
   await page.reload(); await skipTour(page); await go("Vendor verification");
   await page.getByText(/ZZUI Verified Kitchen/).first().click();
