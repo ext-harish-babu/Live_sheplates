@@ -20,6 +20,9 @@ test.describe("Ticket centre", () => {
     const ticketCard = page.locator(".surface-card", { hasText: SUBJECT });
     await expect(ticketCard).toBeVisible();
     await expect(ticketCard.getByText("Open", { exact: true })).toBeVisible();
+    const ticketNumber = ticketCard.locator("span.font-mono");
+    await expect(ticketNumber).toHaveText(/^TKT-\d{2}_\d{2}_\d{4}_\d{2}_\d{2}_\d{2}(?:_\d+)?$/);
+    const originalTicketNumber = (await ticketNumber.textContent())?.trim();
 
     // Operations is the only role with a Resolve action.
     await switchTo(page, "operations");
@@ -27,6 +30,7 @@ test.describe("Ticket centre", () => {
     await page.getByRole("button", { name: "Ticket centre" }).click();
     const opsTicketCard = page.locator(".surface-card", { hasText: SUBJECT });
     await expect(opsTicketCard).toBeVisible();
+    await expect(opsTicketCard.locator("span.font-mono")).toHaveText(originalTicketNumber || "");
     await opsTicketCard.getByRole("button", { name: "Resolve" }).click();
     await expect(opsTicketCard.getByText("Resolved", { exact: true })).toBeVisible();
     await expect(opsTicketCard.getByRole("button", { name: "Resolve" })).not.toBeVisible();
@@ -42,6 +46,7 @@ test.describe("Ticket centre", () => {
     await expect(page.getByRole("button", { name: "Create ticket" })).not.toBeVisible();
     const adminTicketCard = page.locator(".surface-card", { hasText: SUBJECT });
     await expect(adminTicketCard).toBeVisible();
+    await expect(adminTicketCard.locator("span.font-mono")).toHaveText(originalTicketNumber || "");
     await expect(adminTicketCard.getByText("Resolved", { exact: true })).toBeVisible();
     await expect(adminTicketCard.getByRole("button", { name: "Resolve" })).not.toBeVisible();
     await page.getByRole("button", { name: /Resolved Tickets/ }).click();

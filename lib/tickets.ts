@@ -76,7 +76,7 @@ export async function loadLiveTickets(): Promise<LiveTicket[]> {
     const pageSize = 1000;
     for (let from = 0; ; from += pageSize) {
       const result = await supabase.from("support_tickets").select(select)
-        .order("created_at", { ascending: false }).order("id", { ascending: true })
+        .order("created_at", { ascending: false }).order("ticket_number", { ascending: false }).order("id", { ascending: true })
         .range(from, from + pageSize - 1);
       if (result.error) throw result.error;
       const page = (result.data || []) as unknown as Row[];
@@ -119,7 +119,7 @@ export async function loadLiveTickets(): Promise<LiveTicket[]> {
   return rows.map((row) => mapRow(row, approvalsByTicket.get(row.id), feedbackByTicket.get(row.id), id, email));
 }
 
-export async function createLiveTicket(input: { subject: string; description: string; category: string; role: LiveTicket["creatorRole"]; vendorId?: string; attachment?: File }): Promise<LiveTicket> {
+export async function createLiveTicket(input: { subject: string; description: string; category: string; role: LiveTicket["creatorRole"]; vendorId?: string; attachment?: File; createdVia?: LiveTicket["createdVia"]; priority?: LiveTicket["priority"] }): Promise<LiveTicket> {
   const { supabase, id, email } = await me();
   // The file goes first, into the creator's own folder (storage rules allow only the creator and staff to read it).
   let attachmentName: string | null = null, attachmentPath: string | null = null;
@@ -133,7 +133,7 @@ export async function createLiveTicket(input: { subject: string; description: st
     attachmentName = input.attachment.name.slice(0, 200);
   }
   const inserted = await supabase.from("support_tickets").insert({
-    created_by: id, creator_role: input.role, vendor_id: input.vendorId || null, subject: input.subject.trim().slice(0, 200), category: input.category.toLowerCase(), priority: "normal", status: "open", created_via: "portal",
+    created_by: id, creator_role: input.role, vendor_id: input.vendorId || null, subject: input.subject.trim().slice(0, 200), category: input.category.toLowerCase(), priority: (input.priority || "Normal").toLowerCase(), status: "open", created_via: input.createdVia === "She Agent" ? "she_agent" : "portal",
   }).select("id,ticket_number,created_by,creator_role,vendor_id,subject,category,priority,status,created_via,created_at").single();
   if (inserted.error) throw inserted.error;
   const message = await supabase.from("support_ticket_messages").insert({ ticket_id: inserted.data.id, author_id: id, body: input.description.trim().slice(0, 4000), attachment_name: attachmentName, attachment_path: attachmentPath });

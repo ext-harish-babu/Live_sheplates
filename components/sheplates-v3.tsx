@@ -330,6 +330,37 @@ type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
 type CampaignRequest = { id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
 type Ticket = { id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved"; description: string; isSensitive?: boolean; proposedResolutionRemarks?: string; rejectionRemarks?: string; attachmentName?: string; attachmentPath?: string; attachmentDataUrl?: string; attachmentMimeType?: string; resolutionRemarks?: string; resolvedBy?: string; resolvedByRole?: Role; resolvedAt?: string; createdVia: "Portal" | "She Agent"; at: string; number?: string };
+const localTicketNumberSuffixes = new Map<string, number>();
+const TICKET_NUMBER_PATTERN = /^TKT-\d{2}_\d{2}_\d{4}_\d{2}_\d{2}_\d{2}(?:_\d+)?$/;
+
+function nextLocalTicketNumber(tickets: readonly Ticket[]): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date());
+  const value = (type: string) => parts.find((part) => part.type === type)?.value || "00";
+  const prefix = `TKT-${value("day")}_${value("month")}_${value("year")}_${value("hour")}_${value("minute")}_${value("second")}`;
+  const used = new Set(tickets.map((ticket) => ticket.number).filter((number): number is string => Boolean(number)));
+  let suffix = localTicketNumberSuffixes.get(prefix) || 0;
+  const withSuffix = (value: number) => value === 0 ? prefix : `${prefix}_${String(value).padStart(2, "0")}`;
+  let number = withSuffix(suffix);
+  while (used.has(number)) number = withSuffix(++suffix);
+  localTicketNumberSuffixes.set(prefix, suffix + 1);
+  return number;
+}
+
+function repairLegacyTickets(tickets: Ticket[]): Ticket[] {
+  const repaired: Ticket[] = [];
+  for (const ticket of tickets) {
+    const number = ticket.number && TICKET_NUMBER_PATTERN.test(ticket.number) ? ticket.number : nextLocalTicketNumber(repaired);
+    const status = ticket.rejectionRemarks
+      ? "Rejected"
+      : String(ticket.status) === "Internal Review" ? "In progress" : ticket.status;
+    repaired.push({ ...ticket, number, status });
+  }
+  return repaired;
+}
+
 type PayoutStatus = "Scheduled" | "Paid" | "Reversed";
 type Transaction = {
   id: string; orderId: string; vendorId: string; customerEmail: string; method: string;
@@ -730,6 +761,21 @@ function migrateLegacyProduct(product: Product): Product {
   return replacement ? { ...product, baseUnit: replacement.label, packAmount: replacement.amount, packMeasure: replacement.measure, quantityStep: 1 } : product;
 }
 function repairSavedState(raw: V3State): V3State {
+  const tickets = repairLegacyTickets(raw.tickets || []);
+  const ticketNumberByReference = new Map<string, string>();
+  (raw.tickets || []).forEach((ticket, index) => {
+    const number = tickets[index]?.number;
+    if (!number) return;
+    ticketNumberByReference.set(ticket.id, number);
+    if (ticket.number) ticketNumberByReference.set(ticket.number, number);
+  });
+  const updateTicketReferences = (text: string) => {
+    let updated = text;
+    for (const [previous, number] of ticketNumberByReference) {
+      if (previous !== number) updated = updated.replaceAll(previous, number);
+    }
+    return updated;
+  };
   return {
     ...EMPTY_STATE,
     ...raw,
@@ -747,15 +793,16 @@ function repairSavedState(raw: V3State): V3State {
     }),
     // Notifications saved by earlier builds did not include a role boundary.
     // Discard those ambiguous entries instead of risking cross-role disclosure.
-    notifications: (raw.notifications || []).filter((item) => Boolean(item.recipientRole)),
+    notifications: (raw.notifications || []).filter((item) => Boolean(item.recipientRole)).map((item) => ({
+      ...item, title: updateTicketReferences(item.title), body: updateTicketReferences(item.body),
+    })),
     cart: raw.cart || [],
     deliverySlots: raw.deliverySlots || [],
     thirdPartyDeliveries: raw.thirdPartyDeliveries || [],
     thirdPartyDeliveryAvailable: raw.thirdPartyDeliveryAvailable || false,
     wishlist: raw.wishlist || [],
-    tickets: (raw.tickets || []).map((ticket) => ticket.rejectionRemarks
-      ? { ...ticket, status: "Rejected" }
-      : String(ticket.status) === "Internal Review" ? { ...ticket, status: "In progress" } : ticket),
+    tickets,
+    audit: (raw.audit || []).map((event) => ({ ...event, detail: updateTicketReferences(event.detail) })),
     transactions: raw.transactions || [],
     staffAccounts: raw.staffAccounts || [],
     campaigns: raw.campaigns || [],
@@ -8578,7 +8625,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
     setSavingTicket(true);
     try {
       let ticket: Ticket = {
-        id: id("TKT"), creatorEmail: session.email, creatorRole: session.role, vendorId: vendor?.id, subject, description, category, priority: "Normal", status: "Open",
+        id: id("TKT"), number: nextLocalTicketNumber(state.tickets), creatorEmail: session.email, creatorRole: session.role, vendorId: vendor?.id, subject, description, category, priority: "Normal", status: "Open",
         attachmentName: file?.name, attachmentDataUrl: fileDataUrl || undefined, attachmentMimeType: file?.type || undefined, createdVia: "Portal", at: now(),
       };
       if (isLiveSupabaseMode()) ticket = { ...ticket, attachmentDataUrl: undefined, ...(await createLiveTicket({ subject, description, category, role: session.role, vendorId: vendor?.id, attachment: file || undefined })) };
@@ -13738,9 +13785,14 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
     const order = state.orders.find((o) => o.id === orderId); let aiDecision = "I reviewed the photo but could not reach live vision analysis, so this needs a careful manual look."; let confidence = 65; let recommendedRefundAmount = order ? Math.round(order.total * 0.5 * 100) / 100 : 0;
     try { const token = await getAccessToken(); const response = await fetch("/api/agent", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ task: "quality_complaint", message: complaintText, context: { ...scope, order }, imageBase64: imageDataUrl, role: session.role, conversationId: conversationIdRef.current || undefined }) }); const json = await response.json() as { conversationId?: string; result?: { conversationId?: string; summary?: string; recommendedAction?: string; confidence?: number; quality?: { spoilageLikely?: boolean; recommendedRefundPercent?: number } } }; if (response.ok && json.result) { if (json.result.conversationId || json.conversationId) conversationIdRef.current = json.result.conversationId || json.conversationId || null; aiDecision = [json.result.summary, json.result.recommendedAction].filter(Boolean).join(" ") || aiDecision; if (typeof json.result.confidence === "number") confidence = json.result.confidence; const percent = json.result.quality?.recommendedRefundPercent; if (order && typeof percent === "number") recommendedRefundAmount = Math.max(0, Math.min(order.total, Math.round(order.total * (percent / 100) * 100) / 100)); } } catch { /* conservative fallback */ }
     const cancellation: Cancellation = { id: id("CAN"), orderId, customerEmail: session.email, reason: complaintText, aiDecision, confidence, status: "Awaiting operations", kind: "quality_complaint", recommendedRefundAmount, attachmentName: fileName };
-    const ticket: Ticket = { id: id("TKT"), creatorEmail: session.email, creatorRole: session.role, subject: `Quality complaint — ${orderId}`, description: complaintText, category: "Order", priority: "High", status: "Open", attachmentName: fileName, createdVia: "She Agent", at: now() };
-    setState((current) => withAgentMemory({ ...current, cancellations: [cancellation, ...current.cancellations], tickets: [ticket, ...current.tickets], notifications: [notice("operations@sheplates.demo", "operations", "Quality complaint needs review", `${cancellation.id} for ${orderId} · She Agent suggests ${money(recommendedRefundAmount)}.`), ...current.notifications], audit: [audit(session, "Quality complaint submitted", `${orderId} · photo attached (${fileName})`), ...current.audit] }, session.email, { lastComplaintAt: now() }));
-    setMessages((x) => [...x, { role: "agent", text: `I've reviewed the photo for ${orderId}. ${aiDecision} I sent the evidence and a ${money(recommendedRefundAmount)} refund recommendation to Operations for final approval.` }]);
+    let ticket: Ticket = { id: id("TKT"), number: nextLocalTicketNumber(state.tickets), creatorEmail: session.email, creatorRole: session.role, subject: `Quality complaint — ${orderId}`, description: complaintText, category: "Order", priority: "High", status: "Open", attachmentName: fileName, createdVia: "She Agent", at: now() };
+    if (isLiveSupabaseMode()) {
+      const image = await fetch(imageDataUrl).then((response) => response.blob());
+      const attachment = new File([image], fileName, { type: image.type || "image/jpeg" });
+      ticket = await createLiveTicket({ subject: ticket.subject, description: complaintText, category: ticket.category, priority: ticket.priority, role: session.role, vendorId: vendorFor(state, session)?.id, attachment, createdVia: "She Agent" });
+    }
+    setState((current) => withAgentMemory({ ...current, cancellations: [cancellation, ...current.cancellations], tickets: [ticket, ...current.tickets], notifications: [notice("operations@sheplates.demo", "operations", "Quality complaint needs review", `${ticket.number || ticket.id} · ${cancellation.id} for ${orderId} · She Agent suggests ${money(recommendedRefundAmount)}.`), ...current.notifications], audit: [audit(session, "Quality complaint submitted", `${ticket.number || ticket.id} · ${orderId} · photo attached (${fileName})`), ...current.audit] }, session.email, { lastComplaintAt: now() }));
+    setMessages((x) => [...x, { role: "agent", text: `I've reviewed the photo for ${orderId}. Ticket ${ticket.number || ticket.id}: ${aiDecision} I sent the evidence and a ${money(recommendedRefundAmount)} refund recommendation to Operations for final approval.` }]);
 }
   async function handlePhotoSelected(file: File) { if (!awaitingPhoto) return; const { orderId, complaintText } = awaitingPhoto; setAwaitingPhoto(null); setMessages((x) => [...x, { role: "user", text: `📷 Attached: ${file.name}` }]); setBusy(true); try { const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error("The photo could not be read. Please try again.")); reader.readAsDataURL(file); }); await submitQualityComplaint(orderId, complaintText, file.name, dataUrl); } catch (error) { setMessages((x) => [...x, { role: "agent", text: errorMessage(error, "The photo could not be processed. Please try again.") }]); } finally { setBusy(false); } }
 
@@ -13828,8 +13880,9 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
 
       if (result.createTicket) {
         const vendor = session.role === "vendor" ? vendorFor(state, session) : undefined;
-        const ticket: Ticket = {
+        let ticket: Ticket = {
           id: id("TKT"),
+          number: nextLocalTicketNumber(state.tickets),
           creatorEmail: session.email,
           creatorRole: session.role,
           vendorId: vendor?.id,
@@ -13839,14 +13892,20 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
           priority: result.ticketPriority || "Normal",
           status: "Open",
           createdVia: "She Agent",
-    at: now(),
-};
-            setState((current) => ({
-            ...current,
+          at: now(),
+        };
+        if (isLiveSupabaseMode()) {
+          ticket = await createLiveTicket({
+            subject: ticket.subject, description: ticket.description, category: ticket.category, priority: ticket.priority, role: session.role,
+            vendorId: vendor?.id, createdVia: "She Agent",
+          });
+        }
+        setState((current) => ({
+          ...current,
           tickets: [ticket, ...current.tickets],
-          notifications: [notice(session.email, session.role, "Support request created", `${ticket.id} is open.`), notice("operations@sheplates.demo", "operations", "New support request", `${ticket.id}: ${ticket.subject}`), ...current.notifications],
-  }));
-}
+          notifications: [notice(session.email, session.role, "Support request created", `${ticket.number || ticket.id} is open.`), notice("operations@sheplates.demo", "operations", "New support request", `${ticket.number || ticket.id}: ${ticket.subject}`), ...current.notifications],
+        }));
+      }
 
       if (session.role === "customer" && result.requiresPhoto) {
         const order = state.orders.find((item) => item.customerEmail === session.email && (item.id === result.targetOrderId || item.description === result.targetOrderId)) || findRelevantOrderForComplaint(state, session);
