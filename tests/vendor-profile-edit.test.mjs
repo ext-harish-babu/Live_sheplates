@@ -42,7 +42,7 @@ test("Food Drops: the disabled claim button is a muted teal-grey, not orange or 
   assert.match(profile, /bg-\[#8FA9AB\]/);
   assert.doesNotMatch(discover, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.doesNotMatch(profile, /bg-\[#E1AE9B\]/, "the orange is gone");
-  assert.match(discover, /Opens at 6 PM/);
+  assert.match(discover, /Upcoming/);
   assert.doesNotMatch(discover, /bg-\[#E[9|B|8][0-9A-Fa-f]{4}\]/, "No pink buttons in discover");
 });
 

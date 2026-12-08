@@ -2257,6 +2257,18 @@ export async function createLiveFoodDrop(input: {
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { data: vRow } = await supabase.from("vendors").select("plan_id,vendor_plans(code)").eq("id", input.vendorId).maybeSingle();
+  const planCode = extractPlanCode(vRow?.vendor_plans) || "crave";
+  const dropCheck = canCreateFoodDrop(planCode);
+  if (!dropCheck.allowed) {
+    throw new Error(dropCheck.message);
+  }
+  const istMidnight = getIstMidnightDate();
+  const { count } = await supabase.from("food_drops").select("id", { count: "exact", head: true }).eq("vendor_id", input.vendorId).gte("created_at", istMidnight.toISOString());
+  const dailyCheck = canCreateFoodDrop(planCode, count || 0);
+  if (!dailyCheck.allowed) {
+    throw new Error(dailyCheck.message);
+  }
 
   const { data: prodRow, error: prodErr } = await supabase.from("vendor_menu_items").select("id, name, stock_quantity, active").eq("id", input.productId).maybeSingle();
   if (prodErr || !prodRow) throw new Error("Product not found");
@@ -2310,6 +2322,8 @@ export async function createLiveFoodDrop(input: {
     await supabase.from("vendor_menu_items").update({ stock_quantity: prodRow.stock_quantity }).eq("id", input.productId);
     const failure = result.error;
     if (failure && (failure.code === "42501" || /row-level security|permission denied/i.test(failure.message || ""))) {
+      const entitled = await supabase.rpc("vendor_has_entitlement", { p_vendor: input.vendorId, p_key: "food_drops" });
+      if (!entitled.error && entitled.data === false) throw new Error("Your store's plan does not include Food Drops in the database yet. Ask Operations to confirm the Crave, Thrive or Crown plan on your store, then try again.");
       throw new Error("You are not allowed to publish a product discount for this store. Sign in with the store owner's account, or ask Operations for help.");
     }
     if (failure && /food_drops|schema cache|does not exist/i.test(failure.message || "") && !/violates/i.test(failure.message || "")) {

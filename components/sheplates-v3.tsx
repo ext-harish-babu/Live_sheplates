@@ -2124,6 +2124,9 @@ export function SheplatesV3() {
   let vendorDisabledNavItems: Record<string, { badge: string; reason?: string }> | undefined = undefined;
   if (role === "vendor" && vendor) {
     const res: Record<string, { badge: string; reason?: string }> = {};
+    if (!canCreateFoodDrop(vendor.plan).allowed) {
+      res["Food Drops"] = { badge: "Upgrade to Crave", reason: "Food Drops are available on Crave, Thrive and Crown. Upgrade to Crave to unlock Food Drops." };
+    }
     if (vendor.plan === "Thrive") {
       res["Quote opportunities"] = { badge: "Upgrade to Crown", reason: "Quotation opportunities and RFQ tools are exclusive to Crown. Upgrade to Crown to unlock." };
 }
@@ -5496,6 +5499,9 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
   }
 
   async function submit() {
+    const todayDropCount = state.foodDrops.filter((d) => d.vendorId === vendor.id && isSameIstDay(d.startsAt)).length;
+    const planCheck = canCreateFoodDrop(vendor.plan, todayDropCount);
+    if (!planCheck.allowed) return toast.error(planCheck.message);
     if (!product) return toast.error("Choose a product");
     if (!title.trim()) return toast.error("Enter a discount title");
     if (!dropPrice || dropPrice <= 0 || dropPrice >= originalPrice) return toast.error("Discounted price must be positive and below the current price");
@@ -5876,14 +5882,21 @@ function FoodDropsManager({ vendor, state, setState }: { vendor: Vendor; state: 
     } catch (error) { toast.error(errorMessage(error, "Discount could not be ended")); }
   }, [setState]);
 
+  const isPlanAllowed = ["Crave", "Thrive", "Crown"].includes(vendor.plan);
   return (
     <div className="space-y-6">
       <Heading
         eyebrow="PRODUCT DISCOUNTS"
         title="Food Drops"
         body="Give discounts on your products with custom images and start/end dates. Active discounted products appear in Food Drops with applicable GST for customers to preorder."
-        action={<Button onClick={() => setCreating(true)} disabled={!products.length} className="rounded-xl bg-[#155F65]"><Plus />Add discount</Button>}
+        action={isPlanAllowed ? <Button onClick={() => setCreating(true)} disabled={!products.length} className="rounded-xl bg-[#155F65]"><Plus />Add discount</Button> : <Button disabled variant="outline" className="opacity-60 cursor-not-allowed">Upgrade to Crave to create</Button>}
       />
+      {!isPlanAllowed && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 font-semibold flex items-center gap-2">
+          <Info className="size-5 text-amber-700 shrink-0" />
+          Your store is on the {vendor.plan} plan. Your Food Drop history and details remain saved below, but active drops are paused and hidden from customers. Upgrade to Crave to publish Food Drops.
+        </div>
+      )}
       {!products.length && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           Add an active product in your Catalog first — a discount always applies to an existing product.

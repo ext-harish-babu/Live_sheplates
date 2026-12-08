@@ -1,6 +1,17 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { validateFoodDropUnits, validateFoodDropEditUnits } from "@/lib/food-drops";
+import { canCreateFoodDrop, extractPlanCode, getIstMidnightDate } from "@/lib/plans";
+import { callerFromRequest } from "@/lib/product-image-server";
+
+/** Only the store's own staff, Operations or Super Admin may change that store's Food Drops. */
+async function authorise(request: Request, vendorId: string): Promise<NextResponse | null> {
+  const caller = await callerFromRequest(request);
+  if (!caller) return NextResponse.json({ error: "Sign in to manage Food Drops." }, { status: 401 });
+  const allowed = caller.role === "admin" || caller.role === "operations" || (caller.role === "vendor" && caller.vendorId === vendorId);
+  if (!allowed) return NextResponse.json({ error: "You can only manage Food Drops for your own store." }, { status: 403 });
+  return null;
+}
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -86,6 +97,32 @@ export async function POST(request: Request) {
       }, { status: 201 });
     }
 
+    const { data: vendor, error: vErr } = await admin
+      .from("vendors")
+      .select("id, plan_id, vendor_plans(code)")
+      .eq("id", vendorId)
+      .maybeSingle();
+
+    if (vErr || !vendor) {
+      return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+    }
+
+    const denied = await authorise(request, vendorId);
+    if (denied) return denied;
+
+    const planCode = extractPlanCode(vendor.vendor_plans) || "crave";
+    const istMidnight = getIstMidnightDate();
+    const { count } = await admin
+      .from("food_drops")
+      .select("id", { count: "exact", head: true })
+      .eq("vendor_id", vendorId)
+      .gte("created_at", istMidnight.toISOString());
+
+    const planCheck = canCreateFoodDrop(planCode, count || 0);
+    if (!planCheck.allowed) {
+      return NextResponse.json({ error: planCheck.message }, { status: 403 });
+    }
+
     const { data: product, error: pErr } = await admin
       .from("vendor_menu_items")
       .select("id, name, stock_quantity, active")
@@ -161,6 +198,8 @@ export async function PATCH(request: Request) {
 
     const { data: drop, error: fetchErr } = await admin.from("food_drops").select("*").eq("id", dropId).maybeSingle();
     if (fetchErr || !drop) return NextResponse.json({ error: "Discounted offer not found." }, { status: 404 });
+    const deniedEdit = await authorise(request, String(drop.vendor_id));
+    if (deniedEdit) return deniedEdit;
 
     const { data: prod, error: pErr } = await admin.from("vendor_menu_items").select("id, name, stock_quantity").eq("id", drop.product_id).maybeSingle();
     if (pErr || !prod) return NextResponse.json({ error: "Product not found." }, { status: 404 });
@@ -216,8 +255,10 @@ export async function DELETE(request: Request) {
     const admin = getAdminClient();
     if (!admin) return NextResponse.json({ success: true });
 
-    const { data: drop, error: fetchErr } = await admin.from("food_drops").select("id, product_id, remaining_quantity, status").eq("id", dropId).maybeSingle();
+    const { data: drop, error: fetchErr } = await admin.from("food_drops").select("id, vendor_id, product_id, remaining_quantity, status").eq("id", dropId).maybeSingle();
     if (fetchErr || !drop) return NextResponse.json({ error: "Discounted offer not found." }, { status: 404 });
+    const deniedCancel = await authorise(request, String(drop.vendor_id));
+    if (deniedCancel) return deniedCancel;
 
     if (drop.status !== "cancelled" && drop.remaining_quantity > 0) {
       const { data: prod } = await admin.from("vendor_menu_items").select("stock_quantity").eq("id", drop.product_id).maybeSingle();

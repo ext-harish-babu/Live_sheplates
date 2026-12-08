@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import { calculateBillingSummary } from "@/lib/billing";
 import { claimedPercent, discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
+import { canCreateFoodDrop } from "@/lib/plans";
 import type { NearbyVendorsMap as NearbyVendorsMapComponent, MapVendor, MapPerson } from "@/components/nearby-vendors-map";
 import type { Vendor, V3State } from "@/components/sheplates-v3";
 import type { SocialApi } from "@/lib/social";
@@ -531,7 +532,11 @@ export function FoodDropsTab({
   }, [onRefresh]);
 
   const drops = useMemo(() => {
-    const known = (d: FoodDrop) => state.vendors.find((item) => item.id === d.vendorId) || null;
+    const known = (d: FoodDrop) => {
+      const v = state.vendors.find((item) => item.id === d.vendorId);
+      if (!v || !canCreateFoodDrop(v.plan).allowed) return null;
+      return v;
+    };
     const active = state.foodDrops.filter((d) => ["live", "scheduled"].includes(dropDisplayStatus(d)) && Boolean(known(d)));
     const km = (d: FoodDrop) => {
       const v = known(d);
