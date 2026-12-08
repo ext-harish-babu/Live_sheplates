@@ -139,6 +139,8 @@ Use separate browser profiles or incognito sessions with live Supabase mode.
 10. Payment reversal creation and final cancellation decisions remain Operations/Admin actions.
 11. Ticket authors and vendor owners cannot read tickets belonging to another account.
 12. Delivery coordinates are readable only by the customer, fulfilling vendor, Operations or Admin.
+13. Operations cannot resolve a sensitive ticket directly; Admin approval is required. Admin rejection is final and visible to Operations and the ticket creator/vendor.
+14. Only Admin can read Operations’ proposed resolution; Operations and the ticket creator cannot access it. Rejection remarks are visible to Operations/Admin with ticket access and the ticket creator/vendor owner. After approval, the Admin’s final resolution message is visible to Operations and the ticket creator.
 
 ## Mobile push boundary
 

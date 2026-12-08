@@ -134,7 +134,10 @@ import { VendorPlanAndPaymentFlow } from "@/components/vendor-onboarding-flow";
 import { VendorAgreementSection } from "@/components/vendor-agreement-modal";
 import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
-import { loadLiveTickets, createLiveTicket, resolveLiveTicket, ticketAttachmentProblem, ticketAttachmentUrl } from "@/lib/tickets";
+import {
+  loadLiveTickets, createLiveTicket, resolveLiveTicket, markLiveTicketSensitive,
+  submitLiveTicketForApproval, approveLiveSensitiveTicket, rejectLiveSensitiveTicket, ticketAttachmentProblem, ticketAttachmentUrl,
+} from "@/lib/tickets";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
 import { isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
 import { usePeople, type PeopleApi } from "@/lib/people";
@@ -326,7 +329,7 @@ type Cancellation = { id: string; orderId: string; customerEmail: string; reason
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
 type CampaignRequest = { id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
-type Ticket = { id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Resolved"; description: string; attachmentName?: string; attachmentPath?: string; attachmentDataUrl?: string; attachmentMimeType?: string; resolutionRemarks?: string; resolvedBy?: string; resolvedByRole?: Role; resolvedAt?: string; createdVia: "Portal" | "She Agent"; at: string; number?: string };
+type Ticket = { id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved"; description: string; isSensitive?: boolean; proposedResolutionRemarks?: string; rejectionRemarks?: string; attachmentName?: string; attachmentPath?: string; attachmentDataUrl?: string; attachmentMimeType?: string; resolutionRemarks?: string; resolvedBy?: string; resolvedByRole?: Role; resolvedAt?: string; createdVia: "Portal" | "She Agent"; at: string; number?: string };
 type PayoutStatus = "Scheduled" | "Paid" | "Reversed";
 type Transaction = {
   id: string; orderId: string; vendorId: string; customerEmail: string; method: string;
@@ -750,7 +753,9 @@ function repairSavedState(raw: V3State): V3State {
     thirdPartyDeliveries: raw.thirdPartyDeliveries || [],
     thirdPartyDeliveryAvailable: raw.thirdPartyDeliveryAvailable || false,
     wishlist: raw.wishlist || [],
-    tickets: raw.tickets || [],
+    tickets: (raw.tickets || []).map((ticket) => ticket.rejectionRemarks
+      ? { ...ticket, status: "Rejected" }
+      : String(ticket.status) === "Internal Review" ? { ...ticket, status: "In progress" } : ticket),
     transactions: raw.transactions || [],
     staffAccounts: raw.staffAccounts || [],
     campaigns: raw.campaigns || [],
@@ -2108,7 +2113,7 @@ export function SheplatesV3() {
       onFilterCountChange={setCustomerActiveFilterCount}
     />;
 }
-  const openTicketCount = state.tickets.filter((t) => t.status !== "Resolved").length;
+  const openTicketCount = state.tickets.filter((t) => t.status !== "Resolved" && t.status !== "Rejected").length;
   const staffCounts: Record<string, number> = role === "vendor"
     ? { Orders: state.orders.filter((o) => o.status === "Scheduled" && vendorFor(state, session)?.id === o.vendorId && isOrderPaidOrFoodDropPickup(o)).length }
     : role === "operations"
@@ -8455,11 +8460,39 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
   const visible = session.role === "operations" || session.role === "admin" ? state.tickets : state.tickets.filter((x) => x.creatorEmail === session.email || (vendor && x.vendorId === vendor.id));
   const [subject, setSubject] = useState(""), [description, setDescription] = useState(""), [category, setCategory] = useState("Order"), [file, setFile] = useState<File | null>(null), [fileDataUrl, setFileDataUrl] = useState(""), [readingFile, setReadingFile] = useState(false), [savingTicket, setSavingTicket] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [dialogMode, setDialogMode] = useState<"document" | "resolve">("resolve");
+  const [ticketFilter, setTicketFilter] = useState<"all" | "pending" | "resolved" | "awaiting-approval" | "high" | "low">("all");
+  const [dialogMode, setDialogMode] = useState<"document" | "resolve" | "approval">("resolve");
   const [resolutionRemarks, setResolutionRemarks] = useState("");
+  const [rejectionRemarks, setRejectionRemarks] = useState("");
   const [showAttachmentPreview, setShowAttachmentPreview] = useState(false);
   const canResolve = session.role === "operations" || session.role === "admin";
-  const open = visible.filter((x) => x.status !== "Resolved").length;
+  const isOperations = session.role === "operations";
+  const isAdmin = session.role === "admin";
+  const open = visible.filter((x) => x.status !== "Resolved" && x.status !== "Rejected").length;
+  const ticketCounts = useMemo(() => ({
+    pending: visible.filter((ticket) => ticket.status !== "Resolved" && ticket.status !== "Rejected").length,
+    resolved: visible.filter((ticket) => ticket.status === "Resolved").length,
+    awaitingApproval: visible.filter((ticket) => ticket.status === "Awaiting Approval").length,
+    high: visible.filter((ticket) => ticket.priority === "High").length,
+    low: visible.filter((ticket) => ticket.priority === "Low").length,
+  }), [visible]);
+  const filteredTickets = useMemo(() => {
+    switch (ticketFilter) {
+      case "pending": return visible.filter((ticket) => ticket.status !== "Resolved" && ticket.status !== "Rejected");
+      case "resolved": return visible.filter((ticket) => ticket.status === "Resolved");
+      case "awaiting-approval": return visible.filter((ticket) => ticket.status === "Awaiting Approval");
+      case "high": return visible.filter((ticket) => ticket.priority === "High");
+      case "low": return visible.filter((ticket) => ticket.priority === "Low");
+      default: return visible;
+    }
+  }, [ticketFilter, visible]);
+  const dashboardCards = [
+    { filter: "pending" as const, label: "Pending Tickets", description: "Awaiting resolution", count: ticketCounts.pending, icon: Clock3, color: "text-amber-700", tint: "bg-amber-50" },
+    { filter: "resolved" as const, label: "Resolved Tickets", description: "Successfully resolved", count: ticketCounts.resolved, icon: CheckCircle2, color: "text-emerald-700", tint: "bg-emerald-50" },
+    { filter: "awaiting-approval" as const, label: "Awaiting Approval", description: "Sensitive tickets for Admin", count: ticketCounts.awaitingApproval, icon: ShieldCheck, color: "text-violet-700", tint: "bg-violet-50" },
+    { filter: "high" as const, label: "High Priority", description: "Classified as high priority", count: ticketCounts.high, icon: Flame, color: "text-rose-700", tint: "bg-rose-50" },
+    { filter: "low" as const, label: "Low Priority", description: "Classified as low priority", count: ticketCounts.low, icon: Timer, color: "text-stone-600", tint: "bg-stone-100" },
+  ];
   const selectedTicket = visible.find((x) => x.id === selectedTicketId) || null;
   // Saved tickets keep the file in private storage and open through a short-lived link; demo tickets keep it in memory.
   const [attachmentBlobUrl, setAttachmentBlobUrl] = useState("");
@@ -8514,10 +8547,31 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
   function openResolveTicket(ticket: Ticket) {
     setSelectedTicketId(ticket.id);
     setDialogMode("resolve");
-    setResolutionRemarks(ticket.resolutionRemarks || "");
+    setResolutionRemarks(ticket.isSensitive ? "" : ticket.resolutionRemarks || "");
+    setRejectionRemarks("");
     setShowAttachmentPreview(Boolean(ticket.attachmentDataUrl || ticket.attachmentPath));
   }
 
+  function openApprovalTicket(ticket: Ticket) {
+    setSelectedTicketId(ticket.id);
+    setDialogMode("approval");
+    setResolutionRemarks("");
+    setRejectionRemarks("");
+    setShowAttachmentPreview(Boolean(ticket.attachmentDataUrl || ticket.attachmentPath));
+  }
+
+  async function markSensitive(ticket: Ticket) {
+    setSavingTicket(true);
+    try {
+      if (isLiveSupabaseMode()) await markLiveTicketSensitive(ticket.id);
+      setState((s) => ({ ...s, tickets: s.tickets.map((x) => x.id === ticket.id ? { ...x, isSensitive: true } : x) }));
+      toast.success(`${ticket.number || ticket.id} marked sensitive`);
+    } catch (error) {
+      toast.error(errorMessage(error, "The ticket could not be marked sensitive."));
+    } finally {
+      setSavingTicket(false);
+    }
+  }
   async function create() {
     if (!subject.trim() || !description.trim()) return toast.error("Add a subject and details");
     if (readingFile) return toast.error("Please wait for the attachment to finish loading");
@@ -8540,6 +8594,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
   }
 
   async function resolveTicket(ticket: Ticket) {
+    if (ticket.isSensitive) return toast.error("Sensitive tickets require Admin approval before they can be resolved.");
     const remarks = resolutionRemarks.trim();
     if (!remarks) return toast.error("Please enter resolution remarks before resolving this ticket.");
     setSavingTicket(true);
@@ -8555,6 +8610,73 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
       toast.success(`${ticket.number || ticket.id} marked as resolved`);
     } catch (error) {
       toast.error(errorMessage(error, "The ticket could not be resolved."));
+    } finally {
+      setSavingTicket(false);
+    }
+  }
+
+  async function submitForApproval(ticket: Ticket) {
+    if (ticket.status === "Rejected" || ticket.rejectionRemarks) return toast.error("This ticket was rejected by Admin and cannot be resubmitted.");
+    const remarks = resolutionRemarks.trim();
+    if (!remarks) return toast.error("Please enter resolution remarks before submitting for Admin approval.");
+    setSavingTicket(true);
+    try {
+      if (isLiveSupabaseMode()) await submitLiveTicketForApproval(ticket.id, remarks);
+      setState((s) => ({
+        ...s,
+        tickets: s.tickets.map((x) => x.id === ticket.id
+          ? { ...x, status: "Awaiting Approval", proposedResolutionRemarks: remarks, resolutionRemarks: undefined, rejectionRemarks: undefined }
+          : x),
+      }));
+      setSelectedTicketId(null);
+      toast.success(`${ticket.number || ticket.id} submitted for Admin approval`);
+    } catch (error) {
+      toast.error(errorMessage(error, "The ticket could not be submitted for Admin approval."));
+    } finally {
+      setSavingTicket(false);
+    }
+  }
+
+  async function approveTicket(ticket: Ticket) {
+    const remarks = resolutionRemarks.trim();
+    if (!remarks) return toast.error("Please enter Admin resolution remarks before resolving this ticket.");
+    setSavingTicket(true);
+    try {
+      if (isLiveSupabaseMode()) await approveLiveSensitiveTicket(ticket.id, remarks);
+      const resolvedAt = now();
+      setState((s) => ({
+        ...s,
+        tickets: s.tickets.map((x) => x.id === ticket.id
+          ? { ...x, status: "Resolved", resolutionRemarks: remarks, resolvedBy: session.email, resolvedByRole: session.role, resolvedAt }
+          : x),
+        audit: [audit(session, "Approved sensitive ticket resolution", `${ticket.number || ticket.id} · ${remarks}`), ...s.audit],
+      }));
+      setSelectedTicketId(null);
+      toast.success(`${ticket.number || ticket.id} approved and resolved`);
+    } catch (error) {
+      toast.error(errorMessage(error, "The sensitive ticket could not be approved."));
+    } finally {
+      setSavingTicket(false);
+    }
+  }
+
+  async function rejectTicket(ticket: Ticket) {
+    const remarks = rejectionRemarks.trim();
+    if (!remarks) return toast.error("Please enter rejection remarks before notifying Operations and the ticket creator/vendor.");
+    setSavingTicket(true);
+    try {
+      if (isLiveSupabaseMode()) await rejectLiveSensitiveTicket(ticket.id, remarks);
+      setState((s) => ({
+        ...s,
+        tickets: s.tickets.map((x) => x.id === ticket.id
+          ? { ...x, status: "Rejected", rejectionRemarks: remarks }
+          : x),
+        audit: [audit(session, "Rejected sensitive ticket and notified parties", `${ticket.number || ticket.id} · ${remarks}`), ...s.audit],
+      }));
+      setSelectedTicketId(null);
+      toast.success(`${ticket.number || ticket.id} rejected; remarks sent to Operations and the ticket creator/vendor`);
+    } catch (error) {
+      toast.error(errorMessage(error, "The rejection could not be sent to Operations and the ticket creator/vendor."));
     } finally {
       setSavingTicket(false);
     }
@@ -8587,6 +8709,42 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
           <b>{open}</b> ticket(s) currently open across the platform. Click any ticket to open its full details, view attached PDF documents, and resolve with remarks.
         </div>
       )}
+      {mode === "oversight" && (
+        <section aria-label="Ticket dashboard" className="space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-black text-[#202827]">Ticket dashboard</h2>
+              <p className="mt-1 text-xs text-stone-500">Live summary of tickets visible to Super Admin.</p>
+            </div>
+            <Button variant="outline" onClick={() => setTicketFilter("all")} disabled={ticketFilter === "all"} className="rounded-xl border-[#155F65]/25 text-[#155F65]">
+              View all tickets
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+            {dashboardCards.map(({ filter, label, description, count, icon: Icon, color, tint }) => {
+              const selected = ticketFilter === filter;
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setTicketFilter(filter)}
+                  className={`min-w-0 rounded-2xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#155F65] sm:rounded-3xl sm:p-4 ${
+                    selected ? "border-[#155F65] bg-[#EAF4F2] ring-1 ring-[#155F65]/20" : "border-stone-200 bg-white hover:border-[#155F65]/40 hover:bg-[#F8FBFA]"
+                  }`}
+                >
+                  <span className={`inline-flex size-9 items-center justify-center rounded-xl ${tint} ${color}`}>
+                    <Icon className="size-4" />
+                  </span>
+                  <span className="mt-3 block text-2xl font-black leading-none text-[#202827]">{count}</span>
+                  <span className="mt-2 block text-xs font-extrabold leading-snug text-[#344243]">{label}</span>
+                  <span className="mt-1 block text-[10px] leading-snug text-stone-500">{description}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <div className={mode === "oversight" ? "" : "grid gap-5 xl:grid-cols-[1fr_380px]"}>
         {mode !== "oversight" && (
           <aside className="space-y-4 xl:order-2">
@@ -8618,8 +8776,8 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
           </aside>
         )}
         <div className="space-y-3">
-          {visible.length ? (
-            visible.map((ticket) => (
+          {filteredTickets.length ? (
+            filteredTickets.map((ticket) => (
               <div
                 key={ticket.id}
                 className="surface-card rounded-3xl p-5"
@@ -8628,6 +8786,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                   <b>{ticket.subject}</b>
                   <Status>{ticket.status}</Status>
                   <Status>{ticket.creatorRole}</Status>
+                  {ticket.isSensitive && <Status>Sensitive</Status>}
                   {ticket.attachmentName && (
                     <button
                       type="button"
@@ -8644,7 +8803,13 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 <div className="mt-3 text-xs text-stone-400">
                   {ticket.creatorEmail} · {ticket.category} · {ticket.createdVia} · {ticket.attachmentName || "No attachment"} · {ticket.at}
                 </div>
-                {ticket.resolutionRemarks && (
+                {ticket.proposedResolutionRemarks && isAdmin && (
+                  <div className="mt-3 rounded-2xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950">
+                    <div className="text-xs font-black uppercase tracking-wider text-violet-800">Operations’ proposed resolution</div>
+                    <p className="mt-1 whitespace-pre-wrap">{ticket.proposedResolutionRemarks}</p>
+                  </div>
+                )}
+                {ticket.resolutionRemarks && ticket.status === "Resolved" && (
                   <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-950">
                     <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-800">
                       <CheckCircle2 className="size-3.5" />
@@ -8654,22 +8819,56 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                     <p className="mt-1 whitespace-pre-wrap text-sm">{ticket.resolutionRemarks}</p>
                   </div>
                 )}
-                {canResolve && ticket.status !== "Resolved" && (
+                {ticket.rejectionRemarks && (
+                  <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                    <div className="text-xs font-black uppercase tracking-wider text-amber-800">Admin feedback</div>
+                    <p className="mt-1 whitespace-pre-wrap">{ticket.rejectionRemarks}</p>
+                  </div>
+                )}
+                {canResolve && ticket.status !== "Resolved" && ticket.status !== "Rejected" && (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      className="bg-[#155F65] text-white hover:bg-[#0F4A4F]"
-                      onClick={() => openResolveTicket(ticket)}
-                    >
-                      <CheckCircle2 className="size-3.5" />
-                      Resolve
-                    </Button>
+                    {isOperations && !ticket.isSensitive && (
+                      <Button size="sm" variant="outline" disabled={savingTicket} onClick={() => void markSensitive(ticket)}>
+                        <ShieldCheck className="size-3.5" />
+                        Mark sensitive
+                      </Button>
+                    )}
+                    {isOperations && ticket.isSensitive && !ticket.rejectionRemarks && ticket.status !== "Awaiting Approval" && (
+                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
+                        <ShieldCheck className="size-3.5" />
+                        Submit for Admin Approval
+                      </Button>
+                    )}
+                    {isOperations && !ticket.isSensitive && (
+                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
+                        <CheckCircle2 className="size-3.5" />
+                        Resolve
+                      </Button>
+                    )}
+                    {isAdmin && ticket.isSensitive && ticket.status === "Awaiting Approval" && (
+                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openApprovalTicket(ticket)}>
+                        <Eye className="size-3.5" />
+                        Review for approval
+                      </Button>
+                    )}
+                    {isAdmin && !ticket.isSensitive && (
+                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
+                        <CheckCircle2 className="size-3.5" />
+                        Resolve
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>
             ))
           ) : (
-            <Empty icon={TicketCheck} title="No tickets in your scope" body="New support requests will appear here." />
+            <Empty
+              icon={TicketCheck}
+              title={ticketFilter === "all" ? "No tickets in your scope" : "No tickets match this filter"}
+              body={ticketFilter === "awaiting-approval"
+                ? "Tickets in this workflow state will appear here."
+                : ticketFilter === "all" ? "New support requests will appear here." : "Choose another dashboard card or view all tickets."}
+            />
           )}
         </div>
       </div>
@@ -8737,7 +8936,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
               </DialogFooter>
             </>
           )}
-          {selectedTicket && dialogMode === "resolve" && (
+          {selectedTicket && (dialogMode === "resolve" || dialogMode === "approval") && (
             <>
               <DialogHeader>
                 <div className="flex flex-wrap items-center gap-2 pr-6">
@@ -8839,10 +9038,53 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                   </div>
                 )}
 
-                {canResolve && selectedTicket.status !== "Resolved" && (
+                {isAdmin && selectedTicket.isSensitive && selectedTicket.proposedResolutionRemarks && (
+                  <div className="rounded-2xl border border-violet-200 bg-violet-50 p-4">
+                    <div className="text-xs font-black uppercase tracking-wider text-violet-800">Operations’ proposed resolution</div>
+                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-violet-950">{selectedTicket.proposedResolutionRemarks}</p>
+                  </div>
+                )}
+
+                {dialogMode === "approval" && (
+                  <>
+                    <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+                      <label htmlFor="ticket-admin-resolution-remarks" className="block text-xs font-black uppercase tracking-wider text-emerald-800">
+                        Admin resolution remarks <span className="text-rose-600">*</span>
+                      </label>
+                      <Textarea
+                        id="ticket-admin-resolution-remarks"
+                        value={resolutionRemarks}
+                        onChange={(e) => setResolutionRemarks(e.target.value)}
+                        rows={3}
+                        maxLength={1000}
+                        placeholder="Enter the final resolution to share with the ticket creator and Operations..."
+                        className="rounded-xl bg-white"
+                      />
+                    </div>
+                    <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                      <label htmlFor="ticket-rejection-remarks" className="block text-xs font-black uppercase tracking-wider text-amber-800">
+                        Rejection remarks <span className="text-rose-600">*</span>
+                      </label>
+                      <Textarea
+                        id="ticket-rejection-remarks"
+                        value={rejectionRemarks}
+                        onChange={(e) => setRejectionRemarks(e.target.value)}
+                        rows={3}
+                        maxLength={1000}
+                        placeholder="Explain why this ticket is rejected..."
+                        className="rounded-xl bg-white"
+                      />
+                      <p className="text-xs leading-5 text-amber-900">
+                        Rejection is final. These remarks will be shared with Operations and the ticket creator/vendor; Operations cannot revise or resubmit this ticket.
+                      </p>
+                    </div>
+                  </>
+                )}
+
+                {dialogMode === "resolve" && canResolve && selectedTicket.status !== "Resolved" && selectedTicket.status !== "Rejected" && (
                   <div className="space-y-2 rounded-2xl border border-[#155F65]/20 bg-[#EAF4F2] p-4">
                     <label htmlFor="ticket-resolution-remarks" className="block text-xs font-black uppercase tracking-wider text-[#155F65]">
-                      Resolution remarks <span className="text-rose-600">*</span>
+                      {selectedTicket.isSensitive ? "Proposed resolution remarks" : "Resolution remarks"} <span className="text-rose-600">*</span>
                     </label>
                     <Textarea
                       id="ticket-resolution-remarks"
@@ -8854,7 +9096,9 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                       className="rounded-xl bg-white"
                     />
                     <p className="text-xs text-stone-500">
-                      These remarks will be visible to the {selectedTicket.creatorRole} in their Ticket centre.
+                      {selectedTicket.isSensitive
+                        ? "These remarks will be sent to Admin for approval and shared with the ticket creator after approval."
+                        : `These remarks will be visible to the ${selectedTicket.creatorRole} in their Ticket centre.`}
                     </p>
                   </div>
                 )}
@@ -8864,17 +9108,39 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 <Button type="button" variant="outline" onClick={() => setSelectedTicketId(null)}>
                   Close
                 </Button>
-                {canResolve && selectedTicket.status !== "Resolved" && (
+                {dialogMode === "approval" && isAdmin && selectedTicket.status === "Awaiting Approval" ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={savingTicket || !rejectionRemarks.trim()}
+                      onClick={() => void rejectTicket(selectedTicket)}
+                    >
+                      Reject &amp; Notify Operations and Vendor
+                    </Button>
+                    <Button
+                      type="button"
+                      className="bg-[#155F65] text-white hover:bg-[#0F4A4F]"
+                      disabled={savingTicket || !resolutionRemarks.trim()}
+                      onClick={() => void approveTicket(selectedTicket)}
+                    >
+                      <CheckCircle2 className="size-4" />
+                      Approve &amp; Resolve
+                    </Button>
+                  </>
+                ) : dialogMode === "resolve" && canResolve && selectedTicket.status !== "Resolved" && selectedTicket.status !== "Rejected" ? (
                   <Button
                     type="button"
                     className="bg-[#155F65] text-white hover:bg-[#0F4A4F]"
                     disabled={savingTicket}
-                    onClick={() => void resolveTicket(selectedTicket)}
+                    onClick={() => void (selectedTicket.isSensitive ? submitForApproval(selectedTicket) : resolveTicket(selectedTicket))}
                   >
                     <CheckCircle2 className="size-4" />
-                    Resolve ticket
+                    {selectedTicket.isSensitive
+                      ? "Submit for Admin Approval"
+                      : "Resolve ticket"}
                   </Button>
-                )}
+                ) : null}
               </DialogFooter>
             </>
           )}
@@ -8893,7 +9159,7 @@ function computeBusinessHealth(state: V3State) {
   const paidRatio = totalOrders ? state.orders.filter((x) => x.payment === "Paid").length / totalOrders : 0;
   const verifiedVendors = state.vendors.filter((x) => x.verification === "Verified").length;
   const verificationBacklog = state.vendors.filter((x) => ["Submitted", "Under review"].includes(x.verification)).length;
-  const openTickets = state.tickets.filter((x) => x.status !== "Resolved").length;
+  const openTickets = state.tickets.filter((x) => x.status !== "Resolved" && x.status !== "Rejected").length;
   const overduePayouts = state.transactions.filter((x) => x.payoutStatus === "Scheduled" && x.scheduledPayoutDate <= todayISO()).length;
   const cancellationRate = totalOrders ? cancelled / totalOrders : 0;
   const topVendorShare = (() => {
