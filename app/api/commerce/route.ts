@@ -390,6 +390,13 @@ export async function POST(request: Request) {
       const includeHistory = body.includeHistory === true;
       const filter = String(body.filter || (includeHistory ? "all_alerts" : "open_breaches"));
       const vendorSearch = String(body.vendorSearch || "").trim().slice(0, 100);
+      const orderSearch = String(body.orderSearch || "").trim().slice(0, 100);
+      const slaStatusFilter = String(body.slaStatus || "all").trim().toLowerCase();
+      const escalationStatusFilter = String(body.escalationStatus || "all").trim().toLowerCase();
+      const milestoneFilter = String(body.milestone || "all").trim().toLowerCase();
+      const fulfilmentModeFilter = String(body.fulfilmentMode || "all").trim().toLowerCase();
+      const dateFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dateFrom || "")) ? String(body.dateFrom) : "";
+      const dateTo = /^\d{4}-\d{2}-\d{2}$/.test(String(body.dateTo || "")) ? String(body.dateTo) : "";
       const emptySummary = {
         totalOrders: 0,
         withinSla: 0,
@@ -574,7 +581,20 @@ export async function POST(request: Request) {
       };
 
       if (filter === "total_orders" || filter === "within_sla") {
+        const orderNeedle = orderSearch.toLowerCase();
         const sourceOrders = (filter === "within_sla" ? withinSlaList : monitoredList)
+          .filter((order) => {
+            if (orderNeedle && !String(order.order_number || "").toLowerCase().includes(orderNeedle) && !String(order.id).toLowerCase().includes(orderNeedle)) {
+              return false;
+            }
+            if (fulfilmentModeFilter !== "all" && String(order.fulfilment_mode || "").toLowerCase() !== fulfilmentModeFilter) {
+              return false;
+            }
+            const orderDate = String(order.scheduled_date || istDateKey(Date.parse(order.created_at)) || "");
+            if (dateFrom && orderDate && orderDate < dateFrom) return false;
+            if (dateTo && orderDate && orderDate > dateTo) return false;
+            return true;
+          })
           .slice()
           .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
         const pageOrders = sourceOrders.slice(offset, offset + 100);
@@ -629,10 +649,44 @@ export async function POST(request: Request) {
         });
       }
 
+      let matchingOrderIdsByFilter: string[] | null = null;
+      if (orderSearch || (fulfilmentModeFilter !== "all" && ["vendor_delivery", "self_pickup", "third_party_delivery"].includes(fulfilmentModeFilter))) {
+        matchingOrderIdsByFilter = [];
+        const uuidLike = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderSearch);
+        const orderPattern = orderSearch.replace(/[\\%_]/g, "\\$&");
+        for (let orderOffset = 0; ; orderOffset += 500) {
+          let oq = admin.from("orders").select("id");
+          if (matchingVendorIds) oq = oq.in("vendor_id", matchingVendorIds);
+          if (fulfilmentModeFilter !== "all") oq = oq.eq("fulfilment_mode", fulfilmentModeFilter);
+          if (orderSearch) {
+            oq = uuidLike ? oq.or(`id.eq.${orderSearch},order_number.ilike.%${orderPattern}%`) : oq.ilike("order_number", `%${orderPattern}%`);
+          }
+          const oRes = await oq.range(orderOffset, orderOffset + 499);
+          if (oRes.error) throw oRes.error;
+          const page = oRes.data || [];
+          matchingOrderIdsByFilter.push(...page.map((o) => String(o.id)));
+          if (page.length < 500) break;
+        }
+        if (!matchingOrderIdsByFilter.length) {
+          return NextResponse.json({
+            total: 0,
+            openCount: summary.openBreaches,
+            resolvedCount: summary.resolvedBreaches,
+            canEscalate,
+            canResolveEscalations,
+            summary,
+            alerts: [],
+            monitoredOrders: [],
+          });
+        }
+      }
+
       const emptyAlertListForFilter =
         (filter === "escalations_total" && !escalatedAlertIdsAll.length)
         || (filter === "escalations_pending" && !escalatedAlertIdsPending.length)
-        || (filter === "escalations_resolved" && !escalatedAlertIdsResolved.length);
+        || (filter === "escalations_resolved" && !escalatedAlertIdsResolved.length)
+        || (escalationStatusFilter === "pending_admin_review" && !escalatedAlertIdsPending.length)
+        || (escalationStatusFilter === "resolved" && !escalatedAlertIdsResolved.length);
 
       if (emptyAlertListForFilter) {
         return NextResponse.json({
@@ -650,19 +704,52 @@ export async function POST(request: Request) {
       let alertsQuery = admin.from("order_sla_alerts")
         .select("id,order_id,vendor_id,milestone,deadline_at,current_status,status,breached_at,resolved_at", { count: "exact" })
         .order("breached_at", { ascending: false, nullsFirst: false });
-      if (filter === "open_breaches") alertsQuery = alertsQuery.eq("status", "open");
-      else if (filter === "resolved_breaches") alertsQuery = alertsQuery.eq("status", "resolved");
-      else if (filter === "delayed_prepare") alertsQuery = alertsQuery.eq("milestone", "prepare").neq("status", "superseded");
-      else if (filter === "delayed_ready") alertsQuery = alertsQuery.eq("milestone", "ready").neq("status", "superseded");
-      else if (filter === "delayed_dispatch") alertsQuery = alertsQuery.eq("milestone", "dispatch").neq("status", "superseded");
-      else if (filter === "delayed_complete") alertsQuery = alertsQuery.eq("milestone", "complete").neq("status", "superseded");
-      else if (filter === "escalations_total") alertsQuery = alertsQuery.in("id", escalatedAlertIdsAll);
-      else if (filter === "escalations_pending") alertsQuery = alertsQuery.in("id", escalatedAlertIdsPending);
-      else if (filter === "escalations_resolved") alertsQuery = alertsQuery.in("id", escalatedAlertIdsResolved);
-      else if (!includeHistory) alertsQuery = alertsQuery.eq("status", "open");
+
+      if (slaStatusFilter === "open" || slaStatusFilter === "resolved" || slaStatusFilter === "superseded") {
+        alertsQuery = alertsQuery.eq("status", slaStatusFilter);
+      } else if (filter === "open_breaches") {
+        alertsQuery = alertsQuery.eq("status", "open");
+      } else if (filter === "resolved_breaches") {
+        alertsQuery = alertsQuery.eq("status", "resolved");
+      } else if (filter === "delayed_prepare" || filter === "delayed_ready" || filter === "delayed_dispatch" || filter === "delayed_complete") {
+        alertsQuery = alertsQuery.neq("status", "superseded");
+      } else if (!includeHistory && !["escalations_total", "escalations_pending", "escalations_resolved", "all_alerts"].includes(filter)) {
+        alertsQuery = alertsQuery.eq("status", "open");
+      }
+
+      if (["accept", "prepare", "ready", "dispatch", "complete"].includes(milestoneFilter)) {
+        alertsQuery = alertsQuery.eq("milestone", milestoneFilter);
+      } else if (filter === "delayed_prepare") alertsQuery = alertsQuery.eq("milestone", "prepare");
+      else if (filter === "delayed_ready") alertsQuery = alertsQuery.eq("milestone", "ready");
+      else if (filter === "delayed_dispatch") alertsQuery = alertsQuery.eq("milestone", "dispatch");
+      else if (filter === "delayed_complete") alertsQuery = alertsQuery.eq("milestone", "complete");
+
+      if (escalationStatusFilter === "pending_admin_review") {
+        alertsQuery = alertsQuery.in("id", escalatedAlertIdsPending);
+      } else if (escalationStatusFilter === "resolved") {
+        alertsQuery = alertsQuery.in("id", escalatedAlertIdsResolved);
+      } else if (escalationStatusFilter === "not_escalated" && escalatedAlertIdsAll.length) {
+        alertsQuery = alertsQuery.not("id", "in", `(${escalatedAlertIdsAll.slice(0, 150).join(",")})`);
+      } else if (filter === "escalations_total") {
+        alertsQuery = alertsQuery.in("id", escalatedAlertIdsAll);
+      } else if (filter === "escalations_pending") {
+        alertsQuery = alertsQuery.in("id", escalatedAlertIdsPending);
+      } else if (filter === "escalations_resolved") {
+        alertsQuery = alertsQuery.in("id", escalatedAlertIdsResolved);
+      }
+
+      if (dateFrom) {
+        alertsQuery = alertsQuery.gte("breached_at", `${dateFrom}T00:00:00+05:30`);
+      }
+      if (dateTo) {
+        alertsQuery = alertsQuery.lte("breached_at", `${dateTo}T23:59:59.999+05:30`);
+      }
 
       if (matchingVendorIds) {
         alertsQuery = alertsQuery.in("vendor_id", matchingVendorIds);
+      }
+      if (matchingOrderIdsByFilter) {
+        alertsQuery = alertsQuery.in("order_id", matchingOrderIdsByFilter.slice(0, 200));
       }
 
       const alertsResult = await alertsQuery.range(offset, offset + 99);

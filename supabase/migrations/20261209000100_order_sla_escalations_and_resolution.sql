@@ -294,7 +294,7 @@ begin
   end if;
   select v.name into vendor_name_value from public.vendors v where v.id = alert_row.vendor_id;
 
-  sender_name_value := coalesce(nullif(trim(sender_profile.full_name), ''), sender_profile.email, 'Operations');
+  sender_name_value := coalesce(nullif(trim(sender_profile.full_name), ''), 'Operations');
   expected_status_value := case alert_row.milestone
     when 'accept' then 'Confirmed'
     when 'prepare' then 'Preparing'
@@ -420,7 +420,7 @@ begin
     );
   end if;
 
-  admin_name_value := coalesce(nullif(trim(admin_profile.full_name), ''), admin_profile.email, 'Super Admin');
+  admin_name_value := coalesce(nullif(trim(admin_profile.full_name), ''), 'Super Admin');
 
   update public.order_sla_escalations
   set status = 'resolved',
@@ -474,11 +474,79 @@ begin
 end;
 $$;
 
+-- Harden Admin -> Vendor SLA follow-up messaging with active-admin check and audit log entry.
+create or replace function public.send_order_sla_vendor_message(
+  p_alert_id uuid,
+  p_sender_id uuid,
+  p_message text
+) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  trimmed_message text := trim(coalesce(p_message, ''));
+  admin_profile public.profiles;
+  alert_row public.order_sla_alerts;
+  order_number_value text;
+  vendor_owner uuid;
+  vendor_name_value text;
+  admin_name_value text;
+  message_id uuid;
+  body_value text;
+begin
+  if char_length(trimmed_message) not between 1 and 2000 then
+    raise exception 'Message must be between 1 and 2000 characters';
+  end if;
+
+  select * into admin_profile
+  from public.profiles
+  where id = p_sender_id and role = 'admin' and coalesce(staff_active, true);
+  if not found then
+    raise exception 'Admin access required';
+  end if;
+
+  select * into alert_row from public.order_sla_alerts where id = p_alert_id;
+  if not found then raise exception 'SLA alert not found'; end if;
+  select o.order_number into order_number_value from public.orders o where o.id = alert_row.order_id;
+  select v.owner_id, v.name into vendor_owner, vendor_name_value from public.vendors v where v.id = alert_row.vendor_id;
+  if vendor_owner is null then raise exception 'This vendor does not have an account for in-app messaging'; end if;
+
+  insert into public.order_sla_vendor_messages (alert_id, order_id, vendor_id, sender_id, message)
+  values (alert_row.id, alert_row.order_id, alert_row.vendor_id, p_sender_id, trimmed_message)
+  returning id into message_id;
+
+  body_value := format('Admin follow-up for order %s: %s', coalesce(order_number_value, alert_row.order_id::text), trimmed_message);
+  insert into public.notifications (recipient_id, kind, title, body, entity_type, entity_id)
+  values (vendor_owner, 'order_sla_message', 'Message from Sheplates Admin', body_value, 'order_sla_alert', alert_row.id::text);
+
+  admin_name_value := coalesce(nullif(trim(admin_profile.full_name), ''), 'Super Admin');
+  insert into public.audit_logs (actor_id, actor_role, actor_name, action, entity_type, entity_id, after_data)
+  values (
+    admin_profile.id,
+    'admin',
+    admin_name_value,
+    'order_sla_vendor_messaged',
+    'order_sla_vendor_messages',
+    message_id::text,
+    jsonb_build_object(
+      'alert_id', alert_row.id,
+      'order_id', alert_row.order_id,
+      'order_number', coalesce(order_number_value, alert_row.order_id::text),
+      'vendor_id', alert_row.vendor_id,
+      'vendor_name', coalesce(vendor_name_value, 'Vendor'),
+      'message', trimmed_message
+    )
+  );
+
+  return jsonb_build_object('id', message_id);
+end;
+$$;
+
 revoke all on function public.raise_order_sla_alerts(jsonb) from public, anon, authenticated;
 revoke all on function public.create_order_sla_escalation(uuid, uuid, text, text) from public, anon, authenticated;
 revoke all on function public.resolve_order_sla_escalation(uuid, uuid, text) from public, anon, authenticated;
+revoke all on function public.send_order_sla_vendor_message(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.raise_order_sla_alerts(jsonb) to service_role;
 grant execute on function public.create_order_sla_escalation(uuid, uuid, text, text) to service_role;
 grant execute on function public.resolve_order_sla_escalation(uuid, uuid, text) to service_role;
+grant execute on function public.send_order_sla_vendor_message(uuid, uuid, text) to service_role;
 
 notify pgrst, 'reload schema';

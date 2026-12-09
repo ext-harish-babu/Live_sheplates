@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock3,
+  Filter,
   Inbox,
   Layers,
   MessageSquareText,
@@ -89,7 +90,7 @@ const FILTER_TITLES: Record<OrderSlaFilterKey, string> = {
   delayed_ready: "Delayed readiness alerts",
   delayed_dispatch: "Delayed delivery alerts",
   delayed_complete: "Delayed order completion alerts",
-  escalations_total: "Escalations sent to Admin",
+  escalations_total: "Escalations from Operations",
   escalations_pending: "Pending Admin escalations",
   escalations_resolved: "Resolved Admin escalations",
 };
@@ -119,8 +120,18 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
   const [error, setError] = useState("");
   const [activeFilter, setActiveFilter] = useState<OrderSlaFilterKey>("open_breaches");
   const [page, setPage] = useState(0);
+
   const [vendorSearchInput, setVendorSearchInput] = useState("");
   const [vendorSearch, setVendorSearch] = useState("");
+  const [orderSearchInput, setOrderSearchInput] = useState("");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [slaStatusFilter, setSlaStatusFilter] = useState("all");
+  const [escalationStatusFilter, setEscalationStatusFilter] = useState("all");
+  const [milestoneFilter, setMilestoneFilter] = useState("all");
+  const [fulfilmentModeFilter, setFulfilmentModeFilter] = useState("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [escalationDrafts, setEscalationDrafts] = useState<Record<string, string>>({});
   const [resolutionDrafts, setResolutionDrafts] = useState<Record<string, string>>({});
@@ -137,6 +148,13 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
         includeHistory: showHistory,
         offset: page * 100,
         vendorSearch,
+        orderSearch,
+        slaStatus: slaStatusFilter,
+        escalationStatus: escalationStatusFilter,
+        milestone: milestoneFilter,
+        fulfilmentMode: fulfilmentModeFilter,
+        dateFrom,
+        dateTo,
         filter: activeFilter,
       });
       setAlerts(result.alerts);
@@ -151,15 +169,28 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
     } finally {
       setLoading(false);
     }
-  }, [activeFilter, page, showHistory, vendorSearch]);
+  }, [
+    activeFilter,
+    dateFrom,
+    dateTo,
+    escalationStatusFilter,
+    fulfilmentModeFilter,
+    milestoneFilter,
+    orderSearch,
+    page,
+    showHistory,
+    slaStatusFilter,
+    vendorSearch,
+  ]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setVendorSearch(vendorSearchInput.trim());
+      setOrderSearch(orderSearchInput.trim());
       setPage(0);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [vendorSearchInput]);
+  }, [orderSearchInput, vendorSearchInput]);
 
   useEffect(() => {
     void refresh();
@@ -169,8 +200,34 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
 
   function selectFilter(nextFilter: OrderSlaFilterKey) {
     setActiveFilter(nextFilter);
+    setSlaStatusFilter("all");
+    setEscalationStatusFilter("all");
+    setMilestoneFilter("all");
     setPage(0);
   }
+
+  function clearAllFilters() {
+    setActiveFilter("open_breaches");
+    setVendorSearchInput("");
+    setVendorSearch("");
+    setOrderSearchInput("");
+    setOrderSearch("");
+    setSlaStatusFilter("all");
+    setEscalationStatusFilter("all");
+    setMilestoneFilter("all");
+    setFulfilmentModeFilter("all");
+    setDateFrom("");
+    setDateTo("");
+    setPage(0);
+  }
+
+  const hasCustomFilter =
+    activeFilter !== "open_breaches" ||
+    Boolean(vendorSearchInput || orderSearchInput || dateFrom || dateTo) ||
+    slaStatusFilter !== "all" ||
+    escalationStatusFilter !== "all" ||
+    milestoneFilter !== "all" ||
+    fulfilmentModeFilter !== "all";
 
   const pageCount = Math.max(1, Math.ceil(total / 100));
   const isOrderListView = activeFilter === "total_orders" || activeFilter === "within_sla";
@@ -181,10 +238,11 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
     if (!message) return;
     setSending(alertId);
     setSentMessage("");
+    setError("");
     try {
       await sendLiveOrderSlaVendorMessage({ alertId, message });
       setDrafts((current) => ({ ...current, [alertId]: "" }));
-      const notice = "Your message was sent to the vendor in-app.";
+      const notice = "Instructions sent to the vendor in-app.";
       setSentMessage(notice);
       toast.success(notice);
       await refresh();
@@ -236,18 +294,20 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
     }
   }
 
-  const summaryCards: Array<{
+  type SummaryCardConfig = {
     key: OrderSlaFilterKey;
     label: string;
     hint: string;
     value: number;
     icon: typeof Layers;
     tone: string;
-  }> = [
+  };
+
+  const baseCards: SummaryCardConfig[] = [
     {
       key: "total_orders",
       label: "Total Orders",
-      hint: "Orders under SLA monitoring",
+      hint: canMessageVendors ? "Monitored across all Vendors" : "Orders under SLA monitoring",
       value: summary.totalOrders,
       icon: Layers,
       tone: "border-[#C5E3E4] bg-[#EAF4F2] text-[#155F65]",
@@ -276,6 +336,9 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
       icon: PackageCheck,
       tone: "border-teal-200 bg-teal-50 text-teal-900",
     },
+  ];
+
+  const opsDelayCards: SummaryCardConfig[] = [
     {
       key: "delayed_prepare",
       label: "Delayed Preparation",
@@ -308,10 +371,13 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
       icon: TimerOff,
       tone: "border-red-200 bg-red-50 text-red-900",
     },
+  ];
+
+  const escalationCards: SummaryCardConfig[] = [
     {
       key: "escalations_total",
-      label: "Escalations Sent to Admin",
-      hint: "Total escalations by Operations",
+      label: canMessageVendors ? "Escalations from Operations" : "Escalations Sent to Admin",
+      hint: canMessageVendors ? "Submitted by Operations team" : "Total escalations by Operations",
       value: summary.escalationsSent,
       icon: Send,
       tone: "border-sky-200 bg-sky-50 text-sky-900",
@@ -334,6 +400,10 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
     },
   ];
 
+  const summaryCards = canMessageVendors
+    ? [...baseCards, ...escalationCards]
+    : [...baseCards, ...opsDelayCards, ...escalationCards];
+
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -342,7 +412,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
           <h1 className="mt-1 text-2xl font-black tracking-tight text-[#202827]">Order SLA dashboard</h1>
           <p className="mt-1 max-w-2xl text-sm text-stone-600">
             {canMessageVendors
-              ? "Review missed order milestones, resolve Operations escalations, and follow up with vendors in-app."
+              ? "Review Operations escalations, resolve escalated cases independently of SLA breaches, and message vendors directly in-app."
               : "Monitor order SLA performance, escalate open breaches to Super Admin, and track resolution status."}
           </p>
         </div>
@@ -357,7 +427,10 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
         </div>
       </header>
 
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6" aria-label="SLA alert summary">
+      <section
+        className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${canMessageVendors ? "lg:grid-cols-4" : "lg:grid-cols-4"}`}
+        aria-label="SLA alert summary"
+      >
         {summaryCards.map((card) => {
           const Icon = card.icon;
           const active = activeFilter === card.key;
@@ -369,12 +442,12 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
               onClick={() => selectFilter(card.key)}
               className={`group rounded-2xl border p-3.5 text-left transition-all hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#155F65]/40 ${card.tone} ${active ? "ring-2 ring-[#155F65] shadow-sm" : ""}`}
             >
-              <div className="flex items-center justify-between gap-1.5 text-xs font-bold">
-                <span className="line-clamp-1">{card.label}</span>
-                <Icon className="size-3.5 shrink-0 opacity-80" />
+              <div className="flex items-start justify-between gap-2 text-xs font-bold leading-snug">
+                <span>{card.label}</span>
+                <Icon className="mt-0.5 size-4 shrink-0 opacity-80" />
               </div>
               <div className="mt-2 text-2xl font-black tabular-nums">{card.value}</div>
-              <p className="mt-1 line-clamp-1 text-[11px] font-medium opacity-75">{card.hint}</p>
+              <p className="mt-1 text-[11px] font-medium leading-snug opacity-80">{card.hint}</p>
             </button>
           );
         })}
@@ -383,21 +456,35 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
       {error && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-800">{error}</div>}
       {sentMessage && <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{sentMessage}</div>}
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-lg font-black text-[#202827]">{FILTER_TITLES[activeFilter]}</h2>
-          {activeFilter !== "open_breaches" && (
-            <button
-              type="button"
-              onClick={() => selectFilter("open_breaches")}
-              className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-bold text-stone-600 hover:bg-stone-100"
-            >
-              Reset filter
-            </button>
-          )}
+      <section className="rounded-3xl border border-stone-200 bg-white p-4 shadow-sm" aria-label="Search and filter SLA records">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-black text-[#202827]">
+              {canMessageVendors && activeFilter === "escalations_total"
+                ? "Escalations from Operations"
+                : FILTER_TITLES[activeFilter]}
+            </h2>
+            {hasCustomFilter && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-xs font-bold text-stone-600 hover:bg-stone-100"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => selectFilter(showHistory ? "open_breaches" : "all_alerts")}
+            className="self-start rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-[#155F65] hover:bg-[#EAF4F2] sm:self-auto"
+          >
+            {showHistory ? "Show open only" : "View history"}
+          </button>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative min-w-0 sm:w-72">
+
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="relative min-w-0">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
             <Input
               type="search"
@@ -406,7 +493,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
               placeholder="Search vendors by name..."
               aria-label="Search vendors by name"
               maxLength={100}
-              className="rounded-full pl-9 pr-9"
+              className="h-9 rounded-xl !pl-9 !pr-9"
             />
             {vendorSearchInput && (
               <button
@@ -419,15 +506,103 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
               </button>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => selectFilter(showHistory ? "open_breaches" : "all_alerts")}
-            className="rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-[#155F65] hover:bg-[#EAF4F2]"
+
+          <div className="relative min-w-0">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
+            <Input
+              type="search"
+              value={orderSearchInput}
+              onChange={(event) => setOrderSearchInput(event.target.value)}
+              placeholder="Search by Order ID..."
+              aria-label="Search by Order ID"
+              maxLength={100}
+              className="h-9 rounded-xl !pl-9 !pr-9"
+            />
+            {orderSearchInput && (
+              <button
+                type="button"
+                onClick={() => setOrderSearchInput("")}
+                aria-label="Clear order search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </button>
+            )}
+          </div>
+
+          <select
+            aria-label="Filter by SLA breach status"
+            value={slaStatusFilter}
+            onChange={(event) => { setSlaStatusFilter(event.target.value); setPage(0); }}
+            disabled={isOrderListView}
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827] disabled:opacity-50"
           >
-            {showHistory ? "Show open only" : "View history"}
-          </button>
+            <option value="all">SLA status: Default view</option>
+            <option value="open">SLA status: Open</option>
+            <option value="resolved">SLA status: Resolved</option>
+            <option value="superseded">SLA status: Superseded</option>
+          </select>
+
+          <select
+            aria-label="Filter by escalation status"
+            value={escalationStatusFilter}
+            onChange={(event) => { setEscalationStatusFilter(event.target.value); setPage(0); }}
+            disabled={isOrderListView}
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827] disabled:opacity-50"
+          >
+            <option value="all">Escalation status: All</option>
+            <option value="not_escalated">Not Escalated</option>
+            <option value="pending_admin_review">Pending Admin Review</option>
+            <option value="resolved">Resolved</option>
+          </select>
+
+          <select
+            aria-label="Filter by missed SLA milestone"
+            value={milestoneFilter}
+            onChange={(event) => { setMilestoneFilter(event.target.value); setPage(0); }}
+            disabled={isOrderListView}
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827] disabled:opacity-50"
+          >
+            <option value="all">Milestone: All</option>
+            <option value="accept">Milestone: Accepted</option>
+            <option value="prepare">Milestone: Preparing</option>
+            <option value="ready">Milestone: Ready / Pick-up</option>
+            <option value="dispatch">Milestone: Out for Delivery / Handover</option>
+            <option value="complete">Milestone: Delivered / Order Completed</option>
+          </select>
+
+          <select
+            aria-label="Filter by fulfilment method"
+            value={fulfilmentModeFilter}
+            onChange={(event) => { setFulfilmentModeFilter(event.target.value); setPage(0); }}
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827]"
+          >
+            <option value="all">Fulfilment: All methods</option>
+            <option value="vendor_delivery">Vendor Delivery</option>
+            <option value="self_pickup">Self Pickup</option>
+            <option value="third_party_delivery">Third-Party Delivery</option>
+          </select>
+
+          <div className="flex items-center gap-2">
+            <Filter aria-hidden="true" className="size-4 shrink-0 text-stone-400" />
+            <Input
+              type="date"
+              value={dateFrom}
+              onChange={(event) => { setDateFrom(event.target.value); setPage(0); }}
+              aria-label="From date"
+              className="rounded-xl"
+            />
+          </div>
+
+          <Input
+            type="date"
+            value={dateTo}
+            onChange={(event) => { setDateTo(event.target.value); setPage(0); }}
+            aria-label="To date"
+            className="rounded-xl"
+          />
         </div>
-      </div>
+      </section>
 
       {loading && !alerts.length && !monitoredOrders.length ? (
         <div className="rounded-3xl border border-stone-200 bg-white p-8 text-center text-sm font-medium text-stone-500">Loading order SLA alerts…</div>
@@ -532,18 +707,26 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                       <div key={esc.id} className="rounded-2xl border border-stone-200/80 bg-[#EEF2F2] p-3 text-xs text-stone-600">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-bold text-[#202827]">
-                            Escalated by {esc.senderName} · {dateLabel(esc.createdAt)}
+                            Sender: {esc.senderName} · {dateLabel(esc.createdAt)}
                           </span>
                           <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${esc.status === "pending_admin_review" ? "bg-violet-100 text-violet-900" : "bg-emerald-100 text-emerald-900"}`}>
                             {esc.status === "pending_admin_review" ? "Pending Admin Review" : "Resolved"}
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] text-stone-500">
-                          {esc.orderNumber} · {esc.vendorName} · Current: {statusLabel(esc.currentOrderStatus)} · Expected: {esc.expectedOrderStatus} · SLA Deadline: {dateLabel(esc.slaDeadlineAt)}
+                        <div className="mt-2 grid gap-1 text-[11px] text-stone-600 sm:grid-cols-2">
+                          <p><b className="text-[#202827]">Order ID:</b> {esc.orderNumber} ({esc.orderId.slice(0, 8)})</p>
+                          <p><b className="text-[#202827]">Vendor:</b> {esc.vendorName}</p>
+                          <p><b className="text-[#202827]">Current order status:</b> {statusLabel(esc.currentOrderStatus)}</p>
+                          <p><b className="text-[#202827]">Expected order status:</b> {esc.expectedOrderStatus}</p>
+                          <p><b className="text-[#202827]">SLA deadline:</b> {dateLabel(esc.slaDeadlineAt)}</p>
+                          <p><b className="text-[#202827]">Overdue duration:</b> {alert.overdueLabel}</p>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-stone-600"><b className="text-[#202827]">SLA breach details:</b> {esc.slaBreachDetails}</p>
+                        <p className="mt-1 rounded-xl bg-white/80 p-2 text-xs text-[#202827]">
+                          <b className="text-[#155F65]">Operations remarks:</b> {esc.remarks}
                         </p>
-                        <p className="mt-1 text-[11px] text-stone-500">{esc.slaBreachDetails}</p>
                         {esc.resolvedAt && (
-                          <p className="mt-1 text-[11px] font-semibold text-emerald-800">
+                          <p className="mt-1.5 text-[11px] font-semibold text-emerald-800">
                             Resolved by {esc.resolvedByName || "Super Admin"} · {dateLabel(esc.resolvedAt)}
                             {esc.resolutionNote ? ` — "${esc.resolutionNote}"` : ""}
                           </p>
@@ -567,13 +750,13 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                     {canResolveEscalations && pendingEscalation && (
                       <div className="rounded-2xl border border-violet-200 bg-violet-50/50 p-3">
                         <label htmlFor={`resolve-esc-${pendingEscalation.id}`} className="text-xs font-bold text-[#202827]">
-                          Admin escalation resolution
+                          Admin escalation resolution (independent of SLA breach status)
                         </label>
                         <Textarea
                           id={`resolve-esc-${pendingEscalation.id}`}
                           value={resolutionDrafts[pendingEscalation.id] || ""}
                           onChange={(event) => setResolutionDrafts((current) => ({ ...current, [pendingEscalation.id]: event.target.value.slice(0, 2000) }))}
-                          placeholder="Add optional resolution note for Operations..."
+                          placeholder="Enter Admin resolution remarks..."
                           maxLength={2000}
                           rows={2}
                           className="mt-2 rounded-xl bg-white"
@@ -587,7 +770,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                             className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"
                           >
                             <CheckCircle2 className="mr-2 size-4" />
-                            {resolving === pendingEscalation.id ? "Resolving…" : "Resolve escalation"}
+                            {resolving === pendingEscalation.id ? "Resolving…" : "Mark Escalation as Resolved"}
                           </Button>
                         </div>
                       </div>
@@ -626,7 +809,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
 
                 {canMessageVendors && alert.messages.length > 0 && (
                   <div className="mt-4 space-y-2 border-t border-stone-100 pt-4">
-                    <h4 className="text-xs font-black uppercase tracking-wide text-stone-500">Admin follow-up history</h4>
+                    <h4 className="text-xs font-black uppercase tracking-wide text-stone-500">Admin-to-Vendor communication history</h4>
                     {alert.messages.map((entry) => (
                       <div key={entry.id} className="rounded-2xl bg-[#EEF2F2] p-3">
                         <p className="whitespace-pre-wrap text-sm text-[#202827]">{entry.message}</p>
@@ -643,7 +826,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                       id={`sla-message-${alert.id}`}
                       value={drafts[alert.id] || ""}
                       onChange={(event) => setDrafts((current) => ({ ...current, [alert.id]: event.target.value.slice(0, 2000) }))}
-                      placeholder="Write a follow-up about this missed order milestone…"
+                      placeholder="Enter instructions or corrective action remarks to Vendor..."
                       maxLength={2000}
                       rows={3}
                       className="mt-2 rounded-xl"
@@ -651,7 +834,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-stone-500">{(drafts[alert.id] || "").length}/2000</span>
                       <Button type="button" onClick={() => void sendMessage(alert.id)} disabled={sending === alert.id || !(drafts[alert.id] || "").trim()} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">
-                        <Send className="mr-2 size-4" />{sending === alert.id ? "Sending…" : "Send to vendor"}
+                        <Send className="mr-2 size-4" />{sending === alert.id ? "Sending…" : "Send to Vendor"}
                       </Button>
                     </div>
                   </div>

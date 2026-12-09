@@ -1977,7 +1977,21 @@ const EMPTY_SLA_SUMMARY: LiveOrderSlaSummary = {
   resolvedEscalations: 0,
 };
 
-export async function loadLiveOrderSlaAlerts(input: { includeHistory: boolean; offset: number; vendorSearch?: string; filter?: OrderSlaFilterKey }): Promise<LiveOrderSlaPage> {
+export type LiveOrderSlaQuery = {
+  includeHistory: boolean;
+  offset: number;
+  vendorSearch?: string;
+  orderSearch?: string;
+  slaStatus?: string;
+  escalationStatus?: string;
+  milestone?: string;
+  fulfilmentMode?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  filter?: OrderSlaFilterKey;
+};
+
+export async function loadLiveOrderSlaAlerts(input: LiveOrderSlaQuery): Promise<LiveOrderSlaPage> {
   const result = await commerceRequest({ action: "list_order_sla_alerts", ...input });
   const rawSummary = (result.summary && typeof result.summary === "object") ? (result.summary as Partial<LiveOrderSlaSummary>) : {};
   return {

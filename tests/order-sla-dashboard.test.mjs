@@ -45,11 +45,23 @@ test("Operations can monitor SLA alerts while vendor messaging remains Admin-onl
   assert.match(dashboard, /canMessageVendors && alert\.status === "open"/);
   assert.match(dashboard, /canMessageVendors && alert\.messages\.length > 0/);
   assert.match(dashboard, /placeholder="Search vendors by name\.\.\."/);
+  assert.match(dashboard, /placeholder="Search by Order ID\.\.\."/);
   assert.match(dashboard, /placeholder="Enter escalation remarks to Admin\.\.\."/);
+  assert.match(dashboard, /placeholder="Enter instructions or corrective action remarks to Vendor\.\.\."/);
   assert.match(dashboard, /Send to Admin/);
+  assert.match(dashboard, /Send to Vendor/);
+  assert.match(dashboard, /Mark Escalation as Resolved/);
   assert.match(dashboard, /maxLength=\{2000\}/);
   assert.match(dashboard, /vendorSearch/);
+  assert.match(dashboard, /orderSearch/);
+  assert.match(dashboard, /slaStatusFilter/);
+  assert.match(dashboard, /escalationStatusFilter/);
+  assert.match(dashboard, /milestoneFilter/);
+  assert.match(dashboard, /fulfilmentModeFilter/);
+  assert.match(dashboard, /dateFrom/);
+  assert.match(dashboard, /dateTo/);
   assert.match(supabase, /vendorSearch\?: string/);
+  assert.match(supabase, /orderSearch\?: string/);
   assert.match(supabase, /escalateLiveOrderSlaAlert/);
   assert.match(supabase, /resolveLiveOrderSlaEscalation/);
 
@@ -63,6 +75,7 @@ test("Operations can monitor SLA alerts while vendor messaging remains Admin-onl
     "Delayed Delivery",
     "Delayed Order Completion",
     "Escalations Sent to Admin",
+    "Escalations from Operations",
     "Pending Escalations",
     "Resolved Escalations",
     "Not Escalated",
@@ -79,4 +92,5 @@ test("Operations can monitor SLA alerts while vendor messaging remains Admin-onl
   assert.match(migration, /resolve_order_sla_alerts_on_order_update/);
   assert.match(migration, /create_order_sla_escalation/);
   assert.match(migration, /resolve_order_sla_escalation/);
+  assert.match(migration, /order_sla_vendor_messaged/);
 });
