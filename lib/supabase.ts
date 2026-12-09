@@ -1847,6 +1847,52 @@ export async function loadLiveCommerceSnapshot() {
   return await commerceRequest() as unknown as LiveCommerceSnapshot;
 }
 
+export type LiveOrderSlaMessage = {
+  id: string;
+  message: string;
+  createdAt: string;
+  senderName: string;
+};
+
+export type LiveOrderSlaAlert = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  vendorId: string;
+  vendorName: string;
+  milestone: string;
+  deadlineAt: string;
+  currentStatus: string;
+  status: "open" | "resolved" | "superseded";
+  breachedAt: string;
+  resolvedAt: string | null;
+  fulfilmentMode: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  messages: LiveOrderSlaMessage[];
+};
+
+export type LiveOrderSlaPage = {
+  alerts: LiveOrderSlaAlert[];
+  total: number;
+  openCount: number;
+  resolvedCount: number;
+};
+
+export async function loadLiveOrderSlaAlerts(input: { includeHistory: boolean; offset: number; vendorSearch?: string }): Promise<LiveOrderSlaPage> {
+  const result = await commerceRequest({ action: "list_order_sla_alerts", ...input });
+  return {
+    alerts: Array.isArray(result.alerts) ? result.alerts as LiveOrderSlaAlert[] : [],
+    total: Number(result.total || 0),
+    openCount: Number(result.openCount || 0),
+    resolvedCount: Number(result.resolvedCount || 0),
+  };
+}
+
+export async function sendLiveOrderSlaVendorMessage(input: { alertId: string; message: string }) {
+  return commerceRequest({ action: "send_order_sla_vendor_message", ...input });
+}
+
 export async function createLiveScheduledCheckout(input: {
   productId: string; foodDropId?: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
   quantity: number; unit: string; mode: string; deliveryInstructions?: string; deliveryAddress?: string; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;

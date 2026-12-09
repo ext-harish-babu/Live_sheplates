@@ -102,7 +102,7 @@ export function isCodeVisibleToCustomer(status: string, fulfilmentMode: string):
   const normStatus = String(status || "").toLowerCase().replace(/[ -]+/g, "_");
   const normMode = String(fulfilmentMode || "").toLowerCase();
 
-  if (["completed", "delivered", "cancelled", "payment_failed", "expired"].includes(normStatus)) {
+  if (["completed", "order_completed", "delivered", "cancelled", "payment_failed", "expired"].includes(normStatus)) {
     return false;
   }
 

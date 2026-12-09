@@ -213,7 +213,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "This unpaid order was removed and can no longer be paid." }, { status: 409 });
       }
       if (payment.status === "paid" || order.status === "confirmed") {
-        return NextResponse.json({ error: "This order has already been paid and confirmed." }, { status: 400 });
+        return NextResponse.json({ error: "This order has already been paid." }, { status: 400 });
       }
       if (order.scheduled_date < todayInIndia()) {
         return NextResponse.json({
@@ -523,7 +523,7 @@ export async function POST(request: Request) {
       }
 
       // If already paid, return existing snapshot idempotently
-      if (payment.status === "paid" && order.status === "confirmed") {
+      if (payment.status === "paid") {
         return NextResponse.json({ ok: true, orderId: order.id, snapshot: await commerceSnapshot(ctx) });
       }
 
@@ -537,9 +537,9 @@ export async function POST(request: Request) {
 
       if (paymentUpdate.error) throw paymentUpdate.error;
 
-      // Update primary order to confirmed
+      // Keep vendor acceptance pending after successful payment.
       const orderUpdate = await admin.from("orders").update({
-        status: "confirmed",
+        status: "awarded",
         updated_at: new Date().toISOString(),
       }).eq("id", order.id);
 
@@ -608,7 +608,7 @@ export async function POST(request: Request) {
           recipient_id: vendor.owner_id,
           kind: "new_order",
           title: "New paid order",
-          body: `${order.order_number} is confirmed for ${order.scheduled_date}.`,
+          body: `${order.order_number} is paid and waiting for your acceptance for ${order.scheduled_date}.`,
           entity_type: "order",
           entity_id: order.id,
         });
@@ -618,7 +618,7 @@ export async function POST(request: Request) {
         recipient_id: profile.id,
         kind: "payment",
         title: "Payment confirmed",
-        body: `${order.order_number} is confirmed via Razorpay and sent to the vendor.`,
+        body: `${order.order_number} is paid via Razorpay and sent to the vendor for acceptance.`,
         entity_type: "order",
         entity_id: order.id,
       });
