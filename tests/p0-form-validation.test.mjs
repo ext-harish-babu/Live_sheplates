@@ -310,6 +310,8 @@ test("Shared: certificate file accepts PDF only in p0 form (not JPG/PNG)", async
 test("Shared: shop image upload shows file name, size and Remove/Replace buttons after selection", async () => {
   const p0Src = await readFile(path.join(root, "components/p0-vendor-management.tsx"), "utf8");
   assert.ok(p0Src.includes("file={shopImage}"), "shop image uses the shared upload field");
+  assert.ok(p0Src.includes("file={coverImage}"), "cover image uses the shared upload field");
+  assert.ok(p0Src.includes("Cover image (optional)"), "cover image label present");
   assert.ok(p0Src.includes("file.name"), "shows file name");
   assert.ok(p0Src.includes("file.size"), "shows file size");
   assert.ok(p0Src.includes(">Remove<"), "Remove button present");
