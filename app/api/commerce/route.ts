@@ -20,7 +20,19 @@ import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
 import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
 import { staffGuard } from "@/lib/staff-guard";
 import { outletCertificationProblem } from "@/lib/vendor-compliance";
-import { runOrderSlaCheck } from "@/lib/order-sla-check";
+import { runOrderSlaCheck, configuredSlot, type SlaOrderRow, type SlaSlotRow } from "@/lib/order-sla-check";
+import {
+  deriveSlotPeriodName,
+  formatAccurateSlotDisplay,
+  formatOverdueDuration,
+  getExpectedOrderStatusLabel,
+  getOrderSlaDeadlines,
+  getOrderSlaMilestoneLabel,
+  isOrderSlaMilestoneSatisfied,
+  isSlotPeriodMismatched,
+  istDateKey,
+  shiftIstDateKey,
+} from "@/lib/order-sla.mjs";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 const pickupAttempts = new Map<string, { count: number; since: number }>();
@@ -372,9 +384,25 @@ export async function POST(request: Request) {
       }
       await runOrderSlaCheck(admin);
       const includeMessages = profile.role === "admin";
+      const canEscalate = profile.role === "operations" && canUpdateOrders({ role: profile.role, team: profile.staff_team, active: profile.staff_active });
+      const canResolveEscalations = profile.role === "admin";
       const offset = Math.max(0, Math.min(100_000, Math.floor(Number(body.offset) || 0)));
       const includeHistory = body.includeHistory === true;
+      const filter = String(body.filter || (includeHistory ? "all_alerts" : "open_breaches"));
       const vendorSearch = String(body.vendorSearch || "").trim().slice(0, 100);
+      const emptySummary = {
+        totalOrders: 0,
+        withinSla: 0,
+        openBreaches: 0,
+        resolvedBreaches: 0,
+        delayedPreparation: 0,
+        delayedReadiness: 0,
+        delayedDelivery: 0,
+        delayedCompletion: 0,
+        escalationsSent: 0,
+        pendingEscalations: 0,
+        resolvedEscalations: 0,
+      };
       let matchingVendorIds: string[] | null = null;
       if (vendorSearch) {
         const searchPattern = vendorSearch.replace(/[\\%_]/g, "\\$&");
@@ -389,40 +417,273 @@ export async function POST(request: Request) {
           if (page.length < 500) break;
         }
         if (!matchingVendorIds.length) {
-          return NextResponse.json({ total: 0, openCount: 0, resolvedCount: 0, alerts: [] });
+          return NextResponse.json({
+            total: 0,
+            openCount: 0,
+            resolvedCount: 0,
+            canEscalate,
+            canResolveEscalations,
+            summary: emptySummary,
+            alerts: [],
+            monitoredOrders: [],
+          });
         }
       }
-      let alertsQuery = admin.from("order_sla_alerts")
-        .select("id,order_id,vendor_id,milestone,deadline_at,current_status,status,breached_at,resolved_at", { count: "exact" })
-        .order("breached_at", { ascending: false, nullsFirst: false });
-      if (!includeHistory) alertsQuery = alertsQuery.eq("status", "open");
+
+      // Summary queries across non-superseded alerts, monitored orders, and escalations
+      const nowMs = Date.now();
+      const cutoffDate = shiftIstDateKey(istDateKey(nowMs), -1);
+      const recentCreatedIso = new Date(nowMs - 2 * 24 * 60 * 60 * 1000).toISOString();
+      const activeStatuses = ["awarded", "confirmed", "preparing", "ready", "ready_for_pickup", "out_for_delivery"];
+
+      const loadNonSupersededAlertsSummary = async () => {
+        const rows: Array<{ id: string; order_id: string; vendor_id: string; milestone: string; status: string }> = [];
+        for (let p = 0; ; p += 1000) {
+          let q = admin.from("order_sla_alerts")
+            .select("id,order_id,vendor_id,milestone,status")
+            .neq("status", "superseded");
+          if (matchingVendorIds) q = q.in("vendor_id", matchingVendorIds);
+          const res = await q.range(p, p + 999);
+          if (res.error) throw res.error;
+          const page = res.data || [];
+          rows.push(...page.map((r) => ({
+            id: String(r.id),
+            order_id: String(r.order_id),
+            vendor_id: String(r.vendor_id),
+            milestone: String(r.milestone),
+            status: String(r.status),
+          })));
+          if (page.length < 1000) break;
+        }
+        return rows;
+      };
+
+      const loadMonitoredActiveOrders = async () => {
+        const rows: SlaOrderRow[] = [];
+        for (let p = 0; ; p += 500) {
+          let q = admin.from("orders")
+            .select("id,order_number,vendor_id,fulfilment_mode,scheduled_date,scheduled_slot,status,created_at")
+            .in("status", activeStatuses)
+            .order("created_at", { ascending: false });
+          if (cutoffDate) q = q.or(`scheduled_date.gte.${cutoffDate},created_at.gte.${recentCreatedIso}`);
+          if (matchingVendorIds) q = q.in("vendor_id", matchingVendorIds);
+          const res = await q.range(p, p + 499);
+          if (res.error) throw res.error;
+          const page = (res.data || []) as SlaOrderRow[];
+          rows.push(...page);
+          if (page.length < 500) break;
+        }
+        return rows;
+      };
+
+      const loadEscalationSummary = async () => {
+        const rows: Array<{ id: string; alert_id: string; status: string }> = [];
+        for (let p = 0; ; p += 1000) {
+          let q = admin.from("order_sla_escalations").select("id,alert_id,status");
+          if (matchingVendorIds) q = q.in("vendor_id", matchingVendorIds);
+          const res = await q.range(p, p + 999);
+          if (res.error) throw res.error;
+          const page = res.data || [];
+          rows.push(...page.map((r) => ({ id: String(r.id), alert_id: String(r.alert_id), status: String(r.status) })));
+          if (page.length < 1000) break;
+        }
+        return rows;
+      };
+
+      const loadVendorSlots = async () => {
+        const rows: SlaSlotRow[] = [];
+        for (let p = 0; ; p += 500) {
+          let q = admin.from("vendor_delivery_slots").select("vendor_id,slot_name,start_time,end_time").eq("is_active", true);
+          if (matchingVendorIds) q = q.in("vendor_id", matchingVendorIds);
+          const res = await q.range(p, p + 499);
+          if (res.error) throw res.error;
+          const page = (res.data || []) as SlaSlotRow[];
+          rows.push(...page);
+          if (page.length < 500) break;
+        }
+        return rows;
+      };
+
+      const [summaryAlertRows, activeMonitoredRows, escalationSummaryRows, allVendorSlots] = await Promise.all([
+        loadNonSupersededAlertsSummary(),
+        loadMonitoredActiveOrders(),
+        loadEscalationSummary(),
+        loadVendorSlots(),
+      ]);
+
+      const breachedOrderIds = [...new Set(summaryAlertRows.map((row) => row.order_id))];
+      const monitoredOrderMap = new Map<string, SlaOrderRow>(activeMonitoredRows.map((row) => [String(row.id), row]));
+      const missingBreachedOrderIds = breachedOrderIds.filter((id) => !monitoredOrderMap.has(id));
+      for (let p = 0; p < missingBreachedOrderIds.length; p += 200) {
+        const chunk = missingBreachedOrderIds.slice(p, p + 200);
+        const res = await admin.from("orders")
+          .select("id,order_number,vendor_id,fulfilment_mode,scheduled_date,scheduled_slot,status,created_at")
+          .in("id", chunk);
+        if (res.error) throw res.error;
+        for (const row of (res.data || []) as SlaOrderRow[]) {
+          monitoredOrderMap.set(String(row.id), row);
+        }
+      }
+
+      const openBreachesByOrder = new Map<string, number>();
+      const totalBreachesByOrder = new Map<string, number>();
+      const delayedPrepareOrders = new Set<string>();
+      const delayedReadyOrders = new Set<string>();
+      const delayedDispatchOrders = new Set<string>();
+      const delayedCompleteOrders = new Set<string>();
+      for (const row of summaryAlertRows) {
+        totalBreachesByOrder.set(row.order_id, (totalBreachesByOrder.get(row.order_id) || 0) + 1);
+        if (row.status === "open") {
+          openBreachesByOrder.set(row.order_id, (openBreachesByOrder.get(row.order_id) || 0) + 1);
+        }
+        if (row.milestone === "prepare") delayedPrepareOrders.add(row.order_id);
+        if (row.milestone === "ready") delayedReadyOrders.add(row.order_id);
+        if (row.milestone === "dispatch") delayedDispatchOrders.add(row.order_id);
+        if (row.milestone === "complete") delayedCompleteOrders.add(row.order_id);
+      }
+
+      const escalatedAlertIdsAll = [...new Set(escalationSummaryRows.map((row) => row.alert_id))];
+      const escalatedAlertIdsPending = [...new Set(escalationSummaryRows.filter((row) => row.status === "pending_admin_review").map((row) => row.alert_id))];
+      const escalatedAlertIdsResolved = [...new Set(escalationSummaryRows.filter((row) => row.status === "resolved").map((row) => row.alert_id))];
+
+      const monitoredList = [...monitoredOrderMap.values()];
+      const withinSlaList = monitoredList.filter((order) => (totalBreachesByOrder.get(String(order.id)) || 0) === 0);
+
       let openCountQuery = admin.from("order_sla_alerts").select("id", { count: "exact", head: true }).eq("status", "open");
       let resolvedCountQuery = admin.from("order_sla_alerts").select("id", { count: "exact", head: true }).eq("status", "resolved");
       if (matchingVendorIds) {
-        alertsQuery = alertsQuery.in("vendor_id", matchingVendorIds);
         openCountQuery = openCountQuery.in("vendor_id", matchingVendorIds);
         resolvedCountQuery = resolvedCountQuery.in("vendor_id", matchingVendorIds);
       }
-      const [alertsResult, openCountResult, resolvedCountResult] = await Promise.all([
-        alertsQuery.range(offset, offset + 99),
-        openCountQuery,
-        resolvedCountQuery,
-      ]);
-      if (alertsResult.error) throw alertsResult.error;
+      const [openCountResult, resolvedCountResult] = await Promise.all([openCountQuery, resolvedCountQuery]);
       if (openCountResult.error) throw openCountResult.error;
       if (resolvedCountResult.error) throw resolvedCountResult.error;
+
+      const summary = {
+        totalOrders: monitoredList.length,
+        withinSla: withinSlaList.length,
+        openBreaches: openCountResult.count || 0,
+        resolvedBreaches: resolvedCountResult.count || 0,
+        delayedPreparation: delayedPrepareOrders.size,
+        delayedReadiness: delayedReadyOrders.size,
+        delayedDelivery: delayedDispatchOrders.size,
+        delayedCompletion: delayedCompleteOrders.size,
+        escalationsSent: escalationSummaryRows.length,
+        pendingEscalations: escalationSummaryRows.filter((row) => row.status === "pending_admin_review").length,
+        resolvedEscalations: escalationSummaryRows.filter((row) => row.status === "resolved").length,
+      };
+
+      if (filter === "total_orders" || filter === "within_sla") {
+        const sourceOrders = (filter === "within_sla" ? withinSlaList : monitoredList)
+          .slice()
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        const pageOrders = sourceOrders.slice(offset, offset + 100);
+        const pageVendorIds = [...new Set(pageOrders.map((order) => String(order.vendor_id)))];
+        const vendorsRes = pageVendorIds.length
+          ? await admin.from("vendors").select("id,name").in("id", pageVendorIds)
+          : { data: [], error: null };
+        if (vendorsRes.error) throw vendorsRes.error;
+        const vendorNameMap = new Map((vendorsRes.data || []).map((v) => [String(v.id), String(v.name)]));
+        const monitoredOrders = pageOrders.map((order) => {
+          const slot = configuredSlot(order, allVendorSlots);
+          const deadlines = getOrderSlaDeadlines(order, slot);
+          let nextMilestone: string | null = null;
+          let nextDeadlineAt: string | null = null;
+          if (deadlines) {
+            for (const m of ["accept", "prepare", "ready", "dispatch", "complete"] as const) {
+              if (!isOrderSlaMilestoneSatisfied(order.status, order.fulfilment_mode, m) && deadlines[m]) {
+                nextMilestone = getOrderSlaMilestoneLabel(m, order.fulfilment_mode);
+                nextDeadlineAt = deadlines[m]!.toISOString();
+                break;
+              }
+            }
+          }
+          const openBreaches = openBreachesByOrder.get(String(order.id)) || 0;
+          const totalBreaches = totalBreachesByOrder.get(String(order.id)) || 0;
+          return {
+            id: String(order.id),
+            orderNumber: String(order.order_number || order.id),
+            vendorId: String(order.vendor_id),
+            vendorName: vendorNameMap.get(String(order.vendor_id)) || "Vendor",
+            status: String(order.status),
+            fulfilmentMode: String(order.fulfilment_mode || ""),
+            scheduledDate: String(order.scheduled_date || ""),
+            scheduledSlot: formatAccurateSlotDisplay(order.scheduled_slot, slot),
+            createdAt: String(order.created_at),
+            openBreaches,
+            totalBreaches,
+            withinSla: totalBreaches === 0,
+            nextMilestone,
+            nextDeadlineAt,
+          };
+        });
+        return NextResponse.json({
+          total: sourceOrders.length,
+          openCount: summary.openBreaches,
+          resolvedCount: summary.resolvedBreaches,
+          canEscalate,
+          canResolveEscalations,
+          summary,
+          alerts: [],
+          monitoredOrders,
+        });
+      }
+
+      const emptyAlertListForFilter =
+        (filter === "escalations_total" && !escalatedAlertIdsAll.length)
+        || (filter === "escalations_pending" && !escalatedAlertIdsPending.length)
+        || (filter === "escalations_resolved" && !escalatedAlertIdsResolved.length);
+
+      if (emptyAlertListForFilter) {
+        return NextResponse.json({
+          total: 0,
+          openCount: summary.openBreaches,
+          resolvedCount: summary.resolvedBreaches,
+          canEscalate,
+          canResolveEscalations,
+          summary,
+          alerts: [],
+          monitoredOrders: [],
+        });
+      }
+
+      let alertsQuery = admin.from("order_sla_alerts")
+        .select("id,order_id,vendor_id,milestone,deadline_at,current_status,status,breached_at,resolved_at", { count: "exact" })
+        .order("breached_at", { ascending: false, nullsFirst: false });
+      if (filter === "open_breaches") alertsQuery = alertsQuery.eq("status", "open");
+      else if (filter === "resolved_breaches") alertsQuery = alertsQuery.eq("status", "resolved");
+      else if (filter === "delayed_prepare") alertsQuery = alertsQuery.eq("milestone", "prepare").neq("status", "superseded");
+      else if (filter === "delayed_ready") alertsQuery = alertsQuery.eq("milestone", "ready").neq("status", "superseded");
+      else if (filter === "delayed_dispatch") alertsQuery = alertsQuery.eq("milestone", "dispatch").neq("status", "superseded");
+      else if (filter === "delayed_complete") alertsQuery = alertsQuery.eq("milestone", "complete").neq("status", "superseded");
+      else if (filter === "escalations_total") alertsQuery = alertsQuery.in("id", escalatedAlertIdsAll);
+      else if (filter === "escalations_pending") alertsQuery = alertsQuery.in("id", escalatedAlertIdsPending);
+      else if (filter === "escalations_resolved") alertsQuery = alertsQuery.in("id", escalatedAlertIdsResolved);
+      else if (!includeHistory) alertsQuery = alertsQuery.eq("status", "open");
+
+      if (matchingVendorIds) {
+        alertsQuery = alertsQuery.in("vendor_id", matchingVendorIds);
+      }
+
+      const alertsResult = await alertsQuery.range(offset, offset + 99);
+      if (alertsResult.error) throw alertsResult.error;
       const rows = alertsResult.data || [];
       const orderIds = [...new Set(rows.map((row) => String(row.order_id)))];
       const vendorIds = [...new Set(rows.map((row) => String(row.vendor_id)))];
       const alertIds = rows.map((row) => String(row.id));
-      const [ordersResult, vendorsResult, messagesResult] = await Promise.all([
-        orderIds.length ? admin.from("orders").select("id,order_number,status,fulfilment_mode,scheduled_date,scheduled_slot").in("id", orderIds) : Promise.resolve({ data: [], error: null }),
+      const [ordersResult, vendorsResult, messagesResult, escalationsResult, escalationMessagesResult] = await Promise.all([
+        orderIds.length ? admin.from("orders").select("id,order_number,vendor_id,status,fulfilment_mode,scheduled_date,scheduled_slot").in("id", orderIds) : Promise.resolve({ data: [], error: null }),
         vendorIds.length ? admin.from("vendors").select("id,name").in("id", vendorIds) : Promise.resolve({ data: [], error: null }),
         includeMessages && alertIds.length ? admin.from("order_sla_vendor_messages").select("id,alert_id,sender_id,message,created_at").in("alert_id", alertIds).order("created_at", { ascending: true }) : Promise.resolve({ data: [], error: null }),
+        alertIds.length ? admin.from("order_sla_escalations").select("id,alert_id,order_id,vendor_id,vendor_name,order_number,current_order_status,expected_order_status,sla_breach_details,sla_deadline_at,sender_id,sender_name,remarks,status,resolved_by,resolved_by_name,resolution_note,resolved_at,created_at,updated_at").in("alert_id", alertIds).order("created_at", { ascending: false }) : Promise.resolve({ data: [], error: null }),
+        alertIds.length ? admin.from("order_sla_escalation_messages").select("id,escalation_id,alert_id,sender_id,sender_role,sender_name,message,created_at").in("alert_id", alertIds).order("created_at", { ascending: true }) : Promise.resolve({ data: [], error: null }),
       ]);
       if (ordersResult.error) throw ordersResult.error;
       if (vendorsResult.error) throw vendorsResult.error;
       if (messagesResult.error) throw messagesResult.error;
+      if (escalationsResult.error) throw escalationsResult.error;
+      if (escalationMessagesResult.error) throw escalationMessagesResult.error;
+
       const senderIds = [...new Set((messagesResult.data || []).map((message) => String(message.sender_id)))];
       const sendersResult = senderIds.length
         ? await admin.from("profiles").select("id,full_name").in("id", senderIds)
@@ -443,12 +704,73 @@ export async function POST(request: Request) {
         });
         messagesByAlert.set(key, list);
       }
+
+      const escalationsByAlert = new Map<string, Array<Record<string, unknown>>>();
+      for (const esc of escalationsResult.data || []) {
+        const key = String(esc.alert_id);
+        const list = escalationsByAlert.get(key) || [];
+        list.push({
+          id: String(esc.id),
+          alertId: String(esc.alert_id),
+          orderId: String(esc.order_id),
+          orderNumber: String(esc.order_number),
+          vendorName: String(esc.vendor_name),
+          currentOrderStatus: String(esc.current_order_status),
+          expectedOrderStatus: String(esc.expected_order_status),
+          slaBreachDetails: String(esc.sla_breach_details),
+          slaDeadlineAt: String(esc.sla_deadline_at),
+          senderName: String(esc.sender_name),
+          remarks: String(esc.remarks),
+          status: String(esc.status),
+          resolvedByName: esc.resolved_by_name ? String(esc.resolved_by_name) : null,
+          resolutionNote: esc.resolution_note ? String(esc.resolution_note) : null,
+          resolvedAt: esc.resolved_at ? String(esc.resolved_at) : null,
+          createdAt: String(esc.created_at),
+          updatedAt: String(esc.updated_at),
+        });
+        escalationsByAlert.set(key, list);
+      }
+
+      const escMessagesByAlert = new Map<string, Array<Record<string, unknown>>>();
+      for (const msg of escalationMessagesResult.data || []) {
+        const key = String(msg.alert_id);
+        const list = escMessagesByAlert.get(key) || [];
+        list.push({
+          id: String(msg.id),
+          escalationId: String(msg.escalation_id),
+          senderRole: String(msg.sender_role),
+          senderName: String(msg.sender_name),
+          message: String(msg.message),
+          createdAt: String(msg.created_at),
+        });
+        escMessagesByAlert.set(key, list);
+      }
+
       return NextResponse.json({
         total: alertsResult.count || 0,
-        openCount: openCountResult.count || 0,
-        resolvedCount: resolvedCountResult.count || 0,
+        openCount: summary.openBreaches,
+        resolvedCount: summary.resolvedBreaches,
+        canEscalate,
+        canResolveEscalations,
+        summary,
+        monitoredOrders: [],
         alerts: rows.map((alert) => {
           const order = orderMap.get(String(alert.order_id));
+          const slot = order ? configuredSlot({ vendor_id: String(order.vendor_id), scheduled_slot: String(order.scheduled_slot || "") }, allVendorSlots) : undefined;
+          const liveOrderStatus = String(order?.status || alert.current_status);
+          const fulfilmentMode = String(order?.fulfilment_mode || "");
+          const alertEscalations = escalationsByAlert.get(String(alert.id)) || [];
+          const latestEscalation = alertEscalations[0] as { status?: string } | undefined;
+          const escalationStatus = latestEscalation?.status === "pending_admin_review"
+            ? "pending_admin_review"
+            : latestEscalation?.status === "resolved"
+              ? "resolved"
+              : "not_escalated";
+          const refMs = alert.resolved_at ? new Date(String(alert.resolved_at)).getTime() : nowMs;
+          const deadlineMs = new Date(String(alert.deadline_at)).getTime();
+          const overdueMinutes = Number.isFinite(deadlineMs) && Number.isFinite(refMs)
+            ? Math.max(0, Math.floor((refMs - deadlineMs) / 60_000))
+            : 0;
           return {
             id: String(alert.id),
             orderId: String(alert.order_id),
@@ -457,14 +779,20 @@ export async function POST(request: Request) {
             vendorName: String(vendorMap.get(String(alert.vendor_id)) || "Vendor"),
             milestone: String(alert.milestone),
             deadlineAt: String(alert.deadline_at),
-            currentStatus: String(alert.current_status),
+            currentStatus: liveOrderStatus,
+            expectedStatus: getExpectedOrderStatusLabel(String(alert.milestone), fulfilmentMode),
+            overdueMinutes,
+            overdueLabel: formatOverdueDuration(String(alert.deadline_at), refMs),
             status: String(alert.status),
             breachedAt: String(alert.breached_at),
             resolvedAt: alert.resolved_at ? String(alert.resolved_at) : null,
-            fulfilmentMode: String(order?.fulfilment_mode || ""),
+            fulfilmentMode,
             scheduledDate: String(order?.scheduled_date || ""),
-            scheduledSlot: String(order?.scheduled_slot || ""),
+            scheduledSlot: formatAccurateSlotDisplay(String(order?.scheduled_slot || ""), slot),
             messages: messagesByAlert.get(String(alert.id)) || [],
+            escalationStatus,
+            escalations: alertEscalations,
+            escalationMessages: escMessagesByAlert.get(String(alert.id)) || [],
           };
         }),
       });
@@ -483,6 +811,68 @@ export async function POST(request: Request) {
       });
       if (sent.error) throw sent.error;
       return NextResponse.json({ ok: true, id: (sent.data as { id?: string } | null)?.id || null });
+    }
+
+    if (action === "escalate_order_sla_alert") {
+      if (profile.role !== "operations") return NextResponse.json({ error: "Operations access required to escalate SLA alerts." }, { status: 403 });
+      if (!canUpdateOrders({ role: profile.role, team: profile.staff_team, active: profile.staff_active })) {
+        return NextResponse.json({ error: "Your team has view-only access to order monitoring." }, { status: 403 });
+      }
+      const alertId = String(body.alertId || "").trim();
+      const remarks = String(body.remarks || "").trim();
+      if (!alertId) return NextResponse.json({ error: "Choose an SLA alert first." }, { status: 400 });
+      if (remarks.length < 1 || remarks.length > 2000) return NextResponse.json({ error: "Escalation remarks must be between 1 and 2000 characters." }, { status: 400 });
+
+      const alertResult = await admin.from("order_sla_alerts")
+        .select("id,order_id,vendor_id,milestone,deadline_at,current_status,status")
+        .eq("id", alertId)
+        .maybeSingle();
+      if (alertResult.error) throw alertResult.error;
+      if (!alertResult.data) return NextResponse.json({ error: "SLA alert not found." }, { status: 404 });
+
+      const orderResult = await admin.from("orders")
+        .select("id,order_number,vendor_id,fulfilment_mode,scheduled_date,scheduled_slot,status")
+        .eq("id", alertResult.data.order_id)
+        .maybeSingle();
+      if (orderResult.error) throw orderResult.error;
+
+      const slotsResult = orderResult.data
+        ? await admin.from("vendor_delivery_slots").select("vendor_id,slot_name,start_time,end_time").eq("vendor_id", orderResult.data.vendor_id).eq("is_active", true)
+        : { data: [], error: null };
+      if (slotsResult.error) throw slotsResult.error;
+
+      const fulfilmentMode = String(orderResult.data?.fulfilment_mode || "");
+      const slot = orderResult.data
+        ? configuredSlot({ vendor_id: String(orderResult.data.vendor_id), scheduled_slot: String(orderResult.data.scheduled_slot || "") }, (slotsResult.data || []) as SlaSlotRow[])
+        : undefined;
+      const slotLabel = formatAccurateSlotDisplay(String(orderResult.data?.scheduled_slot || ""), slot);
+      const expectedStatus = getExpectedOrderStatusLabel(String(alertResult.data.milestone), fulfilmentMode);
+      const overdue = formatOverdueDuration(String(alertResult.data.deadline_at));
+      const slaBreachDetails = `${getOrderSlaMilestoneLabel(String(alertResult.data.milestone), fulfilmentMode)} · Expected ${expectedStatus} · Overdue by ${overdue} · Slot: ${slotLabel}`;
+
+      const escalated = await admin.rpc("create_order_sla_escalation", {
+        p_alert_id: alertId,
+        p_sender_id: profile.id,
+        p_remarks: remarks,
+        p_sla_breach_details: slaBreachDetails,
+      });
+      if (escalated.error) throw escalated.error;
+      return NextResponse.json({ ok: true, escalation: escalated.data });
+    }
+
+    if (action === "resolve_order_sla_escalation") {
+      if (profile.role !== "admin") return NextResponse.json({ error: "Super Admin access required to resolve escalations." }, { status: 403 });
+      const escalationId = String(body.escalationId || "").trim();
+      const resolutionNote = String(body.resolutionNote || "").trim();
+      if (!escalationId) return NextResponse.json({ error: "Choose an escalation first." }, { status: 400 });
+      if (resolutionNote.length > 2000) return NextResponse.json({ error: "Resolution note cannot exceed 2000 characters." }, { status: 400 });
+      const resolved = await admin.rpc("resolve_order_sla_escalation", {
+        p_escalation_id: escalationId,
+        p_admin_id: profile.id,
+        p_resolution_note: resolutionNote || null,
+      });
+      if (resolved.error) throw resolved.error;
+      return NextResponse.json({ ok: true, escalation: resolved.data });
     }
     if (action === "sync_cart") {
       if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
@@ -2188,6 +2578,11 @@ export async function POST(request: Request) {
 
       if (timeToMinutes(endTime) <= timeToMinutes(startTime)) {
         return NextResponse.json({ error: "End time must be later than start time." }, { status: 400 });
+      }
+      if (isSlotPeriodMismatched(slotName, timeToMinutes(startTime))) {
+        return NextResponse.json({
+          error: `Slot name "${slotName}" does not match ${startTime}. Use "${deriveSlotPeriodName(timeToMinutes(startTime))}" or a custom label.`,
+        }, { status: 400 });
       }
 
       const slotId = body.slotId ? String(body.slotId) : "";

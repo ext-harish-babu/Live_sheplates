@@ -1854,6 +1854,35 @@ export type LiveOrderSlaMessage = {
   senderName: string;
 };
 
+export type LiveOrderSlaEscalation = {
+  id: string;
+  alertId: string;
+  orderId: string;
+  orderNumber: string;
+  vendorName: string;
+  currentOrderStatus: string;
+  expectedOrderStatus: string;
+  slaBreachDetails: string;
+  slaDeadlineAt: string;
+  senderName: string;
+  remarks: string;
+  status: "pending_admin_review" | "resolved";
+  resolvedByName: string | null;
+  resolutionNote: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LiveOrderSlaEscalationMessage = {
+  id: string;
+  escalationId: string;
+  senderRole: "operations" | "admin";
+  senderName: string;
+  message: string;
+  createdAt: string;
+};
+
 export type LiveOrderSlaAlert = {
   id: string;
   orderId: string;
@@ -1863,6 +1892,9 @@ export type LiveOrderSlaAlert = {
   milestone: string;
   deadlineAt: string;
   currentStatus: string;
+  expectedStatus: string;
+  overdueMinutes: number;
+  overdueLabel: string;
   status: "open" | "resolved" | "superseded";
   breachedAt: string;
   resolvedAt: string | null;
@@ -1870,27 +1902,106 @@ export type LiveOrderSlaAlert = {
   scheduledDate: string;
   scheduledSlot: string;
   messages: LiveOrderSlaMessage[];
+  escalationStatus: "not_escalated" | "pending_admin_review" | "resolved";
+  escalations: LiveOrderSlaEscalation[];
+  escalationMessages: LiveOrderSlaEscalationMessage[];
 };
+
+export type LiveMonitoredSlaOrder = {
+  id: string;
+  orderNumber: string;
+  vendorId: string;
+  vendorName: string;
+  status: string;
+  fulfilmentMode: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  createdAt: string;
+  openBreaches: number;
+  totalBreaches: number;
+  withinSla: boolean;
+  nextMilestone: string | null;
+  nextDeadlineAt: string | null;
+};
+
+export type LiveOrderSlaSummary = {
+  totalOrders: number;
+  withinSla: number;
+  openBreaches: number;
+  resolvedBreaches: number;
+  delayedPreparation: number;
+  delayedReadiness: number;
+  delayedDelivery: number;
+  delayedCompletion: number;
+  escalationsSent: number;
+  pendingEscalations: number;
+  resolvedEscalations: number;
+};
+
+export type OrderSlaFilterKey =
+  | "open_breaches"
+  | "resolved_breaches"
+  | "all_alerts"
+  | "total_orders"
+  | "within_sla"
+  | "delayed_prepare"
+  | "delayed_ready"
+  | "delayed_dispatch"
+  | "delayed_complete"
+  | "escalations_total"
+  | "escalations_pending"
+  | "escalations_resolved";
 
 export type LiveOrderSlaPage = {
   alerts: LiveOrderSlaAlert[];
+  monitoredOrders: LiveMonitoredSlaOrder[];
   total: number;
   openCount: number;
   resolvedCount: number;
+  canEscalate: boolean;
+  canResolveEscalations: boolean;
+  summary: LiveOrderSlaSummary;
 };
 
-export async function loadLiveOrderSlaAlerts(input: { includeHistory: boolean; offset: number; vendorSearch?: string }): Promise<LiveOrderSlaPage> {
+const EMPTY_SLA_SUMMARY: LiveOrderSlaSummary = {
+  totalOrders: 0,
+  withinSla: 0,
+  openBreaches: 0,
+  resolvedBreaches: 0,
+  delayedPreparation: 0,
+  delayedReadiness: 0,
+  delayedDelivery: 0,
+  delayedCompletion: 0,
+  escalationsSent: 0,
+  pendingEscalations: 0,
+  resolvedEscalations: 0,
+};
+
+export async function loadLiveOrderSlaAlerts(input: { includeHistory: boolean; offset: number; vendorSearch?: string; filter?: OrderSlaFilterKey }): Promise<LiveOrderSlaPage> {
   const result = await commerceRequest({ action: "list_order_sla_alerts", ...input });
+  const rawSummary = (result.summary && typeof result.summary === "object") ? (result.summary as Partial<LiveOrderSlaSummary>) : {};
   return {
     alerts: Array.isArray(result.alerts) ? result.alerts as LiveOrderSlaAlert[] : [],
+    monitoredOrders: Array.isArray(result.monitoredOrders) ? result.monitoredOrders as LiveMonitoredSlaOrder[] : [],
     total: Number(result.total || 0),
     openCount: Number(result.openCount || 0),
     resolvedCount: Number(result.resolvedCount || 0),
+    canEscalate: Boolean(result.canEscalate),
+    canResolveEscalations: Boolean(result.canResolveEscalations),
+    summary: { ...EMPTY_SLA_SUMMARY, ...rawSummary },
   };
 }
 
 export async function sendLiveOrderSlaVendorMessage(input: { alertId: string; message: string }) {
   return commerceRequest({ action: "send_order_sla_vendor_message", ...input });
+}
+
+export async function escalateLiveOrderSlaAlert(input: { alertId: string; remarks: string }) {
+  return commerceRequest({ action: "escalate_order_sla_alert", ...input });
+}
+
+export async function resolveLiveOrderSlaEscalation(input: { escalationId: string; resolutionNote?: string }) {
+  return commerceRequest({ action: "resolve_order_sla_escalation", ...input });
 }
 
 export async function createLiveScheduledCheckout(input: {

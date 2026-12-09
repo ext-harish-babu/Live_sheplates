@@ -200,6 +200,18 @@ export function resolveNotificationTarget(
     };
   }
 
+  // 0. ORDER SLA ALERTS & ESCALATIONS
+  if (["order_sla", "order_sla_escalation", "order_sla_message"].includes(type) || item.entityType === "order_sla_alert") {
+    const view = module === "operations" || module === "admin" ? "Order SLA dashboard" : "Orders";
+    return {
+      module,
+      view,
+      targetId,
+      targetType: "order_sla_alert",
+      url: buildNotificationUrl(view),
+    };
+  }
+
   // 1. ORDERS & DELIVERY
   if (["order_assigned", "order_status_changed", "order_new", "delivery_location_updated"].includes(type)) {
     const view = "Orders";

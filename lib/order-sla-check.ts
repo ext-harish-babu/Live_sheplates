@@ -1,7 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getOrderSlaDeadlines, isOrderSlaMilestoneSatisfied } from "@/lib/order-sla.mjs";
+import {
+  extractBaseSlotName,
+  getOrderSlaDeadlines,
+  isOrderEligibleForNewSlaAlerts,
+  isOrderSlaMilestoneSatisfied,
+  istDateKey,
+  shiftIstDateKey,
+} from "@/lib/order-sla.mjs";
 
-type OrderRow = {
+export type SlaOrderRow = {
   id: string;
   order_number: string;
   vendor_id: string;
@@ -12,7 +19,7 @@ type OrderRow = {
   created_at: string;
 };
 
-type SlotRow = {
+export type SlaSlotRow = {
   vendor_id: string;
   slot_name: string;
   start_time: string;
@@ -29,40 +36,66 @@ type OpenAlert = {
 const milestones = ["accept", "prepare", "ready", "dispatch", "complete"] as const;
 type Milestone = (typeof milestones)[number];
 
-function configuredSlot(order: OrderRow, slots: SlotRow[]) {
-  const label = order.scheduled_slot.trim().toLowerCase();
-  return slots.find((slot) => slot.vendor_id === order.vendor_id && slot.slot_name.trim().toLowerCase() === label);
+export function configuredSlot(order: Pick<SlaOrderRow, "vendor_id" | "scheduled_slot">, slots: SlaSlotRow[]) {
+  const rawLabel = String(order.scheduled_slot || "").trim().toLowerCase();
+  const baseLabel = extractBaseSlotName(order.scheduled_slot).toLowerCase();
+  return slots.find((slot) => {
+    if (slot.vendor_id !== order.vendor_id) return false;
+    const candidate = slot.slot_name.trim().toLowerCase();
+    return candidate === rawLabel || (Boolean(baseLabel) && candidate === baseLabel);
+  });
+}
+
+async function updateAlertsInChunks(
+  admin: SupabaseClient,
+  ids: string[],
+  patch: Record<string, unknown>,
+) {
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const chunk = ids.slice(offset, offset + 100);
+    const updated = await admin.from("order_sla_alerts").update(patch).in("id", chunk);
+    if (updated.error) throw updated.error;
+  }
 }
 
 export async function runOrderSlaCheck(admin: SupabaseClient) {
+  const now = Date.now();
+  const cutoffDate = shiftIstDateKey(istDateKey(now), -1);
+  const recentCreatedIso = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString();
+
   const loadOrders = async () => {
-    const rows: OrderRow[] = [];
+    const rows: SlaOrderRow[] = [];
     const statuses = ["awarded", "confirmed", "preparing", "ready", "ready_for_pickup", "out_for_delivery"];
     for (let offset = 0; ; offset += 500) {
-      const result = await admin.from("orders")
+      let query = admin.from("orders")
         .select("id,order_number,vendor_id,fulfilment_mode,scheduled_date,scheduled_slot,status,created_at")
         .in("status", statuses)
-        .order("created_at", { ascending: true })
-        .range(offset, offset + 499);
+        .order("created_at", { ascending: true });
+      if (cutoffDate) {
+        query = query.or(`scheduled_date.gte.${cutoffDate},created_at.gte.${recentCreatedIso}`);
+      }
+      const result = await query.range(offset, offset + 499);
       if (result.error) throw result.error;
-      const page = (result.data || []) as OrderRow[];
+      const page = (result.data || []) as SlaOrderRow[];
       rows.push(...page);
       if (page.length < 500) break;
     }
     return rows;
   };
+
   const loadSlots = async () => {
-    const rows: SlotRow[] = [];
+    const rows: SlaSlotRow[] = [];
     for (let offset = 0; ; offset += 500) {
       const result = await admin.from("vendor_delivery_slots").select("vendor_id,slot_name,start_time,end_time")
         .eq("is_active", true).range(offset, offset + 499);
       if (result.error) throw result.error;
-      const page = (result.data || []) as SlotRow[];
+      const page = (result.data || []) as SlaSlotRow[];
       rows.push(...page);
       if (page.length < 500) break;
     }
     return rows;
   };
+
   const loadOpenAlerts = async () => {
     const rows: OpenAlert[] = [];
     for (let offset = 0; ; offset += 500) {
@@ -75,15 +108,28 @@ export async function runOrderSlaCheck(admin: SupabaseClient) {
     }
     return rows;
   };
+
   const [orders, slots, openAlerts] = await Promise.all([loadOrders(), loadSlots(), loadOpenAlerts()]);
 
   const orderById = new Map(orders.map((order) => [order.id, order]));
+  const missingAlertOrderIds = [...new Set(openAlerts.map((alert) => alert.order_id).filter((id) => !orderById.has(id)))];
+  for (let offset = 0; offset < missingAlertOrderIds.length; offset += 200) {
+    const chunk = missingAlertOrderIds.slice(offset, offset + 200);
+    const result = await admin.from("orders")
+      .select("id,order_number,vendor_id,fulfilment_mode,scheduled_date,scheduled_slot,status,created_at")
+      .in("id", chunk);
+    if (result.error) throw result.error;
+    for (const row of (result.data || []) as SlaOrderRow[]) {
+      orderById.set(row.id, row);
+    }
+  }
+
   const deadlinesByOrder = new Map<string, ReturnType<typeof getOrderSlaDeadlines>>();
   const dueAlerts: Array<{ order_id: string; milestone: Milestone; deadline_at: string }> = [];
   let ordersWithoutSlot = 0;
-  const now = Date.now();
 
   for (const order of orders) {
+    if (!isOrderEligibleForNewSlaAlerts(order, now)) continue;
     const deadlines = getOrderSlaDeadlines(order, configuredSlot(order, slots));
     deadlinesByOrder.set(order.id, deadlines);
     if (!deadlines) continue;
@@ -110,23 +156,27 @@ export async function runOrderSlaCheck(admin: SupabaseClient) {
       alertsToResolve.push(alert.id);
       continue;
     }
-    const deadlines = deadlinesByOrder.get(order.id);
-    const expected = deadlines?.[alert.milestone as Milestone];
-    if (!expected || Math.abs(expected.getTime() - new Date(alert.deadline_at).getTime()) > 1000) {
-      alertsToSupersede.push(alert.id);
-    } else if (isOrderSlaMilestoneSatisfied(order.status, order.fulfilment_mode, alert.milestone)) {
+    if (isOrderSlaMilestoneSatisfied(order.status, order.fulfilment_mode, alert.milestone)) {
       alertsToResolve.push(alert.id);
+      continue;
+    }
+    let deadlines = deadlinesByOrder.get(order.id);
+    if (deadlines === undefined) {
+      deadlines = getOrderSlaDeadlines(order, configuredSlot(order, slots));
+      deadlinesByOrder.set(order.id, deadlines);
+    }
+    const expected = deadlines?.[alert.milestone as Milestone];
+    if (!expected || Math.abs(expected.getTime() - new Date(alert.deadline_at).getTime()) > 60_000) {
+      alertsToSupersede.push(alert.id);
     }
   }
 
   const nowIso = new Date().toISOString();
   if (alertsToResolve.length) {
-    const updated = await admin.from("order_sla_alerts").update({ status: "resolved", resolved_at: nowIso }).in("id", alertsToResolve);
-    if (updated.error) throw updated.error;
+    await updateAlertsInChunks(admin, alertsToResolve, { status: "resolved", resolved_at: nowIso });
   }
   if (alertsToSupersede.length) {
-    const updated = await admin.from("order_sla_alerts").update({ status: "superseded", resolved_at: nowIso }).in("id", alertsToSupersede);
-    if (updated.error) throw updated.error;
+    await updateAlertsInChunks(admin, alertsToSupersede, { status: "superseded", resolved_at: nowIso });
   }
 
   return {

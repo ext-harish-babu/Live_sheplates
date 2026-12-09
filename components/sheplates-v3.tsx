@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 /* eslint-disable @next/next/no-img-element */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable react-hooks/set-state-in-effect */
@@ -55,6 +55,7 @@ import { VendorQrCode } from "@/components/vendor-qr-code";
 import { P0VendorManagement } from "@/components/p0-vendor-management";
 import { P0UpgradeAcceptance } from "@/components/p0-upgrade-acceptance";
 import { OrderSlaDashboard } from "@/components/admin/order-sla-dashboard";
+import { deriveSlotPeriodName, isSlotPeriodMismatched } from "@/lib/order-sla.mjs";
 
 import { categories, categoryVisual } from "@/lib/sheplates-data";
 import {
@@ -9288,7 +9289,11 @@ export function slotsOverlap(startA: string, endA: string, startB: string, endB:
 }
 
 export function formatSlotLabel(slot: VendorDeliverySlot): string {
-  return `${slot.slotName} (${formatTime12(slot.startTime)} - ${formatTime12(slot.endTime)})`;
+  const name = slot.slotName.trim();
+  const displayName = isSlotPeriodMismatched(name, timeToMinutes(slot.startTime))
+    ? deriveSlotPeriodName(timeToMinutes(slot.startTime))
+    : name;
+  return `${displayName} (${formatTime12(slot.startTime)} - ${formatTime12(slot.endTime)})`;
 }
 
 export function validateDeliverySlot({
@@ -9313,6 +9318,12 @@ export function validateDeliverySlot({
   if (timeToMinutes(endTime) <= timeToMinutes(startTime)) {
     return { valid: false, error: "End time must be later than start time." };
 }
+  if (isSlotPeriodMismatched(name, timeToMinutes(startTime))) {
+    return {
+      valid: false,
+      error: `Slot name "${name}" does not match ${formatTime12(startTime)}. Use "${deriveSlotPeriodName(timeToMinutes(startTime))}" or a custom label.`,
+    };
+  }
   const duplicate = existingSlots.find(
     (s) => s.id !== slotId && s.slotName.trim().toLowerCase() === name.toLowerCase()
           );
