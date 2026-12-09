@@ -105,6 +105,7 @@ import {
 import {
   dropDisplayStatus, discountPercent, claimedPercent, formatCountdown, foodDropSchedule, nextFoodDropWindow,
   validateFoodDropUnits, validateFoodDropEditUnits,
+  isFoodDropPickupOrder, isOrderPaidOrFoodDropPickup, isServerFoodDropPickup,
   type FoodDrop, type FoodDropClaim,
 } from "@/lib/food-drops";
 import { calculateBillingSummary, INVOICE_LABELS, normalizeGstMode, settlementFor, commissionPercentFor, type BillingSummary } from "@/lib/billing";
@@ -945,9 +946,7 @@ function liveOrderStatus(value: unknown): Order["status"] {
 }
 /** A Food Drop order is claimed and collected at the store, so it belongs in Orders from the moment it is claimed (it is paid at pick-up). */
 function isFoodDropOrderRow(order: Order) {
-  if (order.paymentProvider === "food_drop_pickup") return true;
-  if (order.status === "Awaiting payment") return false;
-  return Boolean(order.foodDropId || order.verificationCode || /^food drop/i.test(order.description));
+  return isFoodDropPickupOrder(order);
 }
 function livePaymentStatus(payments: unknown, orderStatus?: unknown): Order["payment"] {
   const rows = Array.isArray(payments) ? payments as Array<Record<string, unknown>> : [];
@@ -982,7 +981,13 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
     const existing = current.orders.find((o) => o.id === String(row.id));
     const payRef = firstPayment?.provider_reference ? String(firstPayment.provider_reference) : undefined;
     const parsedCode = payRef && payRef.startsWith("FOOD_DROP_CODE:") ? payRef.replace("FOOD_DROP_CODE:", "") : undefined;
-    const isFoodDropOrder = items.some((it) => /food drop/i.test(String(it.product_name || ""))) || Boolean(existing?.foodDropId) || Boolean(parsedCode);
+    const isFoodDropOrder = isServerFoodDropPickup({
+      scheduleId: row.schedule_id ? String(row.schedule_id) : undefined,
+      orderStatus: row.status ? String(row.status) : undefined,
+      paymentProvider: firstPayment?.provider ? String(firstPayment.provider) : undefined,
+      paymentReference: payRef,
+      itemNames: items.map((it) => String(it.product_name || "")),
+    });
     // A schedule is paid once for ALL its deliveries, but its order row only holds the first delivery. While it waits for payment, the amount to show
     // (and to pay) is the payment's own amount: the sum the server worked out. Showing the first delivery alone made the cart, the pay screen and
     // Razorpay disagree.
@@ -1004,7 +1009,7 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
       cancellationFee: Number(row.cancellation_fee || 0),
       orderNumber: row.order_number ? String(row.order_number) : undefined,
       paymentReference: payRef,
-      paymentProvider: isFoodDropOrder ? "food_drop_pickup" : (firstPayment?.provider ? String(firstPayment.provider) : undefined),
+      paymentProvider: isFoodDropOrder ? "food_drop_pickup" : (firstPayment?.provider ? String(firstPayment.provider) : existing?.paymentProvider),
       createdAt: row.created_at ? String(row.created_at) : (existing?.createdAt || undefined),
       items: items.map((it) => ({
         name: String(it.product_name || "Item"),
@@ -1040,11 +1045,8 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
   if (session.role === "vendor") {
     const today = todayISO();
     orders = orders.filter((o) => {
-      const isPaid = o.payment === "Paid" && o.status !== "Awaiting payment";
-      const isFoodDrop = Boolean(o.foodDropId) || o.paymentProvider === "food_drop_pickup";
-      if (!isPaid && !isFoodDrop) return false;
-      if (o.status === "Awaiting payment" || o.status === "Payment failed" || o.status === "Expired") return false;
-      if (o.date && o.date < today && !isPaid) return false;
+      if (!isOrderPaidOrFoodDropPickup(o)) return false;
+      if (o.date && o.date < today && o.payment !== "Paid") return false;
       return true;
       });
 }
@@ -2106,7 +2108,7 @@ export function SheplatesV3() {
 }
   const openTicketCount = state.tickets.filter((t) => t.status !== "Resolved").length;
   const staffCounts: Record<string, number> = role === "vendor"
-    ? { Orders: state.orders.filter((o) => o.status === "Scheduled" && vendorFor(state, session)?.id === o.vendorId && (o.payment === "Paid" || Boolean(o.foodDropId) || o.paymentProvider === "food_drop_pickup")).length }
+    ? { Orders: state.orders.filter((o) => o.status === "Scheduled" && vendorFor(state, session)?.id === o.vendorId && isOrderPaidOrFoodDropPickup(o)).length }
     : role === "operations"
       ? { "Vendor verification": state.vendors.filter((v) => v.vendorKind !== "p0_connect" && ["Submitted", "Under review"].includes(v.verification)).length, "Ticket centre": openTicketCount, Cancellations: state.cancellations.filter((x) => x.status === "Awaiting operations").length }
       : role === "admin" ? { "Vendor verification": state.vendors.filter((v) => v.vendorKind !== "p0_connect" && ["Submitted", "Under review"].includes(v.verification)).length, "Ticket centre": openTicketCount, Cancellations: state.cancellations.filter((x) => x.status === "Awaiting operations").length } : {};
@@ -3705,6 +3707,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
         mode,
         status: "Awaiting payment",
         payment: "Pending",
+        paymentProvider: "checkout",
         items: [{
           name: foodDrop ? `${foodDrop.title} (Preorder)` : scheduledProduct.name,
           quantity,
@@ -5996,7 +5999,7 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
   if (active === "Settlements") return <VendorSettlements vendor={vendor} state={state} />;
   if (active === "Ticket centre") return <TicketCentre session={session} state={state} setState={setState} vendor={vendor} />;
   const products = state.products.filter((x) => x.vendorId === vendor.id);
-  const isPaidOrFoodDrop = (o: Order) => (o.payment === "Paid" && o.status !== "Awaiting payment") || Boolean(o.foodDropId) || o.paymentProvider === "food_drop_pickup";
+  const isPaidOrFoodDrop = (o: Order) => isOrderPaidOrFoodDropPickup(o);
   const isScheduleActiveForVendor = (o: Order) => {
     if (!o.scheduleId) return true;
     const sched = state.schedules.find((s) => s.id === o.scheduleId);
@@ -6576,7 +6579,7 @@ type TimelineStep = {
 
 function getOrderTimeline(order: Order): TimelineStep[] {
   const isPickup = order.mode === "Self pickup";
-  const isFoodDrop = Boolean(order.foodDropId || order.paymentProvider === "food_drop_pickup");
+  const isFoodDrop = isFoodDropPickupOrder(order);
 
   const stages: { key: string; label: string; captions?: Partial<Record<TimelineStep["state"], string>> }[] = isFoodDrop
     ? [
@@ -6955,7 +6958,7 @@ function OrderDetailsDialog({
       setLiveCodeData({ loading: false });
         return;
 }
-    const isFoodDrop = Boolean(order.foodDropId) || Boolean(order.verificationCode) || /food drop/i.test(order.description || "");
+    const isFoodDrop = isFoodDropPickupOrder(order);
     const isThirdParty = order.mode === "Third-party delivery";
     if (isFoodDrop || isThirdParty || !isOrderCodeVisibleToCustomer(order.status, order.mode)) {
       setLiveCodeData({ loading: false });
@@ -7394,7 +7397,7 @@ function OrderTrackingDialog({
 
 function CustomerVerificationCodeBox({ order }: { order: Order }) {
   const [codeData, setCodeData] = useState<{ code?: string; label?: string; loading: boolean }>({ loading: false });
-    const isFoodDrop = Boolean(order.foodDropId) || Boolean(order.verificationCode) || /food drop/i.test(order.description || "");
+    const isFoodDrop = isFoodDropPickupOrder(order);
     const isThirdParty = order.mode === "Third-party delivery";
   const visible = !isFoodDrop && !isThirdParty && isOrderCodeVisibleToCustomer(order.status, order.mode);
 
@@ -7719,7 +7722,7 @@ function CustomerOrderCard({
 }
 
 function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; scope: "customer" | "vendor" | "operations"; vendor?: Vendor }) {
-  const isPaidOrFoodDrop = (x: Order) => (x.payment === "Paid" && x.status !== "Awaiting payment") || Boolean(x.foodDropId) || x.paymentProvider === "food_drop_pickup";
+  const isPaidOrFoodDrop = (x: Order) => isOrderPaidOrFoodDropPickup(x);
   const isScheduleActiveForVendor = (x: Order) => {
     if (!x.scheduleId) return true;
     const sched = state.schedules.find((s) => s.id === x.scheduleId);
@@ -8010,7 +8013,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const thirdPartyDelivery = state.thirdPartyDeliveries.find((request) => request.orderId === order.id);
         const available = state.staff.filter((item) => item.vendorId === order.vendorId && item.active);
         const product = order.productId ? state.products.find((item) => item.id === order.productId) : undefined;
-        const isFoodDrop = Boolean(order.foodDropId) || Boolean(order.verificationCode) || /food drop/i.test(order.description);
+        const isFoodDrop = isFoodDropPickupOrder(order);
         const details = [
           ["Delivery", <Fragment key="delivery"><span>{order.date}</span><span className="mt-1 block text-xs font-semibold text-stone-600">{order.slot}</span></Fragment>],
           ["Items", <span className="font-bold" key="items">{order.quantity} × {orderItemLabel(product?.name, order.description)}</span>],
@@ -13659,7 +13662,7 @@ function scopedContext(session: DemoSession, state: V3State) {
 };
   if (session.role === "vendor") {
   const vendor = vendorFor(state, session);
-  const isPaidOrFoodDrop = (x: Order) => (x.payment === "Paid" && x.status !== "Awaiting payment") || Boolean(x.foodDropId) || x.paymentProvider === "food_drop_pickup";
+  const isPaidOrFoodDrop = (x: Order) => isOrderPaidOrFoodDropPickup(x);
   const isScheduleActiveForVendor = (x: Order) => {
     if (!x.scheduleId) return true;
     const sched = state.schedules.find((s) => s.id === x.scheduleId);
