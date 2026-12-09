@@ -58,9 +58,9 @@ test("Customer Orders Redesign - Code and Logic Verification", async (t) => {
     assert.ok(content.includes("function getOrderTimeline(order: Order): TimelineStep[]"), "getOrderTimeline function should be present");
 
     function getOrderTimelineSim(order) {
-      const isPickup = order.mode === "Self pickup";
+      const isPickup = order.mode !== "Vendor delivery";
       const step3Label = isPickup ? "Ready for Pickup" : "Out for Delivery";
-      const step4Label = isPickup ? "Picked Up" : "Delivered";
+      const step4Label = order.mode === "Third-party delivery" ? "Picked up by third party for user" : isPickup ? "Picked up by user" : "Delivered";
 
       if (order.status === "Cancelled" || order.status === "Cancellation requested") {
         return [
@@ -70,7 +70,7 @@ test("Customer Orders Redesign - Code and Logic Verification", async (t) => {
           { key: "delivered", label: step4Label, state: "upcoming" },
         ];
       }
-      if (order.status === "Delivered" || order.status === "Completed") {
+      if (order.status === "Delivered" || order.status === "Completed" || order.status === "Order Completed") {
         return [
           { key: "placed", label: "Order Placed", state: "completed" },
           { key: "confirmed", label: "Vendor Confirmed", state: "completed" },
@@ -119,7 +119,10 @@ test("Customer Orders Redesign - Code and Logic Verification", async (t) => {
     const pickupOrder = { status: "Preparing", mode: "Self pickup" };
     const pickupSteps = getOrderTimelineSim(pickupOrder);
     assert.equal(pickupSteps[2].label, "Ready for Pickup");
-    assert.equal(pickupSteps[3].label, "Picked Up");
+    assert.equal(pickupSteps[3].label, "Picked up by user");
+    const thirdPartySteps = getOrderTimelineSim({ status: "Order Completed", mode: "Third-party delivery" });
+    assert.equal(thirdPartySteps[3].label, "Picked up by third party for user");
+    assert.ok(thirdPartySteps.every((s) => s.state === "completed"));
   });
 });
 

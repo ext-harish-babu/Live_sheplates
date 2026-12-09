@@ -20,8 +20,10 @@ import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
 import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
 import { staffGuard } from "@/lib/staff-guard";
 import { outletCertificationProblem } from "@/lib/vendor-compliance";
+import { runOrderSlaCheck } from "@/lib/order-sla-check";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
+const pickupAttempts = new Map<string, { count: number; since: number }>();
 
 function clients(request: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -365,6 +367,125 @@ export async function POST(request: Request) {
   const action = String(body.action || "");
   const { admin, profile } = ctx;
   try {
+    if (action === "list_order_sla_alerts") {
+      if (profile.role !== "admin" && profile.role !== "operations") return NextResponse.json({ error: "Operations or Super Admin access required." }, { status: 403 });
+      if (!canRead({ role: profile.role, team: profile.staff_team, active: profile.staff_active }, "orders")) {
+        return NextResponse.json({ error: "Your team does not have access to order monitoring." }, { status: 403 });
+      }
+      await runOrderSlaCheck(admin);
+      const includeMessages = profile.role === "admin";
+      const offset = Math.max(0, Math.min(100_000, Math.floor(Number(body.offset) || 0)));
+      const includeHistory = body.includeHistory === true;
+      const vendorSearch = String(body.vendorSearch || "").trim().slice(0, 100);
+      let matchingVendorIds: string[] | null = null;
+      if (vendorSearch) {
+        const searchPattern = vendorSearch.replace(/[\\%_]/g, "\\$&");
+        matchingVendorIds = [];
+        for (let vendorOffset = 0; ; vendorOffset += 500) {
+          const vendorsResult = await admin.from("vendors").select("id")
+            .ilike("name", `%${searchPattern}%`)
+            .range(vendorOffset, vendorOffset + 499);
+          if (vendorsResult.error) throw vendorsResult.error;
+          const page = vendorsResult.data || [];
+          matchingVendorIds.push(...page.map((vendor) => String(vendor.id)));
+          if (page.length < 500) break;
+        }
+        if (!matchingVendorIds.length) {
+          return NextResponse.json({ total: 0, openCount: 0, resolvedCount: 0, alerts: [] });
+        }
+      }
+      let alertsQuery = admin.from("order_sla_alerts")
+        .select("id,order_id,vendor_id,milestone,deadline_at,current_status,status,breached_at,resolved_at", { count: "exact" })
+        .order("breached_at", { ascending: false, nullsFirst: false });
+      if (!includeHistory) alertsQuery = alertsQuery.eq("status", "open");
+      let openCountQuery = admin.from("order_sla_alerts").select("id", { count: "exact", head: true }).eq("status", "open");
+      let resolvedCountQuery = admin.from("order_sla_alerts").select("id", { count: "exact", head: true }).eq("status", "resolved");
+      if (matchingVendorIds) {
+        alertsQuery = alertsQuery.in("vendor_id", matchingVendorIds);
+        openCountQuery = openCountQuery.in("vendor_id", matchingVendorIds);
+        resolvedCountQuery = resolvedCountQuery.in("vendor_id", matchingVendorIds);
+      }
+      const [alertsResult, openCountResult, resolvedCountResult] = await Promise.all([
+        alertsQuery.range(offset, offset + 99),
+        openCountQuery,
+        resolvedCountQuery,
+      ]);
+      if (alertsResult.error) throw alertsResult.error;
+      if (openCountResult.error) throw openCountResult.error;
+      if (resolvedCountResult.error) throw resolvedCountResult.error;
+      const rows = alertsResult.data || [];
+      const orderIds = [...new Set(rows.map((row) => String(row.order_id)))];
+      const vendorIds = [...new Set(rows.map((row) => String(row.vendor_id)))];
+      const alertIds = rows.map((row) => String(row.id));
+      const [ordersResult, vendorsResult, messagesResult] = await Promise.all([
+        orderIds.length ? admin.from("orders").select("id,order_number,status,fulfilment_mode,scheduled_date,scheduled_slot").in("id", orderIds) : Promise.resolve({ data: [], error: null }),
+        vendorIds.length ? admin.from("vendors").select("id,name").in("id", vendorIds) : Promise.resolve({ data: [], error: null }),
+        includeMessages && alertIds.length ? admin.from("order_sla_vendor_messages").select("id,alert_id,sender_id,message,created_at").in("alert_id", alertIds).order("created_at", { ascending: true }) : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (ordersResult.error) throw ordersResult.error;
+      if (vendorsResult.error) throw vendorsResult.error;
+      if (messagesResult.error) throw messagesResult.error;
+      const senderIds = [...new Set((messagesResult.data || []).map((message) => String(message.sender_id)))];
+      const sendersResult = senderIds.length
+        ? await admin.from("profiles").select("id,full_name").in("id", senderIds)
+        : { data: [], error: null };
+      if (sendersResult.error) throw sendersResult.error;
+      const orderMap = new Map((ordersResult.data || []).map((order) => [String(order.id), order]));
+      const vendorMap = new Map((vendorsResult.data || []).map((vendor) => [String(vendor.id), vendor.name]));
+      const senderMap = new Map((sendersResult.data || []).map((sender) => [String(sender.id), sender.full_name]));
+      const messagesByAlert = new Map<string, Array<Record<string, unknown>>>();
+      for (const message of messagesResult.data || []) {
+        const key = String(message.alert_id);
+        const list = messagesByAlert.get(key) || [];
+        list.push({
+          id: String(message.id),
+          message: String(message.message),
+          createdAt: String(message.created_at),
+          senderName: String(senderMap.get(String(message.sender_id)) || "Admin"),
+        });
+        messagesByAlert.set(key, list);
+      }
+      return NextResponse.json({
+        total: alertsResult.count || 0,
+        openCount: openCountResult.count || 0,
+        resolvedCount: resolvedCountResult.count || 0,
+        alerts: rows.map((alert) => {
+          const order = orderMap.get(String(alert.order_id));
+          return {
+            id: String(alert.id),
+            orderId: String(alert.order_id),
+            orderNumber: String(order?.order_number || alert.order_id),
+            vendorId: String(alert.vendor_id),
+            vendorName: String(vendorMap.get(String(alert.vendor_id)) || "Vendor"),
+            milestone: String(alert.milestone),
+            deadlineAt: String(alert.deadline_at),
+            currentStatus: String(alert.current_status),
+            status: String(alert.status),
+            breachedAt: String(alert.breached_at),
+            resolvedAt: alert.resolved_at ? String(alert.resolved_at) : null,
+            fulfilmentMode: String(order?.fulfilment_mode || ""),
+            scheduledDate: String(order?.scheduled_date || ""),
+            scheduledSlot: String(order?.scheduled_slot || ""),
+            messages: messagesByAlert.get(String(alert.id)) || [],
+          };
+        }),
+      });
+    }
+
+    if (action === "send_order_sla_vendor_message") {
+      if (profile.role !== "admin") return NextResponse.json({ error: "Super Admin access required." }, { status: 403 });
+      const alertId = String(body.alertId || "");
+      const message = String(body.message || "").trim();
+      if (!alertId) return NextResponse.json({ error: "Choose an SLA alert first." }, { status: 400 });
+      if (message.length < 1 || message.length > 2000) return NextResponse.json({ error: "Message must be between 1 and 2000 characters." }, { status: 400 });
+      const sent = await admin.rpc("send_order_sla_vendor_message", {
+        p_alert_id: alertId,
+        p_sender_id: profile.id,
+        p_message: message,
+      });
+      if (sent.error) throw sent.error;
+      return NextResponse.json({ ok: true, id: (sent.data as { id?: string } | null)?.id || null });
+    }
     if (action === "sync_cart") {
       if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
       const requested = Array.isArray(body.items) ? body.items.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object")) : [];
@@ -826,7 +947,7 @@ export async function POST(request: Request) {
       if (order.vendor_id !== profile.vendor_id) return NextResponse.json({ error: "This order belongs to another store." }, { status: 403 });
       const pay = (order.payments || []).find((row) => row.provider === "food_drop_pickup");
       if (!pay?.provider_reference?.startsWith("FOOD_DROP_CODE:")) return NextResponse.json({ error: "This is not a Food Drop order." }, { status: 400 });
-      if (["completed", "delivered", "cancelled"].includes(order.status)) return NextResponse.json({ error: "This order has already been closed." }, { status: 409 });
+      if (["completed", "order_completed", "delivered", "cancelled"].includes(order.status)) return NextResponse.json({ error: "This order has already been closed." }, { status: 409 });
       const tries = pickupAttempts.get(orderId) || { count: 0, since: Date.now() };
       if (Date.now() - tries.since > 30 * 60_000) { tries.count = 0; tries.since = Date.now(); }
       if (tries.count >= 5) return NextResponse.json({ error: "Too many wrong codes. Try again in 30 minutes or contact Operations." }, { status: 429 });
@@ -860,7 +981,7 @@ export async function POST(request: Request) {
 
       const secret = orderCodeSecret();
       const isThirdParty = String(order.fulfilment_mode || "").toLowerCase().includes("third_party");
-      let orderUpdatePayload: Record<string, unknown> = { status: "confirmed", updated_at: new Date().toISOString() };
+      let orderUpdatePayload: Record<string, unknown> = { status: "awarded", updated_at: new Date().toISOString() };
       if (!isThirdParty && secret) {
         try {
           const code = generateOrderVerificationCode();
@@ -879,7 +1000,7 @@ export async function POST(request: Request) {
 
       let orderUpdate = await admin.from("orders").update(orderUpdatePayload).eq("id", order.id);
       if (orderUpdate.error && /verification_code/i.test(orderUpdate.error.message || "")) {
-        orderUpdate = await admin.from("orders").update({ status: "confirmed", updated_at: new Date().toISOString() }).eq("id", order.id);
+        orderUpdate = await admin.from("orders").update({ status: "awarded", updated_at: new Date().toISOString() }).eq("id", order.id);
       }
       if (orderUpdate.error) throw orderUpdate.error;
       if (order.schedule_id) await admin.from("product_schedules").update({ status: "active", updated_at: new Date().toISOString() }).eq("id", order.schedule_id).eq("status", "awaiting_payment");
@@ -914,8 +1035,8 @@ export async function POST(request: Request) {
         await admin.from("payments").insert({ order_id: created.data.id, customer_id: profile.id, amount: 0, status: "paid", provider: "schedule_prepaid", provider_reference: `COVERED-${order.id}` });
       }
       const { data: vendor } = await admin.from("vendors").select("owner_id,name").eq("id", order.vendor_id).maybeSingle();
-      if (vendor?.owner_id) await admin.from("notifications").insert({ recipient_id: vendor.owner_id, kind: "new_order", title: "New paid order", body: `${order.order_number} is confirmed for ${order.scheduled_date}.`, entity_type: "order", entity_id: order.id });
-      await admin.from("notifications").insert({ recipient_id: profile.id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is confirmed and has been sent to the vendor.`, entity_type: "order", entity_id: order.id });
+      if (vendor?.owner_id) await admin.from("notifications").insert({ recipient_id: vendor.owner_id, kind: "new_order", title: "New paid order", body: `${order.order_number} is paid and waiting for your acceptance for ${order.scheduled_date}.`, entity_type: "order", entity_id: order.id });
+      await admin.from("notifications").insert({ recipient_id: profile.id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is paid and has been sent to the vendor for acceptance.`, entity_type: "order", entity_id: order.id });
       await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", profile.id).eq("template_key", "payment_reminder").contains("payload", { orderId: order.id }).eq("status", "queued");
       return NextResponse.json({ ok: true, snapshot: await commerceSnapshot(ctx) });
     }
@@ -993,7 +1114,7 @@ export async function POST(request: Request) {
         const failure = messages[String(result?.error || "")] || { message: "The delivery code could not be verified.", status: 409 };
         return NextResponse.json({ error: failure.message }, { status: failure.status });
       }
-      return NextResponse.json({ ok: true, status: "delivered" });
+      return NextResponse.json({ ok: true, status: "order_completed" });
     }
 
     if (action === "notify_nutrition_review") {
@@ -1029,7 +1150,7 @@ export async function POST(request: Request) {
       if (reason.length < 5) return NextResponse.json({ error: "Give the reason for cancelling this order (at least a few words). It is kept in the audit log." }, { status: 400 });
       const { data: order } = await admin.from("orders").select("id,order_number,customer_id,vendor_id,status,customer_total,payments(id,status,amount,provider)").eq("id", orderId).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
-      if (["cancelled", "completed", "delivered"].includes(String(order.status))) return NextResponse.json({ error: `This order is already ${String(order.status).replace(/_/g, " ")} and cannot be cancelled.` }, { status: 409 });
+      if (["cancelled", "completed", "order_completed", "delivered"].includes(String(order.status))) return NextResponse.json({ error: `This order is already ${String(order.status).replace(/_/g, " ")} and cannot be cancelled.` }, { status: 409 });
       const pays = (Array.isArray(order.payments) ? order.payments : []) as Array<{ id: string; status?: string; amount?: number; provider?: string }>;
       const paidPayment = pays.find((p) => ["paid", "captured", "success"].includes(String(p.status || "").toLowerCase()));
       const now = new Date().toISOString();
@@ -1063,7 +1184,7 @@ export async function POST(request: Request) {
       if (reason.length < 3) return NextResponse.json({ error: "Tell us why you want to cancel." }, { status: 400 });
       const { data: order } = await admin.from("orders").select("id,order_number,customer_id,status,customer_total").eq("id", orderId).maybeSingle();
       if (!order || order.customer_id !== profile.id) return NextResponse.json({ error: "Order not found." }, { status: 404 });
-      if (["cancelled", "completed", "delivered", "cancellation_requested"].includes(String(order.status))) return NextResponse.json({ error: "This order can no longer be cancelled, or a request is already with Operations." }, { status: 409 });
+      if (["cancelled", "completed", "order_completed", "delivered", "cancellation_requested"].includes(String(order.status))) return NextResponse.json({ error: "This order can no longer be cancelled, or a request is already with Operations." }, { status: 409 });
       const fee = Math.max(0, Number(body.estimatedCharge || 0));
       const req = await admin.from("cancellation_requests").insert({ order_id: orderId, customer_id: profile.id, reason, ai_decision: `Review with estimated charge ₹${fee.toFixed(2)}`, ai_confidence: 91, status: "awaiting_operations", recommended_refund: Math.max(0, Number(order.customer_total || 0) - fee) }).select("id").single();
       if (req.error) throw req.error;
@@ -1290,10 +1411,11 @@ export async function POST(request: Request) {
 
       // Who may try a code is decided here, before anything is counted: a store only for its own orders, and Operations only with write access
       // to Orders. (The database function counts wrong tries and locks the order, so it must never be reachable by anyone else.)
-      const target = await admin.from("orders").select("id,vendor_id").eq("id", orderId).maybeSingle();
+      const target = await admin.from("orders").select("id,vendor_id,fulfilment_mode,status").eq("id", orderId).maybeSingle();
       if (target.error || !target.data) return NextResponse.json({ error: "Order not found." }, { status: 404 });
       if (profile.role === "vendor" && target.data.vendor_id !== profile.vendor_id) return NextResponse.json({ error: "This order belongs to another store." }, { status: 403 });
       if (profile.role === "operations" && !canUpdateOrders({ role: profile.role, team: profile.staff_team, active: profile.staff_active })) return NextResponse.json({ error: "Your team can look at orders but not change them." }, { status: 403 });
+      if (target.data.status === "order_completed") return NextResponse.json({ error: "This order has already been completed." }, { status: 409 });
 
       // Try stored procedure first if migration was run
       try {
@@ -1305,7 +1427,8 @@ export async function POST(request: Request) {
         if (!rpcRes.error && rpcRes.data) {
           const data = rpcRes.data as { ok?: boolean; error?: string; remaining_attempts?: number; status?: string };
           if (data.ok) {
-            return NextResponse.json({ ok: true, status: data.status });
+            const status = target.data.fulfilment_mode === "self_pickup" ? "order_completed" : data.status;
+            return NextResponse.json({ ok: true, status });
           }
           if (data.error === "attempt_limit") {
             return NextResponse.json({ error: "Verification is locked after 5 failed attempts. Please contact Operations support.", locked: true, remainingAttempts: 0 }, { status: 429 });
@@ -1344,7 +1467,7 @@ export async function POST(request: Request) {
       }
 
       const st = String(order.status || "").toLowerCase();
-      if (st === "completed" || st === "delivered") {
+      if (st === "completed" || st === "order_completed" || st === "delivered") {
         return NextResponse.json({ error: "This order has already been completed." }, { status: 409 });
       }
       if (st === "cancelled") {
@@ -1379,7 +1502,7 @@ export async function POST(request: Request) {
           entity_id: orderId,
         });
 
-        return NextResponse.json({ ok: true, status: nextStatus, verifiedAt });
+        return NextResponse.json({ ok: true, status: isPickup ? "order_completed" : nextStatus, verifiedAt });
       } else {
         const nextAttempts = currentAttempts + 1;
         const isLocked = nextAttempts >= 5;
@@ -1439,8 +1562,11 @@ export async function POST(request: Request) {
 
       if (orderErr || !order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
 
-      const isPickup = String(order.fulfilment_mode || "").toLowerCase().includes("pickup");
-      const nextStatus = isPickup ? "completed" : "delivered";
+      if (order.fulfilment_mode === "third_party_delivery") {
+        return NextResponse.json({ error: "Third-party handovers must be completed with the customer's handover code." }, { status: 409 });
+      }
+      const isPickup = order.fulfilment_mode === "self_pickup";
+      const nextStatus = isPickup ? "order_completed" : "delivered";
       const now = new Date().toISOString();
 
       const updatePayload: Record<string, unknown> = {

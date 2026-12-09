@@ -4,6 +4,16 @@
 
 Run `supabase/V4_UPGRADE.sql` after the V3 migrations. It adds durable vendor-verification notifications, customer address book, storefront/POS, cart, delivery tracking, tickets and communication outbox RLS. Operations verification will fail safely until this upgrade is applied because the UI now calls `review_vendor_and_notify` instead of issuing a non-atomic vendor update.
 
+## Sensitive ticket approval workflow
+
+After applying `V4_UPGRADE.sql` and the staff-access migrations (including `V9_33_STAFF_ACCESS.sql`), apply the ticket migrations in Supabase SQL Editor, then deploy the application. For a project that has not applied these ticket migrations, run `20261208000100_sensitive_ticket_approval.sql` through `20261208000600_timestamp_ticket_numbers.sql` in order. If migrations 0001–0005 are already applied, run only 0006. Migration 0001 adds the approval workflow and role-checked RPCs. Migration 0002 separates Operations’ private proposal from Admin’s final public resolution and restricts proposal reads to Admin. Migration 0003 removes the Internal Review stage. Migration 0004 makes rejection feedback visible to the ticket creator/vendor owner as well as authorized staff. Migration 0005 makes Admin rejection final, so tickets cannot be revised or resubmitted by Operations. Migration 0006 converts existing display numbers using each ticket’s creation time in IST and generates future numbers on the database in `TKT-DD_MM_YYYY_HH_MM_SS` format, appending `_01`, `_02`, etc. for tickets created in the same second. It changes only `ticket_number`; ticket UUIDs and relationships remain unchanged. Operations cannot directly update ticket rows or resolve sensitive tickets without Admin approval.
+
+## Vendor order SLAs
+
+After V4, staff access, and the commerce prerequisite migrations are applied—including `20261026000300_add_delivered_order_status.sql`, `20261026000400_third_party_delivery.sql`, `20261102000100_vendor_delivery_slots.sql`, `20261118000100_fix_third_party_delivery_guard.sql`, and `20261124000100_pickup_and_vendor_delivery_verification.sql`—apply `supabase/migrations/20261208000700_vendor_order_slas.sql` in Supabase SQL Editor, then deploy the application. It creates durable, idempotent SLA alerts and Admin-to-vendor follow-up, and adds `Order Completed` for verified self-pickup and third-party handover orders. The database continues to keep vendor-delivered orders at `Delivered`; pickup history records whether the customer or a third party collected the order. Paid orders remain Scheduled until the vendor accepts them, so the 10-minute acceptance reminder measures an actual vendor action.
+
+Set `CRON_SECRET` as a server-only environment variable in the deployment and use the same value in the Vercel project. The cron endpoint is `/api/cron/order-sla`; `vercel.json` runs it every minute. The endpoint refuses requests if the secret is missing or incorrect. Ensure the Vercel plan supports minute-level Cron Jobs. The job checks IST delivery-slot times, sends one in-app reminder to Operations and the vendor per missed milestone, and notifies Admin so they can send an in-app vendor follow-up from **Super Admin → Order SLA dashboard**. Operations can monitor open and resolved alerts from **Operations → Order SLA dashboard** but cannot message vendors there. The dashboard does not change order statuses automatically.
+
 ## V3.3 shared marketplace visibility fix
 
 After the earlier SQL files, run `supabase/V3_3_MARKETPLACE_VISIBILITY_FIX.sql` in Supabase SQL Editor. This is required for V3.3. It adds the server-side nearby-products function, an eligibility diagnostic, exact pack metadata, and repairs `marketplace_visible` for already verified active vendors.
@@ -18,7 +28,7 @@ The browser must allow precise location for `http://localhost:5173`. If permissi
 
 ## Third-party delivery
 
-For an existing Supabase project, manually apply `supabase/migrations/20261029000300_add_delivered_order_status.sql` and then `supabase/migrations/20261029000400_third_party_delivery.sql` after the existing commerce schema upgrades, then deploy the application code. For a fresh project, run `supabase/schema.sql` and the normal upgrades first, then apply these two migrations in order. The app does not apply or deploy migrations automatically.
+For an existing Supabase project, manually apply `supabase/migrations/20261026000300_add_delivered_order_status.sql` and then `supabase/migrations/20261026000400_third_party_delivery.sql` after the existing commerce schema upgrades, then deploy the application code. For a fresh project, run `supabase/schema.sql` and the normal upgrades first, then apply these two migrations in order. The app does not apply or deploy migrations automatically.
 
 The migration adds the third-party fulfilment method, party-scoped delivery requests, secure accept/issue/verify RPCs, and a database guard against marking an order delivered without successful code verification. Verification codes are generated by the authenticated server route, returned only to the requesting customer, stored only as a keyed hash, expire after 30 minutes, and are limited to five issues and five failed attempts per request. Third-party plans are one-time only; recurring delivery dates require a separate request and code per order.
 
@@ -57,7 +67,10 @@ For a new project, run in this order:
 2. `supabase/V3_UPGRADE.sql`
 3. `supabase/V3_3_MARKETPLACE_VISIBILITY_FIX.sql`
 4. `supabase/V4_UPGRADE.sql`
-5. `npm run supabase:create-users`
+5. Apply the existing staff-access and commerce migrations, including vendor delivery slots, third-party delivery, and pickup verification.
+6. Apply ticket migrations `20261208000100_sensitive_ticket_approval.sql` through `20261208000600_timestamp_ticket_numbers.sql` in order.
+7. Apply `supabase/migrations/20261208000700_vendor_order_slas.sql`.
+8. `npm run supabase:create-users`
 
 ## Environment
 
@@ -68,6 +81,7 @@ NEXT_PUBLIC_DEMO_MODE=false
 NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVER_ONLY_SERVICE_ROLE_KEY
+CRON_SECRET=YOUR_SERVER_ONLY_CRON_SECRET
 URUV_API_KEY=YOUR_URUV_KEY
 AI_MODEL=uruv-light
 ```

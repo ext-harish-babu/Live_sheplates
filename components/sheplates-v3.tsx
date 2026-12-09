@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 /* eslint-disable @next/next/no-img-element */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable react-hooks/set-state-in-effect */
@@ -54,6 +54,7 @@ import { SheplatesEntry } from "@/components/sheplates-entry";
 import { VendorQrCode } from "@/components/vendor-qr-code";
 import { P0VendorManagement } from "@/components/p0-vendor-management";
 import { P0UpgradeAcceptance } from "@/components/p0-upgrade-acceptance";
+import { OrderSlaDashboard } from "@/components/admin/order-sla-dashboard";
 
 import { categories, categoryVisual } from "@/lib/sheplates-data";
 import {
@@ -607,8 +608,8 @@ const roleName: Record<Role, string> = { customer: "Customer", vendor: "Vendor",
 const nav: Record<Role, string[]> = {
   customer: ["Marketplace", "Search", "Maps", "Schedules", "Food Drops", "Stories", "Profile", "Cart", "Wishlist", "My schedule", "Monthly requirement", "My quotations", "Orders", "Profile & food", "Ticket centre", "Notifications"],
   vendor: ["Dashboard", "AI insights", "Campaign request", "Online shop & POS", "Store & radius", "Verification", "Catalog", "Food Drops", "Food Shorts", "Quote opportunities", "Orders", "Delivery team", "People followers", "Settlements", "Ticket centre", "Notifications"],
-  operations: ["Command centre", "Notifications", "AI insights", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
-  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
+  operations: ["Command centre", "Notifications", "AI insights", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Order SLA dashboard", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
+  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
 };
 const navIcons: Record<string, typeof Store> = {
   "Stories monitor": Play,
@@ -618,6 +619,7 @@ const navIcons: Record<string, typeof Store> = {
   "Weekly menu": CalendarDays, Verification: BadgeCheck, Catalog: ShoppingBag, "Online shop & POS": Building2, "Food Drops": Zap, "Food Shorts": Clapperboard, "Quote opportunities": ClipboardCheck, "Delivery team": Truck,
   "Command centre": LayoutDashboard, "Vendor onboarding": UserPlus, "Vendor verification": FileCheck2,
   "P0 Connect vendors": MapPinned,
+  "Order SLA dashboard": Timer,
   "Item pricing": Percent, "RFQ desk": ClipboardCheck, Cancellations: RefreshCcw, "Executive view": LayoutDashboard,
   Users, "Vendors and Plans": WalletCards, "Pricing policies": Settings, "Audit log": Activity, "Ticket centre": TicketCheck, "AI insights": Sparkles, "Homepage & campaigns": Megaphone,
   Settlements: WalletCards, "Vendor payments": IndianRupee, Reports: FileSpreadsheet,
@@ -11375,6 +11377,7 @@ function OperationsArea({ active, session, state, setState, navigate, openAgent,
   if (active === "Item pricing") return <ItemPricing session={session} state={state} setState={setState} />;
   if (active === "RFQ desk") return isLiveSupabaseMode() ? <LiveRfqDesk /> : <RFQDesk state={state} />;
   if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="operations" />;
+  if (active === "Order SLA dashboard") return <OrderSlaDashboard />;
   if (active === "Cancellations") return <Cancellations session={session} state={state} setState={setState} />;
   if (active === "Vendor payments") return <VendorPayments state={state} setState={setState} session={session} canManage={!staffAccess || staffAccess.unscoped || accessOf({ role: "operations", team: staffAccess.team, active: staffAccess.active }, "vendor_payments") === "full"} />;
   if (active === "Reports") return <ReportsCentre state={state} staffAccess={staffAccess} />;
@@ -12331,6 +12334,7 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile, onNa
     if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
     if (active === "RFQ desk") return isLiveSupabaseMode() ? <LiveRfqDesk /> : <RFQDesk state={state} />;
   if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="operations" />;
+  if (active === "Order SLA dashboard") return <OrderSlaDashboard canMessageVendors />;
     if (active === "Cancellations") return <Cancellations session={session} state={state} setState={setState} />;
   if (active === "Homepage & campaigns") return <HomepageCampaigns session={session} state={state} setState={setState} />;
   if (active === "Users") return <UsersView session={session} state={state} setState={setState} />;

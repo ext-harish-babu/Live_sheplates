@@ -50,7 +50,7 @@ test("Razorpay API route creates secure orders using trusted database prices", a
   assert.match(route, /currency: "INR"/);
 });
 
-test("Razorpay API route performs timing-safe signature verification and confirms order", async () => {
+test("Razorpay API route verifies payment and leaves vendor acceptance pending", async () => {
   const route = await readFile(path.join(root, "app/api/payments/razorpay/route.ts"), "utf8");
 
   assert.match(route, /action === "verify_payment"/);
@@ -64,7 +64,7 @@ test("Razorpay API route performs timing-safe signature verification and confirm
 
   // Atomically updates payment and order
   assert.match(route, /\.from\("payments"\)\.update\(\{[\s\S]*?status: "paid"[\s\S]*?provider: "razorpay"[\s\S]*?provider_reference: razorpayPaymentId/);
-  assert.match(route, /\.from\("orders"\)\.update\(\{[\s\S]*?status: "confirmed"/);
+  assert.match(route, /\.from\("orders"\)\.update\(\{[\s\S]*?status: "awarded"/);
 
   // Schedule activation and covered payments for remaining dates
   assert.match(route, /\.from\("product_schedules"\)\.update\(\{[\s\S]*?status: "active"/);
@@ -73,6 +73,22 @@ test("Razorpay API route performs timing-safe signature verification and confirm
 
   // Returns synchronized snapshot
   assert.match(route, /snapshot: await commerceSnapshot\(ctx\)/);
+});
+
+test("Razorpay webhook leaves the paid order awaiting vendor acceptance", async () => {
+  const [webhook, confirmation] = await Promise.all([
+    readFile(path.join(root, "app/api/payments/razorpay/webhook/route.ts"), "utf8"),
+    readFile(path.join(root, "lib/payment-confirm.ts"), "utf8"),
+  ]);
+  const primaryOrderUpdate = confirmation.slice(
+    confirmation.indexOf("let orderUpdatePayload"),
+    confirmation.indexOf("const rawSchedule"),
+  );
+
+  assert.match(webhook, /confirmPaidOrder\(admin/);
+  assert.match(primaryOrderUpdate, /status: "awarded"/);
+  assert.doesNotMatch(primaryOrderUpdate, /status: "confirmed"/);
+  assert.match(confirmation, /waiting for your acceptance/);
 });
 
 test("Direct simulated payment in app/api/commerce/route.ts is restricted in live mode", async () => {
