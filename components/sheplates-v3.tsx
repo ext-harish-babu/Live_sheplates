@@ -76,7 +76,7 @@ import {
   acceptLiveThirdPartyDelivery, issueLiveThirdPartyDeliveryCode, verifyLiveThirdPartyDeliveryCode,
   decideLiveVendorVerification, createLiveVendorOutlet, reviewLiveVendorOutlet, requestLiveCategoryChange, decideLiveCategoryChange, saveLiveVendorDocument, loadLiveCampaignRequests, submitLiveCampaignRequest, decideLiveCampaignRequest, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
-  loadLiveNotifications, markLiveNotificationsRead, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
+  loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
   saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
@@ -944,7 +944,11 @@ function liveOrderStatus(value: unknown): Order["status"] {
   return map[String(value || "")] || "Scheduled";
 }
 /** A Food Drop order is claimed and collected at the store, so it belongs in Orders from the moment it is claimed (it is paid at pick-up). */
-function isFoodDropOrderRow(order: Order) { return Boolean(order.foodDropId || order.verificationCode || order.paymentProvider === "food_drop_pickup" || /^food drop/i.test(order.description)); }
+function isFoodDropOrderRow(order: Order) {
+  if (order.paymentProvider === "food_drop_pickup") return true;
+  if (order.status === "Awaiting payment") return false;
+  return Boolean(order.foodDropId || order.verificationCode || /^food drop/i.test(order.description));
+}
 function livePaymentStatus(payments: unknown, orderStatus?: unknown): Order["payment"] {
   const rows = Array.isArray(payments) ? payments as Array<Record<string, unknown>> : [];
   const statuses = rows.map((row) => String(row.status || "").toLowerCase()).filter(Boolean);
@@ -3697,6 +3701,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
         invoiceType: firstBill.invoiceType,
         date: deliveryDates[0],
         slot: effectiveSlot,
+        deliveryAddress: mode === "Self pickup" ? "Pick up at the store" : chosenScheduleAddress,
         mode,
         status: "Awaiting payment",
         payment: "Pending",
@@ -3903,15 +3908,24 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           // Fall back to local state update if live API restricts customer role
 }
 }
+      const isExpired = Boolean(order.date && order.date < todayISO());
+      const orderLabel = order.orderNumber || order.id.slice(0, 8);
       setState((s) => ({
         ...s,
         orders: s.orders.map((x) => x.id === order.id ? { ...x, status: "Cancelled", payment: "Cancelled" } : x),
-              notifications: [
-          notice(session.email, "customer", "Order cancelled", `Expired scheduled order #${order.orderNumber || order.id.slice(0, 8)} has been cancelled.`),
+        notifications: [
+          notice(
+            session.email,
+            "customer",
+            isExpired ? "Expired order cancelled" : "Item removed from cart",
+            isExpired
+              ? `Expired scheduled order #${orderLabel} has been cancelled.`
+              : `Pending order #${orderLabel} was removed from your cart.`
+          ),
           ...s.notifications,
-              ],
-  }));
-      toast.success(order.date < todayISO() ? "Expired scheduled order cancelled" : "Order cancelled");
+        ],
+      }));
+      toast.success(isExpired ? "Expired scheduled order cancelled" : "Item removed from cart");
     } catch (error) {
       toast.error(errorMessage(error, "Failed to cancel order"));
 }
@@ -13072,6 +13086,29 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
     } catch (error) { toast.error(errorMessage(error, "Notifications could not be updated")); }
 }
 
+  async function removeOne(notificationId: string) {
+    setState((s) => ({
+      ...s,
+      notifications: s.notifications.filter((item) => item.id !== notificationId),
+    }));
+    if (isLiveSupabaseMode()) {
+      void deleteLiveNotification(notificationId).catch(() => {});
+    }
+    toast.success("Notification removed");
+  }
+
+  async function clearAll() {
+    if (!items.length) return;
+    setState((s) => ({
+      ...s,
+      notifications: s.notifications.filter((item) => !notificationBelongsToSession(item, session)),
+    }));
+    if (isLiveSupabaseMode()) {
+      void clearLiveNotifications().catch(() => {});
+    }
+    toast.success("All notifications cleared");
+  }
+
   async function handleNotificationClick(item: Notification) {
     if (!item.read) {
       if (isLiveSupabaseMode()) await markLiveNotificationsRead().catch(() => { });
@@ -13108,9 +13145,23 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void handleNotificationClick(item); } }}
       className={`group relative rounded-2xl border p-4 cursor-pointer transition-all duration-150 hover:border-[#155F65] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#155F65]/40 active:scale-[0.99] ${item.read ? "bg-white" : "border-[#155F65]/30 bg-[#EAF4F2]"}`}
         >
-      <div className="flex justify-between gap-3">
+      <div className="flex items-start justify-between gap-2">
         <b className="text-sm text-[#202827] group-hover:text-[#155F65] transition-colors">{item.title}</b>
-        {!item.read && <span className="mt-1 size-2 rounded-full bg-[#b42332] shrink-0" />}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!item.read && <span className="size-2 rounded-full bg-[#b42332]" />}
+          <button
+            type="button"
+            aria-label={`Remove notification ${item.title}`}
+            title="Remove notification"
+            onClick={(e) => {
+              e.stopPropagation();
+              void removeOne(item.id);
+            }}
+            className="grid size-6 place-items-center rounded-full text-stone-400 transition hover:bg-rose-50 hover:text-rose-600"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
       </div>
               <p className="mt-1 text-sm leading-6 text-stone-600">{item.body}</p>
               <div className="mt-2 flex items-center justify-between text-[11px] text-stone-400">
@@ -13157,7 +13208,12 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       </div>
     <div className="space-y-3">
           {deviceButton}
-          <button onClick={() => void markAll()} className="mb-3 text-xs font-black text-[#155F65]">Mark all as read</button>
+          {items.length > 0 && (
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <button type="button" onClick={() => void markAll()} className="text-xs font-black text-[#155F65] hover:underline">Mark all as read</button>
+              <button type="button" onClick={() => void clearAll()} className="inline-flex items-center gap-1 text-xs font-black text-rose-600 hover:underline"><Trash2 className="size-3.5" />Clear all</button>
+            </div>
+          )}
     <div className="space-y-3">
             {items.map(notificationCard)}
             {!items.length && <Empty icon={Bell} title="No notifications" body="Verification, quote, schedule and order updates will appear here." />}
@@ -13176,7 +13232,12 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">
           {deviceButton}
-          <button onClick={() => void markAll()} className="mb-3 text-xs font-black text-[#155F65]">Mark all as read</button>
+          {items.length > 0 && (
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <button type="button" onClick={() => void markAll()} className="text-xs font-black text-[#155F65] hover:underline">Mark all as read</button>
+              <button type="button" onClick={() => void clearAll()} className="inline-flex items-center gap-1 text-xs font-black text-rose-600 hover:underline"><Trash2 className="size-3.5" />Clear all</button>
+            </div>
+          )}
     <div className="space-y-3">
             {items.map(notificationCard)}
             {!items.length && <Empty icon={Bell} title="No notifications" body="Verification, quote, schedule and order updates will appear here." />}
