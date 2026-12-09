@@ -77,8 +77,6 @@ async function identity(request: Request) {
   return { ...c, user: authData.user, profile: { ...profile, vendor_id: vendorId, email: authData.user.email || "" } as { id: string; full_name: string; role: Role; vendor_id: string | null; email: string; staff_team?: string | null; staff_level?: string | null; staff_active?: boolean | null } };
 }
 
-const pickupAttempts = new Map<string, { count: number; since: number }>();
-
 function orderNumber() {
   return `SP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 }
