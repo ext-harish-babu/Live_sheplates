@@ -102,6 +102,27 @@ export const FSSAI_LICENCE_TYPES = [
 ] as const;
 export type FssaiLicenceType = typeof FSSAI_LICENCE_TYPES[number];
 
+export const GST_SUPPLY_TYPES = [
+  { value: "goods", label: "Supply of Goods (e.g. packaged snacks, groceries, fruits, spices)" },
+  { value: "restaurant_services", label: "Restaurant / Prepared Food Services (Section 9(5))" },
+  { value: "mixed", label: "Mixed Supply (Both Packaged Goods & Prepared Food Services)" },
+] as const;
+export type GstSupplyType = (typeof GST_SUPPLY_TYPES)[number]["value"];
+
+/** Defaults GST supply classification intelligently from Vendor Type while letting the vendor classify actual supply. */
+export function defaultSupplyTypeForVendorType(vendorType?: string | null): GstSupplyType {
+  switch (vendorType) {
+    case "Home Chef":
+    case "Home Baker":
+      return "restaurant_services";
+    case "Snacks & Sweets":
+    case "Premium & Artisanal":
+      return "mixed";
+    default:
+      return "goods";
+  }
+}
+
 /** Brief Section 2: Filter Business Entity options based on Vendor Type. */
 export function allowedBusinessEntitiesForVendorType(vendorType?: string | null): BusinessEntityOption[] {
   if (vendorType === "Home Chef" || vendorType === "Home Baker") {
@@ -263,6 +284,9 @@ export type VendorOnboardingDetails = {
   ownerRole?: string;
   phone: string;
   email: string;
+  repMobile?: string;
+  repEmail?: string;
+  repContactSameAsBusiness?: boolean;
   address: string;
   registeredAddress?: string;
   principalAddress?: string;
@@ -276,6 +300,7 @@ export type VendorOnboardingDetails = {
   pickup: boolean;
   gstRegistered?: boolean;
   gstin?: string;
+  gstSupplyType?: GstSupplyType;
   fssaiNumber: string;
   fssaiExpiry: string;
   fssaiLicenceType?: string;

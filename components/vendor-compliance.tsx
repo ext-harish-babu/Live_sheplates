@@ -10,14 +10,16 @@ import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, GOV_ID_TYPES, GSTIN_PATTERN,
+  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, GOV_ID_TYPES, GSTIN_PATTERN,
   LLP_ENTITY_PROOF_TYPES, OWNED_ADDRESS_PROOF_TYPES, PARTNERSHIP_ENTITY_PROOF_TYPES,
   RENTED_ADDRESS_PROOF_TYPES, SHARED_ADDRESS_PROOF_TYPES, SOLE_PROP_ENTITY_PROOF_TYPES,
   VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
-  fssaiFieldProblem, getComplianceDocProblems, getComplianceDocSpecs, isRequiredCompliance, maskNumber, pdfProblem, validatePdfDocument,
+  fssaiClassificationAdvisory, fssaiFieldProblem, getComplianceDocProblems, getComplianceDocSpecs,
+  getSupportingPremisesProofChoices, isRequiredCompliance, maskNumber, pdfProblem,
+  validateGstPanConsistency, validatePdfDocument,
   type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
-import { FSSAI_LICENCE_TYPES } from "@/lib/vendor-onboarding-config";
+import { FSSAI_LICENCE_TYPES, GST_SUPPLY_TYPES, type GstSupplyType } from "@/lib/vendor-onboarding-config";
 
 const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
@@ -146,10 +148,14 @@ export type ComplianceStepProps = {
   fssaiPremisesAddress?: string; setFssaiPremisesAddress?: (value: string) => void;
   fssaiFoodActivity?: string; setFssaiFoodActivity?: (value: string) => void;
   gstRegistered?: boolean; setGstRegistered?: (value: boolean) => void;
+  gstSupplyType?: GstSupplyType; setGstSupplyType?: (value: GstSupplyType) => void;
   gstUnregisteredDeclaration?: boolean; setGstUnregisteredDeclaration?: (value: boolean) => void;
   gstEnrolmentEligible?: boolean; setGstEnrolmentEligible?: (value: boolean) => void;
   gstEnrolmentNumber?: string; setGstEnrolmentNumber?: (value: string) => void;
   businessEntity?: string;
+  legalBusinessName?: string;
+  principalAddress?: string;
+  addressFssaiConfirmed?: boolean; setAddressFssaiConfirmed?: (value: boolean) => void;
   premisesOwnership?: string;
   repDesignation?: string;
   fields: ComplianceFields; setField: <K extends keyof ComplianceFields>(key: K, value: ComplianceFields[K]) => void;
@@ -180,6 +186,19 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const [localEcoNumber, setLocalEcoNumber] = useState("");
   const gstEnrolmentNumber = p.gstEnrolmentNumber ?? localEcoNumber;
   const setGstEnrolmentNumber = p.setGstEnrolmentNumber ?? setLocalEcoNumber;
+  const [localSupplyType, setLocalSupplyType] = useState<GstSupplyType>("goods");
+  const gstSupplyType = p.gstSupplyType ?? localSupplyType;
+  const setGstSupplyType = p.setGstSupplyType ?? setLocalSupplyType;
+
+  const gstPanCheck = validateGstPanConsistency({
+    gstRegistered,
+    gstin: p.fields.businessRegNumber,
+    panNumber: p.fields.panNumber,
+    legalBusinessName: p.legalBusinessName || p.fssaiBusinessName,
+    businessEntity: p.businessEntity,
+  });
+  const fssaiAdvisory = fssaiClassificationAdvisory(p.fssai, p.fssaiLicenceType);
+  const supportingChoices = getSupportingPremisesProofChoices(p.premisesOwnership, gstRegistered);
 
   const useGstForSoleProp = p.businessEntity === "Sole Proprietorship" && gstRegistered && p.fields.entityProofType === "GST Registration Certificate" && Boolean(p.files.business_details);
   const complianceContext: ComplianceRequirementContext = {
@@ -262,13 +281,16 @@ export function ComplianceStep(p: ComplianceStepProps) {
     setActiveDocKey(targetKey);
 }
 
-  const addressTypeChoices = p.premisesOwnership === "Rented / Leased"
+  const baseAddressChoices = p.premisesOwnership === "Rented / Leased"
     ? RENTED_ADDRESS_PROOF_TYPES
     : p.premisesOwnership === "Other / Third-party or Shared Premises"
       ? SHARED_ADDRESS_PROOF_TYPES
       : p.premisesOwnership === "Owned"
         ? OWNED_ADDRESS_PROOF_TYPES
         : ADDRESS_PROOF_TYPES;
+  const addressTypeChoices: readonly string[] = gstRegistered && !baseAddressChoices.includes("GST Registration Certificate" as never)
+    ? [...baseAddressChoices, "GST Registration Certificate"]
+    : baseAddressChoices;
 
   const entityProofChoices = p.businessEntity === "Partnership Firm"
     ? PARTNERSHIP_ENTITY_PROOF_TYPES
@@ -282,78 +304,116 @@ export function ComplianceStep(p: ComplianceStepProps) {
         {text("pan-number-input", p.fields.panNumber, (v) => p.setField("panNumber", v.toUpperCase()), "ABCDE1234F", { maxLength: 10 })}
         <p className="mt-1 text-[11px] text-stone-500">Supplier PAN for business/tax constitution (kept separate from representative personal KYC).</p>
         {err(docProblems.find((m) => m.includes("PAN")))}
+        {gstPanCheck.errors.filter((m) => m.includes("PAN")).map((m) => (
+          <p key={m} role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">{m}</p>
+        ))}
+        {gstPanCheck.warnings.map((m) => (
+          <p key={m} className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800">{m}</p>
+        ))}
       </Labelled>
     ),
     government_id: (
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Labelled label="Authorised Representative ID Type" htmlFor="govid-type-input">
-          {select("govid-type-input", p.fields.govIdType, GOV_ID_TYPES, (v) => p.setField("govIdType", v))}
-        </Labelled>
-        <Labelled label="ID Number" htmlFor="govid-number-input">
-          {text("govid-number-input", p.fields.govIdNumber, (v) => p.setField("govIdNumber", v), p.fields.govIdType === "PAN Card (Personal KYC)" ? "ABCDE1234F" : "Enter ID number")}
-          {err(docProblems.find((m) => m.includes("Aadhaar") || m.includes("PAN") || m.includes("Passport") || m.includes("Voter") || m.includes("Driving") || m.includes("number for the attached")))}
-        </Labelled>
+      <div className="space-y-2.5">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Labelled label="Authorised Representative ID Type" htmlFor="govid-type-input">
+            {select("govid-type-input", p.fields.govIdType, GOV_ID_TYPES, (v) => p.setField("govIdType", v))}
+          </Labelled>
+          <Labelled label="ID Number" htmlFor="govid-number-input">
+            {text("govid-number-input", p.fields.govIdNumber, (v) => p.setField("govIdNumber", v), p.fields.govIdType === "PAN Card (Personal KYC)" ? "ABCDE1234F" : p.fields.govIdType === "Aadhaar Card" ? "12-digit number (stored masked)" : "Enter ID number")}
+            {err(docProblems.find((m) => m.includes("Aadhaar") || m.includes("PAN") || m.includes("Passport") || m.includes("Voter") || m.includes("Driving") || m.includes("number for the attached")))}
+          </Labelled>
+        </div>
+        {p.fields.govIdType === "Aadhaar Card" && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+            <b>Aadhaar Privacy Notice:</b> Aadhaar is optional — you may use Passport, Voter ID, Driving License, or personal PAN instead. If uploading Aadhaar, upload a <b>Masked Aadhaar</b> PDF (first 8 digits hidden); only the last 4 digits are retained.
+          </p>
+        )}
       </div>
     ),
     address_proof: (
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Labelled label="Document Type" htmlFor="addressproof-type-input">
-          {select("addressproof-type-input", (addressTypeChoices as readonly string[]).includes(p.fields.addressProofType) ? p.fields.addressProofType : addressTypeChoices[0], addressTypeChoices, (v) => p.setField("addressProofType", v))}
-        </Labelled>
-        <Labelled
-          label={
-            p.fields.addressProofType === "Aadhaar Card"
-              ? "Aadhaar Number"
-              : p.fields.addressProofType === "Electricity Bill"
-              ? "Consumer / CA Number"
-              : p.fields.addressProofType === "Water Bill"
-              ? "Connection / Consumer Number"
-              : /Rent|Lease/i.test(p.fields.addressProofType)
-              ? "Agreement / Registration Ref"
-              : p.fields.addressProofType === "Property Tax Receipt"
-              ? "Assessment / Receipt Number"
-              : "Bill / Doc Ref"
-          }
-          htmlFor="addressproof-ref-input"
-        >
-          {text(
-            "addressproof-ref-input",
-            p.fields.addressProofRef,
-            (v) => {
-              if (p.fields.addressProofType === "Aadhaar Card") {
-                p.setField("addressProofRef", v.replace(/[^\d ]/g, ""));
-              } else {
-                p.setField("addressProofRef", v);
-              }
-            },
-            p.fields.addressProofType === "Aadhaar Card"
-              ? "12-digit Aadhaar number"
-              : "Enter document reference / consumer #",
-            p.fields.addressProofType === "Aadhaar Card"
-              ? { maxLength: 14, inputMode: "numeric" }
-              : { maxLength: 35 }
-          )}
-          {err(docProblems[0])}
-        </Labelled>
-        {p.premisesOwnership === "Owned" && (
-          <>
-            <Labelled label="Name appearing on address document (if different)" htmlFor="premises-owner-name">
-              {text("premises-owner-name", p.fields.premisesOwnerName || "", (v) => p.setField("premisesOwnerName", v), "Owner name on bill / receipt")}
-            </Labelled>
-            <Labelled label="Relationship to vendor / entity (if different)" htmlFor="premises-owner-relation">
-              {text("premises-owner-relation", p.fields.premisesOwnerRelation || "", (v) => p.setField("premisesOwnerRelation", v), "e.g. Self / Spouse / Director")}
-            </Labelled>
-          </>
+      <div className="space-y-3">
+        {p.principalAddress && (
+          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-700 space-y-1">
+            <div><span className="font-bold text-stone-500 uppercase tracking-wide">Principal Operating Address:</span> <b>{p.principalAddress}</b></div>
+            {p.fssaiPremisesAddress?.trim() && (
+              <div><span className="font-bold text-stone-500 uppercase tracking-wide">FSSAI Registered Premises:</span> <b>{p.fssaiPremisesAddress.trim()}</b></div>
+            )}
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Labelled label="Document Type" htmlFor="addressproof-type-input">
+            {select("addressproof-type-input", (addressTypeChoices as readonly string[]).includes(p.fields.addressProofType) ? p.fields.addressProofType : addressTypeChoices[0], addressTypeChoices, (v) => p.setField("addressProofType", v))}
+          </Labelled>
+          <Labelled
+            label={
+              p.fields.addressProofType === "Aadhaar Card"
+                ? "Aadhaar Number (stored masked)"
+                : p.fields.addressProofType === "Electricity Bill"
+                ? "Consumer / CA Number"
+                : p.fields.addressProofType === "Water Bill"
+                ? "Connection / Consumer Number"
+                : p.fields.addressProofType === "GST Registration Certificate"
+                ? "GSTIN on Certificate"
+                : /Rent|Lease/i.test(p.fields.addressProofType)
+                ? "Agreement / Registration Ref"
+                : p.fields.addressProofType === "Property Tax Receipt"
+                ? "Assessment / Receipt Number"
+                : "Bill / Doc Ref"
+            }
+            htmlFor="addressproof-ref-input"
+          >
+            {text(
+              "addressproof-ref-input",
+              p.fields.addressProofRef,
+              (v) => {
+                if (p.fields.addressProofType === "Aadhaar Card") {
+                  p.setField("addressProofRef", v.replace(/[^\d ]/g, ""));
+                } else {
+                  p.setField("addressProofRef", v);
+                }
+              },
+              p.fields.addressProofType === "Aadhaar Card"
+                ? "12-digit Aadhaar number"
+                : "Enter document reference / consumer #",
+              p.fields.addressProofType === "Aadhaar Card"
+                ? { maxLength: 14, inputMode: "numeric" }
+                : { maxLength: 35 }
+            )}
+            {err(docProblems[0])}
+          </Labelled>
+          <Labelled label="Name appearing on address document (if different)" htmlFor="premises-owner-name">
+            {text("premises-owner-name", p.fields.premisesOwnerName || "", (v) => p.setField("premisesOwnerName", v), "Owner / landlord / entity name on document")}
+          </Labelled>
+          <Labelled label="Relationship to vendor / entity (if different)" htmlFor="premises-owner-relation">
+            {text("premises-owner-relation", p.fields.premisesOwnerRelation || "", (v) => p.setField("premisesOwnerRelation", v), "e.g. Self / Spouse / Landlord / Director")}
+          </Labelled>
+        </div>
+        {p.fields.addressProofType === "Aadhaar Card" && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+            <b>Aadhaar Privacy Notice:</b> Upload a <b>Masked Aadhaar</b> copy only. Raw Aadhaar digits are masked automatically before storage.
+          </p>
+        )}
+        {p.setAddressFssaiConfirmed && (
+          <label className="flex items-start gap-2 rounded-xl border border-[#C5E3E4] bg-[#F7FAFA] p-2.5 text-xs text-stone-700 cursor-pointer">
+            <input
+              id="address-fssai-confirm-checkbox"
+              type="checkbox"
+              checked={Boolean(p.addressFssaiConfirmed)}
+              onChange={(e) => p.setAddressFssaiConfirmed?.(e.target.checked)}
+              className="mt-0.5 size-4 rounded accent-[#155F65]"
+            />
+            <span>I confirm this address proof corresponds to the actual <b>Principal Operating Address</b> and matches applicable FSSAI / GST records.</span>
+          </label>
         )}
       </div>
     ),
     premises_supporting_proof: (
       <div className="grid gap-3 sm:grid-cols-2">
         <Labelled label="Supporting Proof Type" htmlFor="premises-supporting-type">
-          {select("premises-supporting-type", p.fields.premisesSupportingType || "Electricity Bill", ["Electricity Bill", "Water Bill", "Property Tax Receipt", "Owner / Operator Consent Letter"], (v) => p.setField("premisesSupportingType", v))}
+          {select("premises-supporting-type", supportingChoices.includes(p.fields.premisesSupportingType || "") ? (p.fields.premisesSupportingType || supportingChoices[0]) : supportingChoices[0], supportingChoices, (v) => p.setField("premisesSupportingType", v))}
         </Labelled>
         <Labelled label="Reference / Owner Name" htmlFor="premises-supporting-ref">
-          {text("premises-supporting-ref", p.fields.premisesSupportingRef || "", (v) => p.setField("premisesSupportingRef", v), "Consumer # or Owner name")}
+          {text("premises-supporting-ref", p.fields.premisesSupportingRef || "", (v) => p.setField("premisesSupportingRef", v), "Consumer #, GSTIN or Owner name")}
         </Labelled>
       </div>
     ),
@@ -387,14 +447,21 @@ export function ComplianceStep(p: ComplianceStepProps) {
       </div>
     ),
     entity_proof: (
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Labelled label="Entity Document Type" htmlFor="entity-proof-type-input">
-          {select("entity-proof-type-input", (entityProofChoices as readonly string[]).includes(p.fields.entityProofType || "") ? (p.fields.entityProofType || entityProofChoices[0]) : entityProofChoices[0], entityProofChoices, (v) => p.setField("entityProofType", v))}
-        </Labelled>
-        <Labelled label="Registration / Reference Number" htmlFor="entity-proof-ref-input">
-          {text("entity-proof-ref-input", p.fields.entityProofRef || "", (v) => p.setField("entityProofRef", v.toUpperCase()), "e.g. UDYAM-TN-00-0000001 or Reg No.")}
-          {err(docProblems[0])}
-        </Labelled>
+      <div className="space-y-2.5">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Labelled label="Entity Document Type" htmlFor="entity-proof-type-input">
+            {select("entity-proof-type-input", (entityProofChoices as readonly string[]).includes(p.fields.entityProofType || "") ? (p.fields.entityProofType || entityProofChoices[0]) : entityProofChoices[0], entityProofChoices, (v) => p.setField("entityProofType", v))}
+          </Labelled>
+          <Labelled label="Registration / Reference Number" htmlFor="entity-proof-ref-input">
+            {text("entity-proof-ref-input", p.fields.entityProofRef || "", (v) => p.setField("entityProofRef", v.toUpperCase()), "e.g. UDYAM-TN-00-0000001 or Reg No.")}
+            {err(docProblems[0])}
+          </Labelled>
+        </div>
+        {p.businessEntity === "Sole Proprietorship" && (
+          <p className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-[11px] text-stone-600">
+            <b>Licence Clarification:</b> Udyam Registration is supporting business identity evidence only and does not substitute for FSSAI, Shop &amp; Establishment, Trade Licence, GST, or other statutory licences.
+          </p>
+        )}
       </div>
     ),
     entity_incorporation: (
@@ -443,8 +510,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
           {err(p.expiryError)}
         </Labelled>
         {p.setFssaiLicenceType && (
-          <Labelled label="Registration / Licence Type" htmlFor="fssai-licence-type-input">
+          <Labelled label="Registration / Licence Type (FSSAI / FoSCoS)" htmlFor="fssai-licence-type-input">
             {select("fssai-licence-type-input", p.fssaiLicenceType || FSSAI_LICENCE_TYPES[0], FSSAI_LICENCE_TYPES, p.setFssaiLicenceType)}
+            <p className="mt-1 text-[11px] text-stone-500">Verify Basic, State, Central, or E-commerce FBO class under FoSCoS rules.</p>
           </Labelled>
         )}
         {p.setFssaiFoodActivity && (
@@ -462,11 +530,36 @@ export function ComplianceStep(p: ComplianceStepProps) {
             {text("fssai-premises-address-input", p.fssaiPremisesAddress || "", p.setFssaiPremisesAddress, "Exact address printed on FSSAI certificate")}
           </Labelled>
         )}
+        {fssaiAdvisory && (
+          <div className="md:col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+            {fssaiAdvisory}
+          </div>
+        )}
         <div className="md:col-span-2">
           <PdfUpload inputId="fssai-file-input" label="Food Safety Certificate" file={p.certificate} setFile={p.setCertificate} uploadLabel="Upload FSSAI certificate PDF" onPreview={openPreview} previewTitle="Food Safety Certificate (FSSAI)" />
           {err(p.certificateError)}
         </div>
         <div className="md:col-span-2 space-y-3 border-t border-stone-200 pt-4">
+          <Labelled label="Actual Supply Classification (for GST applicability)" htmlFor="gst-supply-type-select">
+            <select
+              id="gst-supply-type-select"
+              value={gstSupplyType}
+              onChange={(e) => {
+                const next = e.target.value as GstSupplyType;
+                setGstSupplyType(next);
+                if (next === "restaurant_services") {
+                  setGstEnrolmentEligible(false);
+                  setGstEnrolmentNumber("");
+                }
+              }}
+              className={fieldInput}
+            >
+              {GST_SUPPLY_TYPES.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-stone-500">Classified based on your actual supply (packaged goods vs restaurant/prepared food services), independent of display category.</p>
+          </Labelled>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-black uppercase tracking-[.12em] text-stone-600">Are you GST-registered?</p>
@@ -509,6 +602,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
               <Labelled label="GSTIN Number *" htmlFor="gst-number-input">
                 {text("gst-number-input", p.fields.businessRegNumber, (v) => { p.setField("businessRegType", "GSTIN Certificate"); p.setField("businessRegNumber", v.toUpperCase()); }, "15-character GSTIN (e.g. 29ABCDE1234F1Z5)", { maxLength: 15 })}
                 {err(p.fields.businessRegNumber.trim() && !GSTIN_PATTERN.test(p.fields.businessRegNumber.trim()) ? "Enter a valid 15-character GSTIN (for example 29ABCDE1234F1Z5)." : p.files.business_details && !p.fields.businessRegNumber.trim() ? "Enter the 15-character GSTIN for the attached GST certificate." : null)}
+                {gstPanCheck.errors.filter((m) => m.includes("GSTIN") || m.includes("PAN")).map((m) => (
+                  <p key={m} role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">{m}</p>
+                ))}
               </Labelled>
               <div>
                 <PdfUpload
@@ -539,22 +635,28 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   <b>Unregistered-status declaration:</b> I confirm that this business is not currently registered under GST and does not require mandatory GSTIN registration for the supplied items.
                 </span>
               </label>
-              <label className="flex items-start gap-2.5 text-xs text-stone-600 cursor-pointer border-t border-stone-200 pt-2.5">
-                <input
-                  id="gst-enrolment-eligible-checkbox"
-                  type="checkbox"
-                  checked={gstEnrolmentEligible}
-                  onChange={(e) => {
-                    setGstEnrolmentEligible(e.target.checked);
-                    if (!e.target.checked) setGstEnrolmentNumber("");
-                  }}
-                  className="mt-0.5 size-4 rounded accent-[#155F65]"
-                />
-                <span>
-                  I am an eligible unregistered supplier of <b>goods</b> through an E-Commerce Operator (special ECO goods enrolment route; not applicable for restaurant services).
-                </span>
-              </label>
-              {gstEnrolmentEligible && (
+              {gstSupplyType === "restaurant_services" ? (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 border-t pt-2">
+                  Special ECO goods enrolment does not apply to restaurant / prepared food services (Section 9(5) food-service rules apply). Proceed with Supplier PAN and the unregistered declaration above.
+                </p>
+              ) : (
+                <label className="flex items-start gap-2.5 text-xs text-stone-600 cursor-pointer border-t border-stone-200 pt-2.5">
+                  <input
+                    id="gst-enrolment-eligible-checkbox"
+                    type="checkbox"
+                    checked={gstEnrolmentEligible}
+                    onChange={(e) => {
+                      setGstEnrolmentEligible(e.target.checked);
+                      if (!e.target.checked) setGstEnrolmentNumber("");
+                    }}
+                    className="mt-0.5 size-4 rounded accent-[#155F65]"
+                  />
+                  <span>
+                    I am an eligible unregistered supplier of <b>goods</b> through an E-Commerce Operator (special ECO goods enrolment route; not applicable for restaurant services).
+                  </span>
+                </label>
+              )}
+              {gstEnrolmentEligible && gstSupplyType !== "restaurant_services" && (
                 <Labelled label="GST Enrolment Number (Special ECO Goods Route)" htmlFor="gst-enrolment-number-input">
                   {text("gst-enrolment-number-input", gstEnrolmentNumber, (v) => setGstEnrolmentNumber(v.toUpperCase()), "Enter ECO GST Enrolment ID", { maxLength: 20 })}
                 </Labelled>
@@ -563,6 +665,15 @@ export function ComplianceStep(p: ComplianceStepProps) {
           )}
         </div>
         </div>
+      <details className="rounded-2xl border border-stone-200 bg-stone-50/80 p-3 text-xs text-stone-600">
+        <summary className="cursor-pointer font-bold text-stone-700">Confidential Document Security, Masking &amp; Retention Policy (v{CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.version})</summary>
+        <p className="mt-2 leading-relaxed">{CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.summary}</p>
+        <ul className="mt-2 list-disc space-y-1 pl-4">
+          {CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.rules.map((r) => (
+            <li key={r.category}><b>{r.docs.join(", ")}:</b> retained {r.retentionYears} years ({r.basis}).</li>
+          ))}
+        </ul>
+      </details>
     </section>
 
     <section aria-label="Other compliance documents" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6 space-y-4">
@@ -722,6 +833,15 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 })}
         </div>
         </div>
+      <details className="rounded-2xl border border-stone-200 bg-stone-50/80 p-3 text-xs text-stone-600">
+        <summary className="cursor-pointer font-bold text-stone-700">Confidential Document Security, Masking &amp; Retention Policy (v{CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.version})</summary>
+        <p className="mt-2 leading-relaxed">{CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.summary}</p>
+        <ul className="mt-2 list-disc space-y-1 pl-4">
+          {CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.rules.map((r) => (
+            <li key={r.category}><b>{r.docs.join(", ")}:</b> retained {r.retentionYears} years ({r.basis}).</li>
+          ))}
+        </ul>
+      </details>
     </section>
 
     <section aria-label="Partnership Agreement" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">

@@ -40,7 +40,7 @@ import { DownloadInvoiceButton, WeeklyStatements } from "@/components/invoice-bu
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
 import { WeeklyMenuManager, type PlanPreset } from "@/components/weekly-menu";
 import { dayPrice, isOrderable, orderItemLabel, parsePlanName, weekdayOfDate, withMarkup, type MenuCell } from "@/lib/weekly-menu";
-import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, getComplianceDocSpecs, maskNumber, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validatePdfDocument, type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
+import { COMPLIANCE_DOCS, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, emailFieldProblem, fssaiFieldProblem, getComplianceDocSpecs, maskNumber, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validateGstPanConsistency, validatePdfDocument, type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
 import {
   BUSINESS_ENTITIES,
   FSSAI_LICENCE_TYPES,
@@ -48,10 +48,12 @@ import {
   VENDOR_LIFECYCLE_STAGES,
   VENDOR_TYPES,
   allowedBusinessEntitiesForVendorType,
+  defaultSupplyTypeForVendorType,
   formatLifecycleStage,
   isVendorActivatedForOperations,
   requiresAdminSpecialReview,
   vendorTypeToMarketplaceCategory,
+  type GstSupplyType,
 } from "@/lib/vendor-onboarding-config";
 import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, parseGstRateInput, readCatalogueText, rowProblems, validateProductGstFields, type CatalogueDraftRow } from "@/lib/catalogue-import";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -2667,12 +2669,16 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     phone: "",
     whatsappNumber: "",
     whatsappSameAsPhone: true,
+    repContactSameAsBusiness: true,
+    repMobile: "",
+    repEmail: "",
     bio: "",
   });
   const [otherCategory, setOtherCategory] = useState("");
   const [invite, setInvite] = useState(false), [inviteEmail, setInviteEmail] = useState("");
   const [phoneOtpSent, setPhoneOtpSent] = useState(false), [phoneOtpCode, setPhoneOtpCode] = useState(""), [phoneVerified, setPhoneVerified] = useState(false), [otpBusy, setOtpBusy] = useState(false);
-  const [gstRegistered, setGstRegistered] = useState(false), [gstUnregisteredDeclaration, setGstUnregisteredDeclaration] = useState(false), [gstEnrolmentEligible, setGstEnrolmentEligible] = useState(false), [gstEnrolmentNumber, setGstEnrolmentNumber] = useState("");
+  const [gstRegistered, setGstRegistered] = useState(false), [gstSupplyType, setGstSupplyType] = useState<GstSupplyType>("restaurant_services"), [gstUnregisteredDeclaration, setGstUnregisteredDeclaration] = useState(false), [gstEnrolmentEligible, setGstEnrolmentEligible] = useState(false), [gstEnrolmentNumber, setGstEnrolmentNumber] = useState("");
+  const [addressFssaiConfirmed, setAddressFssaiConfirmed] = useState(false);
 
   const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
   const [docProblem, setDocProblem] = useState<{ key: OptionalComplianceKey; message: string } | null>(null), [openDoc, setOpenDoc] = useState<{ key: OptionalComplianceKey; at: number } | null>(null);
@@ -2702,7 +2708,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const requiredKeys = activeDocSpecs.filter((s) => s.required !== false).map((s) => s.key);
       if (!operationsCreated && session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) {
         vendorId = await submitLiveVendorApplication({
-          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstEnrolmentEligible: !gstRegistered && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, additionalDocuments: extraDocuments,
+          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, additionalDocuments: extraDocuments,
         });
       }
       let createdForOwner = "";
@@ -2759,6 +2765,14 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
     if (phoneErr) { setStep(1); setPhoneError(phoneErr); focus(phoneRef, "vendor-phone-input"); toast.error(phoneErr); return null; }
     if (!operationsCreated && !phoneVerified) { setStep(1); focus(phoneRef, "vendor-phone-input"); toast.error("Verify your contact phone number with OTP before submitting."); return null; }
+    const emailErr = emailFieldProblem(form.ownerEmail, "business email", !operationsCreated);
+    if (emailErr) { setStep(1); toast.error(emailErr); return null; }
+    if (!form.repContactSameAsBusiness) {
+      const repPhoneErr = phoneFieldProblem(form.repMobile, "representative mobile number", true);
+      if (repPhoneErr) { setStep(1); toast.error(repPhoneErr); return null; }
+      const repEmailErr = emailFieldProblem(form.repEmail, "representative email", true);
+      if (repEmailErr) { setStep(1); toast.error(repEmailErr); return null; }
+    }
     if (!form.whatsappSameAsPhone) { const waErr = phoneFieldProblem(form.whatsappNumber, "WhatsApp number", true); if (waErr) { setStep(1); toast.error(waErr); return null; } }
     if (!form.registeredAddress.trim()) { setStep(2); toast.error("Enter your Registered / Business Address in Step 2."); return null; }
     if (!form.address.trim()) { setStep(2); setAddressError("Please enter the Principal Operating Address."); focus(addressRef, "vendor-store-address-input"); toast.error("Please enter your Principal Operating Address in Step 2."); return null; }
@@ -2771,7 +2785,12 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
     if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); focus(null, "fssai-file-input"); toast.error(certificateProblem); return null; }
     if (gstRegistered && (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase()) || !docFiles.business_details)) { setStep(4); toast.error("Enter a valid 15-character GSTIN and upload your GST Certificate PDF."); return null; }
+    if (gstRegistered) {
+      const gstPan = validateGstPanConsistency({ gstRegistered: true, gstin: docFields.businessRegNumber, panNumber: docFields.panNumber, legalBusinessName: form.legalBusinessName, businessEntity: form.businessEntity });
+      if (gstPan.errors.length) { setStep(4); toast.error(gstPan.errors[0]); return null; }
+    }
     if (!gstRegistered && !operationsCreated && !gstUnregisteredDeclaration) { setStep(4); toast.error("Confirm the GST unregistered-status declaration."); return null; }
+    if (!operationsCreated && !addressFssaiConfirmed) { setStep(4); setOpenDoc({ key: "address_proof", at: Date.now() }); toast.error("Confirm that your Operating Address Proof matches your Principal Operating Address and FSSAI/GST records."); return null; }
     const activeDocSpecs = getComplianceDocSpecs(complianceContext);
     {
       const missing = requiredComplianceProblems(docFiles, docFields, complianceContext)[0];
@@ -2819,6 +2838,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   function handleVendorTypeChange(nextType: string) {
     const allowed = allowedBusinessEntitiesForVendorType(nextType);
     const mappedCategory = vendorTypeToMarketplaceCategory(nextType);
+    setGstSupplyType(defaultSupplyTypeForVendorType(nextType));
     setForm((f) => ({
       ...f,
       vendorType: nextType,
@@ -2834,8 +2854,14 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     if (owner) return { message: owner, field: "owner" };
     const phone = phoneProblem(form.phone || "", false);
     if (phone) return { message: phone, field: "phone" };
-    const email = emailProblem(form.ownerEmail || "", false);
+    const email = emailFieldProblem(form.ownerEmail || "", "business email", !operationsCreated) || emailProblem(form.ownerEmail || "", false);
     if (email) return { message: email, field: "email" };
+    if (!form.repContactSameAsBusiness) {
+      const repPhoneErr = phoneFieldProblem(form.repMobile, "representative mobile number", true);
+      if (repPhoneErr) return { message: repPhoneErr, field: "phone" };
+      const repEmailErr = emailFieldProblem(form.repEmail, "representative email", true);
+      if (repEmailErr) return { message: repEmailErr, field: "email" };
+    }
     return null;
   }
 
@@ -2935,6 +2961,14 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
     if (phoneErr) { setStep(1); return toast.error(phoneErr); }
     if (!phoneVerified) { setStep(1); return toast.error("Please verify your contact phone number using OTP in Step 1."); }
+    const emailErr = emailFieldProblem(form.ownerEmail, "business email", true);
+    if (emailErr) { setStep(1); return toast.error(emailErr); }
+    if (!form.repContactSameAsBusiness) {
+      const repPhoneErr = phoneFieldProblem(form.repMobile, "representative mobile number", true);
+      if (repPhoneErr) { setStep(1); return toast.error(repPhoneErr); }
+      const repEmailErr = emailFieldProblem(form.repEmail, "representative email", true);
+      if (repEmailErr) { setStep(1); return toast.error(repEmailErr); }
+    }
     if (!form.address.trim()) { setStep(2); setAddressError("Please enter the Principal Operating Address."); return toast.error("Please enter your Principal Operating Address in Step 2."); }
     if (!form.delivery && !form.pickup) { setStep(3); return toast.error("Enable delivery or pickup."); }
     const fssaiErr = fssaiFieldProblem(form.fssai, true);
@@ -2947,8 +2981,14 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     if (gstRegistered) {
       if (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase())) { setStep(4); return toast.error("Enter a valid 15-character GSTIN."); }
       if (!docFiles.business_details) { setStep(4); return toast.error("Upload your GST Registration Certificate (PDF)."); }
+      const gstPan = validateGstPanConsistency({ gstRegistered: true, gstin: docFields.businessRegNumber, panNumber: docFields.panNumber, legalBusinessName: form.legalBusinessName, businessEntity: form.businessEntity });
+      if (gstPan.errors.length) { setStep(4); return toast.error(gstPan.errors[0]); }
     } else if (!gstUnregisteredDeclaration) {
       setStep(4); return toast.error("Please tick the GST unregistered-status declaration.");
+    }
+    if (!addressFssaiConfirmed) {
+      setStep(4); setOpenDoc({ key: "address_proof", at: Date.now() });
+      return toast.error("Confirm that your Operating Address Proof matches your Principal Operating Address and FSSAI/GST records.");
     }
     const activeDocSpecs = getComplianceDocSpecs(complianceContext);
     {
@@ -3079,7 +3119,31 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         </label>
       </div>
     </Field>
-    {operationsCreated && isLiveSupabaseMode() ? <Field label="Business / Owner email" hint="The invitation to set a password is sent here."><input type="email" autoComplete="off" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} placeholder="owner@theirbusiness.com" aria-label="Owner email" /></Field> : operationsCreated ? <Field label="Assign to vendor login" hint="The vendor will appear when this exact account signs in."><Select value={form.ownerEmail} onValueChange={(email) => { const account = demoAccounts.find((item) => item.email === email)!; set("ownerEmail", email); set("ownerName", account.name); }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{demoAccounts.filter((account) => account.role === "vendor").map((account) => <SelectItem key={account.email} value={account.email}>{account.name} · {account.email}</SelectItem>)}</SelectContent></Select></Field> : <Field label="Business Email"><input type="email" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} /></Field>}{operationsCreated && isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2" data-testid="owner-login-note"><p className="font-semibold">The owner gets the login</p><p className="text-sm text-[#55656A]">When you submit, the owner is emailed an invitation to choose their own password. The store and every document you attach are saved with it. You never see or set the password, and the owner still signs the Partnership Agreement before you can verify the store.</p></div>}{operationsCreated && !isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
+    {operationsCreated && isLiveSupabaseMode() ? <Field label="Business / Owner email" hint="The invitation to set a password is sent here."><input type="email" autoComplete="off" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} placeholder="owner@theirbusiness.com" aria-label="Owner email" /></Field> : operationsCreated ? <Field label="Assign to vendor login" hint="The vendor will appear when this exact account signs in."><Select value={form.ownerEmail} onValueChange={(email) => { const account = demoAccounts.find((item) => item.email === email)!; set("ownerEmail", email); set("ownerName", account.name); }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{demoAccounts.filter((account) => account.role === "vendor").map((account) => <SelectItem key={account.email} value={account.email}>{account.name} · {account.email}</SelectItem>)}</SelectContent></Select></Field> : <Field label="Business Email *" hint="Validated format (e.g. orders@yourstore.com)"><input type="email" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} placeholder="name@business.com" /></Field>}
+    {(form.businessEntity !== "Individual" || ["Authorised Signatory", "Designated Representative", "Manager"].includes(form.ownerRole)) && (
+      <div className="md:col-span-2 rounded-2xl border border-stone-200 bg-stone-50/70 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-black uppercase tracking-wider text-stone-600">Authorised Representative Contact</p>
+            <p className="text-xs text-stone-500">Provide the signatory&rsquo;s direct mobile &amp; email if different from the business contact above.</p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#155F65]">
+            <input type="checkbox" checked={form.repContactSameAsBusiness} onChange={(e) => set("repContactSameAsBusiness", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
+            Same as Business Phone &amp; Email
+          </label>
+        </div>
+        {!form.repContactSameAsBusiness && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="Representative Mobile Number *">
+              <input value={form.repMobile} onChange={(e) => set("repMobile", e.target.value.replace(/[^\d+ ]/g, ""))} className={inputClass} placeholder="+91 98765 43210" maxLength={16} inputMode="tel" />
+            </Field>
+            <Field label="Representative Email Address *">
+              <input type="email" value={form.repEmail} onChange={(e) => set("repEmail", e.target.value)} className={inputClass} placeholder="rep@business.com" />
+            </Field>
+          </div>
+        )}
+      </div>
+    )}{operationsCreated && isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2" data-testid="owner-login-note"><p className="font-semibold">The owner gets the login</p><p className="text-sm text-[#55656A]">When you submit, the owner is emailed an invitation to choose their own password. The store and every document you attach are saved with it. You never see or set the password, and the owner still signs the Partnership Agreement before you can verify the store.</p></div>}{operationsCreated && !isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
   {step === 2 && <div className="mt-7 grid gap-6 lg:grid-cols-[.85fr_1.15fr]"><div className="space-y-4">
     <Field label={["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address *" : "Registered Office Address *"}>
       <Textarea id="vendor-registered-address-input" value={form.registeredAddress} onChange={(e) => set("registeredAddress", e.target.value)} className="min-h-20 rounded-xl" placeholder="Official communication / registered address with city and PIN" />
@@ -3100,7 +3164,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     </Field>
     <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
 {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /></div>}
-  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
+  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[#155F65] underline">Vendor Partnership Agreement</button>. The button below stays off until this is ticked.</label></div>}
   <TermsViewerDialog open={termsViewOpen} onClose={() => setTermsViewOpen(false)} title="Sheplates Vendor Partnership Agreement" docUrl="/docs/sheplates-vendor-partnership-agreement-v1.1.txt" version="1.1" effectiveDate="As on signing date" onAccept={() => { setTermsOk(true); setTermsViewOpen(false); toast.success("Vendor Partnership Agreement accepted"); }} />
 <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["Entity documents", form.businessEntity !== "Individual"], ["GST (if registered)", gstRegistered]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until Operations verifies every required document, payment is confirmed, and Operations activates the account.</p></aside>}</div>}
@@ -12516,6 +12580,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
   }, [vendors, stageFilter]);
 
   const [approvingOutletId, setApprovingOutletId] = useState("");
+  const [premisesActivityPermitted, setPremisesActivityPermitted] = useState(false);
     async function approveOutlet(targetVendor: Vendor, outlet: VendorOutlet) {
       setApprovingOutletId(outlet.id);
       try {
@@ -12610,6 +12675,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     }, []);
 
     useEffect(() => {
+      setPremisesActivityPermitted(false);
       if (picked?.id) void loadPickedFlow(picked.id);
     }, [picked?.id, loadPickedFlow]);
 
@@ -12668,11 +12734,11 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       }
     }
 
-    async function handleAdminSpecialReview(v: Vendor, decision: "approved" | "rejected") {
+    async function handleAdminSpecialReview(v: Vendor, decision: "approved" | "rejected", activityPermitted?: boolean) {
       setActionBusy("admin_review");
       try {
         if (isLiveSupabaseMode()) {
-          await adminReviewLiveSpecialCase(v.id, decision);
+          await adminReviewLiveSpecialCase(v.id, decision, undefined, activityPermitted);
           await loadPickedFlow(v.id);
         }
         setState((s) => ({
@@ -12881,7 +12947,12 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                     <div><span className="text-stone-500">Vendor Type:</span> <b>{String(cp.vendor_type || picked.vendorType || picked.category)}</b></div>
                     <div><span className="text-stone-500">Business Entity:</span> <b>{String(cp.business_entity || picked.businessEntity || "—")}</b></div>
                     <div><span className="text-stone-500">GST Status:</span> <b>{(cp.gst_registered ?? picked.gstRegistered) ? `Registered (${cp.gstin ? maskNumber(String(cp.gstin)) : "GSTIN on file"})` : "Unregistered"}</b></div>
+                    {Boolean(cp.gst_supply_type) && <div><span className="text-stone-500">Supply Classification:</span> <b>{String(cp.gst_supply_type).replace(/_/g, " ")}</b></div>}
                     <div><span className="text-stone-500">Premises:</span> <b>{String(cp.premises_ownership || "—")}</b></div>
+                    {Boolean(cp.premises_owner_name) && <div><span className="text-stone-500">Address Doc Holder:</span> <b>{String(cp.premises_owner_name)}{cp.premises_owner_relation ? ` (${String(cp.premises_owner_relation)})` : ""}</b></div>}
+                    {(Boolean(cp.authorised_rep_mobile) || Boolean(cp.authorised_rep_email)) && (
+                      <div className="sm:col-span-2"><span className="text-stone-500">Rep Direct Contact:</span> <b>{[cp.authorised_rep_mobile, cp.authorised_rep_email].filter(Boolean).join(" · ")}</b></div>
+                    )}
                     <div><span className="text-stone-500">Document Verification:</span> <b className={docsVerified ? "text-emerald-700" : "text-amber-700"}>{docsVerified ? "Verified" : "Pending"}</b></div>
                     <div><span className="text-stone-500">Agreement Status:</span> <b className={sigDone ? "text-emerald-700" : "text-amber-700"}>{sigDone ? "Signed" : "Pending"}</b></div>
                     <div><span className="text-stone-500">Selected Plan:</span> <b>{picked.plan}</b></div>
@@ -12889,21 +12960,61 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                     {fd?.paidPayment?.razorpay_payment_id && <div><span className="text-stone-500">Payment Transaction ID:</span> <b className="font-mono">{fd.paidPayment.razorpay_payment_id}</b></div>}
                     {fd?.paidPayment?.paid_at && <div><span className="text-stone-500">Payment Date &amp; Time:</span> <b>{new Date(fd.paidPayment.paid_at).toLocaleString("en-IN")}</b></div>}
                     <div><span className="text-stone-500">Activation Status:</span> <b className={stage === "Active" ? "text-emerald-700" : "text-stone-700"}>{stage === "Active" ? "Active" : "Not Activated"}</b></div>
+                    <div><span className="text-stone-500">Retention Policy:</span> <b>v{String(cp.retention_policy_version || CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.version)} (5–8 yrs)</b></div>
                   </div>
-                  {(picked.adminReviewRequired || Boolean(cp.admin_review_required)) && (
-                    <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <b className="text-purple-900">Special-Case Admin Review ({picked.vendorType === "Other" ? "Vendor Type: Other" : "Shared / Third-party Premises"})</b>
-                        <p className="text-purple-800">Status: <b className="uppercase">{String(cp.admin_review_status || picked.adminReviewStatus || "pending")}</b></p>
+                  {(() => {
+                    const supplierPanDoc = (picked.documents || []).find((d) => d.documentType === "pan");
+                    const check = validateGstPanConsistency({
+                      gstRegistered: Boolean(cp.gst_registered ?? picked.gstRegistered),
+                      gstin: cp.gstin ? String(cp.gstin) : undefined,
+                      panNumber: supplierPanDoc?.documentNumber,
+                      legalBusinessName: String(cp.legal_business_name || picked.legalBusinessName || picked.businessName),
+                      businessEntity: String(cp.business_entity || picked.businessEntity || ""),
+                    });
+                    if (!check.errors.length && !check.warnings.length) return null;
+                    return (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900 space-y-1">
+                        <b>Phase 2 Consistency Alerts:</b>
+                        {check.errors.map((errMsg) => <div key={errMsg} className="text-[#b42332] font-semibold">• {errMsg}</div>)}
+                        {check.warnings.map((warnMsg) => <div key={warnMsg}>• {warnMsg}</div>)}
                       </div>
-                      {session.role === "admin" && (cp.admin_review_status || picked.adminReviewStatus) !== "approved" && (
-                        <div className="flex gap-2">
-                          <Button type="button" size="sm" disabled={actionBusy === "admin_review"} onClick={() => void handleAdminSpecialReview(picked, "approved")} className="h-8 rounded-lg bg-purple-700 text-white hover:bg-purple-800">Approve Special Case</Button>
-                          <Button type="button" size="sm" variant="outline" disabled={actionBusy === "admin_review"} onClick={() => void handleAdminSpecialReview(picked, "rejected")} className="h-8 rounded-lg border-rose-300 text-rose-700">Reject</Button>
+                    );
+                  })()}
+                  {(picked.adminReviewRequired || Boolean(cp.admin_review_required)) && (() => {
+                    const isSharedPremises = cp.premises_ownership === "Other / Third-party or Shared Premises";
+                    const alreadyPermitted = Boolean(cp.premises_activity_permitted);
+                    const needsActivityConfirm = isSharedPremises && !alreadyPermitted;
+                    return (
+                      <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <b className="text-purple-900">Special-Case Admin Review ({picked.vendorType === "Other" ? "Vendor Type: Other" : "Shared / Third-party Premises"})</b>
+                            <p className="text-purple-800">Status: <b className="uppercase">{String(cp.admin_review_status || picked.adminReviewStatus || "pending")}</b>{alreadyPermitted ? " · Premises activity permitted ✓" : ""}</p>
+                          </div>
+                          {session.role === "admin" && (cp.admin_review_status || picked.adminReviewStatus) !== "approved" && (
+                            <div className="flex gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={actionBusy === "admin_review" || (needsActivityConfirm && !premisesActivityPermitted)}
+                                onClick={() => void handleAdminSpecialReview(picked, "approved", needsActivityConfirm ? premisesActivityPermitted : true)}
+                                className="h-8 rounded-lg bg-purple-700 text-white hover:bg-purple-800"
+                              >
+                                Approve Special Case
+                              </Button>
+                              <Button type="button" size="sm" variant="outline" disabled={actionBusy === "admin_review"} onClick={() => void handleAdminSpecialReview(picked, "rejected", false)} className="h-8 rounded-lg border-rose-300 text-rose-700">Reject</Button>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
+                        {session.role === "admin" && needsActivityConfirm && (cp.admin_review_status || picked.adminReviewStatus) !== "approved" && (
+                          <label className="flex items-start gap-2 rounded-lg border border-purple-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-purple-950 cursor-pointer">
+                            <input type="checkbox" checked={premisesActivityPermitted} onChange={(e) => setPremisesActivityPermitted(e.target.checked)} className="mt-0.5 size-4 rounded accent-purple-700" />
+                            <span>Confirmed that commercial/food business activities are permitted at these shared or third-party premises (owner consent &amp; occupancy verified).</span>
+                          </label>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100">
                     {picked.verification === "Verified" && stage !== "Active" && !fd?.paidPayment && picked.plan !== "Taster" && (
                       <Button type="button" disabled={actionBusy === "payment_link" || !adminDone} onClick={() => void handleSendPaymentLink(picked)} className="rounded-xl bg-[#155F65] text-white">

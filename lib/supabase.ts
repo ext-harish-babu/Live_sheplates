@@ -1749,8 +1749,8 @@ export async function resubmitLiveVendorDocument(input: { vendorId: string; docu
   });
 }
 
-export async function adminReviewLiveSpecialCase(vendorId: string, decision: "approved" | "rejected", note?: string) {
-  return callVendorOnboardingFlowApi("admin_special_review", { vendorId, decision, note });
+export async function adminReviewLiveSpecialCase(vendorId: string, decision: "approved" | "rejected", note?: string, activityPermitted?: boolean) {
+  return callVendorOnboardingFlowApi("admin_special_review", { vendorId, decision, note, activityPermitted });
 }
 
 export async function createLiveVendorPaymentLink(vendorId: string, planCode?: string) {
@@ -1765,10 +1765,12 @@ async function submitLiveVendorApplicationOnce(input: {
   userId: string; businessName: string; category: string; locality: string;
   legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
   ownerName?: string; ownerRole?: string; ownerEmail?: string; phone?: string; phoneVerified?: boolean;
+  repMobile?: string; repEmail?: string;
   whatsappNumber?: string; whatsappSameAsPhone?: boolean;
   registeredAddress?: string; principalAddress?: string; sameAsRegisteredAddress?: boolean;
   premisesOwnership?: string; premisesOwnerName?: string; premisesOwnerRelation?: string;
-  gstRegistered?: boolean; gstin?: string; gstEnrolmentEligible?: boolean; gstEnrolmentNumber?: string; gstUnregisteredDeclaration?: boolean;
+  gstRegistered?: boolean; gstin?: string; gstSupplyType?: string; gstEnrolmentEligible?: boolean; gstEnrolmentNumber?: string; gstUnregisteredDeclaration?: boolean;
+  addressFssaiConfirmed?: boolean;
   fssaiLicenceType?: string; fssaiBusinessName?: string; fssaiPremisesAddress?: string; fssaiFoodActivity?: string;
   repKycType?: string; selectedPlanCode?: string; requiredKeys?: string[];
   fssaiNumber: string; expiryDate: string; certificate: File; address?: string;
@@ -1859,13 +1861,17 @@ async function submitLiveVendorApplicationOnce(input: {
           ownerEmail: input.ownerEmail,
           phone: input.phone,
           phoneVerified: input.phoneVerified,
+          repMobile: input.repMobile,
+          repEmail: input.repEmail,
           whatsappNumber: input.whatsappNumber,
           whatsappSameAsPhone: input.whatsappSameAsPhone,
           gstRegistered: input.gstRegistered,
           gstin: input.gstin,
+          gstSupplyType: input.gstSupplyType,
           gstEnrolmentEligible: input.gstEnrolmentEligible,
           gstEnrolmentNumber: input.gstEnrolmentNumber,
           gstUnregisteredDeclaration: input.gstUnregisteredDeclaration,
+          addressFssaiConfirmed: input.addressFssaiConfirmed,
           fssaiNumber: input.fssaiNumber,
           expiryDate: input.expiryDate,
           fssaiLicenceType: input.fssaiLicenceType,

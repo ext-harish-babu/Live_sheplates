@@ -668,14 +668,36 @@ export async function POST(request: Request) {
     const vendorId = String(body.vendorId || "");
     const decision = body.decision === "approved" ? "approved" : body.decision === "rejected" ? "rejected" : null;
     const note = body.note ? String(body.note).trim().slice(0, 500) : null;
+    const activityPermitted = typeof body.activityPermitted === "boolean" ? body.activityPermitted : null;
     if (!vendorId || !decision) return NextResponse.json({ error: "Vendor ID and valid decision required." }, { status: 400 });
-    const rpc = await ctx.caller.rpc("admin_review_vendor_special_case", {
+
+    const { data: cpRow } = await ctx.admin
+      .from("vendor_compliance_profiles")
+      .select("premises_ownership")
+      .eq("vendor_id", vendorId)
+      .maybeSingle();
+    if (decision === "approved" && cpRow?.premises_ownership === "Other / Third-party or Shared Premises" && activityPermitted !== true) {
+      return NextResponse.json(
+        { error: "Confirm that business/food activities are permitted at the shared or third-party premises before approving." },
+        { status: 400 },
+      );
+    }
+
+    let rpc = await ctx.caller.rpc("admin_review_vendor_special_case", {
       target_vendor: vendorId,
       decision,
       note,
+      activity_permitted: activityPermitted,
     });
+    if (rpc.error && /activity_permitted|function public\.admin_review_vendor_special_case/i.test(rpc.error.message || "")) {
+      rpc = await ctx.caller.rpc("admin_review_vendor_special_case", {
+        target_vendor: vendorId,
+        decision,
+        note,
+      });
+    }
     if (rpc.error) return NextResponse.json({ error: rpc.error.message }, { status: 400 });
-    return NextResponse.json({ ok: true, decision });
+    return NextResponse.json({ ok: true, decision, activityPermitted: Boolean(activityPermitted) });
   }
 
   // Operations/Admin: Final Vendor Activation after verification + agreements + payment

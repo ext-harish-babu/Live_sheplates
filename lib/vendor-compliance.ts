@@ -53,11 +53,31 @@ export const GOV_ID_TYPES = ["Passport", "Voter ID", "Driving License", "PAN Car
 export const OWNED_ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Property Tax Receipt", "Local Government Premises Record", "GST Registration Certificate"] as const;
 export const RENTED_ADDRESS_PROOF_TYPES = ["Rent Agreement", "Lease Agreement"] as const;
 export const SHARED_ADDRESS_PROOF_TYPES = ["Occupancy Agreement", "Shared Premises Agreement", "Co-working Membership Agreement"] as const;
-export const ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Rent Agreement", "Property Tax Receipt", "Occupancy Agreement", "Aadhaar Card"] as const;
+export const ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Rent Agreement", "Property Tax Receipt", "Occupancy Agreement", "GST Registration Certificate", "Aadhaar Card"] as const;
+export const RENTED_SUPPORTING_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Property Tax Receipt", "GST Registration Certificate", "Owner / Landlord Premises Proof"] as const;
+export const SHARED_SUPPORTING_PROOF_TYPES = ["Owner / Operator Consent Letter", "Electricity Bill", "Water Bill", "Property Tax Receipt", "GST Registration Certificate"] as const;
 export const BUSINESS_REG_TYPES = ["GSTIN Certificate", "Udyam / MSME Registration", "Shop & Establishment Act", "Trade License", "Partnership Deed / Incorporation"] as const;
 export const SOLE_PROP_ENTITY_PROOF_TYPES = ["Udyam Registration Certificate", "Shop & Establishment Registration", "Trade Licence", "GST Registration Certificate"] as const;
 export const PARTNERSHIP_ENTITY_PROOF_TYPES = ["Partnership Deed", "Firm Registration Certificate"] as const;
 export const LLP_ENTITY_PROOF_TYPES = ["Certificate of Incorporation", "LLP Agreement"] as const;
+
+export function getSupportingPremisesProofChoices(ownership?: string, gstRegistered = false): string[] {
+  const base = ownership === "Other / Third-party or Shared Premises"
+    ? [...SHARED_SUPPORTING_PROOF_TYPES]
+    : [...RENTED_SUPPORTING_PROOF_TYPES];
+  return gstRegistered ? base : base.filter((t) => t !== "GST Registration Certificate");
+}
+
+export const CONFIDENTIAL_DOCUMENT_RETENTION_POLICY = {
+  version: "1.0",
+  summary: "PAN, Government ID (masked Aadhaar only), and Bank proof are stored privately under role-based RLS access, masked in standard admin views, retained strictly for statutory KYC/tax windows (5 years KYC / 8 years tax & payout), and eligible for purge/redaction upon expiry or rejected-application deletion.",
+  rules: [
+    { category: "tax_statutory", docs: ["Supplier PAN", "GST Certificate"], retentionYears: 8, basis: "Income Tax / GST Act statutory audit retention" },
+    { category: "bank_payout", docs: ["Bank Cancelled Cheque / Passbook"], retentionYears: 8, basis: "Settlement reconciliation & payment audit compliance" },
+    { category: "kyc_identity", docs: ["Authorised Representative KYC / Masked Aadhaar / Authority Letter"], retentionYears: 5, basis: "PMLA / KYC & UIDAI data-minimisation policy" },
+    { category: "general_compliance", docs: ["Address Proof", "Entity / Premises Records"], retentionYears: 5, basis: "Operational compliance & store verification" },
+  ],
+} as const;
 
 export type ComplianceFields = {
   panNumber: string;
@@ -181,7 +201,7 @@ export function getComplianceDocSpecs(context?: ComplianceRequirementContext): C
       order: 6,
       title: "Business Identity Proof (Sole Proprietorship)",
       short: "Business Proof",
-      hint: "Udyam Registration Certificate, Shop & Establishment Registration, Trade Licence or GST Certificate linking proprietor to trade name.",
+      hint: "Udyam Registration Certificate, Shop & Establishment Registration, Trade Licence or GST Certificate linking proprietor to trade name. Note: Udyam is supporting business evidence only and does not substitute for FSSAI or other statutory licences.",
       inputId: "entity-proof-file-input",
       uploadLabel: "Upload business proof PDF",
       required: !(context?.gstRegistered && context?.useGstCertForSoleProp),
@@ -384,6 +404,80 @@ export function certificationExpiryProblem(expiryDate: string, today: string): s
 
 export function outletCertificationProblem(certificateNumber: string, expiryDate: string, today: string): string | null {
   return fssaiFieldProblem(certificateNumber, true) || certificationExpiryProblem(expiryDate, today);
+}
+
+export const BUSINESS_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function emailFieldProblem(raw: string, label = "business email", required = true): string | null {
+  const value = raw.trim();
+  if (!value) return required ? `Enter a valid ${label}.` : null;
+  if (!BUSINESS_EMAIL_PATTERN.test(value)) return `Enter a valid ${label} address (e.g. name@business.com).`;
+  return null;
+}
+
+export function maskAadhaarForStorage(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 12) return `XXXX-XXXX-${digits.slice(-4)}`;
+  return maskNumber(raw);
+}
+
+export type GstPanConsistencyResult = { errors: string[]; warnings: string[] };
+
+/** Phase 2: Validate GSTIN, Legal Business Name, GST Status, and Supplier PAN constitution consistency. */
+export function validateGstPanConsistency(input: {
+  gstRegistered: boolean;
+  gstin?: string;
+  panNumber?: string;
+  legalBusinessName?: string;
+  businessEntity?: string;
+}): GstPanConsistencyResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const gstin = (input.gstin || "").trim().toUpperCase();
+  const pan = (input.panNumber || "").trim().toUpperCase();
+  const entity = input.businessEntity || "";
+
+  if (input.gstRegistered) {
+    if (!GSTIN_PATTERN.test(gstin)) {
+      errors.push("Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5).");
+    } else if (PAN_PATTERN.test(pan)) {
+      const gstinEmbeddedPan = gstin.slice(2, 12);
+      if (gstinEmbeddedPan !== pan) {
+        errors.push(`Supplier PAN (${pan}) does not match the PAN embedded in your GSTIN (${gstinEmbeddedPan}).`);
+      }
+    }
+    if ((input.legalBusinessName || "").trim().length < 2) {
+      errors.push("Legal Business Name is required for GST-registered verification.");
+    }
+  }
+
+  if (PAN_PATTERN.test(pan)) {
+    const fourth = pan[3];
+    if ((entity === "Individual" || entity === "Sole Proprietorship") && fourth !== "P") {
+      warnings.push(`Individual / Sole Proprietorship supplier PAN usually has 'P' as its 4th character (found '${fourth}'). Ensure you uploaded the proprietor's personal PAN.`);
+    } else if (entity === "Partnership Firm" && fourth !== "F") {
+      warnings.push(`Partnership Firm PAN usually has 'F' as its 4th character (found '${fourth}'). Ensure this is the firm PAN, not a partner's personal PAN.`);
+    } else if (entity === "LLP" && fourth !== "F" && fourth !== "E") {
+      warnings.push(`LLP entity PAN usually has 'F' as its 4th character (found '${fourth}'). Ensure this is the LLP's entity PAN, not a partner's personal PAN.`);
+    } else if ((entity === "Private Limited Company" || entity === "One Person Company (OPC)") && fourth !== "C") {
+      warnings.push(`${entity} PAN must have 'C' as its 4th character (found '${fourth}'). Ensure this is the company's entity PAN, not a director's personal PAN.`);
+    }
+  }
+
+  return { errors, warnings };
+}
+
+/** Validates FSSAI 14-digit number against FoSCoS Basic vs State/Central/E-Commerce licence classification. */
+export function fssaiClassificationAdvisory(fssaiNumber: string, licenceType?: string): string | null {
+  const clean = fssaiNumber.trim();
+  if (!FSSAI_PATTERN.test(clean) || !licenceType) return null;
+  if (licenceType === "Basic Registration" && clean.startsWith("1")) {
+    return "Note: 14-digit FSSAI numbers starting with '1' normally correspond to State/Central/E-Commerce licences under FoSCoS, whereas Basic Registration typically starts with '2'. Verify your selection.";
+  }
+  if (licenceType !== "Basic Registration" && clean.startsWith("2")) {
+    return `Note: 14-digit FSSAI numbers starting with '2' normally correspond to Basic Registration under FoSCoS rather than ${licenceType}. Verify your applicable FSSAI class.`;
+  }
+  return null;
 }
 
 export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -618,8 +712,33 @@ export function documentEntry(key: OptionalComplianceKey, fields: ComplianceFiel
   const clean = (value: string) => value.trim() || undefined;
   switch (key) {
     case "pan": return { title: "PAN Card", documentNumber: clean(fields.panNumber.toUpperCase()) };
-    case "government_id": return { title: `Government ID (${fields.govIdType})`, documentNumber: clean(fields.govIdNumber), metadata: { idType: fields.govIdType } };
-    case "address_proof": return { title: `Address Proof (${fields.addressProofType})`, documentNumber: clean(fields.addressProofRef), metadata: { proofType: fields.addressProofType, nameOnDoc: clean(fields.premisesOwnerName || "") ?? null, relationToVendor: clean(fields.premisesOwnerRelation || "") ?? null } };
+    case "government_id": {
+      const isAadhaar = fields.govIdType === "Aadhaar Card";
+      const storedNum = isAadhaar && fields.govIdNumber.trim()
+        ? maskAadhaarForStorage(fields.govIdNumber)
+        : clean(fields.govIdNumber);
+      return {
+        title: `Government ID (${fields.govIdType})`,
+        documentNumber: storedNum,
+        metadata: { idType: fields.govIdType, ...(isAadhaar ? { maskedAadhaar: true } : {}) },
+      };
+    }
+    case "address_proof": {
+      const isAadhaar = fields.addressProofType === "Aadhaar Card";
+      const storedNum = isAadhaar && fields.addressProofRef.trim()
+        ? maskAadhaarForStorage(fields.addressProofRef)
+        : clean(fields.addressProofRef);
+      return {
+        title: `Address Proof (${fields.addressProofType})`,
+        documentNumber: storedNum,
+        metadata: {
+          proofType: fields.addressProofType,
+          nameOnDoc: clean(fields.premisesOwnerName || "") ?? null,
+          relationToVendor: clean(fields.premisesOwnerRelation || "") ?? null,
+          ...(isAadhaar ? { maskedAadhaar: true } : {}),
+        },
+      };
+    }
     case "premises_supporting_proof": return { title: `Supporting Premises Proof (${fields.premisesSupportingType || "Supporting Proof"})`, documentNumber: clean(fields.premisesSupportingRef || ""), metadata: { proofType: fields.premisesSupportingType || "Supporting Proof", ownerName: clean(fields.premisesOwnerName || "") ?? null, ownerRelation: clean(fields.premisesOwnerRelation || "") ?? null } };
     case "bank_details": {
       const account = fields.bankAccountNumber.replace(/\s+/g, "");
