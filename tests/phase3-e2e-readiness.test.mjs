@@ -49,6 +49,7 @@ import {
   confirmVendorSubscriptionPayment,
 } from "../lib/vendor-subscription-server.ts";
 import { signAwsSesRequest } from "../lib/email/transport.ts";
+import { extractNotificationType, resolveNotificationTarget } from "../lib/notification-router.ts";
 
 const ROOT = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -433,4 +434,35 @@ test("Phase 3: API RBAC gates, Operations Store/Product lockouts, responsiveness
   });
   assert.match(headers.authorization, /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/20261210\/ap-south-1\/ses\/aws4_request/);
   assert.equal(headers["x-amz-date"], "20261210T120000Z");
+
+  assert.match(flowRoute, /sync_pending_payments/);
+  assert.match(flowRoute, /reconcilePendingRazorpayLinks/);
+  assert.match(flowRoute, /fetchRazorpayPaymentLinkOnServer/);
+  assert.match(ui, /razorpay_payment_link_id/);
+  assert.match(ui, /Check Payment Status/);
+  assert.match(ui, /Sync Payment Status/);
+
+  const paymentConfirmedType = extractNotificationType({
+    id: "n-1",
+    recipient: "admin@sheplates.com",
+    recipientRole: "admin",
+    kind: "vendor_payment_confirmed",
+    title: "Subscription payment confirmed — Ready for activation",
+    body: "Vendor paid",
+    entityType: "vendor",
+    entityId: "ven-123",
+  });
+  assert.equal(paymentConfirmedType, "vendor_verification_update");
+  const routed = resolveNotificationTarget({
+    id: "n-1",
+    recipient: "admin@sheplates.com",
+    recipientRole: "admin",
+    kind: "vendor_payment_confirmed",
+    title: "Subscription payment confirmed — Ready for activation",
+    body: "Vendor paid",
+    entityType: "vendor",
+    entityId: "ven-123",
+  }, { email: "admin@sheplates.com", role: "admin" });
+  assert.equal(routed.view, "Vendor verification");
+  assert.equal(routed.queryParams?.vendorId, "ven-123");
 });

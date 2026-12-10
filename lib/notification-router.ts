@@ -60,7 +60,17 @@ export function extractNotificationType(item: NotificationItem): string {
   if (item.type) return item.type.toLowerCase();
   if (item.kind && item.kind !== "general") {
     const k = item.kind.toLowerCase();
-    if (k === "verification" || k === "vendor_verification" || k === "vendor_verification_update") return "vendor_verification_update";
+    if ([
+      "verification",
+      "vendor_verification",
+      "vendor_verification_update",
+      "vendor_onboarding",
+      "vendor_payment_link",
+      "vendor_payment_confirmed",
+      "vendor_activated",
+    ].includes(k)) {
+      return "vendor_verification_update";
+    }
     return k;
   }
   if (item.entityType) {

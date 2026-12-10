@@ -190,7 +190,8 @@ ALTER TABLE public.vendor_documents
   ADD COLUMN IF NOT EXISTS document_status text NOT NULL DEFAULT 'uploaded',
   ADD COLUMN IF NOT EXISTS review_remark text,
   ADD COLUMN IF NOT EXISTS reviewed_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
-  ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+  ADD COLUMN IF NOT EXISTS reviewed_at timestamptz,
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 
 DO $$
 BEGIN
@@ -504,7 +505,7 @@ BEGIN
   FROM public.vendors v
   LEFT JOIN public.vendor_plans vp ON vp.id = v.plan_id
   WHERE v.id = target_vendor
-  FOR UPDATE;
+  FOR UPDATE OF v;
 
   IF v_rec.id IS NULL THEN RAISE EXCEPTION 'Vendor not found'; END IF;
   IF v_rec.verification_status <> 'verified' THEN

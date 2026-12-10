@@ -1616,6 +1616,47 @@ export function SheplatesV3() {
   }, [active, hydrated, navigationKey, session]);
 
   useEffect(() => {
+    if (!hydrated || !session || !isLiveSupabaseMode() || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const linkId = params.get("razorpay_payment_link_id") || params.get("paymentLinkId") || "";
+    const paymentId = params.get("razorpay_payment_id") || "";
+    const linkRef = params.get("razorpay_payment_link_reference_id") || params.get("subscriptionPaymentRef") || "";
+    const linkStatus = params.get("razorpay_payment_link_status") || "";
+    const sig = params.get("razorpay_signature") || "";
+    if (!linkId && !paymentId) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await getAccessToken();
+        if (!token || cancelled) return;
+        const res = await fetch("/api/vendor/onboarding-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            action: "verify_payment",
+            payment_link_id: linkId,
+            razorpay_payment_id: paymentId,
+            razorpay_payment_link_reference_id: linkRef,
+            razorpay_payment_link_status: linkStatus || "paid",
+            razorpay_signature: sig,
+          }),
+        });
+        const cleanParams = new URLSearchParams(window.location.search);
+        ["razorpay_payment_id", "razorpay_payment_link_id", "razorpay_payment_link_reference_id", "razorpay_payment_link_status", "razorpay_signature", "subscriptionPaymentRef", "paymentLinkId"].forEach((k) => cleanParams.delete(k));
+        const nextUrl = `${window.location.pathname}${cleanParams.toString() ? `?${cleanParams.toString()}` : ""}`;
+        window.history.replaceState({ page: active }, "", nextUrl);
+        if (cancelled) return;
+        if (res.ok) {
+          toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+          if (session.role === "vendor") setActive("Verification");
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [active, hydrated, session]);
+
+  useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       if (event.data?.type === "SHEPLATES_NAVIGATE" && event.data.url) {
@@ -10739,6 +10780,8 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
   const [payBusy, setPayBusy] = useState(false);
   const [resubmitDocBusy, setResubmitDocBusy] = useState<string>("");
 
+  const [syncingPay, setSyncingPay] = useState(false);
+
   const loadFlowState = useCallback(async () => {
     if (!isLiveSupabaseMode()) return;
     try {
@@ -10748,12 +10791,60 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
       if (!res.ok) return;
       const json = await res.json();
       setFlowSnapshot(json);
+      if (json?.paidPayment && vendor.onboardingStatus !== "active" && vendor.onboardingStatus !== "live" && vendor.onboardingStatus !== "payment_confirmed_awaiting_activation") {
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, onboardingStatus: "payment_confirmed_awaiting_activation", operational: "Inactive" } : x),
+        }));
+      }
     } catch { /* ignore */ }
-  }, []);
+  }, [setState, vendor.id, vendor.onboardingStatus]);
 
   useEffect(() => {
     void loadFlowState();
   }, [loadFlowState]);
+
+  useEffect(() => {
+    if (!flowSnapshot?.activePaymentLink || flowSnapshot?.paidPayment || typeof window === "undefined") return;
+    const onFocus = () => { void loadFlowState(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [flowSnapshot?.activePaymentLink, flowSnapshot?.paidPayment, loadFlowState]);
+
+  async function handleCheckPaymentStatus() {
+    const link = flowSnapshot?.activePaymentLink;
+    if (!link?.payment_link_id) {
+      await loadFlowState();
+      return;
+    }
+    setSyncingPay(true);
+    try {
+      const token = await getAccessToken();
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: link.payment_link_id,
+          razorpay_order_id: link.payment_link_id,
+          razorpay_payment_id: link.payment_link_id.startsWith("plink_sim_") ? `pay_link_${Date.now()}` : "",
+          razorpay_signature: "",
+        }),
+      });
+      const json = await verifyRes.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!verifyRes.ok) {
+        toast.info(json.error || "Payment is still awaiting confirmation from Razorpay.");
+        await loadFlowState();
+        return;
+      }
+      toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+      await loadFlowState();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not check payment status"));
+    } finally {
+      setSyncingPay(false);
+    }
+  }
 
   async function handlePaySubscriptionLink() {
     const link = flowSnapshot?.activePaymentLink;
@@ -10948,10 +11039,16 @@ setCertError(certProblem); return toast.error(certProblem);
                       <div className="text-[11px] text-stone-500">Base ₹{Number(link.base_amount_inr || 0).toFixed(2)} + GST ({link.gst_percent || 18}%) ₹{Number(link.gst_amount_inr || 0).toFixed(2)}</div>
                     </div>
                   </div>
-                  <Button type="button" disabled={payBusy} onClick={() => void handlePaySubscriptionLink()} className="h-11 rounded-xl bg-[#155F65] font-black text-white hover:bg-[#0F4A4F]">
-                    <CreditCard className="size-4 mr-2" />
-                    {payBusy ? "Confirming payment…" : "Open Razorpay Payment Link & Pay"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" disabled={payBusy} onClick={() => void handlePaySubscriptionLink()} className="h-11 rounded-xl bg-[#155F65] font-black text-white hover:bg-[#0F4A4F]">
+                      <CreditCard className="size-4 mr-2" />
+                      {payBusy ? "Confirming payment…" : "Open Razorpay Payment Link & Pay"}
+                    </Button>
+                    <Button type="button" variant="outline" disabled={syncingPay} onClick={() => void handleCheckPaymentStatus()} className="h-11 rounded-xl border-[#155F65] font-bold text-[#155F65] bg-white hover:bg-[#F1F8F7]">
+                      <RefreshCcw className={`size-4 mr-2 ${syncingPay ? "animate-spin" : ""}`} />
+                      {syncingPay ? "Checking Razorpay…" : "Check Payment Status"}
+                    </Button>
+                  </div>
                 </div>
               )}
               {paid && (
@@ -12524,6 +12621,12 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     if (!isLiveSupabaseMode()) return;
     setRefreshing(true);
       try {
+        const token = await getAccessToken();
+        if (token) {
+          await fetch("/api/vendor/onboarding-flow?action=sync_pending_payments", {
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => null);
+        }
         const workspace = await loadLiveOperationsWorkspace();
             setState((current) => ({
             ...current,
@@ -13027,7 +13130,13 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                       </Button>
                     )}
                     {fd?.activePaymentLink?.payment_link_url && !fd?.paidPayment && (
-                      <span className="text-[11px] font-mono text-stone-600">Ref: {fd.activePaymentLink.payment_reference}</span>
+                      <>
+                        <Button type="button" variant="outline" disabled={refreshing} onClick={() => { void reloadData(); void loadPickedFlow(picked.id); toast.info("Checking Razorpay payment status…"); }} className="rounded-xl">
+                          <RefreshCcw className={`size-3.5 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />
+                          Sync Payment Status
+                        </Button>
+                        <span className="text-[11px] font-mono text-stone-600">Ref: {fd.activePaymentLink.payment_reference}</span>
+                      </>
                     )}
                   </div>
                 </div>

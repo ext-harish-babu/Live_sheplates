@@ -71,6 +71,88 @@ function hashPhoneOtp(code: string, userId: string, phone: string): string {
   return crypto.createHash("sha256").update(`${userId}:${phone}:${code}`).digest("hex");
 }
 
+type RazorpayPaymentLinkDetails = {
+  id?: string;
+  status?: string;
+  order_id?: string;
+  amount?: number;
+  amount_paid?: number;
+  payments?: Array<{ payment_id?: string; status?: string; amount?: number }>;
+};
+
+async function fetchRazorpayPaymentLinkOnServer(paymentLinkId: string): Promise<RazorpayPaymentLinkDetails | null> {
+  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+  if (!keyId || !keySecret || !paymentLinkId || paymentLinkId.startsWith("plink_sim_")) return null;
+  try {
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+    const resp = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}`, {
+      method: "GET",
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json().catch(() => null)) as RazorpayPaymentLinkDetails | null;
+  } catch {
+    return null;
+  }
+}
+
+async function reconcilePendingRazorpayLinks(
+  admin: NonNullable<Awaited<ReturnType<typeof getAuthContext>>>["admin"],
+  rows: Array<Record<string, unknown>>,
+): Promise<boolean> {
+  const pendingRealLinks = rows
+    .filter(
+      (r) =>
+        (r.status === "pending" || r.status === "created") &&
+        typeof r.payment_link_id === "string" &&
+        r.payment_link_id.startsWith("plink_") &&
+        !r.payment_link_id.startsWith("plink_sim_"),
+    )
+    .slice(0, 10);
+
+  if (!pendingRealLinks.length) return false;
+  let changed = false;
+
+  for (const row of pendingRealLinks) {
+    const linkId = String(row.payment_link_id);
+    const pl = await fetchRazorpayPaymentLinkOnServer(linkId);
+    if (!pl) continue;
+
+    if (pl.status === "paid") {
+      const capturedPayment = Array.isArray(pl.payments)
+        ? pl.payments.find((p) => p.status === "captured") || pl.payments[pl.payments.length - 1]
+        : undefined;
+      const rzpPaymentId = String(capturedPayment?.payment_id || pl.id || linkId);
+      const paidPaise = Number(pl.amount_paid || pl.amount || row.amount_paise || 0);
+      const res = await confirmVendorSubscriptionPayment(admin, {
+        paymentLinkId: linkId,
+        razorpayOrderId: pl.order_id || undefined,
+        razorpayPaymentId: rzpPaymentId,
+        amountPaise: paidPaise > 0 ? paidPaise : undefined,
+      });
+      if (res.ok) changed = true;
+    } else if (pl.status === "expired" || pl.status === "cancelled") {
+      const nowIso = new Date().toISOString();
+      await admin
+        .from("vendor_subscription_payments")
+        .update({ status: pl.status, updated_at: nowIso })
+        .eq("payment_link_id", linkId)
+        .in("status", ["created", "pending"]);
+      if (row.vendor_id) {
+        await admin
+          .from("vendors")
+          .update({ onboarding_status: "verified_awaiting_payment", updated_at: nowIso })
+          .eq("id", String(row.vendor_id))
+          .eq("onboarding_status", "payment_link_sent");
+      }
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 async function createRazorpayPaymentLinkOnServer(input: {
   amountPaise: number;
   paymentReference: string;
@@ -195,6 +277,24 @@ export async function GET(request: Request) {
     });
   }
 
+  if (action === "sync_pending_payments") {
+    if (ctx.profile.role !== "operations" && ctx.profile.role !== "admin") {
+      return NextResponse.json({ error: "Staff access is required." }, { status: 403 });
+    }
+    const { data: openLinks } = await ctx.admin
+      .from("vendor_subscription_payments")
+      .select("*")
+      .in("status", ["created", "pending"])
+      .not("payment_link_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    const updated = await reconcilePendingRazorpayLinks(
+      ctx.admin,
+      (openLinks || []) as Array<Record<string, unknown>>,
+    );
+    return NextResponse.json({ ok: true, updated });
+  }
+
   if (ctx.profile.role !== "vendor" && ctx.profile.role !== "operations" && ctx.profile.role !== "admin") {
     return NextResponse.json({ error: "Vendor access is required." }, { status: 403 });
   }
@@ -256,8 +356,20 @@ export async function GET(request: Request) {
   ]);
 
   const activeAgreement = ((agreementsRes.data || []) as Array<Record<string, unknown>>).find((r) => !r.invalidated_at) || null;
-  const vendorData = vendorRes.data as Record<string, unknown> | null;
-  const paymentsList = (paymentsRes.data || []) as Array<Record<string, unknown>>;
+  let vendorData = vendorRes.data as Record<string, unknown> | null;
+  let paymentsList = (paymentsRes.data || []) as Array<Record<string, unknown>>;
+  if (await reconcilePendingRazorpayLinks(ctx.admin, paymentsList)) {
+    const [freshPaymentsRes, freshVendorRes] = await Promise.all([
+      targetVendorId
+        ? ctx.admin.from("vendor_subscription_payments").select("*").eq("vendor_id", targetVendorId).order("created_at", { ascending: false }).limit(20)
+        : ctx.admin.from("vendor_subscription_payments").select("*").eq("user_id", ctx.user.id).order("created_at", { ascending: false }).limit(20),
+      targetVendorId
+        ? ctx.admin.from("vendors").select("id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)").eq("id", targetVendorId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    paymentsList = (freshPaymentsRes.data || []) as Array<Record<string, unknown>>;
+    if (freshVendorRes.data) vendorData = freshVendorRes.data as Record<string, unknown>;
+  }
   const isVerified = vendorData?.verification_status === "verified";
   // Enforce: Never expose payment link before Operations verification
   const sanitizedPayments = paymentsList.map((p) =>
@@ -651,7 +763,11 @@ export async function POST(request: Request) {
     if (body.documentNumber !== undefined) updatePayload.document_number = body.documentNumber ? String(body.documentNumber).trim() : null;
     if (body.expiryDate !== undefined) updatePayload.expiry_date = body.expiryDate ? String(body.expiryDate) : null;
 
-    const { error: updErr } = await ctx.admin.from("vendor_documents").update(updatePayload).eq("id", documentId).eq("vendor_id", vendorId);
+    let { error: updErr } = await ctx.admin.from("vendor_documents").update(updatePayload).eq("id", documentId).eq("vendor_id", vendorId);
+    if (updErr && /updated_at/i.test(updErr.message || "")) {
+      const { updated_at: _omit, ...withoutUpdatedAt } = updatePayload;
+      ({ error: updErr } = await ctx.admin.from("vendor_documents").update(withoutUpdatedAt).eq("id", documentId).eq("vendor_id", vendorId));
+    }
     if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
 
     if (vRec.onboarding_status === "correction_required") {
@@ -1052,28 +1168,53 @@ export async function POST(request: Request) {
   if (action === "verify_payment") {
     const razorpayOrderId = String(body.razorpay_order_id || "");
     const paymentLinkId = String(body.payment_link_id || "");
-    const razorpayPaymentId = String(body.razorpay_payment_id || "");
+    let razorpayPaymentId = String(body.razorpay_payment_id || "");
     const razorpaySignature = String(body.razorpay_signature || "");
-    if ((!razorpayOrderId && !paymentLinkId) || !razorpayPaymentId) {
+    if (!razorpayOrderId && !paymentLinkId) {
       return NextResponse.json({ error: "Missing Razorpay payment confirmation details." }, { status: 400 });
     }
 
     const secret = process.env.RAZORPAY_KEY_SECRET || "";
     const isSimulatedPayment = razorpayOrderId.startsWith("order_sim_") || paymentLinkId.startsWith("plink_sim_");
+    let verifiedAmountPaise: number | undefined;
+
     if (secret && !isSimulatedPayment) {
       const linkRef = String(body.razorpay_payment_link_reference_id || body.payment_reference || "");
       const linkStatus = String(body.razorpay_payment_link_status || "paid");
-      const validOrderSig = Boolean(razorpayOrderId && razorpaySignature && verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret));
-      const validLinkSig = Boolean(paymentLinkId && linkRef && razorpaySignature && verifyRazorpayPaymentLinkSignature(paymentLinkId, linkRef, linkStatus, razorpayPaymentId, razorpaySignature, secret));
+      const validOrderSig = Boolean(razorpayOrderId && razorpayPaymentId && razorpaySignature && verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret));
+      const validLinkSig = Boolean(paymentLinkId && linkRef && razorpayPaymentId && razorpaySignature && verifyRazorpayPaymentLinkSignature(paymentLinkId, linkRef, linkStatus, razorpayPaymentId, razorpaySignature, secret));
+
       if (!validOrderSig && !validLinkSig) {
-        return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
+        if (paymentLinkId) {
+          // Allow direct Razorpay REST API status verification when webhook/callback redirect did not fire (e.g. localhost/new tab)
+          const pl = await fetchRazorpayPaymentLinkOnServer(paymentLinkId);
+          if (!pl || pl.status !== "paid") {
+            return NextResponse.json({
+              error: pl?.status === "expired"
+                ? "This payment link has expired. Ask Operations to send a new link."
+                : "Payment is still awaiting confirmation from Razorpay. Complete payment and retry.",
+            }, { status: 400 });
+          }
+          const capturedPayment = Array.isArray(pl.payments)
+            ? pl.payments.find((p) => p.status === "captured") || pl.payments[pl.payments.length - 1]
+            : undefined;
+          razorpayPaymentId = String(razorpayPaymentId || capturedPayment?.payment_id || pl.id || paymentLinkId);
+          verifiedAmountPaise = Number(pl.amount_paid || pl.amount || 0) || undefined;
+        } else {
+          return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
+        }
       }
+    }
+
+    if (!razorpayPaymentId) {
+      return NextResponse.json({ error: "Missing Razorpay payment ID." }, { status: 400 });
     }
 
     const confirmed = await confirmVendorSubscriptionPayment(ctx.admin, {
       razorpayOrderId: razorpayOrderId || undefined,
       paymentLinkId: paymentLinkId || undefined,
       razorpayPaymentId,
+      amountPaise: verifiedAmountPaise,
     });
     if (!confirmed.ok) {
       return NextResponse.json({ error: confirmed.reason === "payment_expired" ? "This payment link has expired. Ask Operations to send a new link." : "Payment could not be verified." }, { status: 400 });
