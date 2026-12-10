@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { defaultSupplyTypeForVendorType } from "../lib/vendor-onboarding-config.ts";
 
 const read = (file) => fs.readFileSync(path.resolve(file), "utf8");
 const load = async (file) => {
@@ -31,9 +32,11 @@ test("Compliance documents: every document must be a PDF, in the form, the clien
   assert.doesNotMatch(lib, /pan_number|bank_account_number|bank_ifsc|business_registration_number/);
 });
 
-test("Compliance documents: the form has all seven PDF-only uploads and a preview", () => {
+test("Compliance documents: the form has required PDF-only uploads, dynamic entity docs, no Product Info tab, and a preview", async () => {
   const ui = read("components/vendor-compliance.tsx") + read("lib/vendor-compliance.ts");
-  for (const id of ["fssai-file-input", "pan-file-input", "govid-file-input", "addressproof-file-input", "bank-file-input", "gst-certificate-file-input", "productinfo-file-input"]) assert.ok(ui.includes(id), id);
+  for (const id of ["fssai-file-input", "pan-file-input", "govid-file-input", "addressproof-file-input", "bank-file-input", "gst-certificate-file-input"]) assert.ok(ui.includes(id), id);
+  const c = await load("lib/vendor-compliance.ts");
+  assert.equal(c.COMPLIANCE_DOCS.some((d) => d.key === "product_information"), false, "Product Info standalone tab removed from active UI");
   assert.ok(ui.includes('accept=".pdf,application/pdf"'));
   assert.ok(ui.includes("Strict Document Format Requirement: PDF Only"));
   assert.ok(ui.includes("PdfPreviewDialog"));
@@ -165,4 +168,100 @@ test("Verification resubmission: editing FSSAI doc number persists and reflects 
   assert.match(v3Ui, /fssaiNumber:\s*updatedCertificate/, "updates fssaiNumber in vendor state");
   assert.match(v3Ui, /documentNumber:\s*updatedCertificate/, "updates documents array with new certificate number");
   assert.match(v3Ui, /effectiveFssaiNumber/, "OperationsVerification reads effective FSSAI number from updated documents");
+});
+
+test("Dynamic compliance documents adapt to Business Entity, Premises Ownership, and Representative KYC", async () => {
+  const c = await load("lib/vendor-compliance.ts");
+  // Individual: PAN, Rep ID, Address Proof, Bank Details only (4 required)
+  assert.deepEqual(
+    c.getRequiredComplianceKeys({ businessEntity: "Individual", premisesOwnership: "Owned", gstRegistered: false }),
+    ["pan", "government_id", "address_proof", "bank_details"],
+  );
+  // Private Limited Company + Rented + Authorised Signatory: adds supporting premises proof, COI, MOA, AOA, authority letter
+  assert.deepEqual(
+    c.getRequiredComplianceKeys({
+      businessEntity: "Private Limited Company",
+      premisesOwnership: "Rented / Leased",
+      gstRegistered: true,
+      repDesignation: "Authorised Signatory",
+    }),
+    [
+      "pan",
+      "government_id",
+      "address_proof",
+      "premises_supporting_proof",
+      "bank_details",
+      "entity_incorporation",
+      "entity_moa",
+      "entity_aoa",
+      "rep_authorisation",
+    ],
+  );
+  // Aadhaar must not be the only accepted identity option
+  assert.ok(c.GOV_ID_TYPES.length >= 4 && c.GOV_ID_TYPES[0] !== "Aadhaar Card");
+});
+
+test("Brief extras: Business Email, Phase 2 GSTIN/PAN consistency, Aadhaar masking, GST address proof, FoSCoS & Retention Policy", async () => {
+  const c = await load("lib/vendor-compliance.ts");
+
+  // Business email format
+  assert.equal(c.emailFieldProblem("owner@sheplates.com", "business email", true), null);
+  assert.match(c.emailFieldProblem("not-an-email", "business email", true) || "", /valid business email/i);
+  assert.match(c.emailFieldProblem("", "business email", true) || "", /Enter a valid/i);
+
+  // Supply classification decoupled from Vendor Type
+  assert.equal(defaultSupplyTypeForVendorType("Home Chef"), "restaurant_services");
+  assert.equal(defaultSupplyTypeForVendorType("Spices & Papads"), "goods");
+  assert.equal(defaultSupplyTypeForVendorType("Snacks & Sweets"), "mixed");
+
+  // Phase 2 GSTIN + PAN + Legal Business Name + Entity consistency
+  assert.deepEqual(
+    c.validateGstPanConsistency({
+      gstRegistered: true,
+      gstin: "29AABCS1234F1Z5",
+      panNumber: "AABCS1234F",
+      legalBusinessName: "Sheplates Foods Pvt Ltd",
+      businessEntity: "Private Limited Company",
+    }),
+    { errors: [], warnings: [] },
+  );
+  const personalPanOnCompany = c.validateGstPanConsistency({
+    gstRegistered: true,
+    gstin: "29AABPS1234F1Z5",
+    panNumber: "AABPS1234F",
+    legalBusinessName: "Sheplates Foods Pvt Ltd",
+    businessEntity: "Private Limited Company",
+  });
+  assert.equal(personalPanOnCompany.errors.length, 0);
+  assert.ok(personalPanOnCompany.warnings.some((w) => w.includes("found 'P'")));
+  const mismatch = c.validateGstPanConsistency({
+    gstRegistered: true,
+    gstin: "29AAACS1234C1Z5",
+    panNumber: "AABCS9999F",
+    legalBusinessName: "Sheplates Foods Pvt Ltd",
+    businessEntity: "Private Limited Company",
+  });
+  assert.ok(mismatch.errors.some((e) => e.includes("does not match the PAN embedded in your GSTIN")));
+
+  // Aadhaar numbers are masked before DB storage
+  const aadhaarId = c.documentEntry("government_id", { ...c.EMPTY_COMPLIANCE_FIELDS, govIdType: "Aadhaar Card", govIdNumber: "1234 5678 9012" });
+  assert.equal(aadhaarId.documentNumber, "XXXX-XXXX-9012");
+  assert.equal(aadhaarId.metadata?.maskedAadhaar, true);
+  const aadhaarAddr = c.documentEntry("address_proof", { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: "Aadhaar Card", addressProofRef: "987654321098", premisesOwnerName: "Ramesh Kumar", premisesOwnerRelation: "Spouse" });
+  assert.equal(aadhaarAddr.documentNumber, "XXXX-XXXX-1098");
+  assert.equal(aadhaarAddr.metadata?.nameOnDoc, "Ramesh Kumar");
+  assert.equal(aadhaarAddr.metadata?.relationToVendor, "Spouse");
+
+  // Supporting address evidence allows GST Registration Certificate when GST-registered
+  assert.ok(c.getSupportingPremisesProofChoices("Rented / Leased", true).includes("GST Registration Certificate"));
+  assert.ok(!c.getSupportingPremisesProofChoices("Rented / Leased", false).includes("GST Registration Certificate"));
+
+  // FSSAI FoSCoS advisory
+  assert.match(c.fssaiClassificationAdvisory("12423008000401", "Basic Registration") || "", /FoSCoS/);
+  assert.equal(c.fssaiClassificationAdvisory("22423008000401", "Basic Registration"), null);
+
+  // Confidential document retention & deletion policy exists
+  assert.ok(c.CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.rules.some((r) => r.category === "kyc_identity"));
+  assert.ok(c.CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.rules.some((r) => r.category === "tax_statutory"));
+  assert.ok(c.CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.rules.some((r) => r.category === "bank_payout"));
 });

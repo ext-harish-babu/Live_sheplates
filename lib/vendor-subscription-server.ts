@@ -18,6 +18,23 @@ export function verifyRazorpayCheckoutSignature(
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+export function verifyRazorpayPaymentLinkSignature(
+  paymentLinkId: string,
+  paymentLinkReferenceId: string,
+  paymentLinkStatus: string,
+  razorpayPaymentId: string,
+  signature: string,
+  secret: string,
+): boolean {
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${paymentLinkId}|${paymentLinkReferenceId}|${paymentLinkStatus}|${razorpayPaymentId}`)
+    .digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(signature, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function nextMonthFirstIso(): string {
   const now = new Date();
   const year = now.getUTCMonth() === 11 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
@@ -28,7 +45,8 @@ export function nextMonthFirstIso(): string {
 export async function confirmVendorSubscriptionPayment(
   admin: SupabaseClient,
   input: {
-    razorpayOrderId: string;
+    razorpayOrderId?: string;
+    paymentLinkId?: string;
     razorpayPaymentId: string;
     amountPaise?: number;
   },
@@ -38,11 +56,12 @@ export async function confirmVendorSubscriptionPayment(
   reason?: string;
   payment?: Record<string, unknown>;
 }> {
-  const { data: paymentRow, error: fetchErr } = await admin
-    .from("vendor_subscription_payments")
-    .select("*")
-    .eq("razorpay_order_id", input.razorpayOrderId)
-    .maybeSingle();
+  const query = admin.from("vendor_subscription_payments").select("*");
+  const { data: paymentRow, error: fetchErr } = input.paymentLinkId
+    ? await query.eq("payment_link_id", input.paymentLinkId).maybeSingle()
+    : input.razorpayOrderId
+      ? await query.eq("razorpay_order_id", input.razorpayOrderId).maybeSingle()
+      : { data: null, error: new Error("Missing identifier") };
 
   if (fetchErr || !paymentRow) {
     return { ok: false, reason: "payment_not_found" };
@@ -50,6 +69,32 @@ export async function confirmVendorSubscriptionPayment(
 
   if (paymentRow.status === "paid") {
     return { ok: true, alreadyPaid: true, payment: paymentRow as Record<string, unknown> };
+  }
+  if (paymentRow.status === "expired" || paymentRow.status === "cancelled") {
+    return { ok: false, reason: `payment_${paymentRow.status}` };
+  }
+  if (paymentRow.expires_at && new Date(String(paymentRow.expires_at)).getTime() <= Date.now()) {
+    await admin
+      .from("vendor_subscription_payments")
+      .update({ status: "expired", updated_at: new Date().toISOString() })
+      .eq("id", paymentRow.id)
+      .in("status", ["created", "pending"]);
+    return { ok: false, reason: "payment_expired" };
+  }
+
+  // Prevent duplicate paid onboarding rows across retries/multiple links for the same vendor
+  if (paymentRow.vendor_id && String(paymentRow.change_type || "onboarding") === "onboarding") {
+    const { data: priorPaid } = await admin
+      .from("vendor_subscription_payments")
+      .select("*")
+      .eq("vendor_id", paymentRow.vendor_id)
+      .eq("change_type", "onboarding")
+      .eq("status", "paid")
+      .limit(1)
+      .maybeSingle();
+    if (priorPaid && priorPaid.id !== paymentRow.id && priorPaid.status === "paid") {
+      return { ok: true, alreadyPaid: true, payment: priorPaid as Record<string, unknown> };
+    }
   }
 
   if (input.amountPaise && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
@@ -66,7 +111,7 @@ export async function confirmVendorSubscriptionPayment(
       updated_at: paidAt,
     })
     .eq("id", paymentRow.id)
-    .eq("status", "created")
+    .in("status", ["created", "pending"])
     .select("*")
     .maybeSingle();
 
@@ -95,13 +140,16 @@ export async function confirmVendorSubscriptionPayment(
   const userId = String(paymentRow.user_id);
 
   if (vendorId && changeType === "onboarding") {
+    // Payment confirmation MUST NOT automatically activate the vendor or open the shop.
     await admin
       .from("vendors")
       .update({
         plan_id: planLookup.data?.id || undefined,
         billing_status: "paid",
-        onboarding_status: "under_review",
-        verification_status: "submitted",
+        onboarding_status: "payment_confirmed_awaiting_activation",
+        operational_status: "inactive",
+        marketplace_visible: false,
+        store_open_today: false,
         updated_at: paidAt,
       })
       .eq("id", vendorId);
@@ -119,8 +167,28 @@ export async function confirmVendorSubscriptionPayment(
   if (changeType === "onboarding") {
     await admin
       .from("vendor_onboarding_drafts")
-      .update({ onboarding_status: "under_review", updated_at: paidAt })
+      .update({ onboarding_status: "payment_confirmed_awaiting_activation", updated_at: paidAt })
       .eq("user_id", userId);
+
+    if (vendorId) {
+      const [{ data: vInfo }, { data: opsStaff }] = await Promise.all([
+        admin.from("vendors").select("name").eq("id", vendorId).maybeSingle(),
+        admin.from("profiles").select("id").in("role", ["operations", "admin"]),
+      ]);
+      const vName = vInfo?.name || "A vendor";
+      if (opsStaff?.length) {
+        await admin.from("notifications").insert(
+          opsStaff.map((staff) => ({
+            recipient_id: staff.id,
+            kind: "vendor_payment_confirmed",
+            title: "Subscription payment confirmed — Ready for activation",
+            body: `${vName} completed ₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)} subscription payment (${limits.name}). Review & activate in Vendor Verification.`,
+            entity_type: "vendor",
+            entity_id: vendorId,
+          })),
+        ).then(() => null, () => null);
+      }
+    }
   }
 
   let agreementVersion = "1.0";
@@ -147,6 +215,7 @@ export async function confirmVendorSubscriptionPayment(
       status: changeType === "downgrade" ? "scheduled" : "applied",
     });
 
+    const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
     await admin.from("audit_logs").insert({
       actor_id: userId,
       action: changeType === "onboarding" ? "vendor_onboarding_paid" : `vendor_plan_${changeType}_paid`,
@@ -156,23 +225,24 @@ export async function confirmVendorSubscriptionPayment(
         old_plan_code: paymentRow.previous_plan_code || null,
         new_plan_code: planCode,
         agreement_version: agreementVersion,
-        razorpay_order_id: input.razorpayOrderId,
+        razorpay_order_id: orderOrLinkRef || null,
         razorpay_payment_id: input.razorpayPaymentId,
         total_amount_inr: paymentRow.total_amount_inr,
       },
     }).then(() => null, () => null);
   }
 
-  const userRes = await admin.auth.admin.getUserById(userId);
-  const recipientEmail = userRes.data?.user?.email;
+  const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
+  const userRes = admin.auth?.admin?.getUserById ? await admin.auth.admin.getUserById(userId) : null;
+  const recipientEmail = userRes?.data?.user?.email;
   if (recipientEmail) {
     await enqueueEmail(admin, {
       to: recipientEmail,
       template: "vendor_subscription_receipt",
-      dedupeKey: `vendor_sub_receipt:${input.razorpayOrderId}`,
+      dedupeKey: `vendor_sub_receipt:${orderOrLinkRef || input.razorpayPaymentId}`,
       data: {
         planName: limits.name,
-        orderId: input.razorpayOrderId,
+        orderId: orderOrLinkRef || input.razorpayPaymentId,
         paymentId: input.razorpayPaymentId,
         baseAmount: `₹${Number(paymentRow.base_amount_inr).toFixed(2)}`,
         gstAmount: `₹${Number(paymentRow.gst_amount_inr).toFixed(2)} (${paymentRow.gst_percent}%)`,

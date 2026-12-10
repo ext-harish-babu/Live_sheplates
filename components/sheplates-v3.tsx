@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 /* eslint-disable @next/next/no-img-element */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable react-hooks/set-state-in-effect */
@@ -40,8 +40,22 @@ import { DownloadInvoiceButton, WeeklyStatements } from "@/components/invoice-bu
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
 import { WeeklyMenuManager, type PlanPreset } from "@/components/weekly-menu";
 import { dayPrice, isOrderable, orderItemLabel, parsePlanName, weekdayOfDate, withMarkup, type MenuCell } from "@/lib/weekly-menu";
-import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
-import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, readCatalogueText, rowProblems, type CatalogueDraftRow } from "@/lib/catalogue-import";
+import { COMPLIANCE_DOCS, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, emailFieldProblem, fssaiFieldProblem, getComplianceDocSpecs, maskNumber, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validateGstPanConsistency, validatePdfDocument, type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
+import {
+  BUSINESS_ENTITIES,
+  FSSAI_LICENCE_TYPES,
+  PREMISES_OWNERSHIP_OPTIONS,
+  VENDOR_LIFECYCLE_STAGES,
+  VENDOR_TYPES,
+  allowedBusinessEntitiesForVendorType,
+  defaultSupplyTypeForVendorType,
+  formatLifecycleStage,
+  isVendorActivatedForOperations,
+  requiresAdminSpecialReview,
+  vendorTypeToMarketplaceCategory,
+  type GstSupplyType,
+} from "@/lib/vendor-onboarding-config";
+import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, parseGstRateInput, readCatalogueText, rowProblems, validateProductGstFields, type CatalogueDraftRow } from "@/lib/catalogue-import";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -55,6 +69,7 @@ import { VendorQrCode } from "@/components/vendor-qr-code";
 import { P0VendorManagement } from "@/components/p0-vendor-management";
 import { P0UpgradeAcceptance } from "@/components/p0-upgrade-acceptance";
 import { OrderSlaDashboard } from "@/components/admin/order-sla-dashboard";
+import { deriveSlotPeriodName, isSlotPeriodMismatched } from "@/lib/order-sla.mjs";
 
 import { categories, categoryVisual } from "@/lib/sheplates-data";
 import {
@@ -84,6 +99,7 @@ import {
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup,
   loadLiveGuestVendorStore,
+  sendLiveVendorPhoneOtp, verifyLiveVendorPhoneOtp, reviewLiveVendorDocument, resubmitLiveVendorDocument, adminReviewLiveSpecialCase, createLiveVendorPaymentLink, activateLiveVerifiedVendor,
   type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type LiveVendorOutletRow, type MarketplaceDiagnostics,
   subscribeLiveNotifications,
 } from "@/lib/supabase";
@@ -179,6 +195,8 @@ export type Product = {
   skuGroupName?: string;
   packSize?: string;
   unitType?: string;
+  hsnCode?: string;
+  gstRate?: number | null;
 };
 type AgentMemory = { lastBudget?: number; favoriteCategories?: string[]; lastComplaintAt?: string; calorieTarget?: number; minProtein?: number; preferredDietaryTags?: string[]; preferredDeliveryPeriod?: string; favoriteProducts?: string[] };
 export type SelectableOrder = {
@@ -236,15 +254,19 @@ export type { VendorComplianceDocType, VendorComplianceDocument };
 
 export const VENDOR_DESIGNATION_OPTIONS = [
   "Proprietor",
-  "Owner",
   "Partner",
+  "Designated Partner",
   "Director",
+  "Authorised Signatory",
+  "Owner",
   "Designated Representative",
 ] as const;
 export type VendorDesignation = typeof VENDOR_DESIGNATION_OPTIONS[number];
 
 export type Vendor = {
   id: string; ownerEmail: string; ownerName: string; businessName: string; category: string;
+  legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
+  onboardingStatus?: string; gstRegistered?: boolean; adminReviewRequired?: boolean; adminReviewStatus?: string; activatedAt?: string;
   pendingCategory?: string;
   ownerRole?: string;
   phone?: string;
@@ -262,6 +284,7 @@ export type Vendor = {
   termsVersion?: string;
   termsAcceptedAt?: string;
   termsDocumentReference?: string;
+  agreementSigned?: boolean;
   documents?: VendorComplianceDocument[];
   scheduledPlanChange?: {
     nextPlan: "Taster" | "Crave" | "Thrive" | "Crown";
@@ -906,6 +929,15 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     id: row.id, ownerEmail: identity?.email || "vendor@sheplates.local", ownerName: identity?.name || row.owner_name || "Vendor",
     ownerRole: row.owner_role || undefined,
     businessName: row.name, category: row.category,
+    legalBusinessName: row.legal_business_name || undefined,
+    tradeName: row.trade_name || undefined,
+    vendorType: row.vendor_type || undefined,
+    businessEntity: row.business_entity || undefined,
+    onboardingStatus: row.onboarding_status || undefined,
+    gstRegistered: row.gst_registered === true,
+    adminReviewRequired: row.admin_review_required === true,
+    adminReviewStatus: row.admin_review_status || undefined,
+    activatedAt: row.activated_at || undefined,
     pendingCategory: pendingCategoryDoc?.document_number ? String(pendingCategoryDoc.document_number) : undefined,
     address: row.address || row.locality,
     latitude: row.latitude === null ? undefined : Number(row.latitude), longitude: row.longitude === null ? undefined : Number(row.longitude),
@@ -958,6 +990,8 @@ function productFromLive(row: LiveMenuItemRow): Product {
     skuGroupName: row.sku_group_name || undefined,
     packSize: row.pack_size || undefined,
     unitType: row.unit_type || undefined,
+    hsnCode: row.hsn_code || undefined,
+    gstRate: row.gst_rate != null ? Number(row.gst_rate) : null,
 };
 }
 function marketplaceProductFromLive(row: LiveMarketplaceRow): Product {
@@ -1580,6 +1614,47 @@ export function SheplatesV3() {
     initializedNavigationKey.current = navigationKey;
     skipNavigationSync.current = true;
   }, [active, hydrated, navigationKey, session]);
+
+  useEffect(() => {
+    if (!hydrated || !session || !isLiveSupabaseMode() || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const linkId = params.get("razorpay_payment_link_id") || params.get("paymentLinkId") || "";
+    const paymentId = params.get("razorpay_payment_id") || "";
+    const linkRef = params.get("razorpay_payment_link_reference_id") || params.get("subscriptionPaymentRef") || "";
+    const linkStatus = params.get("razorpay_payment_link_status") || "";
+    const sig = params.get("razorpay_signature") || "";
+    if (!linkId && !paymentId) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await getAccessToken();
+        if (!token || cancelled) return;
+        const res = await fetch("/api/vendor/onboarding-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            action: "verify_payment",
+            payment_link_id: linkId,
+            razorpay_payment_id: paymentId,
+            razorpay_payment_link_reference_id: linkRef,
+            razorpay_payment_link_status: linkStatus || "paid",
+            razorpay_signature: sig,
+          }),
+        });
+        const cleanParams = new URLSearchParams(window.location.search);
+        ["razorpay_payment_id", "razorpay_payment_link_id", "razorpay_payment_link_reference_id", "razorpay_payment_link_status", "razorpay_signature", "subscriptionPaymentRef", "paymentLinkId"].forEach((k) => cleanParams.delete(k));
+        const nextUrl = `${window.location.pathname}${cleanParams.toString() ? `?${cleanParams.toString()}` : ""}`;
+        window.history.replaceState({ page: active }, "", nextUrl);
+        if (cancelled) return;
+        if (res.ok) {
+          toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+          if (session.role === "vendor") setActive("Verification");
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [active, hydrated, session]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -2333,7 +2408,7 @@ const VENDOR_TOUR_STEPS: TourStep[] = [
   { selectors: ['[data-tour-nav="Dashboard"]'], title: "Dashboard", body: "Your daily fulfilment load, sales and store health at a glance." },
   { selectors: ['[data-tour-nav="AI insights"]'], title: "AI insights", body: "Explainable signals about stock risk and fulfilment load, with an Ask She Agent summary." },
   { selectors: ['[data-tour="store-open"]', '[data-tour-nav="Store & radius"]'], title: "Store open/close & radius", body: "Open or close for the day, and set your exact store pin and service radius — customer matching uses this coordinate, not your address text." },
-  { selectors: ['[data-tour-nav="Verification"]'], title: "Verification", body: "Submit your food certification and accept the Vendor Terms here. Operations must verify you before customers can see your products." },
+  { selectors: ['[data-tour-nav="Verification"]'], title: "Verification", body: "Submit your food certification and complete the Vendor Partnership Agreement here. Operations must verify you before customers can see your products." },
   { selectors: ['[data-tour-nav="Catalog"]'], title: "Catalog", body: "Create products with an exact pack size, price, stock, food type and nutrition. Upload a photo or let AI improve it." },
   { selectors: ['[data-tour-nav="Food Drops"]'], title: "Food Drops", body: "On Thrive and Crown: put surplus at a better price between 6 PM and 10 PM. Customers claim it and show you a 6-digit code at pick-up." },
   { selectors: ['[data-tour-nav="Quote opportunities"]'], title: "Quote opportunities", body: "Crown plan: respond to monthly requirement RFQs from customers near you." },
@@ -2608,92 +2683,267 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   const [docFields, setDocFields] = useState<ComplianceFields>(EMPTY_COMPLIANCE_FIELDS);
   const [docFiles, setDocFiles] = useState<Partial<Record<OptionalComplianceKey, File | null>>>({});
   const firstVendorAccount = demoAccounts.find((account) => account.role === "vendor")!;
-  const [form, setForm] = useState({ businessName: "", ownerName: operationsCreated ? (isLiveSupabaseMode() ? "" : firstVendorAccount.name) : session.name, ownerEmail: operationsCreated ? (isLiveSupabaseMode() ? "" : firstVendorAccount.email) : session.email, category: "Groceries", address: "", lat: undefined as number | undefined, lng: undefined as number | undefined, radius: 5, delivery: true, pickup: true, fssai: "", expiry: "", ownerRole: "Proprietor", phone: "", bio: "" });
+  const [form, setForm] = useState({
+    legalBusinessName: "",
+    businessName: "",
+    vendorType: "Home Chef" as string,
+    businessEntity: "Individual" as string,
+    ownerName: operationsCreated ? (isLiveSupabaseMode() ? "" : firstVendorAccount.name) : session.name,
+    ownerEmail: operationsCreated ? (isLiveSupabaseMode() ? "" : firstVendorAccount.email) : session.email,
+    category: "Home food",
+    registeredAddress: "",
+    sameAsRegisteredAddress: true,
+    address: "",
+    premisesOwnership: "Owned" as string,
+    lat: undefined as number | undefined,
+    lng: undefined as number | undefined,
+    radius: 5,
+    delivery: true,
+    pickup: true,
+    fssai: "",
+    expiry: "",
+    fssaiLicenceType: FSSAI_LICENCE_TYPES[0] as string,
+    fssaiBusinessName: "",
+    fssaiPremisesAddress: "",
+    fssaiFoodActivity: "",
+    ownerRole: "Proprietor",
+    phone: "",
+    whatsappNumber: "",
+    whatsappSameAsPhone: true,
+    repContactSameAsBusiness: true,
+    repMobile: "",
+    repEmail: "",
+    bio: "",
+  });
   const [otherCategory, setOtherCategory] = useState("");
   const [invite, setInvite] = useState(false), [inviteEmail, setInviteEmail] = useState("");
+  const [phoneOtpSent, setPhoneOtpSent] = useState(false), [phoneOtpCode, setPhoneOtpCode] = useState(""), [phoneVerified, setPhoneVerified] = useState(false), [otpBusy, setOtpBusy] = useState(false);
+  const [gstRegistered, setGstRegistered] = useState(false), [gstSupplyType, setGstSupplyType] = useState<GstSupplyType>("restaurant_services"), [gstUnregisteredDeclaration, setGstUnregisteredDeclaration] = useState(false), [gstEnrolmentEligible, setGstEnrolmentEligible] = useState(false), [gstEnrolmentNumber, setGstEnrolmentNumber] = useState("");
+  const [addressFssaiConfirmed, setAddressFssaiConfirmed] = useState(false);
 
   const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
   const [docProblem, setDocProblem] = useState<{ key: OptionalComplianceKey; message: string } | null>(null), [openDoc, setOpenDoc] = useState<{ key: OptionalComplianceKey; at: number } | null>(null);
   const [businessNameError, setBusinessNameError] = useState(""), [phoneError, setPhoneError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
-  function set<K extends keyof typeof form>(key: K, value: typeof form[K]) { setForm((f) => ({ ...f, [key]: value })); }
-  // Business details checked the same way when the form moves on and when it is submitted: a name of at most 60 characters, a valid phone and email when given.
-  function businessStepProblem(): { message: string; field: "business" | "owner" | "phone" | "email" } | null {
-    const business = nameProblem(form.businessName, "Business name");
-    if (business && form.businessName.trim()) return { message: business, field: "business" };
-    const owner = form.ownerName.trim() ? nameProblem(form.ownerName, "Owner name", LIMITS.person) : null;
-    if (owner) return { message: owner, field: "owner" };
-    const phone = phoneProblem(form.phone || "", false);
-    if (phone) return { message: phone, field: "phone" };
-    const email = emailProblem(form.ownerEmail || "", false);
-    if (email) return { message: email, field: "email" };
-  return null;
-}
+
+  const allowedEntities = allowedBusinessEntitiesForVendorType(form.vendorType);
+  const complianceContext: ComplianceRequirementContext = {
+    businessEntity: form.businessEntity,
+    gstRegistered,
+    premisesOwnership: form.premisesOwnership,
+    repDesignation: form.ownerRole,
+    useGstCertForSoleProp: form.businessEntity === "Sole Proprietorship" && gstRegistered && docFields.entityProofType === "GST Registration Certificate" && Boolean(docFiles.business_details),
+  };
+
   async function submit(selectedPlanCode?: "taster" | "crave" | "thrive" | "crown") {
-    if (!termsOk) { setStep(4); return toast.error("Accept the Vendor Terms & Conditions to submit for verification."); }
-    const focus = (ref?: { current: HTMLElement | null } | null, id?: string) => setTimeout(() => (ref?.current || (id ? document.getElementById(id) : null))?.focus(), 50);
-    if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your business name."); focus(businessNameRef, "vendor-business-name-input"); return toast.error("Please enter your business name in Step 1."); }
-    { const problem = businessStepProblem(); if (problem) { setStep(1); if (problem.field === "business") { setBusinessNameError(problem.message); focus(businessNameRef, "vendor-business-name-input"); } return toast.error(problem.message); } }
-    if (form.category === "Other" && !otherCategory.trim()) { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); return toast.error("Enter your business category"); }
-    const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
-    if (phoneErr) { setStep(1); setPhoneError(phoneErr); focus(phoneRef, "vendor-phone-input"); return toast.error(phoneErr); }
-    if (!form.address.trim()) { setStep(2); setAddressError("Please enter the store address."); focus(addressRef, "vendor-store-address-input"); return toast.error("Please enter your store address in Step 2."); }
-    if (!form.delivery && !form.pickup) { setStep(3); return toast.error("Enable delivery or pickup."); }
-    const fssaiErr = fssaiFieldProblem(form.fssai, true);
-    if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); focus(fssaiRef, "fssai-number-input"); return toast.error(fssaiErr); }
-    if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); focus(expiryRef, "fssai-expiry-input"); return toast.error("Please choose the FSSAI certificate expiry date in Step 4."); }
-    const certFile = file || Object.values(docFiles).find((f): f is File => Boolean(f));
-    if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); focus(null, "fssai-file-input"); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
-    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
-    if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); focus(null, "fssai-file-input"); return toast.error(certificateProblem); }
-  {
-      // The PAN, ID, address and bank documents are required: nothing is sent until each is filled in and attached.
-      const missing = requiredComplianceProblems(docFiles, docFields)[0];
-      if (missing) { setStep(4); setDocProblem({ key: missing.key, message: missing.message }); setOpenDoc({ key: missing.key, at: Date.now() }); focus(null, missing.inputId); return toast.error(missing.message); }
-      setDocProblem(null);
-      for (const doc of COMPLIANCE_DOCS) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); return toast.error(bad); } }
-}
-    const fieldProblems = complianceFieldProblems(docFields, docFiles); if (fieldProblems.length) { setStep(4); return toast.error(fieldProblems[0]); }
-    if (form.category === "Other" && !otherCategory.trim()) { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); return toast.error("Enter your business category"); }
-    const lat = Number.isFinite(form.lat) ? form.lat! : 13.0827;
-    const lng = Number.isFinite(form.lng) ? form.lng! : 80.2707;
-    const delivery = form.delivery || (!form.delivery && !form.pickup);
-    const pickup = form.pickup;
-    if (operationsCreated && isLiveSupabaseMode()) {
-      if (form.ownerName.trim().length < 2) { setStep(1); return toast.error("Enter the owner's name."); }
-      if (!/^\S+@\S+\.\S+$/.test(form.ownerEmail.trim())) { setStep(1); return toast.error("Enter the owner's email address. The invitation is sent there."); }
-    } else if (operationsCreated && invite && !/^\S+@\S+\.\S+$/.test(inviteEmail.trim())) return toast.error("Enter the email address the invitation should go to.");
-    setBusy(true);
     let vendorId = id("VEN");
-      try {
-      const category = form.category === "Other" ? otherCategory.trim() : form.category;
-      // Each document the vendor attached, with the number or details typed for it. Optional documents they skipped are not sent.
-      const extraDocKeys: OptionalComplianceKey[] = [...COMPLIANCE_DOCS.map((doc) => doc.key), ...(docFiles.business_details ? (["business_details"] as OptionalComplianceKey[]) : [])];
+    const verified = validateBeforeSubmit();
+    if (!verified) return;
+    const { certFile, lat, lng, delivery, pickup } = verified;
+    const activeDocSpecs = getComplianceDocSpecs(complianceContext);
+    setBusy(true);
+    try {
+      const category = form.category === "Other" && otherCategory.trim() ? otherCategory.trim() : vendorTypeToMarketplaceCategory(form.vendorType);
+      const extraDocKeys: OptionalComplianceKey[] = [...activeDocSpecs.map((doc) => doc.key), ...(gstRegistered && docFiles.business_details ? (["business_details"] as OptionalComplianceKey[]) : [])];
       const extraDocuments = extraDocKeys.filter((key) => docFiles[key]).map((key) => ({ documentType: key, file: docFiles[key]!, ...documentEntry(key, docFields) }));
-      if (!operationsCreated && session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) vendorId = await submitLiveVendorApplication({ userId: session.userId, businessName: form.businessName, category, locality: form.address, fssaiNumber: form.fssai, expiryDate: form.expiry, certificate: certFile, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, operatingHours: { duration_hours: 7 }, additionalDocuments: extraDocuments });
+      const resolvedPlanCode = selectedPlanCode || savedDraftPlan || "crave";
+      const requiredKeys = activeDocSpecs.filter((s) => s.required !== false).map((s) => s.key);
+      if (!operationsCreated && session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) {
+        vendorId = await submitLiveVendorApplication({
+          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, additionalDocuments: extraDocuments,
+        });
+      }
       let createdForOwner = "";
-    if (operationsCreated && isLiveSupabaseMode()) {
-        // Operations creates the whole vendor on the server: the owner's login (by invitation), the store and every document, or nothing at all.
+      if (operationsCreated && isLiveSupabaseMode()) {
         const made = await createVendorAsOperations({ businessName: form.businessName.trim(), ownerName: form.ownerName.trim(), ownerEmail: form.ownerEmail.trim(), phone: form.phone, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, fssaiNumber: form.fssai, expiryDate: form.expiry, certificate: certFile, documents: extraDocuments, termsConfirmed: true });
         vendorId = made.vendorId; createdForOwner = made.email;
-}
+      }
       const documents: VendorComplianceDocument[] = [
-        { documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: form.fssai, fileName: certFile.name, fileSize: certFile.size, expiryDate: form.expiry, verificationStatus: "submitted" },
-        ...extraDocuments.map((doc) => ({ documentType: doc.documentType, title: doc.title, documentNumber: doc.documentNumber, fileName: doc.file.name, fileSize: doc.file.size, metadata: doc.metadata, verificationStatus: "submitted" })),
-];
-const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlanCode === "thrive" ? "Thrive" : selectedPlanCode === "crown" ? "Crown" : "Crave";const vendor: Vendor = { id: vendorId, ownerEmail: form.ownerEmail, ownerName: form.ownerName, ownerRole: form.ownerRole || "Proprietor", phone: form.phone, bio: form.bio, businessName: form.businessName, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry, verification: "Submitted", operational: "Inactive", plan: resolvedPlanName, documents };
-      setState((s) => ({ ...s, vendors: [vendor, ...s.vendors.filter((v) => v.ownerEmail !== vendor.ownerEmail)], notifications: [notice(form.ownerEmail, "vendor", "Application submitted", "Operations will verify your certificate and business details."), ...s.notifications], audit: [audit(session, operationsCreated ? "Operations onboarded vendor" : "Submitted vendor application", form.businessName), ...s.audit] }));
-      toast.success(createdForOwner ? `Vendor created. An invitation was emailed to ${createdForOwner} to set their password.` : "Vendor application sent to Operations");
-      // The new store id goes into the signed-in session. Without it the next refresh could not find the store for this owner and sent the vendor back to this form.
+        { documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: form.fssai, fileName: certFile.name, fileSize: certFile.size, expiryDate: form.expiry, verificationStatus: "submitted", documentStatus: "uploaded" },
+        ...extraDocuments.map((doc) => ({ documentType: doc.documentType, title: doc.title, documentNumber: doc.documentNumber, fileName: doc.file.name, fileSize: doc.file.size, metadata: doc.metadata, verificationStatus: "submitted", documentStatus: "uploaded" as const })),
+      ];
+      const resolvedPlanName = resolvedPlanCode === "taster" ? "Taster" : resolvedPlanCode === "thrive" ? "Thrive" : resolvedPlanCode === "crown" ? "Crown" : "Crave";
+      const adminReviewReq = requiresAdminSpecialReview(form.vendorType, form.premisesOwnership);
+      const vendor: Vendor = {
+        id: vendorId, ownerEmail: form.ownerEmail, ownerName: form.ownerName, ownerRole: form.ownerRole || "Proprietor",
+        phone: form.phone, bio: form.bio, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(),
+        tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity,
+        gstRegistered, onboardingStatus: "submitted_for_verification",
+        adminReviewRequired: adminReviewReq, adminReviewStatus: adminReviewReq ? "pending" : "not_required",
+        category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius,
+        delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry,
+        verification: "Submitted", operational: "Inactive", plan: resolvedPlanName, documents,
+      };
+      setState((s) => ({
+        ...s,
+        vendors: [vendor, ...s.vendors.filter((v) => v.ownerEmail !== vendor.ownerEmail)],
+        notifications: [
+          notice(form.ownerEmail, "vendor", "Submitted for Verification", "Your onboarding application has been submitted. Track verification progress in Verification Status."),
+          notice("operations@sheplates.demo", "operations", "New vendor verification request", `${vendor.businessName} (${form.vendorType} · ${form.businessEntity}) submitted documents for verification.`),
+          ...(adminReviewReq ? [notice("admin@sheplates.demo", "admin", "Special-case vendor review required", `${vendor.businessName} requires Admin review (${form.vendorType} / ${form.premisesOwnership}).`)] : []),
+          ...s.notifications,
+        ],
+        audit: [audit(session, operationsCreated ? "Operations onboarded vendor" : "Submitted vendor application for verification", form.businessName), ...s.audit],
+      }));
+      toast.success(createdForOwner ? `Vendor created. An invitation was emailed to ${createdForOwner} to set their password.` : "Submitted for Verification! Operations has been notified.");
       if (!operationsCreated) onSubmitted?.(vendorId);
       if (operationsCreated && invite) {
-      if (isLiveSupabaseMode()) {
+        if (isLiveSupabaseMode()) {
           try { const token = await getAccessToken(); if (!token) throw new Error("Sign in again to send invitations"); await inviteVendorByEmail({ email: inviteEmail.trim(), name: form.ownerName, businessName: form.businessName }, token); toast.success(`Invitation email sent to ${inviteEmail.trim()}`); }
           catch (caught) { toast.error(errorMessage(caught, "The invitation email could not be sent")); }
         } else toast.info("Invitation emails are sent only on the live site. Nothing was emailed in this demo.");
-}
+      }
       close?.();
     } catch (caught) { toast.error(errorMessage(caught, "Application could not be submitted")); } finally { setBusy(false); }
-}
+  }
+
+  function validateBeforeSubmit(): { certFile: File; lat: number; lng: number; delivery: boolean; pickup: boolean } | null {
+    if (!termsOk) { setStep(4); toast.error("Accept the Vendor Partnership Agreement to submit for verification."); return null; }
+    const focus = (ref?: { current: HTMLElement | null } | null, id?: string) => setTimeout(() => (ref?.current || (id ? document.getElementById(id) : null))?.focus(), 50);
+    if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your Trade / Display name."); focus(businessNameRef, "vendor-business-name-input"); toast.error("Please enter your Trade / Display name in Step 1."); return null; }
+    if (!form.legalBusinessName.trim()) { setStep(1); toast.error("Please enter your Legal Business Name in Step 1."); return null; }
+    { const problem = businessStepProblem(); if (problem) { setStep(1); if (problem.field === "business") { setBusinessNameError(problem.message); focus(businessNameRef, "vendor-business-name-input"); } toast.error(problem.message); return null; } }
+    if (form.category === "Other" && !otherCategory.trim() && form.vendorType !== "Other") { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); toast.error("Enter your business category"); return null; }
+    const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
+    if (phoneErr) { setStep(1); setPhoneError(phoneErr); focus(phoneRef, "vendor-phone-input"); toast.error(phoneErr); return null; }
+    if (!operationsCreated && !phoneVerified) { setStep(1); focus(phoneRef, "vendor-phone-input"); toast.error("Verify your contact phone number with OTP before submitting."); return null; }
+    const emailErr = emailFieldProblem(form.ownerEmail, "business email", !operationsCreated);
+    if (emailErr) { setStep(1); toast.error(emailErr); return null; }
+    if (!form.repContactSameAsBusiness) {
+      const repPhoneErr = phoneFieldProblem(form.repMobile, "representative mobile number", true);
+      if (repPhoneErr) { setStep(1); toast.error(repPhoneErr); return null; }
+      const repEmailErr = emailFieldProblem(form.repEmail, "representative email", true);
+      if (repEmailErr) { setStep(1); toast.error(repEmailErr); return null; }
+    }
+    if (!form.whatsappSameAsPhone) { const waErr = phoneFieldProblem(form.whatsappNumber, "WhatsApp number", true); if (waErr) { setStep(1); toast.error(waErr); return null; } }
+    if (!form.registeredAddress.trim()) { setStep(2); toast.error("Enter your Registered / Business Address in Step 2."); return null; }
+    if (!form.address.trim()) { setStep(2); setAddressError("Please enter the Principal Operating Address."); focus(addressRef, "vendor-store-address-input"); toast.error("Please enter your Principal Operating Address in Step 2."); return null; }
+    if (!form.delivery && !form.pickup) { setStep(3); toast.error("Enable delivery or pickup."); return null; }
+    const fssaiErr = fssaiFieldProblem(form.fssai, true);
+    if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); focus(fssaiRef, "fssai-number-input"); toast.error(fssaiErr); return null; }
+    if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); focus(expiryRef, "fssai-expiry-input"); toast.error("Please choose the FSSAI certificate expiry date in Step 4."); return null; }
+    const certFile = file || Object.values(docFiles).find((f): f is File => Boolean(f));
+    if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); focus(null, "fssai-file-input"); toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); return null; }
+    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
+    if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); focus(null, "fssai-file-input"); toast.error(certificateProblem); return null; }
+    if (gstRegistered && (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase()) || !docFiles.business_details)) { setStep(4); toast.error("Enter a valid 15-character GSTIN and upload your GST Certificate PDF."); return null; }
+    if (gstRegistered) {
+      const gstPan = validateGstPanConsistency({ gstRegistered: true, gstin: docFields.businessRegNumber, panNumber: docFields.panNumber, legalBusinessName: form.legalBusinessName, businessEntity: form.businessEntity });
+      if (gstPan.errors.length) { setStep(4); toast.error(gstPan.errors[0]); return null; }
+    }
+    if (!gstRegistered && !operationsCreated && !gstUnregisteredDeclaration) { setStep(4); toast.error("Confirm the GST unregistered-status declaration."); return null; }
+    if (!operationsCreated && !addressFssaiConfirmed) { setStep(4); setOpenDoc({ key: "address_proof", at: Date.now() }); toast.error("Confirm that your Operating Address Proof matches your Principal Operating Address and FSSAI/GST records."); return null; }
+    const activeDocSpecs = getComplianceDocSpecs(complianceContext);
+    {
+      const missing = requiredComplianceProblems(docFiles, docFields, complianceContext)[0];
+      if (missing) { setStep(4); setDocProblem({ key: missing.key, message: missing.message }); setOpenDoc({ key: missing.key, at: Date.now() }); focus(null, missing.inputId); toast.error(missing.message); return null; }
+      setDocProblem(null);
+      for (const doc of activeDocSpecs) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); toast.error(bad); return null; } }
+    }
+    const fieldProblems = complianceFieldProblems(docFields, docFiles, complianceContext);
+    if (fieldProblems.length) { setStep(4); toast.error(fieldProblems[0]); return null; }
+    const lat = Number.isFinite(form.lat) ? form.lat! : 13.0827, lng = Number.isFinite(form.lng) ? form.lng! : 80.2707;
+    const delivery = form.delivery || (!form.delivery && !form.pickup), pickup = form.pickup;
+    if (operationsCreated && isLiveSupabaseMode()) {
+      if (form.ownerName.trim().length < 2) { setStep(1); toast.error("Enter the owner's name."); return null; }
+      if (!/^\S+@\S+\.\S+$/.test(form.ownerEmail.trim())) { setStep(1); toast.error("Enter the owner's email address. The invitation is sent there."); return null; }
+    } else if (operationsCreated && invite && !/^\S+@\S+\.\S+$/.test(inviteEmail.trim())) { toast.error("Enter the email address the invitation should go to."); return null; }
+    return { certFile, lat, lng, delivery, pickup };
+  }
+
+  function set<K extends keyof typeof form>(key: K, value: typeof form[K]) {
+    setForm((f) => {
+      const next = { ...f, [key]: value };
+      if (key === "sameAsRegisteredAddress" && value === true) {
+        if (next.registeredAddress.trim()) {
+          next.address = next.registeredAddress;
+        } else if (next.address.trim()) {
+          next.registeredAddress = next.address;
+        }
+      }
+      if (key === "registeredAddress" && next.sameAsRegisteredAddress) {
+        next.address = String(value);
+      }
+      if (key === "address" && next.sameAsRegisteredAddress) {
+        next.registeredAddress = String(value);
+      }
+      if (key === "whatsappSameAsPhone" && value === true) {
+        next.whatsappNumber = next.phone;
+      }
+      if (key === "phone" && next.whatsappSameAsPhone) {
+        next.whatsappNumber = String(value);
+      }
+      return next;
+    });
+  }
+
+  function handleVendorTypeChange(nextType: string) {
+    const allowed = allowedBusinessEntitiesForVendorType(nextType);
+    const mappedCategory = vendorTypeToMarketplaceCategory(nextType);
+    setGstSupplyType(defaultSupplyTypeForVendorType(nextType));
+    setForm((f) => ({
+      ...f,
+      vendorType: nextType,
+      category: mappedCategory,
+      businessEntity: allowed.includes(f.businessEntity as (typeof allowed)[number]) ? f.businessEntity : allowed[0],
+    }));
+  }
+
+  function businessStepProblem(): { message: string; field: "business" | "owner" | "phone" | "email" } | null {
+    const business = nameProblem(form.businessName, "Trade / Display name");
+    if (business && form.businessName.trim()) return { message: business, field: "business" };
+    const owner = form.ownerName.trim() ? nameProblem(form.ownerName, "Authorised representative name", LIMITS.person) : null;
+    if (owner) return { message: owner, field: "owner" };
+    const phone = phoneProblem(form.phone || "", false);
+    if (phone) return { message: phone, field: "phone" };
+    const email = emailFieldProblem(form.ownerEmail || "", "business email", !operationsCreated) || emailProblem(form.ownerEmail || "", false);
+    if (email) return { message: email, field: "email" };
+    if (!form.repContactSameAsBusiness) {
+      const repPhoneErr = phoneFieldProblem(form.repMobile, "representative mobile number", true);
+      if (repPhoneErr) return { message: repPhoneErr, field: "phone" };
+      const repEmailErr = emailFieldProblem(form.repEmail, "representative email", true);
+      if (repEmailErr) return { message: repEmailErr, field: "email" };
+    }
+    return null;
+  }
+
+  async function handleSendPhoneOtp() {
+    const err = phoneFieldProblem(form.phone, "contact phone number", true);
+    if (err) { setPhoneError(err); phoneRef.current?.focus(); return toast.error(err); }
+    setPhoneError("");
+    setOtpBusy(true);
+    try {
+      if (isLiveSupabaseMode()) {
+        const res = await sendLiveVendorPhoneOtp(form.phone) as { maskedPhone?: string; devOtp?: string };
+        setPhoneOtpSent(true);
+        toast.success(res.devOtp ? `OTP sent (Test code: ${res.devOtp})` : `OTP sent to ${res.maskedPhone || form.phone}`);
+      } else {
+        setPhoneOtpSent(true);
+        toast.success("Demo OTP sent! Enter 123456 to verify.");
+      }
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not send phone OTP"));
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
+  async function handleVerifyPhoneOtp() {
+    if (!/^\d{6}$/.test(phoneOtpCode.trim())) return toast.error("Enter the 6-digit OTP code.");
+    setOtpBusy(true);
+    try {
+      if (isLiveSupabaseMode()) {
+        await verifyLiveVendorPhoneOtp(form.phone, phoneOtpCode.trim());
+      } else if (phoneOtpCode.trim() !== "123456") {
+        throw new Error("Invalid demo OTP. Enter 123456.");
+      }
+      setPhoneVerified(true);
+      toast.success("Contact phone number verified!");
+    } catch (e) {
+      toast.error(errorMessage(e, "OTP verification failed"));
+    } finally {
+      setOtpBusy(false);
+    }
+  }
   async function persistOnboardingDraft(nextStep: number, finalize = false, addressOverride?: string, pin?: { lat: number; lng: number }) {
     if (operationsCreated || !isLiveSupabaseMode()) return;
       const token = await getAccessToken();
@@ -2708,23 +2958,37 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
         finalize,
         details: {
           businessName: form.businessName,
-            category,
+          legalBusinessName: form.legalBusinessName,
+          tradeName: form.businessName,
+          vendorType: form.vendorType,
+          businessEntity: form.businessEntity,
+          category,
           ownerName: form.ownerName,
           ownerRole: form.ownerRole || "Proprietor",
           phone: form.phone,
           email: form.ownerEmail,
           address: addressOverride ?? form.address,
+          registeredAddress: form.sameAsRegisteredAddress && addressOverride ? addressOverride : form.registeredAddress,
+          principalAddress: addressOverride ?? form.address,
+          sameAsRegisteredAddress: form.sameAsRegisteredAddress,
+          premisesOwnership: form.premisesOwnership,
           latitude: pin?.lat ?? form.lat,
           longitude: pin?.lng ?? form.lng,
           radiusKm: form.radius,
           delivery: form.delivery,
           pickup: form.pickup,
+          gstRegistered,
+          gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined,
           fssaiNumber: form.fssai,
           fssaiExpiry: form.expiry,
+          fssaiLicenceType: form.fssaiLicenceType,
+          fssaiBusinessName: form.fssaiBusinessName,
+          fssaiPremisesAddress: form.fssaiPremisesAddress,
+          fssaiFoodActivity: form.fssaiFoodActivity,
           certificateName: file?.name || "",
           bio: form.bio,
-  },
-    }),
+        },
+      }),
       });
     if (!res.ok) {
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -2732,11 +2996,21 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
 }
 }
   async function continueToPlanAndPay() {
-    if (!termsOk) { setStep(4); return toast.error("Accept the Vendor Terms & Conditions to continue."); }
-    if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your business name."); return toast.error("Please enter your business name in Step 1."); }
+    if (!termsOk) { setStep(4); return toast.error("Accept the Vendor Partnership Agreement to continue."); }
+    if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your Trade / Display name."); return toast.error("Please enter your Trade / Display name in Step 1."); }
+    if (!form.legalBusinessName.trim()) { setStep(1); return toast.error("Please enter your Legal Business Name in Step 1."); }
     const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
     if (phoneErr) { setStep(1); return toast.error(phoneErr); }
-    if (!form.address.trim()) { setStep(2); setAddressError("Please enter the store address."); return toast.error("Please enter your store address in Step 2."); }
+    if (!phoneVerified) { setStep(1); return toast.error("Please verify your contact phone number using OTP in Step 1."); }
+    const emailErr = emailFieldProblem(form.ownerEmail, "business email", true);
+    if (emailErr) { setStep(1); return toast.error(emailErr); }
+    if (!form.repContactSameAsBusiness) {
+      const repPhoneErr = phoneFieldProblem(form.repMobile, "representative mobile number", true);
+      if (repPhoneErr) { setStep(1); return toast.error(repPhoneErr); }
+      const repEmailErr = emailFieldProblem(form.repEmail, "representative email", true);
+      if (repEmailErr) { setStep(1); return toast.error(repEmailErr); }
+    }
+    if (!form.address.trim()) { setStep(2); setAddressError("Please enter the Principal Operating Address."); return toast.error("Please enter your Principal Operating Address in Step 2."); }
     if (!form.delivery && !form.pickup) { setStep(3); return toast.error("Enable delivery or pickup."); }
     const fssaiErr = fssaiFieldProblem(form.fssai, true);
     if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); return toast.error(fssaiErr); }
@@ -2745,46 +3019,64 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
     if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
     const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
     if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); return toast.error(certificateProblem); }
+    if (gstRegistered) {
+      if (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase())) { setStep(4); return toast.error("Enter a valid 15-character GSTIN."); }
+      if (!docFiles.business_details) { setStep(4); return toast.error("Upload your GST Registration Certificate (PDF)."); }
+      const gstPan = validateGstPanConsistency({ gstRegistered: true, gstin: docFields.businessRegNumber, panNumber: docFields.panNumber, legalBusinessName: form.legalBusinessName, businessEntity: form.businessEntity });
+      if (gstPan.errors.length) { setStep(4); return toast.error(gstPan.errors[0]); }
+    } else if (!gstUnregisteredDeclaration) {
+      setStep(4); return toast.error("Please tick the GST unregistered-status declaration.");
+    }
+    if (!addressFssaiConfirmed) {
+      setStep(4); setOpenDoc({ key: "address_proof", at: Date.now() });
+      return toast.error("Confirm that your Operating Address Proof matches your Principal Operating Address and FSSAI/GST records.");
+    }
+    const activeDocSpecs = getComplianceDocSpecs(complianceContext);
     {
-      // The ID, address and bank documents are required before the vendor reaches the plan and payment step, not after paying.
-      const missing = requiredComplianceProblems(docFiles, docFields)[0];
+      const missing = requiredComplianceProblems(docFiles, docFields, complianceContext)[0];
       if (missing) { setStep(4); setDocProblem({ key: missing.key, message: missing.message }); setOpenDoc({ key: missing.key, at: Date.now() }); return toast.error(missing.message); }
       setDocProblem(null);
-      for (const doc of COMPLIANCE_DOCS) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); return toast.error(bad); } }
-      const fieldProblems = complianceFieldProblems(docFields, docFiles); if (fieldProblems.length) { setStep(4); return toast.error(fieldProblems[0]); }
+      for (const doc of activeDocSpecs) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); return toast.error(bad); } }
+      const fieldProblems = complianceFieldProblems(docFields, docFiles, complianceContext); if (fieldProblems.length) { setStep(4); return toast.error(fieldProblems[0]); }
     }
     setBusy(true);
-      try {
+    try {
       await persistOnboardingDraft(4, true);
       setPhase("plan_and_pay");
-        } catch (err) {
+    } catch (err) {
       toast.error(errorMessage(err, "Please complete your business details first."));
     } finally {
       setBusy(false);
-}
-}
+    }
+  }
   function continueOnboarding() {
-    if (step === 1 && !form.businessName.trim()) { setBusinessNameError("Please enter your business name."); businessNameRef.current?.focus(); return toast.error("Please enter your business name"); }
+    if (step === 1 && !form.legalBusinessName.trim()) { return toast.error("Please enter your Legal Business Name"); }
+    if (step === 1 && !form.businessName.trim()) { setBusinessNameError("Please enter your Trade / Display name."); businessNameRef.current?.focus(); return toast.error("Please enter your Trade / Display name"); }
 
     if (step === 1) { const problem = businessStepProblem(); if (problem) { if (problem.field === "business") { setBusinessNameError(problem.message); businessNameRef.current?.focus(); } return toast.error(problem.message); } }
 
-    if (step === 1 && !operationsCreated) {
-    const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
-      if (phoneErr) return toast.error(phoneErr);
-}
-    if (step === 1 && form.category === "Other" && !otherCategory.trim()) { otherCategoryRef.current?.focus(); return toast.error("Enter your business category"); }
     if (step === 1) {
-    const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
+      const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
       if (phoneErr) { setPhoneError(phoneErr); phoneRef.current?.focus(); return toast.error(phoneErr); }
-}
-    if (step === 2 && !form.address.trim()) { setAddressError("Please enter the store address."); addressRef.current?.focus(); return toast.error("Please enter the store address"); }
+      if (!operationsCreated && !phoneVerified) {
+        phoneRef.current?.focus();
+        return toast.error("Verify your contact phone number with OTP before continuing.");
+      }
+      if (!form.whatsappSameAsPhone) {
+        const waErr = phoneFieldProblem(form.whatsappNumber, "WhatsApp number", true);
+        if (waErr) return toast.error(waErr);
+      }
+    }
+    if (step === 1 && form.category === "Other" && !otherCategory.trim() && form.vendorType !== "Other") { otherCategoryRef.current?.focus(); return toast.error("Enter your business category"); }
+    if (step === 2 && !form.registeredAddress.trim()) { return toast.error(`Please enter your ${["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address" : "Registered Office Address"}`); }
+    if (step === 2 && !form.address.trim()) { setAddressError("Please enter the Principal Operating Address."); addressRef.current?.focus(); return toast.error("Please enter the Principal Operating Address"); }
     if (step === 3 && !form.delivery && !form.pickup) return toast.error("Enable delivery or pickup.");
     const nextStep = step + 1;
     void persistOnboardingDraft(nextStep, false).catch(() => null);
     setStep(nextStep);
-}
-  function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
-  async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
+  }
+  function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); if (addressError) setAddressError(""); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
+  async function locateAddress() { const query = (form.address || form.registeredAddress).trim(); if (!query) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: query }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
   const [savingAddress, setSavingAddress] = useState(false);
   async function saveStoreAddress() {
     const trimmed = form.address.trim();
@@ -2819,52 +3111,145 @@ const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlan
       setSavingAddress(false);
     }
   }
-  return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[#EEF2F2] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}<div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Food certification"][step - 1]}</h1></div>
+  return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[#EEF2F2] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}{(operationsCreated || phase === "details") && <div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Certificates & compliance documents"][step - 1]}</h1></div>
   {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2">
-    <Field label="Business name">
-      <input ref={businessNameRef} id="vendor-business-name-input" maxLength={LIMITS.name} value={form.businessName} onChange={(e) => { set("businessName", e.target.value); if (businessNameError) setBusinessNameError(""); }} className={inputClass} />
+    <Field label="Legal Business Name *">
+      <input id="vendor-legal-name-input" maxLength={LIMITS.name} value={form.legalBusinessName} onChange={(e) => set("legalBusinessName", e.target.value)} className={inputClass} placeholder="Registered name of person or entity" />
+    </Field>
+    <Field label="Trade / Display Name *">
+      <input ref={businessNameRef} id="vendor-business-name-input" maxLength={LIMITS.name} value={form.businessName} onChange={(e) => { set("businessName", e.target.value); if (businessNameError) setBusinessNameError(""); }} className={inputClass} placeholder="Public-facing shop name" />
       {businessNameError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{businessNameError}</p>}
     </Field>
-    <Field label="Category"><Select value={form.category} onValueChange={(value) => set("category", value)}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
-    {form.category === "Other" && <Field label="Your category"><input ref={otherCategoryRef} id="vendor-other-category-input" value={otherCategory} onChange={(e) => setOtherCategory(e.target.value)} className={inputClass} placeholder="Enter your business category" /></Field>}
-<Field label="Designation" hint="Proprietor, Director, Partner, etc."><Select value={form.ownerRole || "Proprietor"} onValueChange={(val) => set("ownerRole", val)}><SelectTrigger className="h-11 rounded-xl font-bold"><SelectValue /></SelectTrigger><SelectContent>{VENDOR_DESIGNATION_OPTIONS.map((role) => <SelectItem key={role} value={role}>{role}</SelectItem>)}</SelectContent></Select></Field><Field label="Representative / Owner name"><input maxLength={LIMITS.person} value={form.ownerName} disabled={operationsCreated && !isLiveSupabaseMode()} onChange={(e) => set("ownerName", e.target.value)} className={inputClass} placeholder="Full legal name" /></Field><Field label="Contact Phone / WhatsApp"><input ref={phoneRef} id="vendor-phone-input" value={form.phone} onChange={(e) => { const v = e.target.value.replace(/[^\d+ ]/g, ""); set("phone", v); if (phoneError) setPhoneError(""); }} className={`${inputClass} ${phoneError ? "border-[#b42332]" : ""}`} placeholder="+91 98765 43210" maxLength={16} inputMode="tel" />{phoneError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{phoneError}</p>}</Field>{operationsCreated && isLiveSupabaseMode() ? <Field label="Owner email" hint="The invitation to set a password is sent here."><input type="email" autoComplete="off" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} placeholder="owner@theirbusiness.com" aria-label="Owner email" /></Field> : operationsCreated ? <Field label="Assign to vendor login" hint="The vendor will appear when this exact account signs in."><Select value={form.ownerEmail} onValueChange={(email) => { const account = demoAccounts.find((item) => item.email === email)!; set("ownerEmail", email); set("ownerName", account.name); }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{demoAccounts.filter((account) => account.role === "vendor").map((account) => <SelectItem key={account.email} value={account.email}>{account.name} · {account.email}</SelectItem>)}</SelectContent></Select></Field> : <Field label="Owner email"><input type="email" value={form.ownerEmail} disabled className={inputClass} /></Field>}{operationsCreated && isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2" data-testid="owner-login-note"><p className="font-semibold">The owner gets the login</p><p className="text-sm text-[#55656A]">When you submit, the owner is emailed an invitation to choose their own password. The store and every document you attach are saved with it. You never see or set the password, and the owner still signs the Partnership Agreement before you can verify the store.</p></div>}{operationsCreated && !isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
+    <Field label="Vendor Type *">
+      <Select value={form.vendorType} onValueChange={handleVendorTypeChange}>
+        <SelectTrigger id="vendor-type-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
+        <SelectContent>{VENDOR_TYPES.map((vt) => <SelectItem key={vt} value={vt}>{vt}</SelectItem>)}</SelectContent>
+      </Select>
+      {form.vendorType === "Other" && <p className="mt-1 text-xs font-semibold text-amber-700">Selected &ldquo;Other&rdquo;: subject to Super Admin review of permitted activity.</p>}
+    </Field>
+    <Field label="Business Entity *" hint={form.vendorType === "Home Chef" || form.vendorType === "Home Baker" ? "Filtered to Individual & Sole Proprietorship for home kitchens" : "Legal constitution of the supplier"}>
+      <Select value={form.businessEntity} onValueChange={(v) => set("businessEntity", v)}>
+        <SelectTrigger id="vendor-entity-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
+        <SelectContent>{allowedEntities.map((be) => <SelectItem key={be} value={be}>{be}</SelectItem>)}</SelectContent>
+      </Select>
+    </Field>
+    {form.category === "Other" && form.vendorType !== "Other" && <Field label="Your category"><input ref={otherCategoryRef} id="vendor-other-category-input" value={otherCategory} onChange={(e) => setOtherCategory(e.target.value)} className={inputClass} placeholder="Enter your business category" /></Field>}
+    <Field label="Authorised Representative / Owner Name *"><input maxLength={LIMITS.person} value={form.ownerName} disabled={operationsCreated && !isLiveSupabaseMode()} onChange={(e) => set("ownerName", e.target.value)} className={inputClass} placeholder="Full legal name" /></Field>
+    <Field label="Designation *" hint="Proprietor, Partner, Director, Authorised Signatory"><Select value={form.ownerRole || "Proprietor"} onValueChange={(val) => set("ownerRole", val)}><SelectTrigger className="h-11 rounded-xl font-bold"><SelectValue /></SelectTrigger><SelectContent>{VENDOR_DESIGNATION_OPTIONS.map((role) => <SelectItem key={role} value={role}>{role}</SelectItem>)}</SelectContent></Select></Field>
+    <Field label="Contact Phone Number *" hint={phoneVerified ? "Phone verified via OTP" : "Verify with 6-digit OTP"}>
+      <div className="flex gap-2">
+        <input ref={phoneRef} id="vendor-phone-input" value={form.phone} disabled={phoneVerified} onChange={(e) => { const v = e.target.value.replace(/[^\d+ ]/g, ""); set("phone", v); if (phoneError) setPhoneError(""); }} className={`${inputClass} ${phoneError ? "border-[#b42332]" : ""}`} placeholder="+91 98765 43210" maxLength={16} inputMode="tel" />
+        {!operationsCreated && (phoneVerified
+          ? <span className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-emerald-100 px-3 text-xs font-bold text-emerald-800"><Check className="size-4" />Verified</span>
+          : <Button type="button" variant="outline" disabled={otpBusy} onClick={() => void handleSendPhoneOtp()} className="h-11 shrink-0 rounded-xl">{otpBusy ? "Sending…" : phoneOtpSent ? "Resend OTP" : "Send OTP"}</Button>)}
+      </div>
+      {phoneError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{phoneError}</p>}
+      {!operationsCreated && phoneOtpSent && !phoneVerified && (
+        <div className="mt-2 flex items-center gap-2">
+          <input value={phoneOtpCode} onChange={(e) => setPhoneOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit OTP" inputMode="numeric" className={`${inputClass} w-36 text-center font-mono tracking-widest`} />
+          <Button type="button" size="sm" disabled={otpBusy || phoneOtpCode.length !== 6} onClick={() => void handleVerifyPhoneOtp()} className="h-10 rounded-xl bg-[#155F65] text-white">Verify OTP</Button>
+        </div>
+      )}
+    </Field>
+    <Field label="WhatsApp Number *">
+      <div className="space-y-2">
+        <input id="vendor-whatsapp-input" value={form.whatsappSameAsPhone ? form.phone : form.whatsappNumber} disabled={form.whatsappSameAsPhone} onChange={(e) => set("whatsappNumber", e.target.value.replace(/[^\d+ ]/g, ""))} className={inputClass} placeholder="+91 98765 43210" maxLength={16} inputMode="tel" />
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-stone-600">
+          <input type="checkbox" checked={form.whatsappSameAsPhone} onChange={(e) => set("whatsappSameAsPhone", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
+          Same as Contact Phone
+        </label>
+      </div>
+    </Field>
+    {operationsCreated && isLiveSupabaseMode() ? <Field label="Business / Owner email" hint="The invitation to set a password is sent here."><input type="email" autoComplete="off" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} placeholder="owner@theirbusiness.com" aria-label="Owner email" /></Field> : operationsCreated ? <Field label="Assign to vendor login" hint="The vendor will appear when this exact account signs in."><Select value={form.ownerEmail} onValueChange={(email) => { const account = demoAccounts.find((item) => item.email === email)!; set("ownerEmail", email); set("ownerName", account.name); }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{demoAccounts.filter((account) => account.role === "vendor").map((account) => <SelectItem key={account.email} value={account.email}>{account.name} · {account.email}</SelectItem>)}</SelectContent></Select></Field> : <Field label="Business Email *" hint="Validated format (e.g. orders@yourstore.com)"><input type="email" value={form.ownerEmail} onChange={(e) => set("ownerEmail", e.target.value)} className={inputClass} placeholder="name@business.com" /></Field>}
+    {(form.businessEntity !== "Individual" || ["Authorised Signatory", "Designated Representative", "Manager"].includes(form.ownerRole)) && (
+      <div className="md:col-span-2 rounded-2xl border border-stone-200 bg-stone-50/70 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-black uppercase tracking-wider text-stone-600">Authorised Representative Contact</p>
+            <p className="text-xs text-stone-500">Provide the signatory&rsquo;s direct mobile &amp; email if different from the business contact above.</p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#155F65]">
+            <input type="checkbox" checked={form.repContactSameAsBusiness} onChange={(e) => set("repContactSameAsBusiness", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
+            Same as Business Phone &amp; Email
+          </label>
+        </div>
+        {!form.repContactSameAsBusiness && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="Representative Mobile Number *">
+              <input value={form.repMobile} onChange={(e) => set("repMobile", e.target.value.replace(/[^\d+ ]/g, ""))} className={inputClass} placeholder="+91 98765 43210" maxLength={16} inputMode="tel" />
+            </Field>
+            <Field label="Representative Email Address *">
+              <input type="email" value={form.repEmail} onChange={(e) => set("repEmail", e.target.value)} className={inputClass} placeholder="rep@business.com" />
+            </Field>
+          </div>
+        )}
+      </div>
+    )}{operationsCreated && isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2" data-testid="owner-login-note"><p className="font-semibold">The owner gets the login</p><p className="text-sm text-[#55656A]">When you submit, the owner is emailed an invitation to choose their own password. The store and every document you attach are saved with it. You never see or set the password, and the owner still signs the Partnership Agreement before you can verify the store.</p></div>}{operationsCreated && !isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
   {step === 2 && <div className="mt-7 grid gap-6 lg:grid-cols-[.85fr_1.15fr]"><div className="space-y-4">
-    <Field label="Full store address">
-      <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-28 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
+    <Field label={["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address *" : "Registered Office Address *"}>
+      <Textarea id="vendor-registered-address-input" value={form.registeredAddress} onChange={(e) => set("registeredAddress", e.target.value)} className="min-h-20 rounded-xl" placeholder="Official communication / registered address with city and PIN" />
+    </Field>
+    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#155F65]">
+      <input type="checkbox" checked={form.sameAsRegisteredAddress} onChange={(e) => set("sameAsRegisteredAddress", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
+      Same as Registered / Business Address
+    </label>
+    <Field label="Principal Operating Address *" hint="Actual premises where food is prepared, stored or dispatched">
+      <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} disabled={form.sameAsRegisteredAddress} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-24 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
       {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
     </Field>
-    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
-{step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-3"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /><div className="surface-card-muted rounded-3xl p-5"><Store className="text-[#155F65]" /><h3 className="mt-4 font-black">Operating duration: 7 hours</h3><p className="mt-2 text-sm leading-6 text-stone-500">No fixed opening or closing time was provided.</p><p className="mt-3 text-xs font-bold text-stone-500">Closed until verified. After approval, you can open or close for the day without changing your profile.</p></div></div>}
-  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
-  {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[#155F65] underline">Vendor Terms &amp; Conditions</button>. The button below stays off until this is ticked.</label></div>}
-  <TermsViewerDialog open={termsViewOpen} onClose={() => setTermsViewOpen(false)} onAccept={() => { setTermsOk(true); setTermsViewOpen(false); toast.success("Terms & Conditions accepted"); }} />
-<div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["GST (if applicable)", false]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until the FSSAI licence is valid and Operations has verified every required document.</p></aside>}</div>
+    <Field label="Premises Ownership *" hint={form.premisesOwnership === "Owned" ? "Requires current utility/tax bill" : form.premisesOwnership === "Rented / Leased" ? "Requires Rent/Lease agreement + supporting utility proof" : "Requires occupancy agreement, owner consent & Admin review"}>
+      <Select value={form.premisesOwnership} onValueChange={(v) => set("premisesOwnership", v)}>
+        <SelectTrigger id="vendor-premises-ownership-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
+        <SelectContent>{PREMISES_OWNERSHIP_OPTIONS.map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}</SelectContent>
+      </Select>
+    </Field>
+    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+{step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /></div>}
+  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
+  {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[#155F65] underline">Vendor Partnership Agreement</button>. The button below stays off until this is ticked.</label></div>}
+  <TermsViewerDialog open={termsViewOpen} onClose={() => setTermsViewOpen(false)} title="Sheplates Vendor Partnership Agreement" docUrl="/docs/sheplates-vendor-partnership-agreement-v1.1.txt" version="1.1" effectiveDate="As on signing date" onAccept={() => { setTermsOk(true); setTermsViewOpen(false); toast.success("Vendor Partnership Agreement accepted"); }} />
+<div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["Entity documents", form.businessEntity !== "Individual"], ["GST (if registered)", gstRegistered]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until Operations verifies every required document, payment is confirmed, and Operations activates the account.</p></aside>}</div>}
     {!operationsCreated && phase === "plan_and_pay" && (
       <div className="mx-auto mt-6 max-w-6xl surface-card rounded-[34px] p-6 shadow-xl sm:p-8">
         <VendorPlanAndPaymentFlow
           details={{
-          businessName: form.businessName,
-            category: form.category === "Other" ? otherCategory.trim() : form.category,
-          ownerName: form.ownerName,
-          ownerRole: form.ownerRole || "Proprietor",
-          phone: form.phone,
-          email: form.ownerEmail,
-          address: form.address,
-          latitude: form.lat,
-          longitude: form.lng,
-          radiusKm: form.radius,
-          delivery: form.delivery,
-          pickup: form.pickup,
-          fssaiNumber: form.fssai,
-          fssaiExpiry: form.expiry,
-          certificateName: file?.name || "",
-          bio: form.bio,
+            businessName: form.businessName.trim(),
+            legalBusinessName: form.legalBusinessName.trim(),
+            tradeName: form.businessName.trim(),
+            vendorType: form.vendorType,
+            businessEntity: form.businessEntity,
+            category: form.category === "Other" && otherCategory.trim() ? otherCategory.trim() : vendorTypeToMarketplaceCategory(form.vendorType),
+            ownerName: form.ownerName,
+            ownerRole: form.ownerRole || "Proprietor",
+            phone: form.phone,
+            email: form.ownerEmail,
+            address: form.address,
+            registeredAddress: form.registeredAddress,
+            principalAddress: form.address,
+            sameAsRegisteredAddress: form.sameAsRegisteredAddress,
+            premisesOwnership: form.premisesOwnership,
+            latitude: form.lat,
+            longitude: form.lng,
+            radiusKm: form.radius,
+            delivery: form.delivery,
+            pickup: form.pickup,
+            gstRegistered,
+            gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined,
+            fssaiNumber: form.fssai,
+            fssaiExpiry: form.expiry,
+            fssaiLicenceType: form.fssaiLicenceType,
+            fssaiBusinessName: form.fssaiBusinessName,
+            fssaiPremisesAddress: form.fssaiPremisesAddress,
+            fssaiFoodActivity: form.fssaiFoodActivity,
+            certificateName: file?.name || "",
+            bio: form.bio,
           }}
           initialPlanCode={savedDraftPlan}
+          documentsReady={true}
           onBackToDetails={() => setPhase("details")}
-          onComplete={(res) => {
+          onComplete={async (res) => {
             setSavedDraftPlan(res.planCode);
-            void submit(res.planCode);
+            await submit(res.planCode);
           }}
         />
       </div>
@@ -6132,7 +6517,34 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
       <div className="rounded-3xl bg-[#155F65] p-5 text-white"><div className="flex items-center gap-3"><Crown className="size-9 shrink-0" /><div><div className="text-lg font-bold">You are on the {vendor.plan} plan</div><div className="text-xs font-medium">{planNote[vendor.plan] || ""}</div></div></div></div>
       <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Low stock</h3>{lowStock.length ? <div className="mt-3 space-y-2">{lowStock.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 text-sm"><span className="min-w-0 truncate">{item.name}</span><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${item.stock <= 2 ? "bg-[#fdecef] text-[#b42332]" : "bg-[#fdecef] text-[#795900]"}`}>{item.stock} left</span></div>)}</div> : <p className="mt-3 text-sm text-[#55656A]">Every active product has healthy stock.</p>}</section>
       </div>
-    {vendor.verification !== "Verified" && <div className="rounded-3xl bg-[#FFF4CF] p-4 text-sm text-[#795900]"><AlertTriangle className="mr-2 inline size-4" />Marketplace remains locked until Operations verifies the food certification.</div>}
+    {vendor.verification !== "Verified" && <div className="rounded-3xl bg-[#FFF4CF] p-4 text-sm text-[#795900]"><AlertTriangle className="mr-2 inline size-4" />Marketplace remains locked until Operations verifies your application and activates your account.</div>}
+    {(() => {
+      const stage = formatLifecycleStage({ onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+      const activated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+      if (activated) return null;
+      const isPaidAwaitingActivation = stage === "Payment Confirmed – Awaiting Activation";
+      return (
+        <div role="status" className={`rounded-3xl border p-4 text-sm ${isPaidAwaitingActivation ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-[#C5E3E4] bg-[#EAF4F2] text-[#202827]"}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-black uppercase tracking-wider text-[#155F65]">Onboarding Status: {stage}</div>
+              <p className="mt-1 font-semibold">
+                {isPaidAwaitingActivation
+                  ? "Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team."
+                  : stage === "Payment Link Sent" || stage === "Verified – Awaiting Payment"
+                    ? "Your documents are verified. Open Verification to complete your subscription payment before activation."
+                    : "You can prepare your store profile and save unpublished product drafts in Catalog while verification and activation are pending."}
+              </p>
+            </div>
+            {onNavigate && (
+              <Button type="button" size="sm" onClick={() => onNavigate("Verification")} className="rounded-xl bg-[#155F65] text-white">
+                {stage === "Payment Link Sent" || stage === "Verified – Awaiting Payment" ? "Complete Subscription Payment" : "View Verification Progress"}
+              </Button>
+            )}
+          </div>
+        </div>
+      );
+    })()}
     <div className="surface-card rounded-[28px] p-6"><div className="flex items-center justify-between"><h3 className="font-black">Customer feedback</h3>{vendorRatingAvg && <div className="flex items-center gap-1.5"><StarRow value={vendorRatingAvg} /><span className="text-xs font-black text-stone-500">{vendorRatingAvg.toFixed(1)} average</span></div>}</div>
       {vendorReviews.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2">{vendorReviews.slice(0, 6).map((r) => { const product = products.find((p) => p.id === r.productId); return <div key={r.id} className="rounded-2xl bg-[#EEF2F2] p-4"><div className="flex items-center justify-between gap-2"><b className="truncate text-sm">{product?.name || "Product"}</b><StarRow value={r.rating} size="size-3" /></div><p className="mt-1.5 text-xs leading-5 text-stone-600">{r.comment || "No written feedback."}</p><div className="mt-2 text-[11px] font-bold text-stone-400">{r.customerName} · {r.createdAt}</div></div>; })}</div> : <Empty icon={Star} title="No reviews yet" body="Ratings appear here once customers complete an order and rate it." />}
       </div>
@@ -9241,20 +9653,30 @@ function AIInsights({ role, state }: { role: "operations" | "admin"; state: V3St
   const unassigned = state.orders.filter((x) => x.mode === "Vendor delivery" && !state.assignments.some((a) => a.orderId === x.id) && !["Completed", "Cancelled"].includes(x.status)).length;
   const overdueTickets = state.tickets.filter((x) => !["Resolved"].includes(x.status)).length;
   const health = useMemo(() => computeBusinessHealth(state), [state]);
+  const verificationBacklog = state.vendors.filter((x) => ["Submitted", "Under review"].includes(x.verification)).length;
+  const rfqsWithoutQuotes = state.requirements.filter((x) => !state.quotes.some((q) => q.requirementId === x.id)).length;
+  const cancellationReviews = state.cancellations.filter((x) => x.status === "Awaiting operations").length;
+  const closedStores = state.vendors.filter((x) => x.verification === "Verified" && !x.openToday).length;
   const [narrative, setNarrative] = useState<{ summary: string; recommendedAction: string } | null>(null);
   const [loadingNarrative, setLoadingNarrative] = useState(false);
   async function askSheAgent() {
     setLoadingNarrative(true);
       try {
       const token = await getAccessToken();
-      const response = await fetchWithDeadline("/api/agent", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ task: "business_insights", role, message: "Summarise current business health", context: health.snapshot }) }, 60000);
+      const promptMessage = role === "operations"
+        ? "Summarise current operational health and prioritise delayed fulfilments, verification backlog, unassigned deliveries, RFQs, and open support queues"
+        : "Summarise current business health";
+      const insightContext = role === "operations"
+        ? { ...health.snapshot, fulfilmentRisk, lowStock, unassigned, overdueTickets, verificationBacklog, rfqsWithoutQuotes, cancellationReviews, closedStores }
+        : health.snapshot;
+      const response = await fetchWithDeadline("/api/agent", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ task: "business_insights", role, message: promptMessage, context: insightContext }) }, 60000);
       const json = await response.json();
       if (json?.result) setNarrative({ summary: json.result.summary, recommendedAction: json.result.recommendedAction });
       else toast.error("She Agent could not generate a narrative right now");
     } catch (error) { toast.error(errorMessage(error, "She Agent is unavailable right now")); }
     finally { setLoadingNarrative(false); }
 }
-  return <div className="space-y-6"><Heading eyebrow="AI-ASSISTED ANALYTICS" title={role === "admin" ? "Executive intelligence" : "Operational intelligence"} body="Explainable risk signals from authorised platform data. She Agent recommends; humans approve verification, price, refunds and access changes." /><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Fulfilments at risk" value={String(fulfilmentRisk)} icon={AlertTriangle} note="Due tomorrow without preparation" /><Metric label="Low-stock products" value={String(lowStock)} icon={Package} /><Metric label="Unassigned deliveries" value={String(unassigned)} icon={Truck} /><Metric label="Open support tickets" value={String(overdueTickets)} icon={TicketCheck} /></div><div className="grid gap-4 lg:grid-cols-2"><div className="surface-card rounded-[28px] p-6"><h3 className="font-black">Recommended attention</h3><div className="mt-4 space-y-3"><Review label="Vendor verification backlog" value={String(state.vendors.filter((x) => ["Submitted", "Under review"].includes(x.verification)).length)} /><Review label="RFQs without quotes" value={String(state.requirements.filter((x) => !state.quotes.some((q) => q.requirementId === x.id)).length)} /><Review label="Cancellation reviews" value={String(state.cancellations.filter((x) => x.status === "Awaiting operations").length)} /><Review label="Closed stores" value={String(state.vendors.filter((x) => x.verification === "Verified" && !x.openToday).length)} /></div></div><div className="surface-dark rounded-[28px] p-6 text-white"><Sparkles className="text-[#D9F5E7]" /><h3 className="mt-3 text-xl font-black">{role === "admin" ? "Ask She Agent for a deeper narrative" : "Ask She Agent to explain a signal"}</h3><p className="mt-2 text-sm leading-6 text-white/60">{role === "admin" ? "Analyse vendor concentration, plan adoption, GMV, audit anomalies, role access and policy impact across the platform." : "Prioritise delayed fulfilments, certificate expiry, delivery coverage, RFQ response and support queues."}</p>{role === "admin" && <Button onClick={() => void askSheAgent()} disabled={loadingNarrative} className="mt-4 rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><Activity />{loadingNarrative ? "Thinking…" : "Generate narrative"}</Button>}{narrative && <div className="mt-4 rounded-xl bg-white/10 p-4 text-sm leading-6"><p>{narrative.summary}</p><p className="mt-2 font-black text-[#D9F5E7]">{narrative.recommendedAction}</p></div>}</div></div>
+  return <div className="space-y-6"><Heading eyebrow="AI-ASSISTED ANALYTICS" title={role === "admin" ? "Executive intelligence" : "Operational intelligence"} body="Explainable risk signals from authorised platform data. She Agent recommends; humans approve verification, price, refunds and access changes." /><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Fulfilments at risk" value={String(fulfilmentRisk)} icon={AlertTriangle} note="Due tomorrow without preparation" /><Metric label="Low-stock products" value={String(lowStock)} icon={Package} /><Metric label="Unassigned deliveries" value={String(unassigned)} icon={Truck} /><Metric label="Open support tickets" value={String(overdueTickets)} icon={TicketCheck} /></div><div className="grid gap-4 lg:grid-cols-2"><div className="surface-card rounded-[28px] p-6"><h3 className="font-black">Recommended attention</h3><div className="mt-4 space-y-3"><Review label="Vendor verification backlog" value={String(verificationBacklog)} /><Review label="RFQs without quotes" value={String(rfqsWithoutQuotes)} /><Review label="Cancellation reviews" value={String(cancellationReviews)} /><Review label="Closed stores" value={String(closedStores)} /></div></div><div className="surface-dark rounded-[28px] p-6 text-white"><Sparkles className="text-[#D9F5E7]" /><h3 className="mt-3 text-xl font-black">{role === "admin" ? "Ask She Agent for a deeper narrative" : "Ask She Agent to explain a signal"}</h3><p className="mt-2 text-sm leading-6 text-white/60">{role === "admin" ? "Analyse vendor concentration, plan adoption, GMV, audit anomalies, role access and policy impact across the platform." : "Prioritise delayed fulfilments, certificate expiry, delivery coverage, RFQ response and support queues."}</p><Button type="button" onClick={() => void askSheAgent()} disabled={loadingNarrative} className="mt-4 rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><Activity />{loadingNarrative ? "Thinking…" : role === "admin" ? "Generate narrative" : "Get She Agent analysis"}</Button>{narrative && <div className="mt-4 rounded-xl bg-white/10 p-4 text-sm leading-6"><p>{narrative.summary}</p><p className="mt-2 font-black text-[#D9F5E7]">{narrative.recommendedAction}</p></div>}</div></div>
     <div className="grid gap-4 lg:grid-cols-3" data-testid="business-health">
       <div className="rounded-3xl border border-emerald-200 bg-emerald-50/60 p-6"><div className="flex items-center gap-2 text-emerald-700"><CheckCircle2 className="size-5" /><h3 className="font-black">What&apos;s going well</h3></div><ul className="mt-4 space-y-2 text-sm leading-6 text-emerald-900">{health.wentWell.map((line, index) => <li key={index} className="flex gap-2"><span>•</span><span>{line}</span></li>)}</ul></div>
       <div className="rounded-3xl border border-amber-200 bg-amber-50/60 p-6"><div className="flex items-center gap-2 text-amber-800"><AlertTriangle className="size-5" /><h3 className="font-black">Needs attention</h3></div><ul className="mt-4 space-y-2 text-sm leading-6 text-amber-900">{health.needsAttention.map((line, index) => <li key={index} className="flex gap-2"><span>•</span><span>{line}</span></li>)}</ul></div>
@@ -9288,7 +9710,11 @@ export function slotsOverlap(startA: string, endA: string, startB: string, endB:
 }
 
 export function formatSlotLabel(slot: VendorDeliverySlot): string {
-  return `${slot.slotName} (${formatTime12(slot.startTime)} - ${formatTime12(slot.endTime)})`;
+  const name = slot.slotName.trim();
+  const displayName = isSlotPeriodMismatched(name, timeToMinutes(slot.startTime))
+    ? deriveSlotPeriodName(timeToMinutes(slot.startTime))
+    : name;
+  return `${displayName} (${formatTime12(slot.startTime)} - ${formatTime12(slot.endTime)})`;
 }
 
 export function validateDeliverySlot({
@@ -9313,6 +9739,12 @@ export function validateDeliverySlot({
   if (timeToMinutes(endTime) <= timeToMinutes(startTime)) {
     return { valid: false, error: "End time must be later than start time." };
 }
+  if (isSlotPeriodMismatched(name, timeToMinutes(startTime))) {
+    return {
+      valid: false,
+      error: `Slot name "${name}" does not match ${formatTime12(startTime)}. Use "${deriveSlotPeriodName(timeToMinutes(startTime))}" or a custom label.`,
+    };
+  }
   const duplicate = existingSlots.find(
     (s) => s.id !== slotId && s.slotName.trim().toLowerCase() === name.toLowerCase()
           );
@@ -9737,7 +10169,8 @@ function DeliverySlotsSection({
 
 function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
   const [radius, setRadius] = useState(vendor.radiusKm), [address, setAddress] = useState(vendor.address), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({ lat: vendor.latitude, lng: vendor.longitude }), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
-  async function update(patch: Partial<Vendor>, message: string) { try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
+  const vendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+  async function update(patch: Partial<Vendor>, message: string) { if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
   function detectStore() {
     if (!navigator.geolocation) return toast.error("Location detection is not supported in this browser.");
     if (!window.isSecureContext) return toast.error("Location requires HTTPS or localhost. Open the app on a secure page and try again.");
@@ -9786,7 +10219,7 @@ function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; sta
         <Button onClick={saveStorePin} className="w-full rounded-xl bg-[#155F65]"><Check />Save store pin & radius</Button>
       </div>
       <div className="surface-card min-w-0 space-y-4 rounded-3xl p-5 sm:p-6">
-          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendor.verification === "Verified" && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendor.verification === "Verified" ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations verifies your account."} checked={vendor.openToday} disabled={vendor.verification !== "Verified"} setChecked={(value) => update({ openToday: value, operational: value && vendor.verification === "Verified" ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
+          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
       <div className="grid grid-cols-2 gap-3">
           <ToggleCard icon={Truck} title="Delivery" body="Your own team" checked={vendor.delivery} setChecked={(v) => update({ delivery: v }, "Delivery mode updated")} />
           <ToggleCard icon={ShoppingBag} title="Pickup" body="At your store" checked={vendor.pickup} setChecked={(v) => update({ pickup: v }, "Pickup mode updated")} />
@@ -10336,6 +10769,134 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
 }
 
   const [signOpen, setSignOpen] = useState(false);
+  const [agreementStatus, setAgreementStatus] = useState<{ signed: boolean; state?: string; version?: string } | null>(null);
+  const [flowSnapshot, setFlowSnapshot] = useState<{
+    lifecycleStage?: string;
+    activationReadiness?: { agreementSigned?: boolean };
+    activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; plan_code?: string; base_amount_inr?: number; gst_percent?: number; gst_amount_inr?: number; total_amount_inr?: number; expires_at?: string } | null;
+    paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string } | null;
+    documents?: Array<{ id: string; document_type: string; file_name?: string; document_number?: string; document_status?: string; review_remark?: string }>;
+  } | null>(null);
+  const [payBusy, setPayBusy] = useState(false);
+  const [resubmitDocBusy, setResubmitDocBusy] = useState<string>("");
+
+  const [syncingPay, setSyncingPay] = useState(false);
+
+  const loadFlowState = useCallback(async () => {
+    if (!isLiveSupabaseMode()) return;
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const res = await fetch("/api/vendor/onboarding-flow", { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const json = await res.json();
+      setFlowSnapshot(json);
+      if (json?.paidPayment && vendor.onboardingStatus !== "active" && vendor.onboardingStatus !== "live" && vendor.onboardingStatus !== "payment_confirmed_awaiting_activation") {
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, onboardingStatus: "payment_confirmed_awaiting_activation", operational: "Inactive" } : x),
+        }));
+      }
+    } catch { /* ignore */ }
+  }, [setState, vendor.id, vendor.onboardingStatus]);
+
+  useEffect(() => {
+    void loadFlowState();
+  }, [loadFlowState]);
+
+  useEffect(() => {
+    if (!flowSnapshot?.activePaymentLink || flowSnapshot?.paidPayment || typeof window === "undefined") return;
+    const onFocus = () => { void loadFlowState(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [flowSnapshot?.activePaymentLink, flowSnapshot?.paidPayment, loadFlowState]);
+
+  async function handleCheckPaymentStatus() {
+    const link = flowSnapshot?.activePaymentLink;
+    if (!link?.payment_link_id) {
+      await loadFlowState();
+      return;
+    }
+    setSyncingPay(true);
+    try {
+      const token = await getAccessToken();
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: link.payment_link_id,
+          razorpay_order_id: link.payment_link_id,
+          razorpay_payment_id: link.payment_link_id.startsWith("plink_sim_") ? `pay_link_${Date.now()}` : "",
+          razorpay_signature: "",
+        }),
+      });
+      const json = await verifyRes.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!verifyRes.ok) {
+        toast.info(json.error || "Payment is still awaiting confirmation from Razorpay.");
+        await loadFlowState();
+        return;
+      }
+      toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+      await loadFlowState();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not check payment status"));
+    } finally {
+      setSyncingPay(false);
+    }
+  }
+
+  async function handlePaySubscriptionLink() {
+    const link = flowSnapshot?.activePaymentLink;
+    if (!link) return;
+    setPayBusy(true);
+    try {
+      if (link.payment_link_url && !link.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(link.payment_link_url)) {
+        window.open(link.payment_link_url, "_blank", "noopener,noreferrer");
+        toast.info("Opened Razorpay payment link. Return here after paying or refresh status.");
+        return;
+      }
+      const token = await getAccessToken();
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: link.payment_link_id,
+          razorpay_order_id: link.payment_link_id,
+          razorpay_payment_id: `pay_link_${Date.now()}`,
+          razorpay_signature: "",
+        }),
+      });
+      const json = await verifyRes.json().catch(() => ({})) as { error?: string };
+      if (!verifyRes.ok) throw new Error(json.error || "Payment confirmation failed.");
+      setState((s) => ({
+        ...s,
+        vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, onboardingStatus: "payment_confirmed_awaiting_activation", operational: "Inactive" } : x),
+        audit: [audit(session, "Confirmed subscription payment", `${vendor.businessName} · Ref ${link.payment_reference || ""}`), ...s.audit],
+      }));
+      toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+      await loadFlowState();
+    } catch (e) {
+      toast.error(errorMessage(e, "Subscription payment failed"));
+    } finally {
+      setPayBusy(false);
+    }
+  }
+
+  async function handleResubmitRejectedDoc(docId: string, file: File | null) {
+    if (!file || !session.userId) return;
+    setResubmitDocBusy(docId);
+    try {
+      await resubmitLiveVendorDocument({ vendorId: vendor.id, documentId: docId, userId: session.userId, file });
+      toast.success("Corrected document resubmitted to Operations.");
+      await loadFlowState();
+    } catch (e) {
+      toast.error(errorMessage(e, "Document resubmission failed"));
+    } finally {
+      setResubmitDocBusy("");
+    }
+  }
   async function save(resubmit = false) {
 
       const certProblem = fssaiFieldProblem(certificate, true);      if (certProblem) {
@@ -10441,8 +11002,85 @@ setCertError(certProblem); return toast.error(certProblem);
       !fileError &&
       (certificateFile || fileName.trim())
           );
-    return <div className="space-y-6"><Heading eyebrow="TRUST & COMPLIANCE" title="Vendor verification" body="Review your certification details at any time. If information changes, edit and resubmit it for Operations review." action={<div className="flex flex-wrap items-center gap-2">{onOpenVendorProfile && <Button variant="outline" onClick={onOpenVendorProfile} className="rounded-xl font-bold"><Eye className="size-4 text-[#155F65]" />Preview Public Store</Button>}<Button variant="outline" onClick={() => setEditing((v) => !v)} className="rounded-xl"><Pencil className="size-4" />{editing ? "Close editor" : "Edit certification"}</Button></div>} />
-      <AgreementPanel vendor={{ id: vendor.id, businessName: vendor.businessName, ownerName: vendor.ownerName, ownerRole: vendor.ownerRole, termsAccepted: vendor.termsAccepted }} live={isLiveSupabaseMode()} onSigned={() => setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, termsAccepted: true, termsVersion: "1.0", termsAcceptedAt: new Date().toISOString() } : x), audit: [audit(session, "Signed the Partnership Agreement and Terms online", vendor.businessName), ...s.audit] }))} />
+    return <div className="space-y-6"><Heading eyebrow="TRUST & COMPLIANCE" title="Vendor verification" body="Track onboarding verification, payment link status, and certification details. Operations activates your store after verification and subscription payment." action={<div className="flex flex-wrap items-center gap-2">{onOpenVendorProfile && <Button variant="outline" onClick={onOpenVendorProfile} className="rounded-xl font-bold"><Eye className="size-4 text-[#155F65]" />Preview Public Store</Button>}<Button variant="outline" onClick={() => setEditing((v) => !v)} className="rounded-xl"><Pencil className="size-4" />{editing ? "Close editor" : "Edit certification"}</Button></div>} />
+      {(() => {
+        const currentStage = flowSnapshot?.lifecycleStage || formatLifecycleStage({ onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational, paymentStatus: flowSnapshot?.paidPayment ? "paid" : undefined });
+        const link = flowSnapshot?.activePaymentLink;
+        const paid = flowSnapshot?.paidPayment;
+        const rejectedDocs = (flowSnapshot?.documents || []).filter((d) => d.document_status === "rejected");
+        return (
+          <div className="space-y-4">
+            <div className="surface-card rounded-[28px] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-black uppercase tracking-wider text-stone-500">Onboarding Workflow Stage</span>
+                  <h3 className="text-lg font-black text-[#155F65]">{currentStage}</h3>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {VENDOR_LIFECYCLE_STAGES.map((st) => (
+                    <span key={st} className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${currentStage === st ? "bg-[#155F65] text-white" : "bg-stone-100 text-stone-500"}`}>{st}</span>
+                  ))}
+                </div>
+              </div>
+              {currentStage === "Payment Confirmed – Awaiting Activation" && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-950">
+                  Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.
+                </div>
+              )}
+              {link && vendor.verification === "Verified" && !paid && (
+                <div className="rounded-2xl border border-[#155F65] bg-[#EAF4F2] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <b className="text-sm text-[#155F65]">Subscription Payment Link Available</b>
+                      <p className="text-xs text-stone-600">Ref: <span className="font-mono font-bold">{link.payment_reference || link.payment_link_id}</span> · Plan: <b className="capitalize">{link.plan_code}</b></p>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-lg font-black text-[#202827]">₹{Number(link.total_amount_inr || 0).toFixed(2)}</div>
+                      <div className="text-[11px] text-stone-500">Base ₹{Number(link.base_amount_inr || 0).toFixed(2)} + GST ({link.gst_percent || 18}%) ₹{Number(link.gst_amount_inr || 0).toFixed(2)}</div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" disabled={payBusy} onClick={() => void handlePaySubscriptionLink()} className="h-11 rounded-xl bg-[#155F65] font-black text-white hover:bg-[#0F4A4F]">
+                      <CreditCard className="size-4 mr-2" />
+                      {payBusy ? "Confirming payment…" : "Open Razorpay Payment Link & Pay"}
+                    </Button>
+                    <Button type="button" variant="outline" disabled={syncingPay} onClick={() => void handleCheckPaymentStatus()} className="h-11 rounded-xl border-[#155F65] font-bold text-[#155F65] bg-white hover:bg-[#F1F8F7]">
+                      <RefreshCcw className={`size-4 mr-2 ${syncingPay ? "animate-spin" : ""}`} />
+                      {syncingPay ? "Checking Razorpay…" : "Check Payment Status"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {paid && (
+                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-3 text-xs text-stone-700 flex flex-wrap gap-4">
+                  <span>Payment Status: <b className="text-emerald-700">Paid</b></span>
+                  {paid.razorpay_payment_id && <span>Transaction ID: <b className="font-mono">{paid.razorpay_payment_id}</b></span>}
+                  {paid.paid_at && <span>Paid at: <b>{new Date(paid.paid_at).toLocaleString("en-IN")}</b></span>}
+                </div>
+              )}
+              {rejectedDocs.length > 0 && (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 space-y-2.5">
+                  <b className="text-sm text-rose-900">Action Required: Replace Rejected Document(s)</b>
+                  {rejectedDocs.map((d) => (
+                    <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 text-xs border border-rose-200">
+                      <div>
+                        <b className="text-stone-900">{documentTitle(d.document_type)}</b>
+                        {d.review_remark && <p className="text-rose-700 font-semibold mt-0.5">Operations remark: {d.review_remark}</p>}
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#155F65] px-3 py-1.5 font-bold text-white">
+                        <input type="file" accept=".pdf,application/pdf" className="hidden" disabled={resubmitDocBusy === d.id} onChange={(e) => { void handleResubmitRejectedDoc(d.id, e.target.files?.[0] || null); e.target.value = ""; }} />
+                        <Upload className="size-3.5" />
+                        {resubmitDocBusy === d.id ? "Uploading…" : "Upload Corrected PDF"}
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+      <AgreementPanel vendor={{ id: vendor.id, businessName: vendor.businessName, ownerName: vendor.ownerName, ownerRole: vendor.ownerRole, termsAccepted: vendor.termsAccepted }} live={isLiveSupabaseMode()} onStatusChange={setAgreementStatus} onSigned={() => { setAgreementStatus((prev) => ({ signed: true, state: "signed_online", version: prev?.version || "1.1" })); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, termsAccepted: true, agreementSigned: true, termsVersion: "1.1", termsAcceptedAt: new Date().toISOString() } : x), audit: [audit(session, "Signed the Partnership Agreement online", vendor.businessName), ...s.audit] })); void loadFlowState(); }} />
       <div className="surface-card rounded-[28px] p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex items-start gap-4"><div className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><FileCheck2 /></div><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-black text-lg">{vendor.businessName}</h3><span className="rounded-full bg-[#EAF4F2] border border-[#C5E3E4] px-2.5 py-0.5 text-xs font-bold text-[#155F65]">{vendor.ownerName || "Representative"} ({vendor.ownerRole || "Proprietor"})</span><span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-600">{vendor.category}</span></div><p className="text-sm text-stone-500 mt-1">{vendor.address} · {vendor.radiusKm} km radius</p>{vendor.phone && <p className="text-xs text-stone-600 mt-0.5">📞 {vendor.phone}</p>}{vendor.bio && <p className="text-xs text-stone-500 italic mt-1 max-w-xl">&ldquo;{vendor.bio}&rdquo;</p>}</div></div><div className="flex flex-wrap items-center gap-2"><Status>{vendor.verification}</Status><Status className="border-stone-200 bg-stone-50 text-stone-700 font-bold">{vendor.plan} plan</Status></div></div>
         {editing ? <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Certification / licence number"><input value={certificate} maxLength={14} inputMode="numeric" placeholder="14-digit FSSAI licence number" onChange={(e) => { setCertificate(e.target.value); if (certError) setCertError(""); }} onBlur={() => setCertError(fssaiFieldProblem(certificate, true) || "")} className={`${inputClass} ${certError ? "border-[#b42332]" : ""}`} />{certError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{certError}</p>}</Field><Field label="Expiry date"><input type="date" min={new Date().toISOString().slice(0, 10)} value={expiry} onChange={(e) => { const val = e.target.value; setExpiry(val); if (expiryError) setExpiryError(""); }} onBlur={() => { const today = new Date().toISOString().slice(0, 10); if (!expiry) setExpiryError("Please choose the FSSAI certificate expiry date."); else if (expiry < today) setExpiryError("Expiry date cannot be in the past."); else setExpiryError(""); }} className={`${inputClass} ${expiryError ? "border-[#b42332]" : ""}`} />{expiryError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{expiryError}</p>}</Field><Field label="Certificate file"><label className={`flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold ${fileError ? "border-[#b42332]" : ""}`}><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={async (e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = await validatePdfDocument(next, "The Food Safety Certificate"); if (problem) { setFileError(problem); toast.error(problem); e.target.value = ""; return; } setFileError(""); setCertificateFile(next); setFileName(next.name); }} /><Upload className="mr-2 size-4" />{fileName || "Choose file"}</label>{fileError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{fileError}</p>}</Field><div className="flex items-end gap-2"><Button onClick={() => void save(false)} variant="outline" className="h-11 rounded-xl">Save only</Button><Button onClick={() => void save(true)} disabled={!canResubmit} className="h-11 rounded-xl bg-[#155F65]">Resubmit for review</Button></div></div> : <div className="mt-6 space-y-0 divide-y divide-stone-100">
             <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
@@ -10465,10 +11103,29 @@ setCertError(certProblem); return toast.error(certProblem);
               <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">Current plan</span>
               <span className="text-sm font-bold text-stone-800 sm:col-span-3">{vendor.plan} plan</span>
       </div>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
-              <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">Terms & Conditions</span>
-              <span className={`text-sm font-bold sm:col-span-3 ${vendor.termsAccepted ? "text-emerald-700" : "text-amber-600"}`}>{vendor.termsAccepted ? `Accepted (v${vendor.termsVersion || "1.0"})` : "Not accepted"}</span>
-      </div>
+            {(() => {
+              const isSigned = agreementStatus
+                ? Boolean(agreementStatus.signed || vendor.agreementSigned)
+                : Boolean(vendor.agreementSigned || flowSnapshot?.activationReadiness?.agreementSigned);
+              const docState = agreementStatus?.state;
+              const ver = agreementStatus?.version || (vendor.termsVersion && vendor.termsVersion !== "1.0" ? vendor.termsVersion : "1.1");
+              const statusText = isSigned
+                ? `Signed (v${ver})`
+                : vendor.termsAccepted
+                  ? docState === "upload_pending"
+                    ? `Accepted (v${ver}) · Hand-signed copy pending review`
+                    : docState === "upload_rejected"
+                      ? `Accepted (v${ver}) · Signed copy rejected (re-upload required)`
+                      : `Accepted (v${ver})`
+                  : "Not accepted";
+              const statusTone = isSigned ? "text-emerald-700" : docState === "upload_rejected" ? "text-rose-700" : vendor.termsAccepted ? "text-[#155F65]" : "text-amber-600";
+              return (
+                <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
+                  <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">Partnership Agreement</span>
+                  <span className={`text-sm font-bold sm:col-span-3 ${statusTone}`}>{statusText}</span>
+                </div>
+              );
+            })()}
             <div className="pt-4">
       </div>
     </div>}
@@ -10673,11 +11330,14 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
   const selectedItems = items.filter((item) => selected.includes(item.id));
   const allSelected = items.length > 0 && selectedItems.length === items.length;
   const toggleSelected = (productId: string) => setSelected((current) => current.includes(productId) ? current.filter((x) => x !== productId) : [...current, productId]);
+  const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+  const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   async function bulkSetActive(value: boolean) {
     if (!selectedItems.length) return;
-    const allowed = selectedItems.filter((item) => vendor.verification === "Verified" && (!value || item.stock > 0));
+    if (value && !isVendorActivated) return void toast.error("Products cannot be published until Operations completes final vendor activation.");
+    const allowed = selectedItems.filter((item) => isVendorActivated && (!value || item.stock > 0));
     const skipped = selectedItems.length - allowed.length;
-    if (!allowed.length) return void toast.error(value ? "These products cannot be made active: the store must be verified and each product needs stock." : "Nothing to make inactive.");
+    if (!allowed.length) return void toast.error(value ? "These products cannot be made active: the store must be activated and each product needs stock." : "Nothing to make inactive.");
     setBulkBusy(true);
       try {
       if (isLiveSupabaseMode()) await Promise.all(allowed.map((item) => setLiveProductActive(item.id, value)));
@@ -10701,6 +11361,12 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
     finally { setBulkBusy(false); }
 }
   async function setActive(product: Product, value: boolean) {
+    if (value && !isVendorActivated) {
+      return void toast.error("Products stay unpublished drafts until Operations activates your vendor account.");
+    }
+    if (value && isVendorGstRegistered && (!product.hsnCode || product.gstRate == null)) {
+      return void toast.error("Enter HSN Code and GST Rate (%) before publishing this product.");
+    }
     setState((s) => ({ ...s, products: s.products.map((x) => x.id === product.id ? { ...x, active: value } : x) }));
     try { if (isLiveSupabaseMode()) await setLiveProductActive(product.id, value); }
     catch (error) { setState((s) => ({ ...s, products: s.products.map((x) => x.id === product.id ? { ...x, active: !value } : x) })); toast.error(errorMessage(error, "The change could not be saved")); }
@@ -10747,13 +11413,13 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
 }
 
   const unsetFoodType = items.filter((item) => !item.foodType).length;
-  const readiness = [{ label: "Exact store pin", ready: Number.isFinite(vendor.latitude) && Number.isFinite(vendor.longitude) }, { label: "Operations verified", ready: vendor.verification === "Verified" }, { label: "Store open today", ready: vendor.openToday && vendor.operational === "Active" }, { label: "Active product with stock", ready: items.some((item) => item.active && item.stock > 0) }];
-  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2">{items.length > 0 && <Button type="button" onClick={() => setClearAllOpen(true)} variant="outline" className="rounded-xl border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 font-bold"><Trash2 className="size-4" />Clear all products</Button>}<Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#EAF4F2] text-[#202827]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[#C5E3E4] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[#155F65]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[#155F65]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#155F65]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={vendor.verification !== "Verified" || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
+  const readiness = [{ label: "Exact store pin", ready: Number.isFinite(vendor.latitude) && Number.isFinite(vendor.longitude) }, { label: "Operations verified & activated", ready: isVendorActivated }, { label: "Store open today", ready: vendor.openToday && isVendorActivated }, { label: "Active product with stock", ready: items.some((item) => item.active && item.stock > 0) }];
+  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2">{items.length > 0 && <Button type="button" onClick={() => setClearAllOpen(true)} variant="outline" className="rounded-xl border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 font-bold"><Trash2 className="size-4" />Clear all products</Button>}<Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#EAF4F2] text-[#202827]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[#C5E3E4] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[#155F65]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[#155F65]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#155F65]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
 }
 
 
-type BulkCatalogDraft = { id: string; name: string; category: string; pack: string; price: number; stock: number; foodType?: FoodType; description?: string; imageUrl?: string; generating?: boolean; error?: string };
-const bulkCatalogGridClass = "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,.85fr)_minmax(0,.7fr)_minmax(0,.5fr)_minmax(0,.5fr)_minmax(0,.8fr)_6rem]";
+type BulkCatalogDraft = { id: string; name: string; category: string; pack: string; price: number; stock: number; foodType?: FoodType; description?: string; hsnCode?: string; gstRate?: number | null; imageUrl?: string; generating?: boolean; error?: string };
+const bulkCatalogGridClass = "lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.8fr)_minmax(0,.65fr)_minmax(0,.45fr)_minmax(0,.45fr)_minmax(0,.55fr)_minmax(0,.45fr)_minmax(0,.7fr)_6rem]";
 const BULK_FILE_LIMIT = 2 * 1024 * 1024;
 function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { open: boolean; close: () => void; vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
   const [rows, setRows] = useState<BulkCatalogDraft[]>([]);
@@ -10762,9 +11428,11 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
   const [note, setNote] = useState("");
   const existingProducts = state.products.filter((item) => item.vendorId === vendor.id);
   const [replaceExisting, setReplaceExisting] = useState(false);
+  const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+  const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   const defaultCategory = vendor.category in unitsByCategory ? vendor.category : "Groceries";
   const patch = (rowId: string, change: Partial<BulkCatalogDraft>) => setRows((current) => current.map((item) => item.id === rowId ? { ...item, ...change, error: undefined } : item));
-  const toDraft = (item: CatalogueDraftRow): BulkCatalogDraft => ({ id: id("BULK"), name: item.name, category: item.category, pack: item.pack, price: item.price, stock: item.stock, foodType: item.foodType, description: item.description });
+  const toDraft = (item: CatalogueDraftRow): BulkCatalogDraft => ({ id: id("BULK"), name: item.name, category: item.category, pack: item.pack, price: item.price, stock: item.stock, foodType: item.foodType, description: item.description, hsnCode: item.hsnCode, gstRate: item.gstRate ?? null });
 
   async function fileToText(file: File): Promise<string> {
     if (/\.(xlsx|xlsm|xls)$/i.test(file.name)) {
@@ -10812,12 +11480,12 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
             headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             body: JSON.stringify({ imageDataUrl, defaultCategory }),
           }).finally(() => window.clearTimeout(timer));
-          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number }>; error?: string };
+          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
           if (!response.ok) return toast.error(json.error || "Could not read products from that handwritten document.");
           list = (json.items || [])
             .map((item) => {
-              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)) };
-              return { ...draft, problems: rowProblems(draft) } as CatalogueDraftRow;
+              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null };
+              return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow;
             })
             .filter((item) => item.name)
             .slice(0, MAX_IMPORT_ROWS);
@@ -10836,8 +11504,8 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
       const token = await getAccessToken();
           const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), 20000);
           const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory }) }).finally(() => window.clearTimeout(timer));
-          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number }>; error?: string };
-          if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)) }; return { ...draft, problems: rowProblems(draft) } as CatalogueDraftRow; }).filter((item) => item.name);
+          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
+          if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null }; return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow; }).filter((item) => item.name);
         } catch { /* keep the rows read directly from the file */ }
 }
         }
@@ -10872,8 +11540,8 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
     try { const token = await getAccessToken(); const response = await fetch("/api/product-image-generate", { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ name: row.name.slice(0, 60), productName: row.name.slice(0, 60), category: row.category, pack: row.pack }) }); const json = await response.json() as { imageDataUrl?: string; imageUrl?: string; error?: string }; if (!response.ok) throw new Error(json.error || "Image creation failed"); setRows((current) => current.map((item) => item.id === row.id ? { ...item, imageUrl: json.imageDataUrl || json.imageUrl, generating: false } : item)); } catch (error) { setRows((current) => current.map((item) => item.id === row.id ? { ...item, generating: false } : item)); toast.error(errorMessage(error, "Image creation failed")); }
 }
   async function publishAll() {
-    const valid = rows.filter((row) => rowProblems(row).length === 0);
-    if (!valid.length) return toast.error("Add a price and stock for at least one item");
+    const valid = rows.filter((row) => rowProblems(row, { gstRegistered: isVendorGstRegistered }).length === 0);
+    if (!valid.length) return toast.error(isVendorGstRegistered ? "Complete price, stock, HSN Code and GST Rate (%) for at least one item" : "Add a price and stock for at least one item");
       const currentCount = replaceExisting ? 0 : existingProducts.length;
       const maxProducts = getPlanLimits(vendor.plan).maxProducts;
     if (currentCount + valid.length > maxProducts) {
@@ -10889,9 +11557,11 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
         const nutritionNote = "Bulk-imported product published without verified nutrition. Operations review requested.";
         let imageUrl = row.imageUrl;
         if (imageUrl?.startsWith("data:") && isLiveSupabaseMode()) imageUrl = await uploadLiveProductImage(vendor.id, imageUrl);
-        const productId = isLiveSupabaseMode() ? await saveLiveVendorProduct({ vendorId: vendor.id, name: row.name.trim(), category: row.category, unit: row.pack || spec.label, price: row.price, stock: Math.round(row.stock), active: vendor.verification === "Verified", ...nutrition, dietaryTags: [], packAmount: spec.amount, packMeasure: spec.measure, imageUrl, foodType: row.foodType, description: row.description, nutritionStatus: "pending_review", nutritionNote }) : id("PRD");
+        const gstCheck = validateProductGstFields({ gstRegistered: isVendorGstRegistered, hsnCode: row.hsnCode, gstRate: row.gstRate });
+        if (!gstCheck.ok) throw new Error(gstCheck.errors[0]);
+        const productId = isLiveSupabaseMode() ? await saveLiveVendorProduct({ vendorId: vendor.id, name: row.name.trim(), category: row.category, unit: row.pack || spec.label, price: row.price, stock: Math.round(row.stock), active: isVendorActivated, ...nutrition, dietaryTags: [], packAmount: spec.amount, packMeasure: spec.measure, imageUrl, foodType: row.foodType, description: row.description, hsnCode: gstCheck.hsnCode, gstRate: gstCheck.gstRate, nutritionStatus: "pending_review", nutritionNote }) : id("PRD");
         if (isLiveSupabaseMode()) { try { await notifyLiveNutritionReview({ productId, productName: row.name, reason: nutritionNote }); } catch (error) { console.error("Bulk nutrition review notification", error); } }
-        created.push({ id: productId, vendorId: vendor.id, name: row.name.trim(), category: row.category, emoji: spec.emoji, baseUnit: row.pack || spec.label, quantityStep: 1, vendorPrice: row.price, stock: Math.round(row.stock), active: vendor.verification === "Verified", ...nutrition, dietaryTags: [], packAmount: spec.amount, packMeasure: spec.measure, imageUrl, foodType: row.foodType, description: row.description, nutritionStatus: "Pending review", nutritionNote });
+        created.push({ id: productId, vendorId: vendor.id, name: row.name.trim(), category: row.category, emoji: spec.emoji, baseUnit: row.pack || spec.label, quantityStep: 1, vendorPrice: row.price, stock: Math.round(row.stock), active: isVendorActivated, ...nutrition, dietaryTags: [], packAmount: spec.amount, packMeasure: spec.measure, imageUrl, foodType: row.foodType, description: row.description, hsnCode: gstCheck.hsnCode ?? undefined, gstRate: gstCheck.gstRate, nutritionStatus: "Pending review", nutritionNote });
       } catch (error) { failed.set(row.id, errorMessage(error, "This item could not be saved")); }
 }
     if (created.length) {
@@ -10907,28 +11577,28 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
             ...current,
         products: [...created, ...current.products.filter((item) => !replacedIds.has(item.id) && !created.some((next) => next.id === item.id))],
         cart: current.cart.filter((x) => !replacedIds.has(x.productId)),
-        audit: [audit(session, replaceExisting ? "Bulk catalogue replaced" : "Bulk catalogue approved", `${created.length} item(s) published by human approval`), ...current.audit]
+        audit: [audit(session, replaceExisting ? "Bulk catalogue replaced" : "Bulk catalogue approved", `${created.length} item(s) ${isVendorActivated ? "published" : "saved as drafts"} by human approval`), ...current.audit]
   }));
 }
       setBusy(false);
-    if (!failed.size) { toast.success(`${created.length} item(s) published`); setRows([]); setNote(""); close(); return; }
+    if (!failed.size) { toast.success(`${created.length} item(s) ${isVendorActivated ? "published" : "saved as unpublished drafts"}`); setRows([]); setNote(""); close(); return; }
     // Keep only what still needs attention, each with the reason it failed.
     const publishedIds = new Set(valid.filter((row) => !failed.has(row.id)).map((row) => row.id));
     setRows((current) => current.filter((row) => !publishedIds.has(row.id)).map((row) => failed.has(row.id) ? { ...row, error: failed.get(row.id) } : row));
-    toast.error(created.length ? `${created.length} published. ${failed.size} could not be saved; see the rows marked in red.` : `Nothing was published: ${[...failed.values()][0]}`);
+    toast.error(created.length ? `${created.length} saved. ${failed.size} could not be saved; see the rows marked in red.` : `Nothing was saved: ${[...failed.values()][0]}`);
 }
-  const incomplete = rows.filter((row) => rowProblems(row).length > 0).length;
+  const incomplete = rows.filter((row) => rowProblems(row, { gstRegistered: isVendorGstRegistered }).length > 0).length;
   const readyCount = rows.length - incomplete;
-    return <Dialog open={open} onOpenChange={(value) => !value && close()}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-6xl"><DialogHeader><DialogTitle className="text-lg font-black">Build catalogue from a product list</DialogTitle><DialogDescription>Upload a CSV, Excel (.xlsx), text file, or a photo/scan of a handwritten product list (JPG, PNG, WebP, PDF). Each line becomes a draft product. Review every row, set the food type, optionally create an image, then approve the final catalogue yourself.</DialogDescription></DialogHeader>
+    return <Dialog open={open} onOpenChange={(value) => !value && close()}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-6xl"><DialogHeader><DialogTitle className="text-lg font-black">Build catalogue from a product list</DialogTitle><DialogDescription>Upload a CSV, Excel (.xlsx), text file, or a photo/scan of a handwritten product list (JPG, PNG, WebP, PDF).{isVendorGstRegistered ? " HSN Code and GST Rate (%) are mandatory for your GST-registered store." : " HSN Code and GST Rate (%) are optional for GST-unregistered stores."}</DialogDescription></DialogHeader>
       <div className="flex flex-wrap items-center gap-2"><label className="surface-card flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-3xl border-dashed p-6 text-sm font-black"><input type="file" data-testid="bulk-file" className="sr-only" accept=".csv,.txt,.tsv,.xlsx,.xlsm,.xls,.png,.jpg,.jpeg,.webp,.pdf,text/csv,text/plain,image/*,application/pdf" onChange={(e) => { const input = e.target; const file = input.files?.[0]; void readList(file).finally(() => { input.value = ""; }); }} /><FileUp className="mr-2 shrink-0" />{reading ? "Reading the file…" : "Upload product list or handwritten doc"}</label><Button type="button" variant="outline" onClick={downloadTemplate} className="rounded-xl"><Download />Download template</Button>{rows.length > 0 && <Button type="button" variant="outline" onClick={() => { setRows([]); setNote(""); }} className="rounded-xl border-stone-200 text-stone-600 hover:text-red-600 hover:bg-red-50"><Trash2 className="size-4" />Clear draft rows ({rows.length})</Button>}</div>
-      <p className="text-xs text-stone-500">Supports CSV, Excel (.xlsx), text files, and handwritten documents (JPG, PNG, WebP, PDF). Columns: Name, Category, Pack, Price, Stock, Food type (Veg, Non-veg or Egg). Only Name, Price and Stock are required.</p>
+      <p className="text-xs text-stone-500">Supports CSV, Excel (.xlsx), text files, and handwritten documents (JPG, PNG, WebP, PDF). Columns: Name, Category, Pack, Price, Stock, Food type, HSN Code, GST Rate (%).</p>
     {note && <p role="status" data-testid="bulk-summary" className="rounded-2xl bg-[#EAF4F2] p-3 text-sm font-medium text-[#202827]">{note}</p>}
     {rows.length > 0 && <div className="space-y-3">
       <div className={`hidden gap-3 px-4 text-xs font-black tracking-wide text-stone-500 lg:grid ${bulkCatalogGridClass}`}>
-        <div className="min-w-0">Product name</div><div className="min-w-0">Category</div><div className="min-w-0">Pack size</div><div className="min-w-0">Price (₹)</div><div className="min-w-0">Stock (packs)</div><div className="min-w-0">Food type</div><div className="w-24" aria-hidden="true" />
+        <div className="min-w-0">Product name</div><div className="min-w-0">Category</div><div className="min-w-0">Pack size</div><div className="min-w-0">Price (₹)</div><div className="min-w-0">Stock</div><div className="min-w-0">HSN Code{isVendorGstRegistered ? " *" : ""}</div><div className="min-w-0">GST %{isVendorGstRegistered ? " *" : ""}</div><div className="min-w-0">Food type</div><div className="w-24" aria-hidden="true" />
       </div>
       {rows.map((row, index) => {
-        const problems = rowProblems(row); return <div key={row.id} data-testid="bulk-row" className={`surface-card grid gap-3 rounded-3xl p-4 ${bulkCatalogGridClass} ${row.error ? "ring-2 ring-red-300" : ""}`}><input aria-label={`Product name, row ${index + 1}`} maxLength={60} value={row.name} onChange={(e) => patch(row.id, { name: e.target.value.slice(0, 60) })} className={`${inputClass} min-w-0`} placeholder="Product" /><Select value={row.category} onValueChange={(value) => patch(row.id, { category: value })}><SelectTrigger aria-label={`Category, row ${index + 1}`} className="min-w-0"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><input aria-label={`Pack size, row ${index + 1}`} value={row.pack} onChange={(e) => patch(row.id, { pack: e.target.value })} className={`${inputClass} min-w-0`} placeholder="Pack" /><input aria-label={`Price, row ${index + 1}`} type="number" min="0" value={row.price || ""} onChange={(e) => patch(row.id, { price: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.price > 0 ? "" : "border-amber-400"}`} placeholder="₹" /><input aria-label={`Stock, row ${index + 1}`} type="number" min="1" value={row.stock || ""} onChange={(e) => patch(row.id, { stock: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.stock > 0 ? "" : "border-amber-400"}`} placeholder="Stock" />
+        const problems = rowProblems(row, { gstRegistered: isVendorGstRegistered }); return <div key={row.id} data-testid="bulk-row" className={`surface-card grid gap-3 rounded-3xl p-4 ${bulkCatalogGridClass} ${row.error ? "ring-2 ring-red-300" : ""}`}><input aria-label={`Product name, row ${index + 1}`} maxLength={60} value={row.name} onChange={(e) => patch(row.id, { name: e.target.value.slice(0, 60) })} className={`${inputClass} min-w-0`} placeholder="Product" /><Select value={row.category} onValueChange={(value) => patch(row.id, { category: value })}><SelectTrigger aria-label={`Category, row ${index + 1}`} className="min-w-0"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><input aria-label={`Pack size, row ${index + 1}`} value={row.pack} onChange={(e) => patch(row.id, { pack: e.target.value })} className={`${inputClass} min-w-0`} placeholder="Pack" /><input aria-label={`Price, row ${index + 1}`} type="number" min="0" value={row.price || ""} onChange={(e) => patch(row.id, { price: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.price > 0 ? "" : "border-amber-400"}`} placeholder="₹" /><input aria-label={`Stock, row ${index + 1}`} type="number" min="1" value={row.stock || ""} onChange={(e) => patch(row.id, { stock: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.stock > 0 ? "" : "border-amber-400"}`} placeholder="Stock" /><input aria-label={`HSN Code, row ${index + 1}`} value={row.hsnCode || ""} onChange={(e) => patch(row.id, { hsnCode: e.target.value.replace(/\D/g, "").slice(0, 8) })} className={`${inputClass} min-w-0 font-mono`} placeholder={isVendorGstRegistered ? "HSN *" : "HSN opt."} /><input aria-label={`GST Rate (%), row ${index + 1}`} type="number" min="0" max="100" step="0.5" value={row.gstRate ?? ""} onChange={(e) => { const p = parseGstRateInput(e.target.value); patch(row.id, { gstRate: p.error ? null : p.value }); }} className={`${inputClass} min-w-0`} placeholder={isVendorGstRegistered ? "GST% *" : "Opt."} />
           <select aria-label={`Food type, row ${index + 1}`} value={row.foodType ?? ""} onChange={(e) => patch(row.id, { foodType: normalizeFoodType(e.target.value) })} className={`${inputClass} min-w-0`}><option value="">Not set</option>{FOOD_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select>
           <div className="flex w-24 gap-2"><button type="button" onClick={() => void generateImage(row)} className="grid size-11 place-items-center rounded-xl border" title="Create optional image" aria-label={`Create image, row ${index + 1}`}>{row.generating ? <RefreshCcw className="size-4 animate-spin" /> : row.imageUrl ? <img src={row.imageUrl} alt="" className="size-9 rounded-lg object-cover" /> : <Sparkles className="size-4" />}</button><button type="button" onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))} className="grid size-11 place-items-center rounded-xl border text-red-600" aria-label={`Remove row ${index + 1}`}><Trash2 className="size-4" /></button></div>
           {(row.error || problems.length > 0) && <p className={`text-xs font-bold lg:col-span-full ${row.error ? "text-red-700" : "text-amber-800"}`}>{row.error || problems.join(" · ")}</p>}
@@ -10948,7 +11618,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
               </span>
                     </label>
         )}
-    <Button onClick={() => void publishAll()} disabled={busy || !readyCount} className="h-12 w-full rounded-xl bg-[#155F65] font-black"><Check />{busy ? "Publishing…" : readyCount ? `Approve & publish ${readyCount} item${readyCount === 1 ? "" : "s"}${incomplete ? ` (${incomplete} incomplete will wait)` : ""}` : "Approve & publish selected catalogue"}</Button>
+    <Button onClick={() => void publishAll()} disabled={busy || !readyCount} className="h-12 w-full rounded-xl bg-[#155F65] font-black"><Check />{busy ? "Saving…" : readyCount ? `${isVendorActivated ? "Approve & publish" : "Save draft"} ${readyCount} item${readyCount === 1 ? "" : "s"}${incomplete ? ` (${incomplete} incomplete will wait)` : ""}` : isVendorActivated ? "Approve & publish selected catalogue" : "Save selected items as drafts"}</Button>
   </DialogContent></Dialog>;
 }
 
@@ -10961,6 +11631,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const [packSize, setPackSize] = useState<string>("");
   const [price, setPrice] = useState(0);
   const [stock, setStock] = useState(0);
+  const [hsnCode, setHsnCode] = useState("");
+  const [gstRateInput, setGstRateInput] = useState("");
+  const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+  const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   const [nutrition, setNutrition] = useState<Nutrition>({ calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0 });
   const [confirmed, setConfirmed] = useState(false);
   const [nutritionConfidence, setNutritionConfidence] = useState<number | undefined>();
@@ -11034,6 +11708,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setDescription(editingProduct.description || "");
       setPrice(editingProduct.vendorPrice);
       setStock(editingProduct.stock);
+      setHsnCode(editingProduct.hsnCode || "");
+      setGstRateInput(editingProduct.gstRate != null ? String(editingProduct.gstRate) : "");
       setFoodType(editingProduct.foodType || "");
       setImageUrl(editingProduct.imageUrl || "");
       setOriginalImageUrl(editingProduct.originalImageUrl || editingProduct.imageUrl || "");
@@ -11065,6 +11741,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setDescription("");
       setPrice(0);
       setStock(0);
+      setHsnCode("");
+      setGstRateInput("");
       setFoodType("");
       setImageUrl("");
       setOriginalImageUrl("");
@@ -11255,6 +11933,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       return toast.error(skuValidation.error || "Invalid Category, SKU Group, or Pack Size selection.");
 }
 
+    const gstValidation = validateProductGstFields({ gstRegistered: isVendorGstRegistered, hsnCode, gstRate: gstRateInput });
+    if (!gstValidation.ok) {
+      return toast.error(gstValidation.errors[0]);
+    }
     if (!editingProduct) {
       const planCheck = canAddProduct(vendor.plan, existingProductsCount ?? 0);
       if (!planCheck.allowed) {
@@ -11264,7 +11946,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
 
     setBusy(true);
       try {
-      const active = vendor.verification === "Verified";
+      const active = editingProduct ? (isVendorActivated ? editingProduct.active : false) : isVendorActivated;
       let publishedImage = imageUrl || undefined;
       // Only a picture picked from the phone/computer (a data address) needs uploading. A picture the AI drew or improved already has a web address and is kept as it is.
       if (publishedImage?.startsWith("data:") && isLiveSupabaseMode()) publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
@@ -11281,7 +11963,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             unit: effectivePack,
           price,
             stock,
-            active: editingProduct.active,
+            active: isVendorActivated ? editingProduct.active : false,
             calories: nutrition.calories,
             protein: nutrition.protein,
             carbs: nutrition.carbs,
@@ -11293,6 +11975,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             imageUrl: publishedImage,
             foodType,
             description: cleanDesc || undefined,
+            hsnCode: gstValidation.hsnCode,
+            gstRate: gstValidation.gstRate,
             nutritionStatus: statusForDb,
             nutritionConfidence,
             nutritionNote: note,
@@ -11313,6 +11997,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             description: cleanDesc || undefined,
             imageUrl: publishedImage,
           originalImageUrl: originalImageUrl || undefined,
+          hsnCode: gstValidation.hsnCode ?? undefined,
+          gstRate: gstValidation.gstRate,
           nutritionStatus,
             nutritionConfidence,
             nutritionNote: note,
@@ -11338,6 +12024,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
         calories: nutrition.calories, protein: nutrition.protein, carbs: nutrition.carbs, fat: nutrition.fat, fibre: nutrition.fibre,
         dietaryTags: [], packAmount: packSpec.amount, packMeasure: packSpec.measure, imageUrl: publishedImage, foodType,
             description: cleanDesc || undefined,
+            hsnCode: gstValidation.hsnCode,
+            gstRate: gstValidation.gstRate,
         nutritionStatus: statusForDb, nutritionConfidence, nutritionNote: note,
             skuGroupName: effectiveGroup,
             packSize: effectivePack,
@@ -11348,6 +12036,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
         quantityStep: 1, vendorPrice: price, stock, active, ...nutrition, dietaryTags: [], packAmount: packSpec.amount,
         packMeasure: packSpec.measure, imageUrl: publishedImage, originalImageUrl: originalImageUrl || undefined, foodType,
             description: cleanDesc || undefined,
+            hsnCode: gstValidation.hsnCode ?? undefined,
+            gstRate: gstValidation.gstRate,
         nutritionStatus, nutritionConfidence, nutritionNote: note,
             skuGroupName: effectiveGroup,
             packSize: effectivePack,
@@ -11505,6 +12195,12 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
           <Field label="Available sealed packs" hint={`Count of ${packSize || "pack"} items ready to sell`}>
             <input type="number" min="1" step="1" value={stock || ""} onChange={(e) => setStock(Number(e.target.value))} className={inputClass} placeholder="Stock quantity" />
     </Field>
+          <Field label={`HSN Code${isVendorGstRegistered ? " *" : " (optional)"}`} hint={isVendorGstRegistered ? "Mandatory for GST-registered vendors (4–8 digits)" : "Optional for GST-unregistered vendors"}>
+            <input id="product-hsn-code-input" value={hsnCode} maxLength={8} inputMode="numeric" onChange={(e) => setHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8))} className={`${inputClass} font-mono`} placeholder="e.g. 2106 or 996331" />
+          </Field>
+          <Field label={`GST Rate (%)${isVendorGstRegistered ? " *" : " (optional)"}`} hint="Numeric percentage (0% allowed; omit if optional)">
+            <input id="product-gst-rate-input" type="number" min="0" max="100" step="0.5" value={gstRateInput} onChange={(e) => setGstRateInput(e.target.value)} className={inputClass} placeholder="e.g. 0, 5, 12, 18" />
+          </Field>
           <div className="flex items-end sm:col-span-2">
             <Button onClick={calculate} disabled={busy} variant="outline" title="Calculate for this pack" className="h-11 w-full"><Sparkles />{busy ? "Calculating…" : "Calculate with She Agent"}</Button>
       </div>
@@ -11516,7 +12212,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       </div>
     {nutritionPresent && !nutritionConsistent && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">The entered calories and macros do not align. This does not block publishing; the product will be marked “Nutrition pending” and Operations will be notified.</div>}
     {!nutritionPresent && <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"><b>Nutrition is optional.</b> Publish now if you do not have it. Operations will receive a review notification and the marketplace will show nutrition as pending.</div>}
-    <Button onClick={save} disabled={!baseReady || !foodTypeReady || busy} className="h-12 bg-[#155F65]"><Check />{busy ? (editingProduct ? "Updating…" : "Publishing…") : (editingProduct ? "Update product pack" : "Publish product pack")}</Button>
+    <Button onClick={save} disabled={!baseReady || !foodTypeReady || busy} className="h-12 bg-[#155F65]"><Check />{busy ? (editingProduct ? "Updating…" : "Saving…") : (editingProduct ? "Update product pack" : isVendorActivated ? "Publish product pack" : "Save unpublished product draft")}</Button>
   </DialogContent></Dialog>
   <Dialog open={foodNameError} onOpenChange={(v) => { if (!v) setFoodNameError(false); }}>
     <DialogContent className="rounded-[28px] sm:max-w-sm">
@@ -11871,28 +12567,47 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
   // Live only: null = not known yet (or not live), so nothing is blocked; false = the agreement is not fully signed.
   const [agreement, setAgreement] = useState<{ vendorId: string; done: boolean | null } | null>(null);
   const reportAgreement = useCallback((vendorId: string, done: boolean | null) => setAgreement({ vendorId, done }), []);
+  const [flowDetail, setFlowDetail] = useState<{
+    vendorId: string;
+    lifecycleStage?: string;
+    complianceProfile?: Record<string, unknown> | null;
+    documents?: Array<{ id: string; document_type: string; document_number?: string; masked_number?: string; file_name?: string; expiry_date?: string; document_status?: string; verification_status?: string; review_remark?: string }>;
+    activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; status?: string; total_amount_inr?: number } | null;
+    paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string } | null;
+    activationReadiness?: { docsVerified: boolean; agreementSigned: boolean; adminReviewDone: boolean; paymentConfirmed: boolean; canActivate: boolean };
+  } | null>(null);
+  const [actionBusy, setActionBusy] = useState("");
+  const [docRejectTarget, setDocRejectTarget] = useState<VendorComplianceDocument | null>(null);
+  const [docRejectRemark, setDocRejectRemark] = useState("");
 
   async function decide(vendor: Vendor, verification: Verification, note = "") {
-      try {
+    try {
       if (isLiveSupabaseMode()) {
         await decideLiveVendorVerification(vendor.id, verification.toLowerCase().replaceAll(" ", "_"));
         if (note.trim()) await sendVendorNote(vendor.id, note.trim());
-}
+      }
+      const alreadyActive = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
       setState((s) => ({
         ...s,
-        vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, verification, operational: verification === "Verified" ? "Active" : "Inactive", openToday: verification === "Verified" ? x.openToday : false } : x),
-              notifications: [
-          notice(vendor.ownerEmail, "vendor", `Vendor ${verification.toLowerCase()}`, verification === "Verified" ? "Your store is approved. Open for the day and publish products." : note.trim() ? `Note from Operations: ${note.trim()}` : "Review the Operations decision in Verification."),
+        vendors: s.vendors.map((x) => x.id === vendor.id ? {
+          ...x,
+          verification,
+          onboardingStatus: verification === "Verified" ? (alreadyActive ? x.onboardingStatus : "verified_awaiting_payment") : verification === "Under review" ? "under_review" : "correction_required",
+          operational: verification === "Verified" && alreadyActive ? "Active" : "Inactive",
+          openToday: verification === "Verified" && alreadyActive ? x.openToday : false,
+        } : x),
+        notifications: [
+          notice(vendor.ownerEmail, "vendor", `Vendor ${verification.toLowerCase()}`, verification === "Verified" ? (alreadyActive ? "Your updated verification has been approved." : "Documents verified! Operations will now send your subscription payment link.") : note.trim() ? `Note from Operations: ${note.trim()}` : "Review the Operations decision in Verification."),
           ...s.notifications,
-              ],
+        ],
         audit: [audit(session, `Vendor ${verification.toLowerCase()}`, vendor.businessName), ...s.audit],
-  }));
-      toast.success(`${vendor.businessName}: ${verification} saved`);
+      }));
+      toast.success(`${vendor.businessName}: ${verification === "Verified" && !alreadyActive ? "Verified – Awaiting Payment" : verification} saved`);
     } catch (error) {
       toast.error(errorMessage(error, "Verification decision could not be saved"));
-}
-}
-  const [tab, setTab] = useState<"Submitted" | "Under review" | "Changes required" | "All">("All");
+    }
+  }
+  const [stageFilter, setStageFilter] = useState<string>("All");
   const [pickedId, setPickedId] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [vendorNote, setVendorNote] = useState("");
@@ -11906,6 +12621,12 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     if (!isLiveSupabaseMode()) return;
     setRefreshing(true);
       try {
+        const token = await getAccessToken();
+        if (token) {
+          await fetch("/api/vendor/onboarding-flow?action=sync_pending_payments", {
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => null);
+        }
         const workspace = await loadLiveOperationsWorkspace();
             setState((current) => ({
             ...current,
@@ -11938,9 +12659,9 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       if (idToFind) {
         setPickedId(idToFind);
         const match = vendors.find((v) => v.id === idToFind);
-        if (match && tab !== "All" && match.verification !== tab) {
-          setTab("All");
-}
+        if (match && stageFilter !== "All" && formatLifecycleStage({ onboardingStatus: match.onboardingStatus, verificationStatus: match.verification, operationalStatus: match.operational }) !== stageFilter) {
+          setStageFilter("All");
+        }
 }
 };
     checkDeepLink();
@@ -11957,9 +12678,10 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       window.removeEventListener("popstate", () => checkDeepLink());
       window.removeEventListener("sheplates:navigation", handleCustomNav);
 };
-  }, [vendors, tab]);
+  }, [vendors, stageFilter]);
 
   const [approvingOutletId, setApprovingOutletId] = useState("");
+  const [premisesActivityPermitted, setPremisesActivityPermitted] = useState(false);
     async function approveOutlet(targetVendor: Vendor, outlet: VendorOutlet) {
       setApprovingOutletId(outlet.id);
       try {
@@ -12028,15 +12750,131 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       }
     }
 
-    const tabs = ["All", "Submitted", "Under review", "Changes required"] as const;
-  const filtered = tab === "All" ? vendors : vendors.filter((vendor) => vendor.verification === tab);
-  const shown = [...filtered].sort((a, b) => {
+    const stageTabs = ["All", ...VENDOR_LIFECYCLE_STAGES] as const;
+    const vendorStageOf = (v: Vendor) => formatLifecycleStage({ onboardingStatus: v.onboardingStatus, verificationStatus: v.verification, operationalStatus: v.operational });
+    const filtered = stageFilter === "All" ? vendors : vendors.filter((vendor) => vendorStageOf(vendor) === stageFilter);
+    const shown = [...filtered].sort((a, b) => {
       const aPriority = (a.pendingCategory ? 4 : 0) + ((a.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(a.verification) ? 1 : 0);
       const bPriority = (b.pendingCategory ? 4 : 0) + ((b.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(b.verification) ? 1 : 0);
       return bPriority - aPriority;
     });
     const picked = shown.find((vendor) => vendor.id === pickedId) || shown[0];
-  const agreementDone = picked && agreement?.vendorId === picked.id ? agreement.done : null; // for the vendor shown now; null until it is known
+    const agreementDone = picked && agreement?.vendorId === picked.id ? agreement.done : null; // for the vendor shown now; null until it is known
+
+    const loadPickedFlow = useCallback(async (vId: string) => {
+      if (!isLiveSupabaseMode() || !vId) return;
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        const res = await fetch(`/api/vendor/onboarding-flow?vendorId=${encodeURIComponent(vId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        setFlowDetail({ vendorId: vId, ...json });
+      } catch { /* ignore */ }
+    }, []);
+
+    useEffect(() => {
+      setPremisesActivityPermitted(false);
+      if (picked?.id) void loadPickedFlow(picked.id);
+    }, [picked?.id, loadPickedFlow]);
+
+    async function handlePerDocReview(doc: VendorComplianceDocument, status: "uploaded" | "under_review" | "verified" | "rejected", remark?: string) {
+      if (!picked || !doc.id) return;
+      if (status === "rejected" && (!remark || remark.trim().length < 3)) {
+        setDocRejectTarget(doc);
+        setDocRejectRemark("");
+        return;
+      }
+      setActionBusy(doc.id);
+      try {
+        if (isLiveSupabaseMode()) {
+          await reviewLiveVendorDocument(doc.id, status, remark);
+          await loadPickedFlow(picked.id);
+        }
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === picked.id ? {
+            ...x,
+            onboardingStatus: status === "rejected" ? "correction_required" : x.onboardingStatus,
+            documents: (x.documents || []).map((d) => d.id === doc.id ? { ...d, documentStatus: status, reviewRemark: remark } : d),
+          } : x),
+          audit: [audit(session, `Document ${status}`, `${picked.businessName} · ${doc.title}`), ...s.audit],
+        }));
+        toast.success(`${doc.title} marked ${status.replace("_", " ")}`);
+      } catch (e) {
+        toast.error(errorMessage(e, "Document review failed"));
+      } finally {
+        setActionBusy("");
+      }
+    }
+
+    async function handleSendPaymentLink(v: Vendor) {
+      setActionBusy("payment_link");
+      try {
+        let linkUrl = "";
+        let ref = `SHP-SUB-${v.id.slice(0, 6).toUpperCase()}`;
+        if (isLiveSupabaseMode()) {
+          const res = await createLiveVendorPaymentLink(v.id, v.plan.toLowerCase()) as { paymentLinkUrl?: string; paymentReference?: string };
+          linkUrl = res.paymentLinkUrl || "";
+          ref = res.paymentReference || ref;
+          await loadPickedFlow(v.id);
+        }
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === v.id ? { ...x, onboardingStatus: "payment_link_sent" } : x),
+          notifications: [notice(v.ownerEmail, "vendor", "Subscription payment link ready", `Your payment link (${ref}) for the ${v.plan} plan is ready in Verification.`), ...s.notifications],
+          audit: [audit(session, "Sent subscription payment link", `${v.businessName} · ${v.plan} (${ref})`), ...s.audit],
+        }));
+        toast.success(linkUrl ? `Payment link sent (${ref})` : `Payment link generated & notified to ${v.businessName}`);
+      } catch (e) {
+        toast.error(errorMessage(e, "Could not create subscription payment link"));
+      } finally {
+        setActionBusy("");
+      }
+    }
+
+    async function handleAdminSpecialReview(v: Vendor, decision: "approved" | "rejected", activityPermitted?: boolean) {
+      setActionBusy("admin_review");
+      try {
+        if (isLiveSupabaseMode()) {
+          await adminReviewLiveSpecialCase(v.id, decision, undefined, activityPermitted);
+          await loadPickedFlow(v.id);
+        }
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === v.id ? { ...x, adminReviewStatus: decision } : x),
+          audit: [audit(session, `Admin special-case review ${decision}`, v.businessName), ...s.audit],
+        }));
+        toast.success(`Admin review ${decision}`);
+      } catch (e) {
+        toast.error(errorMessage(e, "Admin review failed"));
+      } finally {
+        setActionBusy("");
+      }
+    }
+
+    async function handleActivateVendor(v: Vendor) {
+      setActionBusy("activate");
+      try {
+        if (isLiveSupabaseMode()) {
+          await activateLiveVerifiedVendor(v.id);
+          await loadPickedFlow(v.id);
+        }
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === v.id ? { ...x, operational: "Active", onboardingStatus: "active", openToday: false, activatedAt: new Date().toISOString() } : x),
+          notifications: [notice(v.ownerEmail, "vendor", "Your store is now Active", `${v.businessName} has been activated by Operations. You can now publish products and open your shop.`), ...s.notifications],
+          audit: [audit(session, "Activated vendor", `${v.businessName} · ${v.plan}`), ...s.audit],
+        }));
+        toast.success(`${v.businessName} is now Active! Store remains closed until the vendor opens it.`);
+      } catch (e) {
+        toast.error(errorMessage(e, "Vendor could not be activated"));
+      } finally {
+        setActionBusy("");
+      }
+    }
 
   const pickedDocs = picked
     ? picked.documents?.length
@@ -12118,8 +12956,8 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
 }
         />
     {vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-      <div className="space-y-3"><div className="flex flex-wrap gap-2" role="tablist" aria-label="Verification status">{tabs.map((name) => <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => { setTab(name); setPickedId(""); }} className={`h-10 rounded-full px-4 text-sm font-semibold ${tab === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {name === "All" ? vendors.length : vendors.filter((vendor) => vendor.verification === name).length}</button>)}</div>
-          {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#155F65]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#eaf5ec] text-[#21683b]" : vendor.verification === "Rejected" ? "bg-[#fdecef] text-[#b42332]" : vendor.verification === "Changes required" ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#edf3fd] text-[#285fba]"}`}>{vendor.verification}</span></div></div><div className="mt-1 truncate text-xs text-[#55656A]">{vendor.category} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors in this status.</p>}</div>
+      <div className="space-y-3"><div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Onboarding status">{stageTabs.map((name) => { const count = name === "All" ? vendors.length : vendors.filter((vendor) => vendorStageOf(vendor) === name).length; return <button key={name} type="button" role="tab" aria-selected={stageFilter === name} onClick={() => { setStageFilter(name); setPickedId(""); }} className={`h-9 rounded-full px-3 text-xs font-semibold ${stageFilter === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {count}</button>; })}</div>
+          {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#155F65]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[#eaf5ec] text-[#21683b]" : stageLabel === "Correction Required" ? "bg-[#fdecef] text-[#b42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#edf3fd] text-[#285fba]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[#55656A]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors in this status.</p>}</div>
       {picked && (() => {
         const fssaiDoc = picked.documents?.find((d) => d.documentType === "food_certificate" || (d.documentType as string) === "fssai");
         const effectiveFssaiNumber = (fssaiDoc?.documentNumber && !/^(verified|submitted)$/i.test(fssaiDoc.documentNumber)) ? fssaiDoc.documentNumber : picked.fssaiNumber;
@@ -12188,16 +13026,144 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
             </button>
         )}
       </div>
-            <ComplianceDocumentList vendor={picked} checkedKeys={pickedChecked} onToggleDoc={toggleDoc} selectable={picked.verification !== "Verified"} />
+            <ComplianceDocumentList vendor={picked} checkedKeys={pickedChecked} onToggleDoc={toggleDoc} selectable={picked.verification !== "Verified"} onReviewDoc={(doc, st) => void handlePerDocReview(doc, st)} maskSensitive={true} />
+            {(() => {
+              const fd = flowDetail?.vendorId === picked.id ? flowDetail : null;
+              const cp = (fd?.complianceProfile || {}) as Record<string, unknown>;
+              const stage = fd?.lifecycleStage || vendorStageOf(picked);
+              const docsVerified = fd?.activationReadiness?.docsVerified ?? (picked.verification === "Verified");
+              const sigDone = fd?.activationReadiness?.agreementSigned ?? (agreementDone !== false && picked.termsAccepted !== false);
+              const adminDone = fd?.activationReadiness?.adminReviewDone ?? (!picked.adminReviewRequired || picked.adminReviewStatus === "approved");
+              const payConfirmed = fd?.activationReadiness?.paymentConfirmed ?? (stage === "Payment Confirmed – Awaiting Activation" || stage === "Active" || picked.plan === "Taster");
+              const canActivate = fd?.activationReadiness?.canActivate ?? (docsVerified && sigDone && adminDone && payConfirmed);
+              return (
+                <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2">
+                    <span className="font-black uppercase tracking-wider text-[#155F65]">Onboarding Profile &amp; Activation Summary</span>
+                    <span className="rounded-full bg-[#EAF4F2] px-2.5 py-1 font-bold text-[#155F65]">{stage}</span>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div><span className="text-stone-500">Legal Name:</span> <b>{String(cp.legal_business_name || picked.legalBusinessName || picked.businessName)}</b></div>
+                    <div><span className="text-stone-500">Trade Name:</span> <b>{String(cp.trade_name || picked.tradeName || picked.businessName)}</b></div>
+                    <div><span className="text-stone-500">Vendor Type:</span> <b>{String(cp.vendor_type || picked.vendorType || picked.category)}</b></div>
+                    <div><span className="text-stone-500">Business Entity:</span> <b>{String(cp.business_entity || picked.businessEntity || "—")}</b></div>
+                    <div><span className="text-stone-500">GST Status:</span> <b>{(cp.gst_registered ?? picked.gstRegistered) ? `Registered (${cp.gstin ? maskNumber(String(cp.gstin)) : "GSTIN on file"})` : "Unregistered"}</b></div>
+                    {Boolean(cp.gst_supply_type) && <div><span className="text-stone-500">Supply Classification:</span> <b>{String(cp.gst_supply_type).replace(/_/g, " ")}</b></div>}
+                    <div><span className="text-stone-500">Premises:</span> <b>{String(cp.premises_ownership || "—")}</b></div>
+                    {Boolean(cp.premises_owner_name) && <div><span className="text-stone-500">Address Doc Holder:</span> <b>{String(cp.premises_owner_name)}{cp.premises_owner_relation ? ` (${String(cp.premises_owner_relation)})` : ""}</b></div>}
+                    {(Boolean(cp.authorised_rep_mobile) || Boolean(cp.authorised_rep_email)) && (
+                      <div className="sm:col-span-2"><span className="text-stone-500">Rep Direct Contact:</span> <b>{[cp.authorised_rep_mobile, cp.authorised_rep_email].filter(Boolean).join(" · ")}</b></div>
+                    )}
+                    <div><span className="text-stone-500">Document Verification:</span> <b className={docsVerified ? "text-emerald-700" : "text-amber-700"}>{docsVerified ? "Verified" : "Pending"}</b></div>
+                    <div><span className="text-stone-500">Agreement Status:</span> <b className={sigDone ? "text-emerald-700" : "text-amber-700"}>{sigDone ? "Signed" : "Pending"}</b></div>
+                    <div><span className="text-stone-500">Selected Plan:</span> <b>{picked.plan}</b></div>
+                    <div><span className="text-stone-500">Payment Status:</span> <b className={payConfirmed ? "text-emerald-700" : "text-amber-700"}>{fd?.paidPayment ? "Paid" : fd?.activePaymentLink ? "Link Sent (Pending)" : picked.plan === "Taster" ? "Taster Plan" : "Awaiting Payment"}</b></div>
+                    {fd?.paidPayment?.razorpay_payment_id && <div><span className="text-stone-500">Payment Transaction ID:</span> <b className="font-mono">{fd.paidPayment.razorpay_payment_id}</b></div>}
+                    {fd?.paidPayment?.paid_at && <div><span className="text-stone-500">Payment Date &amp; Time:</span> <b>{new Date(fd.paidPayment.paid_at).toLocaleString("en-IN")}</b></div>}
+                    <div><span className="text-stone-500">Activation Status:</span> <b className={stage === "Active" ? "text-emerald-700" : "text-stone-700"}>{stage === "Active" ? "Active" : "Not Activated"}</b></div>
+                    <div><span className="text-stone-500">Retention Policy:</span> <b>v{String(cp.retention_policy_version || CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.version)} (5–8 yrs)</b></div>
+                  </div>
+                  {(() => {
+                    const supplierPanDoc = (picked.documents || []).find((d) => d.documentType === "pan");
+                    const check = validateGstPanConsistency({
+                      gstRegistered: Boolean(cp.gst_registered ?? picked.gstRegistered),
+                      gstin: cp.gstin ? String(cp.gstin) : undefined,
+                      panNumber: supplierPanDoc?.documentNumber,
+                      legalBusinessName: String(cp.legal_business_name || picked.legalBusinessName || picked.businessName),
+                      businessEntity: String(cp.business_entity || picked.businessEntity || ""),
+                    });
+                    if (!check.errors.length && !check.warnings.length) return null;
+                    return (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900 space-y-1">
+                        <b>Phase 2 Consistency Alerts:</b>
+                        {check.errors.map((errMsg) => <div key={errMsg} className="text-[#b42332] font-semibold">• {errMsg}</div>)}
+                        {check.warnings.map((warnMsg) => <div key={warnMsg}>• {warnMsg}</div>)}
+                      </div>
+                    );
+                  })()}
+                  {(picked.adminReviewRequired || Boolean(cp.admin_review_required)) && (() => {
+                    const isSharedPremises = cp.premises_ownership === "Other / Third-party or Shared Premises";
+                    const alreadyPermitted = Boolean(cp.premises_activity_permitted);
+                    const needsActivityConfirm = isSharedPremises && !alreadyPermitted;
+                    return (
+                      <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <b className="text-purple-900">Special-Case Admin Review ({picked.vendorType === "Other" ? "Vendor Type: Other" : "Shared / Third-party Premises"})</b>
+                            <p className="text-purple-800">Status: <b className="uppercase">{String(cp.admin_review_status || picked.adminReviewStatus || "pending")}</b>{alreadyPermitted ? " · Premises activity permitted ✓" : ""}</p>
+                          </div>
+                          {session.role === "admin" && (cp.admin_review_status || picked.adminReviewStatus) !== "approved" && (
+                            <div className="flex gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={actionBusy === "admin_review" || (needsActivityConfirm && !premisesActivityPermitted)}
+                                onClick={() => void handleAdminSpecialReview(picked, "approved", needsActivityConfirm ? premisesActivityPermitted : true)}
+                                className="h-8 rounded-lg bg-purple-700 text-white hover:bg-purple-800"
+                              >
+                                Approve Special Case
+                              </Button>
+                              <Button type="button" size="sm" variant="outline" disabled={actionBusy === "admin_review"} onClick={() => void handleAdminSpecialReview(picked, "rejected", false)} className="h-8 rounded-lg border-rose-300 text-rose-700">Reject</Button>
+                            </div>
+                          )}
+                        </div>
+                        {session.role === "admin" && needsActivityConfirm && (cp.admin_review_status || picked.adminReviewStatus) !== "approved" && (
+                          <label className="flex items-start gap-2 rounded-lg border border-purple-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-purple-950 cursor-pointer">
+                            <input type="checkbox" checked={premisesActivityPermitted} onChange={(e) => setPremisesActivityPermitted(e.target.checked)} className="mt-0.5 size-4 rounded accent-purple-700" />
+                            <span>Confirmed that commercial/food business activities are permitted at these shared or third-party premises (owner consent &amp; occupancy verified).</span>
+                          </label>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100">
+                    {picked.verification === "Verified" && stage !== "Active" && !fd?.paidPayment && picked.plan !== "Taster" && (
+                      <Button type="button" disabled={actionBusy === "payment_link" || !adminDone} onClick={() => void handleSendPaymentLink(picked)} className="rounded-xl bg-[#155F65] text-white">
+                        <CreditCard className="size-4 mr-1.5" />
+                        {actionBusy === "payment_link" ? "Sending Link…" : fd?.activePaymentLink ? "Resend Payment Link" : "Send Payment Link"}
+                      </Button>
+                    )}
+                    {stage !== "Active" && (
+                      <Button type="button" disabled={!canActivate || actionBusy === "activate"} onClick={() => void handleActivateVendor(picked)} className="rounded-xl bg-emerald-700 text-white hover:bg-emerald-800">
+                        <BadgeCheck className="size-4 mr-1.5" />
+                        {actionBusy === "activate" ? "Activating…" : "Activate Vendor"}
+                      </Button>
+                    )}
+                    {fd?.activePaymentLink?.payment_link_url && !fd?.paidPayment && (
+                      <>
+                        <Button type="button" variant="outline" disabled={refreshing} onClick={() => { void reloadData(); void loadPickedFlow(picked.id); toast.info("Checking Razorpay payment status…"); }} className="rounded-xl">
+                          <RefreshCcw className={`size-3.5 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />
+                          Sync Payment Status
+                        </Button>
+                        <span className="text-[11px] font-mono text-stone-600">Ref: {fd.activePaymentLink.payment_reference}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             <OpsAgreementPanel key={picked.id} vendorId={picked.id} live={isLiveSupabaseMode()} onComplete={reportAgreement} />
             <CommercialTermsPanel vendor={picked} live={isLiveSupabaseMode()} onSaved={(terms) => setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === picked.id ? { ...x, ...terms } : x), audit: [audit(session, "Set commercial terms", picked.businessName), ...s.audit] }))} />
       </div>
           <MapPreview lat={picked.latitude} lng={picked.longitude} radius={picked.radiusKm} label={`Radius ${picked.radiusKm} km`} />
-          {picked.verification !== "Verified" ? <div className="space-y-3">{isLiveSupabaseMode() && agreementDone === false && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-3 text-sm font-medium text-[#795900]">The Partnership Agreement is not signed yet, so this vendor cannot be approved. Accept their hand-signed upload above, or choose Ask for changes.</p>}<label className="block text-sm font-semibold text-[#2F3C3F]">Note to the vendor<textarea value={vendorNote} onChange={(e) => setVendorNote(e.target.value)} maxLength={500} rows={3} placeholder="For example: please upload a clearer photo of the FSSAI page" className="mt-2 w-full rounded-3xl bg-white p-4 text-sm outline-none" /></label><div className="flex flex-wrap gap-2"><Button disabled={isLiveSupabaseMode() && agreementDone === false} onClick={handleApprove}><BadgeCheck />Approve</Button><Button variant="outline" onClick={() => openRejectModal("Changes required")}>Ask for changes</Button><Button variant="outline" onClick={() => openRejectModal("Rejected")} className="text-[#b42332]">Reject</Button></div><p className="text-xs text-[#55656A]">The vendor receives your note as a notification.</p></div> : <p className="rounded-2xl bg-[#eaf5ec] p-3 text-sm font-medium text-[#21683b]">This vendor is verified and can sell.</p>}
+          {picked.verification !== "Verified" ? <div className="space-y-3">{isLiveSupabaseMode() && agreementDone === false && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-3 text-sm font-medium text-[#795900]">The Partnership Agreement is not signed yet, so this vendor cannot be approved. Accept their hand-signed upload above, or choose Ask for changes.</p>}<label className="block text-sm font-semibold text-[#2F3C3F]">Note to the vendor<textarea value={vendorNote} onChange={(e) => setVendorNote(e.target.value)} maxLength={500} rows={3} placeholder="For example: please upload a clearer photo of the FSSAI page" className="mt-2 w-full rounded-3xl bg-white p-4 text-sm outline-none" /></label><div className="flex flex-wrap gap-2"><Button disabled={isLiveSupabaseMode() && agreementDone === false} onClick={handleApprove}><BadgeCheck />Verify Documents</Button><Button variant="outline" onClick={() => openRejectModal("Changes required")}>Ask for changes</Button><Button variant="outline" onClick={() => openRejectModal("Rejected")} className="text-[#b42332]">Reject</Button></div><p className="text-xs text-[#55656A]">Verifying marks the application &ldquo;Verified – Awaiting Payment&rdquo; without activating or opening the shop.</p></div> : <p className="rounded-2xl bg-[#eaf5ec] p-3 text-sm font-medium text-[#21683b]">{vendorStageOf(picked) === "Active" ? "This vendor is verified, paid, and Active." : "Documents verified. Send the payment link and activate once payment confirms."}</p>}
   </section>;
     })()}
     </div> : <Empty icon={FileCheck2} title="Verification queue is empty" body="A self-onboarded or Operations-created vendor will appear here." />}
 
+    <Dialog open={Boolean(docRejectTarget)} onOpenChange={(v) => { if (!v) { setDocRejectTarget(null); setDocRejectRemark(""); } }}>
+      <DialogContent className="max-w-md rounded-3xl p-6">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-black">Reject Document</DialogTitle>
+          <DialogDescription className="text-xs text-stone-500">Enter clear remarks explaining what {docRejectTarget?.title} requires so the vendor can correct and resubmit it.</DialogDescription>
+        </DialogHeader>
+        <Textarea value={docRejectRemark} onChange={(e) => setDocRejectRemark(e.target.value)} rows={3} maxLength={500} placeholder="e.g. Uploaded PDF is blurred / GSTIN mismatch..." className="rounded-xl" />
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" onClick={() => setDocRejectTarget(null)}>Cancel</Button>
+          <Button type="button" disabled={docRejectRemark.trim().length < 3} onClick={() => { const t = docRejectTarget; const r = docRejectRemark.trim(); setDocRejectTarget(null); if (t) void handlePerDocReview(t, "rejected", r); }} className="bg-[#b42332] text-white">Confirm Reject</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog open={rejectModalOpen} onOpenChange={setRejectModalOpen}>
       <DialogContent className="max-w-lg rounded-3xl p-6">
         <DialogHeader>

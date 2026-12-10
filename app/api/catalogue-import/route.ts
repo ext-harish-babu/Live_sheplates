@@ -54,6 +54,7 @@ export async function POST(request: Request) {
           additionalProperties: false,
           properties: {
             name: { type: "string" }, category: { type: "string" }, pack: { type: "string" }, price: { type: "number" }, stock: { type: "number" },
+            hsnCode: { type: ["string", "null"] }, gstRate: { type: ["number", "null"] },
           },
           required: ["name", "category", "pack", "price", "stock"],
         },
@@ -74,7 +75,7 @@ export async function POST(request: Request) {
     const json = await uruvChat({
       model: process.env.AI_MODEL || process.env.URUV_MODEL || "uruv-light",
       messages: [
-        { role: "system", content: "Convert a vendor product/grocery list (including handwritten notes, photos, or scanned documents) into clean catalogue draft rows. Preserve product names faithfully. Infer only obvious categories and pack descriptions. If price or stock are absent, return 0 for price and 1 for stock. Never invent brands, claims or nutrition. The vendor will review every row before publication." },
+        { role: "system", content: "Convert a vendor product/grocery list (including handwritten notes, photos, or scanned documents) into clean catalogue draft rows. Preserve product names faithfully. Infer only obvious categories and pack descriptions. If price or stock are absent, return 0 for price and 1 for stock. Extract HSN Code (as string) and GST Rate (%) (numeric, 0 allowed) ONLY if written on the list, otherwise null. Never invent brands, claims or nutrition. The vendor will review every row before publication." },
         userMessage,
       ],
       response_format: { type: "json_schema", json_schema: { name: "catalogue_import", strict: true, schema } },

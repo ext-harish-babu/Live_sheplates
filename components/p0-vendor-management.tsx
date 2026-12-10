@@ -36,8 +36,20 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
 }) {
   const accept = kind === "pdf" ? "application/pdf,.pdf" : "image/png,image/jpeg,image/webp";
   const [localError, setLocalError] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const own = useRef<HTMLInputElement>(null);
   const ref = inputRef || own;
+
+  useEffect(() => {
+    if (kind !== "image" || !file) {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file, kind]);
+
   function choose(event: React.ChangeEvent<HTMLInputElement>) {
     const picked = event.target.files?.[0];
     if (!picked) return;
@@ -52,14 +64,19 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
   const shown = error || localError;
   return <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
     <span>{label}</span>
-    {file ? <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5">
-      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">✓</span>
-      <span className="min-w-0 flex-1 basis-32 truncate font-semibold text-emerald-800" title={file.name}>{file.name}</span>
-      <span className="shrink-0 font-mono text-[10px] text-stone-500">{(file.size / 1024).toFixed(0)} KB</span>
-      <span className="flex shrink-0 gap-2">
-        <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">Replace<input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} /></label>
-        <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
-      </span>
+    {file ? <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
+      {kind === "image" && previewUrl && (
+        <img src={previewUrl} alt={`${label} preview`} className="h-24 w-full rounded-lg border border-emerald-200 bg-white object-cover" />
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
+        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">✓</span>
+        <span className="min-w-0 flex-1 basis-32 truncate font-semibold text-emerald-800" title={file.name}>{file.name}</span>
+        <span className="shrink-0 font-mono text-[10px] text-stone-500">{(file.size / 1024).toFixed(0)} KB</span>
+        <span className="flex shrink-0 gap-2">
+          <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">Replace<input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} /></label>
+          <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
+        </span>
+      </div>
     </div>
     : <label className="mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
       <span className="text-stone-400">↑</span>
@@ -93,6 +110,7 @@ type P0Vendor = {
   connect_enabled: boolean;
   whatsapp_number: string;
   logo_url: string | null;
+  banner_url: string | null;
 };
 
 type VendorDocument = {
@@ -177,10 +195,12 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [certificate, setCertificate] = useState<File | null>(null);
   const [otherCategory, setOtherCategory] = useState("");
   const [shopImage, setShopImage] = useState<File | null>(null);
+  const [coverImage, setCoverImage] = useState<File | null>(null);
   // A Connect vendor has no login, so Operations keeps the owner's ID, bank and address proof on the record.
   const [proofs, setProofs] = useState<{ government_id: File | null; bank_details: File | null; address_proof: File | null }>({ government_id: null, bank_details: null, address_proof: null });
   const [proofError, setProofError] = useState("");
   const shopImageInput = useRef<HTMLInputElement>(null);
+  const coverImageInput = useRef<HTMLInputElement>(null);
   const certInputRef = useRef<HTMLInputElement>(null);
   // Per-field inline validation errors (kept even after submit so the user sees what to fix)
   const [phoneError, setPhoneError] = useState("");
@@ -189,6 +209,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [expiryError, setExpiryError] = useState("");
   const [certError, setCertError] = useState("");
   const [shopImageError, setShopImageError] = useState("");
+  const [coverImageError, setCoverImageError] = useState("");
   const [upgrade, setUpgrade] = useState<Record<string, { email: string; planCode: string }>>({});
   const [certificateInputs, setCertificateInputs] = useState<Record<string, { number: string; expiry: string; file: File | null }>>({});
   const [permissionDrafts, setPermissionDrafts] = useState<Record<string, Permissions>>({});
@@ -279,6 +300,16 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         return;
       }
     }
+    if (coverImage) {
+      if (!["image/png", "image/jpeg", "image/webp"].includes(coverImage.type)) {
+        setCoverImageError("Choose a PNG, JPG or WebP image.");
+        return;
+      }
+      if (coverImage.size > 10 * 1024 * 1024) {
+        setCoverImageError("Image must be under 10 MB.");
+        return;
+      }
+    }
 
     // Build canonical WhatsApp +91XXXXXXXXXX
     const rawWaDigits = normalizeIndianMobile(form.whatsappNumber)!;
@@ -320,6 +351,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       request.append("durationHours", form.durationHours);
       request.append("fssaiRequired", String(form.fssaiRequired));
       if (shopImage) request.append("shopImage", shopImage);
+      if (coverImage) request.append("coverImage", coverImage);
       const result = await p0Request<{ vendorId: string }>("create", request);
       createdVendorId = result.vendorId;
       if (form.fssaiRequired && certificate) {
@@ -338,10 +370,12 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       setProofs({ government_id: null, bank_details: null, address_proof: null }); setProofError("");
       setCertificate(null);
       setShopImage(null);
+      setCoverImage(null);
       if (shopImageInput.current) shopImageInput.current.value = "";
+      if (coverImageInput.current) coverImageInput.current.value = "";
       if (certInputRef.current) certInputRef.current.value = "";
       setOtherCategory("");
-      setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError(""); setShopImageError("");
+      setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError(""); setShopImageError(""); setCoverImageError("");
       setForm({
         name: "", category: "", description: "", locality: "", address: "",
         latitude: "", longitude: "", radius: "5", contactName: "", contactPhone: "",
@@ -472,6 +506,39 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     }
   }
 
+  async function updateVendorImage(vendorId: string, kind: "shop" | "cover", file: File | null, clear = false) {
+    if (file) {
+      if (file.size <= 0) return setError("The selected file is empty (0 bytes).");
+      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) return setError("Choose a PNG, JPG or WebP image.");
+      if (file.size > MAX_UPLOAD_BYTES) return setError("The file must be under 10 MB.");
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const formData = new FormData();
+      formData.append("action", "update_images");
+      formData.append("vendorId", vendorId);
+      if (kind === "shop") {
+        if (clear) formData.append("clearShopImage", "true");
+        else if (file) formData.append("shopImage", file);
+      } else {
+        if (clear) formData.append("clearCoverImage", "true");
+        else if (file) formData.append("coverImage", file);
+      }
+      await p0Request("update_images", formData);
+      const label = kind === "shop" ? "Shop image" : "Cover image";
+      const message = clear ? `${label} removed.` : `${label} updated.`;
+      setNotice(message);
+      toast.success(message);
+      await reload();
+    } catch (caught) {
+      setError(errorMessage(caught, "Vendor image could not be updated."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const hasPermission = (permission: Permission) => isAdmin || permissions[permission];
 
   const livePlanless = vendors.filter((v) => v.verification_status === "verified" && !v.p0_cancelled_at);
@@ -538,6 +605,86 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 FSSAI {certificateValid ? `on file · expires ${document?.expiry_date}` : "required · certificate not current"}
               </p>}
               {invitation && <p className="mt-2 text-xs text-stone-600">Upgrade invite: {invitation.invited_email} · {invitation.status} · expires {new Date(invitation.expires_at).toLocaleDateString()}</p>}
+
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-stone-200 bg-[#EEF2F2] p-3">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#202827]">
+                    <span>Shop image</span>
+                    {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
+                      <div className="flex items-center gap-1.5">
+                        <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                          {vendor.logo_url ? "Replace" : "Upload"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={busy}
+                            className="sr-only"
+                            onChange={(event) => {
+                              const picked = event.target.files?.[0] || null;
+                              event.target.value = "";
+                              if (picked) void updateVendorImage(vendor.id, "shop", picked);
+                            }}
+                          />
+                        </label>
+                        {vendor.logo_url && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void updateVendorImage(vendor.id, "shop", null, true)}
+                            className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {vendor.logo_url ? (
+                    <img src={vendor.logo_url} alt={`${vendor.name} shop`} className="mt-2 h-24 w-full rounded-xl border border-stone-200 bg-white object-cover" />
+                  ) : (
+                    <p className="mt-2 text-[11px] text-stone-500">No shop image uploaded</p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-stone-200 bg-[#EEF2F2] p-3">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#202827]">
+                    <span>Cover image</span>
+                    {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
+                      <div className="flex items-center gap-1.5">
+                        <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                          {vendor.banner_url ? "Replace" : "Upload"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={busy}
+                            className="sr-only"
+                            onChange={(event) => {
+                              const picked = event.target.files?.[0] || null;
+                              event.target.value = "";
+                              if (picked) void updateVendorImage(vendor.id, "cover", picked);
+                            }}
+                          />
+                        </label>
+                        {vendor.banner_url && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void updateVendorImage(vendor.id, "cover", null, true)}
+                            className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {vendor.banner_url ? (
+                    <img src={vendor.banner_url} alt={`${vendor.name} cover`} className="mt-2 h-24 w-full rounded-xl border border-stone-200 bg-white object-cover" />
+                  ) : (
+                    <p className="mt-2 text-[11px] text-stone-500">No cover image uploaded</p>
+                  )}
+                </div>
+              </div>
 
               {vendor.p0_fssai_required && !certificateValid && hasPermission("can_upload") && !cancelled && <div className="mt-4 grid gap-2 rounded-xl bg-[#FFF4CF] p-3 sm:grid-cols-4">
                 <input aria-label="FSSAI number" placeholder="FSSAI number" value={certificateValue.number} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, number: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
@@ -720,6 +867,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         <label className="grid content-start text-xs font-bold">Service radius (km)<input required type="number" step="0.5" min="0.5" max="100" value={form.radius} onChange={(event) => updateForm("radius", event.target.value)} className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
         <UploadField label="Shop image (optional)" kind="image" file={shopImage} error={shopImageError} inputRef={shopImageInput} onPick={(f) => { setShopImage(f); setShopImageError(""); }} onClear={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} />
+        <UploadField label="Cover image (optional)" kind="image" file={coverImage} error={coverImageError} inputRef={coverImageInput} onPick={(f) => { setCoverImage(f); setCoverImageError(""); }} onClear={() => { setCoverImage(null); setCoverImageError(""); if (coverImageInput.current) coverImageInput.current.value = ""; }} />
         <label className="grid content-start text-xs font-bold md:col-span-2">Description<textarea value={form.description} onChange={(event) => updateForm("description", event.target.value)} className={inputClass} /></label>
       </div>
       <label className="mt-4 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.fssaiRequired} onChange={(event) => updateForm("fssaiRequired", event.target.checked)} />FSSAI certificate is required for this business</label>

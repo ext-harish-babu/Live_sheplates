@@ -223,7 +223,7 @@ export function VendorAgreementSection({
               className="mt-0.5 size-4 accent-[#155F65] disabled:opacity-40"
             />
             <span>
-              I have read the full Terms &amp; Conditions and Vendor Partnership Agreement (v{filled.version}) and I agree to be bound by them.
+              I have read the full  Vendor Partnership Agreement (v{filled.version}) and I agree to be bound by them.
             </span>
           </label>
           <Button

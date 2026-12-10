@@ -54,7 +54,7 @@ export async function POST(request: Request) {
   const delivery = text("delivery") !== "false", pickup = text("pickup") !== "false";
   const phoneRaw = text("phone");
 
-  if (text("termsConfirmed") !== "true") return fail("Confirm the vendor has read and accepts the Vendor Terms & Conditions before submitting.");
+  if (text("termsConfirmed") !== "true") return fail("Confirm the vendor has read and accepts the Vendor Partnership Agreement before submitting.");
   if (businessName.length < 2) return fail("Enter the business name.");
   if (ownerName.length < 2) return fail("Enter the owner's name.");
   if (!/^\S+@\S+\.\S+$/.test(email)) return fail("Enter the owner's email address. The invitation is sent there.");
