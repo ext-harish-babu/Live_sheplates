@@ -18,6 +18,23 @@ export function verifyRazorpayCheckoutSignature(
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+export function verifyRazorpayPaymentLinkSignature(
+  paymentLinkId: string,
+  paymentLinkReferenceId: string,
+  paymentLinkStatus: string,
+  razorpayPaymentId: string,
+  signature: string,
+  secret: string,
+): boolean {
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${paymentLinkId}|${paymentLinkReferenceId}|${paymentLinkStatus}|${razorpayPaymentId}`)
+    .digest("hex");
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(signature, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function nextMonthFirstIso(): string {
   const now = new Date();
   const year = now.getUTCMonth() === 11 ? now.getUTCFullYear() + 1 : now.getUTCFullYear();
@@ -55,6 +72,29 @@ export async function confirmVendorSubscriptionPayment(
   }
   if (paymentRow.status === "expired" || paymentRow.status === "cancelled") {
     return { ok: false, reason: `payment_${paymentRow.status}` };
+  }
+  if (paymentRow.expires_at && new Date(String(paymentRow.expires_at)).getTime() <= Date.now()) {
+    await admin
+      .from("vendor_subscription_payments")
+      .update({ status: "expired", updated_at: new Date().toISOString() })
+      .eq("id", paymentRow.id)
+      .in("status", ["created", "pending"]);
+    return { ok: false, reason: "payment_expired" };
+  }
+
+  // Prevent duplicate paid onboarding rows across retries/multiple links for the same vendor
+  if (paymentRow.vendor_id && String(paymentRow.change_type || "onboarding") === "onboarding") {
+    const { data: priorPaid } = await admin
+      .from("vendor_subscription_payments")
+      .select("*")
+      .eq("vendor_id", paymentRow.vendor_id)
+      .eq("change_type", "onboarding")
+      .eq("status", "paid")
+      .limit(1)
+      .maybeSingle();
+    if (priorPaid && priorPaid.id !== paymentRow.id && priorPaid.status === "paid") {
+      return { ok: true, alreadyPaid: true, payment: priorPaid as Record<string, unknown> };
+    }
   }
 
   if (input.amountPaise && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
@@ -175,6 +215,7 @@ export async function confirmVendorSubscriptionPayment(
       status: changeType === "downgrade" ? "scheduled" : "applied",
     });
 
+    const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
     await admin.from("audit_logs").insert({
       actor_id: userId,
       action: changeType === "onboarding" ? "vendor_onboarding_paid" : `vendor_plan_${changeType}_paid`,
@@ -184,23 +225,24 @@ export async function confirmVendorSubscriptionPayment(
         old_plan_code: paymentRow.previous_plan_code || null,
         new_plan_code: planCode,
         agreement_version: agreementVersion,
-        razorpay_order_id: input.razorpayOrderId,
+        razorpay_order_id: orderOrLinkRef || null,
         razorpay_payment_id: input.razorpayPaymentId,
         total_amount_inr: paymentRow.total_amount_inr,
       },
     }).then(() => null, () => null);
   }
 
-  const userRes = await admin.auth.admin.getUserById(userId);
-  const recipientEmail = userRes.data?.user?.email;
+  const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
+  const userRes = admin.auth?.admin?.getUserById ? await admin.auth.admin.getUserById(userId) : null;
+  const recipientEmail = userRes?.data?.user?.email;
   if (recipientEmail) {
     await enqueueEmail(admin, {
       to: recipientEmail,
       template: "vendor_subscription_receipt",
-      dedupeKey: `vendor_sub_receipt:${input.razorpayOrderId}`,
+      dedupeKey: `vendor_sub_receipt:${orderOrLinkRef || input.razorpayPaymentId}`,
       data: {
         planName: limits.name,
-        orderId: input.razorpayOrderId,
+        orderId: orderOrLinkRef || input.razorpayPaymentId,
         paymentId: input.razorpayPaymentId,
         baseAmount: `₹${Number(paymentRow.base_amount_inr).toFixed(2)}`,
         gstAmount: `₹${Number(paymentRow.gst_amount_inr).toFixed(2)} (${paymentRow.gst_percent}%)`,

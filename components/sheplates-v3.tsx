@@ -10128,7 +10128,8 @@ function DeliverySlotsSection({
 
 function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
   const [radius, setRadius] = useState(vendor.radiusKm), [address, setAddress] = useState(vendor.address), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({ lat: vendor.latitude, lng: vendor.longitude }), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
-  async function update(patch: Partial<Vendor>, message: string) { try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
+  const vendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+  async function update(patch: Partial<Vendor>, message: string) { if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
   function detectStore() {
     if (!navigator.geolocation) return toast.error("Location detection is not supported in this browser.");
     if (!window.isSecureContext) return toast.error("Location requires HTTPS or localhost. Open the app on a secure page and try again.");
@@ -10177,10 +10178,7 @@ function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; sta
         <Button onClick={saveStorePin} className="w-full rounded-xl bg-[#155F65]"><Check />Save store pin & radius</Button>
       </div>
       <div className="surface-card min-w-0 space-y-4 rounded-3xl p-5 sm:p-6">
-          {(() => {
-            const vendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
-            return <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>;
-          })()}
+          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
       <div className="grid grid-cols-2 gap-3">
           <ToggleCard icon={Truck} title="Delivery" body="Your own team" checked={vendor.delivery} setChecked={(v) => update({ delivery: v }, "Delivery mode updated")} />
           <ToggleCard icon={ShoppingBag} title="Pickup" body="At your store" checked={vendor.pickup} setChecked={(v) => update({ pickup: v }, "Pickup mode updated")} />
@@ -11523,7 +11521,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
               </span>
                     </label>
         )}
-    <Button onClick={() => void publishAll()} disabled={busy || !readyCount} className="h-12 w-full rounded-xl bg-[#155F65] font-black"><Check />{busy ? "Publishing…" : readyCount ? `Approve & publish ${readyCount} item${readyCount === 1 ? "" : "s"}${incomplete ? ` (${incomplete} incomplete will wait)` : ""}` : "Approve & publish selected catalogue"}</Button>
+    <Button onClick={() => void publishAll()} disabled={busy || !readyCount} className="h-12 w-full rounded-xl bg-[#155F65] font-black"><Check />{busy ? "Saving…" : readyCount ? `${isVendorActivated ? "Approve & publish" : "Save draft"} ${readyCount} item${readyCount === 1 ? "" : "s"}${incomplete ? ` (${incomplete} incomplete will wait)` : ""}` : isVendorActivated ? "Approve & publish selected catalogue" : "Save selected items as drafts"}</Button>
   </DialogContent></Dialog>;
 }
 
@@ -11851,7 +11849,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
 
     setBusy(true);
       try {
-      const active = isVendorActivated;
+      const active = editingProduct ? (isVendorActivated ? editingProduct.active : false) : isVendorActivated;
       let publishedImage = imageUrl || undefined;
       // Only a picture picked from the phone/computer (a data address) needs uploading. A picture the AI drew or improved already has a web address and is kept as it is.
       if (publishedImage?.startsWith("data:") && isLiveSupabaseMode()) publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
@@ -11868,7 +11866,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             unit: effectivePack,
           price,
             stock,
-            active: editingProduct.active,
+            active: isVendorActivated ? editingProduct.active : false,
             calories: nutrition.calories,
             protein: nutrition.protein,
             carbs: nutrition.carbs,

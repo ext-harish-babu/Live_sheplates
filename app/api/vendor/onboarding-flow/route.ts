@@ -20,6 +20,7 @@ import {
   confirmVendorSubscriptionPayment,
   nextMonthFirstIso,
   verifyRazorpayCheckoutSignature,
+  verifyRazorpayPaymentLinkSignature,
 } from "@/lib/vendor-subscription-server";
 import { staffGuard } from "@/lib/staff-guard";
 import { getTransport } from "@/lib/email/transport";
@@ -262,8 +263,21 @@ export async function GET(request: Request) {
   const sanitizedPayments = paymentsList.map((p) =>
     isVerified ? p : { ...p, payment_link_url: null }
   );
+  const nowMs = Date.now();
   const activePaymentLink = isVerified
-    ? sanitizedPayments.find((p) => (p.status === "pending" || p.status === "created") && Boolean(p.payment_link_url)) || null
+    ? sanitizedPayments.find(
+      (p) =>
+        (p.status === "pending" || p.status === "created") &&
+        Boolean(p.payment_link_url) &&
+        (!p.expires_at || new Date(String(p.expires_at)).getTime() > nowMs),
+    ) || null
+    : null;
+  const expiredPaymentLink = isVerified && !activePaymentLink
+    ? sanitizedPayments.find(
+      (p) =>
+        p.status === "expired" ||
+        ((p.status === "pending" || p.status === "created") && Boolean(p.expires_at) && new Date(String(p.expires_at)).getTime() <= nowMs),
+    ) || null
     : null;
   const paidPayment = sanitizedPayments.find((p) => p.status === "paid") || null;
 
@@ -296,6 +310,7 @@ export async function GET(request: Request) {
     activeAgreement,
     payments: sanitizedPayments,
     activePaymentLink,
+    expiredPaymentLink,
     paidPayment,
     lifecycleStage: vendorData
       ? formatLifecycleStage({
@@ -1046,7 +1061,11 @@ export async function POST(request: Request) {
     const secret = process.env.RAZORPAY_KEY_SECRET || "";
     const isSimulatedPayment = razorpayOrderId.startsWith("order_sim_") || paymentLinkId.startsWith("plink_sim_");
     if (secret && !isSimulatedPayment) {
-      if (!razorpaySignature || !verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret)) {
+      const linkRef = String(body.razorpay_payment_link_reference_id || body.payment_reference || "");
+      const linkStatus = String(body.razorpay_payment_link_status || "paid");
+      const validOrderSig = Boolean(razorpayOrderId && razorpaySignature && verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret));
+      const validLinkSig = Boolean(paymentLinkId && linkRef && razorpaySignature && verifyRazorpayPaymentLinkSignature(paymentLinkId, linkRef, linkStatus, razorpayPaymentId, razorpaySignature, secret));
+      if (!validOrderSig && !validLinkSig) {
         return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
       }
     }

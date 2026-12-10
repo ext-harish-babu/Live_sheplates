@@ -887,7 +887,7 @@ export async function loadLiveVendorWorkspaceForOwner(userId: string) {
 export async function loadLiveOperationsWorkspace() {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const [vendors, products, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
+  const [vendors, productsResult, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
     supabase.from("vendors").select("id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
     supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
@@ -896,6 +896,10 @@ export async function loadLiveOperationsWorkspace() {
     supabase.from("marketing_campaigns").select("*").order("created_at", { ascending: false }).limit(100),
     supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").order("created_at", { ascending: true }),
   ]);
+  let products: { data: unknown; error: { message?: string } | null } = productsResult;
+  if (products.error && /hsn_code|gst_rate/i.test(products.error.message || "")) {
+    products = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description").order("created_at", { ascending: false });
+  }
   let vendorRows: LiveVendorRow[];
   if (!vendors.error) {
     vendorRows = (vendors.data || []) as LiveVendorRow[];
