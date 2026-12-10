@@ -31,9 +31,11 @@ test("Compliance documents: every document must be a PDF, in the form, the clien
   assert.doesNotMatch(lib, /pan_number|bank_account_number|bank_ifsc|business_registration_number/);
 });
 
-test("Compliance documents: the form has all seven PDF-only uploads and a preview", () => {
+test("Compliance documents: the form has required PDF-only uploads, dynamic entity docs, no Product Info tab, and a preview", async () => {
   const ui = read("components/vendor-compliance.tsx") + read("lib/vendor-compliance.ts");
-  for (const id of ["fssai-file-input", "pan-file-input", "govid-file-input", "addressproof-file-input", "bank-file-input", "gst-certificate-file-input", "productinfo-file-input"]) assert.ok(ui.includes(id), id);
+  for (const id of ["fssai-file-input", "pan-file-input", "govid-file-input", "addressproof-file-input", "bank-file-input", "gst-certificate-file-input"]) assert.ok(ui.includes(id), id);
+  const c = await load("lib/vendor-compliance.ts");
+  assert.equal(c.COMPLIANCE_DOCS.some((d) => d.key === "product_information"), false, "Product Info standalone tab removed from active UI");
   assert.ok(ui.includes('accept=".pdf,application/pdf"'));
   assert.ok(ui.includes("Strict Document Format Requirement: PDF Only"));
   assert.ok(ui.includes("PdfPreviewDialog"));
@@ -165,4 +167,35 @@ test("Verification resubmission: editing FSSAI doc number persists and reflects 
   assert.match(v3Ui, /fssaiNumber:\s*updatedCertificate/, "updates fssaiNumber in vendor state");
   assert.match(v3Ui, /documentNumber:\s*updatedCertificate/, "updates documents array with new certificate number");
   assert.match(v3Ui, /effectiveFssaiNumber/, "OperationsVerification reads effective FSSAI number from updated documents");
+});
+
+test("Dynamic compliance documents adapt to Business Entity, Premises Ownership, and Representative KYC", async () => {
+  const c = await load("lib/vendor-compliance.ts");
+  // Individual: PAN, Rep ID, Address Proof, Bank Details only (4 required)
+  assert.deepEqual(
+    c.getRequiredComplianceKeys({ businessEntity: "Individual", premisesOwnership: "Owned", gstRegistered: false }),
+    ["pan", "government_id", "address_proof", "bank_details"],
+  );
+  // Private Limited Company + Rented + Authorised Signatory: adds supporting premises proof, COI, MOA, AOA, authority letter
+  assert.deepEqual(
+    c.getRequiredComplianceKeys({
+      businessEntity: "Private Limited Company",
+      premisesOwnership: "Rented / Leased",
+      gstRegistered: true,
+      repDesignation: "Authorised Signatory",
+    }),
+    [
+      "pan",
+      "government_id",
+      "address_proof",
+      "premises_supporting_proof",
+      "bank_details",
+      "entity_incorporation",
+      "entity_moa",
+      "entity_aoa",
+      "rep_authorisation",
+    ],
+  );
+  // Aadhaar must not be the only accepted identity option
+  assert.ok(c.GOV_ID_TYPES.length >= 4 && c.GOV_ID_TYPES[0] !== "Aadhaar Card");
 });

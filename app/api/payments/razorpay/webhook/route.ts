@@ -16,7 +16,15 @@ function validSignature(raw: string, signature: string, secret: string) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-type RzpEvent = { event?: string; payload?: { payment?: { entity?: { id?: string; order_id?: string; amount?: number; currency?: string; status?: string; error_description?: string } }; order?: { entity?: { id?: string; amount_paid?: number } }; refund?: { entity?: { id?: string; payment_id?: string; amount?: number } } } };
+type RzpEvent = {
+  event?: string;
+  payload?: {
+    payment?: { entity?: { id?: string; order_id?: string; amount?: number; currency?: string; status?: string; error_description?: string; notes?: Record<string, string> } };
+    order?: { entity?: { id?: string; amount_paid?: number } };
+    payment_link?: { entity?: { id?: string; reference_id?: string; order_id?: string; amount?: number; amount_paid?: number; status?: string } };
+    refund?: { entity?: { id?: string; payment_id?: string; amount?: number } };
+  };
+};
 
 export async function POST(request: Request) {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
@@ -33,6 +41,51 @@ export async function POST(request: Request) {
   const payment = event.payload?.payment?.entity;
 
   try {
+    if (event.event === "payment_link.paid" && event.payload?.payment_link?.entity?.id) {
+      const pl = event.payload.payment_link.entity;
+      const subResult = await confirmVendorSubscriptionPayment(admin, {
+        paymentLinkId: String(pl.id),
+        razorpayOrderId: pl.order_id || payment?.order_id,
+        razorpayPaymentId: payment?.id || String(pl.id),
+        amountPaise: Number(payment?.amount || pl.amount_paid || pl.amount || 0),
+      });
+      if (subResult.ok) {
+        return NextResponse.json({ ok: true, alreadyPaid: subResult.alreadyPaid, subscriptionPayment: true });
+      }
+      if (subResult.reason === "amount_mismatch") {
+        return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 422 });
+      }
+      return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 200 });
+    }
+    if ((event.event === "payment_link.expired" || event.event === "payment_link.cancelled") && event.payload?.payment_link?.entity?.id) {
+      const plId = event.payload.payment_link.entity.id;
+      const nextStatus = event.event === "payment_link.expired" ? "expired" : "cancelled";
+      const updated = await admin
+        .from("vendor_subscription_payments")
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("payment_link_id", plId)
+        .in("status", ["created", "pending"])
+        .select("vendor_id,user_id")
+        .maybeSingle();
+      if (updated.data?.vendor_id) {
+        await admin
+          .from("vendors")
+          .update({ onboarding_status: "verified_awaiting_payment", updated_at: new Date().toISOString() })
+          .eq("id", updated.data.vendor_id)
+          .eq("onboarding_status", "payment_link_sent");
+      }
+      if (updated.data?.user_id) {
+        await admin.from("notifications").insert({
+          recipient_id: updated.data.user_id,
+          kind: "vendor_payment",
+          title: `Payment link ${nextStatus}`,
+          body: `Your subscription payment link has ${nextStatus}. Please request Operations to send a fresh payment link.`,
+          entity_type: "vendor",
+          entity_id: updated.data.vendor_id || null,
+        }).then(() => null, () => null);
+      }
+      return NextResponse.json({ ok: true, status: nextStatus });
+    }
     if ((event.event === "payment.captured" || event.event === "order.paid") && payment?.id && payment.order_id) {
       const subResult = await confirmVendorSubscriptionPayment(admin, {
         razorpayOrderId: payment.order_id,
@@ -54,6 +107,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, alreadyPaid: result.alreadyPaid });
     }
     if (event.event === "payment.failed" && payment?.order_id) {
+      const subFail = await admin
+        .from("vendor_subscription_payments")
+        .update({
+          status: "failed",
+          failure_reason: payment.error_description || "Payment failed",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("razorpay_order_id", payment.order_id)
+        .in("status", ["created", "pending"])
+        .select("vendor_id,user_id")
+        .maybeSingle();
+      if (subFail.data?.user_id) {
+        await admin.from("notifications").insert({
+          recipient_id: subFail.data.user_id,
+          kind: "vendor_payment",
+          title: "Subscription payment failed",
+          body: payment.error_description || "Your subscription payment could not be completed. Retry using your payment link.",
+          entity_type: "vendor",
+          entity_id: subFail.data.vendor_id || null,
+        }).then(() => null, () => null);
+        return NextResponse.json({ ok: true, subscriptionPaymentFailed: true });
+      }
       const pmt = await admin.from("payments").update({ status: "failed", updated_at: new Date().toISOString() }).eq("provider_reference", payment.order_id).eq("status", "pending").select("order_id, customer_id").maybeSingle();
       if (pmt.data?.order_id) {
         await admin.from("orders").update({ status: "payment_failed", updated_at: new Date().toISOString() }).eq("id", pmt.data.order_id).in("status", ["awaiting_payment", "awarded"]);

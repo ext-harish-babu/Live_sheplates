@@ -10,9 +10,14 @@ import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, COMPLIANCE_DOCS, GOV_ID_TYPES, GSTIN_PATTERN, isRequiredCompliance, VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
-  complianceFieldProblems, fssaiFieldProblem, getComplianceDocProblems, pdfProblem, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocument,
+  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, GOV_ID_TYPES, GSTIN_PATTERN,
+  LLP_ENTITY_PROOF_TYPES, OWNED_ADDRESS_PROOF_TYPES, PARTNERSHIP_ENTITY_PROOF_TYPES,
+  RENTED_ADDRESS_PROOF_TYPES, SHARED_ADDRESS_PROOF_TYPES, SOLE_PROP_ENTITY_PROOF_TYPES,
+  VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
+  fssaiFieldProblem, getComplianceDocProblems, getComplianceDocSpecs, isRequiredCompliance, maskNumber, pdfProblem, validatePdfDocument,
+  type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
+import { FSSAI_LICENCE_TYPES } from "@/lib/vendor-onboarding-config";
 
 const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
@@ -136,6 +141,17 @@ export type ComplianceStepProps = {
   fssai: string; setFssai: (value: string) => void;
   expiry: string; setExpiry: (value: string) => void; minExpiry: string;
   certificate: File | null; setCertificate: (file: File | null) => void;
+  fssaiLicenceType?: string; setFssaiLicenceType?: (value: string) => void;
+  fssaiBusinessName?: string; setFssaiBusinessName?: (value: string) => void;
+  fssaiPremisesAddress?: string; setFssaiPremisesAddress?: (value: string) => void;
+  fssaiFoodActivity?: string; setFssaiFoodActivity?: (value: string) => void;
+  gstRegistered?: boolean; setGstRegistered?: (value: boolean) => void;
+  gstUnregisteredDeclaration?: boolean; setGstUnregisteredDeclaration?: (value: boolean) => void;
+  gstEnrolmentEligible?: boolean; setGstEnrolmentEligible?: (value: boolean) => void;
+  gstEnrolmentNumber?: string; setGstEnrolmentNumber?: (value: string) => void;
+  businessEntity?: string;
+  premisesOwnership?: string;
+  repDesignation?: string;
   fields: ComplianceFields; setField: <K extends keyof ComplianceFields>(key: K, value: ComplianceFields[K]) => void;
   files: Partial<Record<OptionalComplianceKey, File | null>>; setFile: (key: OptionalComplianceKey, file: File | null) => void;
   fssaiError?: string;
@@ -152,10 +168,37 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const [preview, setPreview] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [activeDocKey, setActiveDocKey] = useState<OptionalComplianceKey>("pan");
   useEffect(() => { if (p.openDoc) setActiveDocKey(p.openDoc.key); }, [p.openDoc]);
-  const [gstRegistered, setGstRegistered] = useState(() => Boolean(p.files.business_details && p.fields.businessRegType === "GSTIN Certificate"));
+  const [localGstRegistered, setLocalGstRegistered] = useState(() => Boolean(p.files.business_details && p.fields.businessRegType === "GSTIN Certificate"));
+  const gstRegistered = p.gstRegistered ?? localGstRegistered;
+  const setGstRegistered = p.setGstRegistered ?? setLocalGstRegistered;
+  const [localUnregDecl, setLocalUnregDecl] = useState(false);
+  const gstUnregisteredDeclaration = p.gstUnregisteredDeclaration ?? localUnregDecl;
+  const setGstUnregisteredDeclaration = p.setGstUnregisteredDeclaration ?? setLocalUnregDecl;
+  const [localEcoEligible, setLocalEcoEligible] = useState(false);
+  const gstEnrolmentEligible = p.gstEnrolmentEligible ?? localEcoEligible;
+  const setGstEnrolmentEligible = p.setGstEnrolmentEligible ?? setLocalEcoEligible;
+  const [localEcoNumber, setLocalEcoNumber] = useState("");
+  const gstEnrolmentNumber = p.gstEnrolmentNumber ?? localEcoNumber;
+  const setGstEnrolmentNumber = p.setGstEnrolmentNumber ?? setLocalEcoNumber;
+
+  const useGstForSoleProp = p.businessEntity === "Sole Proprietorship" && gstRegistered && p.fields.entityProofType === "GST Registration Certificate" && Boolean(p.files.business_details);
+  const complianceContext: ComplianceRequirementContext = {
+    businessEntity: p.businessEntity,
+    gstRegistered,
+    premisesOwnership: p.premisesOwnership,
+    repDesignation: p.repDesignation,
+    useGstCertForSoleProp: useGstForSoleProp,
+  };
+  const docSpecs = getComplianceDocSpecs(complianceContext);
+  useEffect(() => {
+    if (!docSpecs.some((d) => d.key === activeDocKey)) {
+      setActiveDocKey(docSpecs[0]?.key || "pan");
+    }
+  }, [docSpecs, activeDocKey]);
+
   useEffect(() => () => { if (preview?.url.startsWith("blob:")) URL.revokeObjectURL(preview.url); }, [preview]);
   const openPreview = (file: File, title: string) => setPreview({ title, fileName: file.name, url: URL.createObjectURL(file) });
-  const requiredDocs = COMPLIANCE_DOCS.filter((doc) => isRequiredCompliance(doc.key));
+  const requiredDocs = docSpecs.filter((doc) => isRequiredCompliance(doc.key, complianceContext));
   const uploaded = requiredDocs.filter((doc) => p.files[doc.key]).length;
 
   const select = (id: string, value: string, options: readonly string[], onChange: (value: string) => void) => <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className={fieldInput}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select>;
@@ -194,6 +237,12 @@ export function ComplianceStep(p: ComplianceStepProps) {
         case "business_details":
           el = document.getElementById("business-reg-input");
           break;
+        case "entity_proof":
+          el = document.getElementById("entity-proof-ref-input");
+          break;
+        case "entity_incorporation":
+          el = document.getElementById("entity-incorp-number-input");
+          break;
         case "product_information":
           el = document.getElementById("productinfo-title-input");
           break;
@@ -213,28 +262,43 @@ export function ComplianceStep(p: ComplianceStepProps) {
     setActiveDocKey(targetKey);
 }
 
+  const addressTypeChoices = p.premisesOwnership === "Rented / Leased"
+    ? RENTED_ADDRESS_PROOF_TYPES
+    : p.premisesOwnership === "Other / Third-party or Shared Premises"
+      ? SHARED_ADDRESS_PROOF_TYPES
+      : p.premisesOwnership === "Owned"
+        ? OWNED_ADDRESS_PROOF_TYPES
+        : ADDRESS_PROOF_TYPES;
+
+  const entityProofChoices = p.businessEntity === "Partnership Firm"
+    ? PARTNERSHIP_ENTITY_PROOF_TYPES
+    : p.businessEntity === "LLP"
+      ? LLP_ENTITY_PROOF_TYPES
+      : SOLE_PROP_ENTITY_PROOF_TYPES;
+
   const body: Record<OptionalComplianceKey, ReactNode> = {
     pan: (
-      <Labelled label="PAN Number" htmlFor="pan-number-input">
+      <Labelled label={p.businessEntity ? `${p.businessEntity} · Supplier PAN Number` : "PAN Number"} htmlFor="pan-number-input">
         {text("pan-number-input", p.fields.panNumber, (v) => p.setField("panNumber", v.toUpperCase()), "ABCDE1234F", { maxLength: 10 })}
+        <p className="mt-1 text-[11px] text-stone-500">Supplier PAN for business/tax constitution (kept separate from representative personal KYC).</p>
         {err(docProblems.find((m) => m.includes("PAN")))}
-        </Labelled>
+      </Labelled>
     ),
     government_id: (
       <div className="grid gap-3 sm:grid-cols-2">
-        <Labelled label="ID Type" htmlFor="govid-type-input">
+        <Labelled label="Authorised Representative ID Type" htmlFor="govid-type-input">
           {select("govid-type-input", p.fields.govIdType, GOV_ID_TYPES, (v) => p.setField("govIdType", v))}
         </Labelled>
         <Labelled label="ID Number" htmlFor="govid-number-input">
-          {text("govid-number-input", p.fields.govIdNumber, (v) => p.setField("govIdNumber", v), "e.g. 1234 5678 9012")}
-          {err(docProblems.find((m) => m.includes("Aadhaar") || m.includes("Passport") || m.includes("Voter") || m.includes("Driving") || m.includes("number for the attached")))}
+          {text("govid-number-input", p.fields.govIdNumber, (v) => p.setField("govIdNumber", v), p.fields.govIdType === "PAN Card (Personal KYC)" ? "ABCDE1234F" : "Enter ID number")}
+          {err(docProblems.find((m) => m.includes("Aadhaar") || m.includes("PAN") || m.includes("Passport") || m.includes("Voter") || m.includes("Driving") || m.includes("number for the attached")))}
         </Labelled>
-        </div>
+      </div>
     ),
     address_proof: (
       <div className="grid gap-3 sm:grid-cols-2">
         <Labelled label="Document Type" htmlFor="addressproof-type-input">
-          {select("addressproof-type-input", p.fields.addressProofType, ADDRESS_PROOF_TYPES, (v) => p.setField("addressProofType", v))}
+          {select("addressproof-type-input", (addressTypeChoices as readonly string[]).includes(p.fields.addressProofType) ? p.fields.addressProofType : addressTypeChoices[0], addressTypeChoices, (v) => p.setField("addressProofType", v))}
         </Labelled>
         <Labelled
           label={
@@ -244,40 +308,54 @@ export function ComplianceStep(p: ComplianceStepProps) {
               ? "Consumer / CA Number"
               : p.fields.addressProofType === "Water Bill"
               ? "Connection / Consumer Number"
-              : p.fields.addressProofType === "Rent Agreement"
+              : /Rent|Lease/i.test(p.fields.addressProofType)
               ? "Agreement / Registration Ref"
               : p.fields.addressProofType === "Property Tax Receipt"
               ? "Assessment / Receipt Number"
               : "Bill / Doc Ref"
-}
+          }
           htmlFor="addressproof-ref-input"
-              >
+        >
           {text(
             "addressproof-ref-input",
             p.fields.addressProofRef,
             (v) => {
               if (p.fields.addressProofType === "Aadhaar Card") {
                 p.setField("addressProofRef", v.replace(/[^\d ]/g, ""));
-          } else {
+              } else {
                 p.setField("addressProofRef", v);
-}
+              }
             },
             p.fields.addressProofType === "Aadhaar Card"
-              ? "12-digit Aadhaar number (e.g. 1234 5678 9012)"
-              : p.fields.addressProofType === "Electricity Bill"
-              ? "e.g. Consumer # 100234567"
-              : p.fields.addressProofType === "Water Bill"
-              ? "e.g. Connection # 894521"
-              : p.fields.addressProofType === "Rent Agreement"
-              ? "e.g. Agreement # 2024/789"
-              : "e.g. Tax Assessment # 45210",
+              ? "12-digit Aadhaar number"
+              : "Enter document reference / consumer #",
             p.fields.addressProofType === "Aadhaar Card"
               ? { maxLength: 14, inputMode: "numeric" }
-              : { maxLength: 30 }
-                        )}
+              : { maxLength: 35 }
+          )}
           {err(docProblems[0])}
         </Labelled>
-        </div>
+        {p.premisesOwnership === "Owned" && (
+          <>
+            <Labelled label="Name appearing on address document (if different)" htmlFor="premises-owner-name">
+              {text("premises-owner-name", p.fields.premisesOwnerName || "", (v) => p.setField("premisesOwnerName", v), "Owner name on bill / receipt")}
+            </Labelled>
+            <Labelled label="Relationship to vendor / entity (if different)" htmlFor="premises-owner-relation">
+              {text("premises-owner-relation", p.fields.premisesOwnerRelation || "", (v) => p.setField("premisesOwnerRelation", v), "e.g. Self / Spouse / Director")}
+            </Labelled>
+          </>
+        )}
+      </div>
+    ),
+    premises_supporting_proof: (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labelled label="Supporting Proof Type" htmlFor="premises-supporting-type">
+          {select("premises-supporting-type", p.fields.premisesSupportingType || "Electricity Bill", ["Electricity Bill", "Water Bill", "Property Tax Receipt", "Owner / Operator Consent Letter"], (v) => p.setField("premisesSupportingType", v))}
+        </Labelled>
+        <Labelled label="Reference / Owner Name" htmlFor="premises-supporting-ref">
+          {text("premises-supporting-ref", p.fields.premisesSupportingRef || "", (v) => p.setField("premisesSupportingRef", v), "Consumer # or Owner name")}
+        </Labelled>
+      </div>
     ),
     bank_details: (
       <div className="grid gap-3 sm:grid-cols-2">
@@ -293,9 +371,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
           <Labelled label="IFSC Code" htmlFor="bank-ifsc-input">
             {text("bank-ifsc-input", p.fields.bankIfsc, (v) => p.setField("bankIfsc", v.toUpperCase()), "e.g. HDFC0001234", { maxLength: 11 })}
             {err(docProblems.find((m) => m.includes("IFSC") || m.includes("both the bank account")))}
-        </Labelled>
+          </Labelled>
         </div>
-        </div>
+      </div>
     ),
     business_details: (
       <div className="grid gap-3 sm:grid-cols-2">
@@ -306,15 +384,43 @@ export function ComplianceStep(p: ComplianceStepProps) {
           {text("business-reg-input", p.fields.businessRegNumber, (v) => p.setField("businessRegNumber", v.toUpperCase()), "Registration Number")}
           {err(docProblems.find((m) => m.includes("GSTIN") || m.includes("business registration") || m.includes("registration number")))}
         </Labelled>
-        </div>
+      </div>
+    ),
+    entity_proof: (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labelled label="Entity Document Type" htmlFor="entity-proof-type-input">
+          {select("entity-proof-type-input", (entityProofChoices as readonly string[]).includes(p.fields.entityProofType || "") ? (p.fields.entityProofType || entityProofChoices[0]) : entityProofChoices[0], entityProofChoices, (v) => p.setField("entityProofType", v))}
+        </Labelled>
+        <Labelled label="Registration / Reference Number" htmlFor="entity-proof-ref-input">
+          {text("entity-proof-ref-input", p.fields.entityProofRef || "", (v) => p.setField("entityProofRef", v.toUpperCase()), "e.g. UDYAM-TN-00-0000001 or Reg No.")}
+          {err(docProblems[0])}
+        </Labelled>
+      </div>
+    ),
+    entity_incorporation: (
+      <Labelled label="CIN / Certificate of Incorporation Number" htmlFor="entity-incorp-number-input">
+        {text("entity-incorp-number-input", p.fields.incorporationNumber || "", (v) => p.setField("incorporationNumber", v.toUpperCase()), "e.g. U12345TN2024PTC000001")}
+        {err(docProblems[0])}
+      </Labelled>
+    ),
+    entity_moa: (
+      <p className="text-xs text-stone-600">Attach the signed Memorandum of Association (MOA) PDF below.</p>
+    ),
+    entity_aoa: (
+      <p className="text-xs text-stone-600">Attach the signed Articles of Association (AOA) PDF below.</p>
+    ),
+    rep_authorisation: (
+      <Labelled label="Board Resolution / Authorisation Reference (optional)" htmlFor="rep-auth-ref">
+        {text("rep-auth-ref", p.fields.repAuthRef || "", (v) => p.setField("repAuthRef", v), "Resolution date or ref number")}
+      </Labelled>
     ),
     product_information: (
       <Labelled label="Catalogue / Menu Name" htmlFor="productinfo-title-input">
         {text("productinfo-title-input", p.fields.productInfoTitle, (v) => p.setField("productInfoTitle", v), "e.g. Signature Meals & Daily Specials Menu")}
         {err(docProblems.find((m) => m.includes("catalogue") || m.includes("menu")))}
-        </Labelled>
+      </Labelled>
     ),
-    };
+  };
 
   return <div className="mt-7 space-y-6">
     <div className="flex items-start gap-3 rounded-2xl border border-[#C5E3E4] bg-[#EAF4F2] p-4 text-xs font-semibold text-[#202827]">
@@ -336,6 +442,26 @@ export function ComplianceStep(p: ComplianceStepProps) {
           <input id="fssai-expiry-input" ref={p.expiryInputRef} type="date" min={p.minExpiry} value={p.expiry} onChange={(event) => p.setExpiry(event.target.value)} className={fieldInput} />
           {err(p.expiryError)}
         </Labelled>
+        {p.setFssaiLicenceType && (
+          <Labelled label="Registration / Licence Type" htmlFor="fssai-licence-type-input">
+            {select("fssai-licence-type-input", p.fssaiLicenceType || FSSAI_LICENCE_TYPES[0], FSSAI_LICENCE_TYPES, p.setFssaiLicenceType)}
+          </Labelled>
+        )}
+        {p.setFssaiFoodActivity && (
+          <Labelled label="Food Business Activity" htmlFor="fssai-food-activity-input">
+            {text("fssai-food-activity-input", p.fssaiFoodActivity || "", p.setFssaiFoodActivity, "e.g. Home Kitchen / Prepared Meals / Bakery / Retail Food")}
+          </Labelled>
+        )}
+        {p.setFssaiBusinessName && (
+          <Labelled label="FSSAI Registered Business Name" htmlFor="fssai-business-name-input">
+            {text("fssai-business-name-input", p.fssaiBusinessName || "", p.setFssaiBusinessName, "Exact name printed on FSSAI certificate")}
+          </Labelled>
+        )}
+        {p.setFssaiPremisesAddress && (
+          <Labelled label="FSSAI Registered Premises Address" htmlFor="fssai-premises-address-input">
+            {text("fssai-premises-address-input", p.fssaiPremisesAddress || "", p.setFssaiPremisesAddress, "Exact address printed on FSSAI certificate")}
+          </Labelled>
+        )}
         <div className="md:col-span-2">
           <PdfUpload inputId="fssai-file-input" label="Food Safety Certificate" file={p.certificate} setFile={p.setCertificate} uploadLabel="Upload FSSAI certificate PDF" onPreview={openPreview} previewTitle="Food Safety Certificate (FSSAI)" />
           {err(p.certificateError)}
@@ -344,7 +470,11 @@ export function ComplianceStep(p: ComplianceStepProps) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-black uppercase tracking-[.12em] text-stone-600">Are you GST-registered?</p>
-              <p className="text-xs text-stone-500">If yes, upload your GST registration certificate PDF.</p>
+              <p className="text-xs text-stone-500">
+                {gstRegistered
+                  ? "GSTIN and GST Registration Certificate are mandatory, along with your supplier PAN."
+                  : "GSTIN is not required. Complete the unregistered declaration and supplier PAN below."}
+              </p>
             </div>
             <div className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-1" role="group" aria-label="Are you GST-registered?">
               <button
@@ -374,9 +504,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
               </button>
             </div>
           </div>
-          {gstRegistered && (
+          {gstRegistered ? (
             <div className="space-y-3 rounded-2xl border border-[#C5E3E4] bg-[#F7FAFA] p-4">
-              <Labelled label="GSTIN Number" htmlFor="gst-number-input">
+              <Labelled label="GSTIN Number *" htmlFor="gst-number-input">
                 {text("gst-number-input", p.fields.businessRegNumber, (v) => { p.setField("businessRegType", "GSTIN Certificate"); p.setField("businessRegNumber", v.toUpperCase()); }, "15-character GSTIN (e.g. 29ABCDE1234F1Z5)", { maxLength: 15 })}
                 {err(p.fields.businessRegNumber.trim() && !GSTIN_PATTERN.test(p.fields.businessRegNumber.trim()) ? "Enter a valid 15-character GSTIN (for example 29ABCDE1234F1Z5)." : p.files.business_details && !p.fields.businessRegNumber.trim() ? "Enter the 15-character GSTIN for the attached GST certificate." : null)}
               </Labelled>
@@ -395,6 +525,41 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 />
               </div>
             </div>
+          ) : (
+            <div className="space-y-3 rounded-2xl border border-stone-200 bg-stone-50 p-4">
+              <label className="flex items-start gap-2.5 text-xs font-semibold text-stone-700 cursor-pointer">
+                <input
+                  id="gst-unregistered-declaration"
+                  type="checkbox"
+                  checked={gstUnregisteredDeclaration}
+                  onChange={(e) => setGstUnregisteredDeclaration(e.target.checked)}
+                  className="mt-0.5 size-4 rounded accent-[#155F65]"
+                />
+                <span>
+                  <b>Unregistered-status declaration:</b> I confirm that this business is not currently registered under GST and does not require mandatory GSTIN registration for the supplied items.
+                </span>
+              </label>
+              <label className="flex items-start gap-2.5 text-xs text-stone-600 cursor-pointer border-t border-stone-200 pt-2.5">
+                <input
+                  id="gst-enrolment-eligible-checkbox"
+                  type="checkbox"
+                  checked={gstEnrolmentEligible}
+                  onChange={(e) => {
+                    setGstEnrolmentEligible(e.target.checked);
+                    if (!e.target.checked) setGstEnrolmentNumber("");
+                  }}
+                  className="mt-0.5 size-4 rounded accent-[#155F65]"
+                />
+                <span>
+                  I am an eligible unregistered supplier of <b>goods</b> through an E-Commerce Operator (special ECO goods enrolment route; not applicable for restaurant services).
+                </span>
+              </label>
+              {gstEnrolmentEligible && (
+                <Labelled label="GST Enrolment Number (Special ECO Goods Route)" htmlFor="gst-enrolment-number-input">
+                  {text("gst-enrolment-number-input", gstEnrolmentNumber, (v) => setGstEnrolmentNumber(v.toUpperCase()), "Enter ECO GST Enrolment ID", { maxLength: 20 })}
+                </Labelled>
+              )}
+            </div>
           )}
         </div>
         </div>
@@ -404,9 +569,11 @@ export function ComplianceStep(p: ComplianceStepProps) {
       <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-stone-100 pb-3">
         <div>
           <h3 className="text-sm font-black text-[#202827]">
-            Identity, address and bank documents <span className="font-semibold text-stone-500">(PAN, ID, address and bank proof are required; the catalogue is optional)</span>
+            Entity, KYC, address and bank documents
           </h3>
-          <p className="mt-0.5 text-xs text-stone-500">Select a document from the dropdown below to fill details and attach your PDF.</p>
+          <p className="mt-0.5 text-xs text-stone-500">
+            Required documents adapt dynamically to {p.businessEntity || "your entity type"} and {p.premisesOwnership || "premises ownership"}.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-bold text-[#155F65]">
@@ -429,12 +596,12 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 onChange={(e) => handleSelectDoc(e.target.value as OptionalComplianceKey)}
                 className="h-11 w-full rounded-xl border border-stone-300 bg-white px-3.5 pr-8 text-sm font-bold text-[#202827] outline-none transition focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10"
               >
-                {COMPLIANCE_DOCS.map((doc) => {
+                {docSpecs.map((doc) => {
                   const hasFile = Boolean(p.files[doc.key]);
                   const hasDocError = getDocProblems(doc.key).length > 0;
                   return (
                     <option key={doc.key} value={doc.key}>
-{doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : isRequiredCompliance(doc.key) ? "— (Required)" : "— (Optional)"} {hasDocError ? "⚠️ (Errors)" : ""}
+{doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : isRequiredCompliance(doc.key, complianceContext) ? "— (Required)" : "— (Optional)"} {hasDocError ? "⚠️ (Errors)" : ""}
                     </option>
                   );
                 })}
@@ -443,7 +610,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
         </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-                {COMPLIANCE_DOCS.map((doc) => {
+                {docSpecs.map((doc) => {
               const isSelected = activeDocKey === doc.key;
                   const hasFile = Boolean(p.files[doc.key]);
                   const hasDocError = getDocProblems(doc.key).length > 0;
@@ -462,7 +629,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                       : "bg-white text-stone-600 border border-stone-200 hover:bg-stone-50"
                   }`}
               >
-                  <span>{doc.short}{isRequiredCompliance(doc.key) ? " *" : ""}</span>
+                  <span>{doc.short}{isRequiredCompliance(doc.key, complianceContext) ? " *" : ""}</span>
                   {hasFile && <Check className="size-3 text-emerald-600" />}
                   {hasDocError && <span className="size-1.5 rounded-full bg-rose-500" />}
                 </button>
@@ -472,10 +639,10 @@ export function ComplianceStep(p: ComplianceStepProps) {
         </div>
 
         <div>
-          {COMPLIANCE_DOCS.map((doc, idx) => {
+          {docSpecs.map((doc, idx) => {
             const isActive = doc.key === activeDocKey;
-            const prevDoc = idx > 0 ? COMPLIANCE_DOCS[idx - 1] : null;
-            const nextDoc = idx < COMPLIANCE_DOCS.length - 1 ? COMPLIANCE_DOCS[idx + 1] : null;
+            const prevDoc = idx > 0 ? docSpecs[idx - 1] : null;
+            const nextDoc = idx < docSpecs.length - 1 ? docSpecs[idx + 1] : null;
 
                   return (
               <article
@@ -501,7 +668,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
         </div>
         </div>
                   <span className="flex shrink-0 items-center gap-1.5">
-                    {isRequiredCompliance(doc.key) && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-black text-red-700">Required</span>}
+                    {isRequiredCompliance(doc.key, complianceContext) && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-black text-red-700">Required</span>}
                     <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">PDF only</span>
           </span>
         </div>
@@ -569,11 +736,13 @@ export function ComplianceStep(p: ComplianceStepProps) {
 }
 
 /** Operations / Super Admin: the documents a vendor submitted, each openable as a real PDF (a short-lived private link). */
-export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selectable = false }: {
+export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selectable = false, onReviewDoc, maskSensitive = false }: {
   vendor: { documents?: VendorComplianceDocument[]; certificateName?: string; fssaiNumber?: string; expiryDate?: string };
   checkedKeys?: Set<string>;
   onToggleDoc?: (key: string) => void;
   selectable?: boolean;
+  onReviewDoc?: (doc: VendorComplianceDocument, status: "uploaded" | "under_review" | "verified" | "rejected") => void;
+  maskSensitive?: boolean;
 }) {
   const [open, setOpen] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [busyId, setBusyId] = useState("");
@@ -603,22 +772,45 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
     {activeDocs.length ? <div className="grid gap-2 sm:grid-cols-2">{activeDocs.map((doc, index) => {
       const key = doc.id || `${doc.documentType}-${index}`;
       const isChecked = checkedKeys?.has(key) ?? false;
-      return <div key={key} className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${isChecked ? "border-[#155F65] bg-[#EAF4F2]/50" : "border-stone-200 bg-[#F7FAFA]"}`}>
-        <div className="flex min-w-0 items-start gap-2">
-          {selectable && (
-            <input
-              type="checkbox"
-              id={`check-doc-${key}`}
-              aria-label={`Verify ${doc.title}`}
-              checked={isChecked}
-              onChange={() => onToggleDoc?.(key)}
-              className="mt-0.5 size-4 rounded border-stone-300 text-[#155F65] accent-[#155F65] cursor-pointer"
-                  />
-                        )}
-          <div className="min-w-0"><div className="flex items-center gap-1.5"><span className="rounded bg-red-100 px-1 font-mono text-[10px] font-black text-red-700">PDF</span><label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202827] ${selectable ? "cursor-pointer" : ""}`}>{doc.title}</label></div>{doc.documentNumber && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-600">{doc.documentNumber}</div>}{doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}{doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}</div>
+      const docStatus = doc.documentStatus || (doc.verificationStatus === "verified" ? "verified" : doc.verificationStatus === "rejected" ? "rejected" : doc.verificationStatus === "under_review" ? "under_review" : "uploaded");
+      const statusPill = docStatus === "verified" ? "bg-emerald-100 text-emerald-800" : docStatus === "rejected" ? "bg-rose-100 text-rose-800" : docStatus === "under_review" ? "bg-sky-100 text-sky-800" : "bg-stone-200 text-stone-700";
+      const statusText = docStatus === "under_review" ? "Under Review" : docStatus === "verified" ? "Verified" : docStatus === "rejected" ? "Rejected" : "Uploaded";
+      const shownNum = doc.documentNumber ? (maskSensitive && ["pan", "government_id", "bank_details"].includes(doc.documentType) ? maskNumber(doc.documentNumber) : doc.documentNumber) : undefined;
+      return <div key={key} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[#155F65] bg-[#EAF4F2]/50" : "border-stone-200 bg-[#F7FAFA]"}`}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-2">
+            {selectable && (
+              <input
+                type="checkbox"
+                id={`check-doc-${key}`}
+                aria-label={`Verify ${doc.title}`}
+                checked={isChecked || docStatus === "verified"}
+                onChange={() => onToggleDoc?.(key)}
+                className="mt-0.5 size-4 rounded border-stone-300 text-[#155F65] accent-[#155F65] cursor-pointer"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-red-100 px-1 font-mono text-[10px] font-black text-red-700">PDF</span>
+                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202827] ${selectable ? "cursor-pointer" : ""}`}>{doc.title}</label>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusPill}`}>{statusText}</span>
+              </div>
+              {shownNum && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-600">{shownNum}</div>}
+              {doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}
+              {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
+              {doc.reviewRemark && <div className="mt-1 rounded bg-rose-100/80 px-2 py-1 text-[10px] font-semibold text-rose-800">Remark: {doc.reviewRemark}</div>}
+            </div>
+          </div>
+          <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold"><Eye className="size-3.5 text-[#155F65]" />{busyId === key ? "Opening…" : "Inspect"}</Button>
         </div>
-        <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold"><Eye className="size-3.5 text-[#155F65]" />{busyId === key ? "Opening…" : "Inspect"}</Button>
-  </div>;
+        {onReviewDoc && doc.id && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-stone-200/70 pt-2">
+            <button type="button" onClick={() => onReviewDoc(doc, "under_review")} className="rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-50">Under Review</button>
+            <button type="button" onClick={() => onReviewDoc(doc, "verified")} className="rounded-lg bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700">Verify</button>
+            <button type="button" onClick={() => onReviewDoc(doc, "rejected")} className="rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-50">Reject</button>
+          </div>
+        )}
+      </div>;
     })}</div> : <p className="text-xs text-stone-500">No documents on record for this vendor{vendor.certificateName ? ` besides the certificate file (${vendor.certificateName})` : ""}.</p>}
 
     {historyDocs.length > 0 && (

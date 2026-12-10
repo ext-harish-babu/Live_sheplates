@@ -136,3 +136,29 @@ test("Clear all products functionality: vendors can remove all products at once 
   assert.match(v3Ui, /Clear draft rows/, "provides Clear draft rows in BulkCatalogDialog");
   assert.match(v3Ui, /Replace existing catalogue/, "provides Replace existing catalogue option in BulkCatalogDialog");
 });
+
+test("Product HSN Code and GST Rate (%) rules for GST-registered vs unregistered vendors", async () => {
+  const { readCatalogueText, rowProblems, validateProductGstFields } = await load();
+  // GST-registered: both HSN Code and GST Rate (%) are mandatory (0% allowed)
+  assert.equal(validateProductGstFields({ gstRegistered: true, hsnCode: "", gstRate: null }).ok, false);
+  assert.equal(validateProductGstFields({ gstRegistered: true, hsnCode: "2106", gstRate: null }).ok, false);
+  const zeroGst = validateProductGstFields({ gstRegistered: true, hsnCode: "0407", gstRate: 0 });
+  assert.equal(zeroGst.ok, true);
+  assert.equal(zeroGst.hsnCode, "0407");
+  assert.equal(zeroGst.gstRate, 0);
+
+  // GST-unregistered: optional, omitted values stored as null
+  const unregOmitted = validateProductGstFields({ gstRegistered: false, hsnCode: "", gstRate: "" });
+  assert.equal(unregOmitted.ok, true);
+  assert.equal(unregOmitted.hsnCode, null);
+  assert.equal(unregOmitted.gstRate, null);
+
+  // CSV parsing preserves explicit 0% GST and omits optional blanks as null
+  const parsed = readCatalogueText("Name,Category,Pack,Price,Stock,HSN Code,GST Rate (%)\nCurd,Milk & dairy,500 ml,45,10,0403,0\nRice,Rice & staples,1 kg,80,20,,\n", opts);
+  assert.equal(parsed.rows[0].hsnCode, "0403");
+  assert.equal(parsed.rows[0].gstRate, 0);
+  assert.equal(parsed.rows[1].hsnCode, undefined);
+  assert.equal(parsed.rows[1].gstRate, null);
+  assert.ok(rowProblems(parsed.rows[1], { gstRegistered: false }).length === 0);
+  assert.ok(rowProblems(parsed.rows[1], { gstRegistered: true }).length >= 2);
+});

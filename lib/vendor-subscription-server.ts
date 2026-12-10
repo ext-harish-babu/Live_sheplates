@@ -28,7 +28,8 @@ export function nextMonthFirstIso(): string {
 export async function confirmVendorSubscriptionPayment(
   admin: SupabaseClient,
   input: {
-    razorpayOrderId: string;
+    razorpayOrderId?: string;
+    paymentLinkId?: string;
     razorpayPaymentId: string;
     amountPaise?: number;
   },
@@ -38,11 +39,12 @@ export async function confirmVendorSubscriptionPayment(
   reason?: string;
   payment?: Record<string, unknown>;
 }> {
-  const { data: paymentRow, error: fetchErr } = await admin
-    .from("vendor_subscription_payments")
-    .select("*")
-    .eq("razorpay_order_id", input.razorpayOrderId)
-    .maybeSingle();
+  const query = admin.from("vendor_subscription_payments").select("*");
+  const { data: paymentRow, error: fetchErr } = input.paymentLinkId
+    ? await query.eq("payment_link_id", input.paymentLinkId).maybeSingle()
+    : input.razorpayOrderId
+      ? await query.eq("razorpay_order_id", input.razorpayOrderId).maybeSingle()
+      : { data: null, error: new Error("Missing identifier") };
 
   if (fetchErr || !paymentRow) {
     return { ok: false, reason: "payment_not_found" };
@@ -50,6 +52,9 @@ export async function confirmVendorSubscriptionPayment(
 
   if (paymentRow.status === "paid") {
     return { ok: true, alreadyPaid: true, payment: paymentRow as Record<string, unknown> };
+  }
+  if (paymentRow.status === "expired" || paymentRow.status === "cancelled") {
+    return { ok: false, reason: `payment_${paymentRow.status}` };
   }
 
   if (input.amountPaise && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
@@ -66,7 +71,7 @@ export async function confirmVendorSubscriptionPayment(
       updated_at: paidAt,
     })
     .eq("id", paymentRow.id)
-    .eq("status", "created")
+    .in("status", ["created", "pending"])
     .select("*")
     .maybeSingle();
 
@@ -95,13 +100,16 @@ export async function confirmVendorSubscriptionPayment(
   const userId = String(paymentRow.user_id);
 
   if (vendorId && changeType === "onboarding") {
+    // Payment confirmation MUST NOT automatically activate the vendor or open the shop.
     await admin
       .from("vendors")
       .update({
         plan_id: planLookup.data?.id || undefined,
         billing_status: "paid",
-        onboarding_status: "under_review",
-        verification_status: "submitted",
+        onboarding_status: "payment_confirmed_awaiting_activation",
+        operational_status: "inactive",
+        marketplace_visible: false,
+        store_open_today: false,
         updated_at: paidAt,
       })
       .eq("id", vendorId);
@@ -119,8 +127,28 @@ export async function confirmVendorSubscriptionPayment(
   if (changeType === "onboarding") {
     await admin
       .from("vendor_onboarding_drafts")
-      .update({ onboarding_status: "under_review", updated_at: paidAt })
+      .update({ onboarding_status: "payment_confirmed_awaiting_activation", updated_at: paidAt })
       .eq("user_id", userId);
+
+    if (vendorId) {
+      const [{ data: vInfo }, { data: opsStaff }] = await Promise.all([
+        admin.from("vendors").select("name").eq("id", vendorId).maybeSingle(),
+        admin.from("profiles").select("id").in("role", ["operations", "admin"]),
+      ]);
+      const vName = vInfo?.name || "A vendor";
+      if (opsStaff?.length) {
+        await admin.from("notifications").insert(
+          opsStaff.map((staff) => ({
+            recipient_id: staff.id,
+            kind: "vendor_payment_confirmed",
+            title: "Subscription payment confirmed — Ready for activation",
+            body: `${vName} completed ₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)} subscription payment (${limits.name}). Review & activate in Vendor Verification.`,
+            entity_type: "vendor",
+            entity_id: vendorId,
+          })),
+        ).then(() => null, () => null);
+      }
+    }
   }
 
   let agreementVersion = "1.0";
