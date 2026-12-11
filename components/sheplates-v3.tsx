@@ -11478,9 +11478,9 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
             method: "POST",
             signal: controller.signal,
             headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            body: JSON.stringify({ imageDataUrl, defaultCategory }),
+            body: JSON.stringify({ imageDataUrl, fileName: file.name, defaultCategory }),
           }).finally(() => window.clearTimeout(timer));
-          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
+          const json = await response.json().catch(() => ({})) as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
           if (!response.ok) return toast.error(json.error || "Could not read products from that handwritten document.");
           list = (json.items || [])
             .map((item) => {

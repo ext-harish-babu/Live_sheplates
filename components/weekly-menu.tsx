@@ -8,10 +8,11 @@ import { FoodTypeMark } from "@/components/food-type-mark";
 import { errorMessage } from "@/lib/error-message";
 import { isLiveSupabaseMode, saveLiveVendorProduct, saveLiveWeeklyMenuCells, updateLivePlanProduct } from "@/lib/supabase";
 import { DIETS, DIET_LABEL, MAX_DISHES, MEALS, MEAL_LABEL, WEEKDAYS, WEEKDAY_NAMES, cellFor, isOrderable, dayPrice, normalizeDishes, orderableDays, planChoice, planName, plansOffered, validateDayPrice, withMarkup, type Diet, type Meal, type MenuCell, type PlanChoice, type Weekday } from "@/lib/weekly-menu";
+import { MENU_FILTER_CHIP, STORE_FOOD_PREF_OPTIONS } from "@/lib/store-menu-filters";
 import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
 
 type SetState = React.Dispatch<React.SetStateAction<V3State>>;
-const chip = (on: boolean) => `h-10 rounded-full px-4 text-sm font-bold transition ${on ? "bg-[#155F65] text-white" : "bg-white text-[#202827] ring-1 ring-stone-200 hover:bg-stone-50"}`;
+const chip = MENU_FILTER_CHIP;
 const field = "w-full rounded-2xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
@@ -83,6 +84,69 @@ function PlanEditor({ vendor, state, setState, meal, diet }: { vendor: Vendor; s
 }
 
 /* ---------------------------------------- Customer ---------------------------------------- */
+export function StoreMenuFilterBar({
+  mealCategories,
+  foodPreferences,
+  selectedMeal,
+  selectedPref,
+  onSelectMeal,
+  onSelectPref,
+}: {
+  mealCategories: string[];
+  foodPreferences: Array<{ value: string; label: string }>;
+  selectedMeal: string;
+  selectedPref: string;
+  onSelectMeal: (value: string) => void;
+  onSelectPref: (value: string) => void;
+}) {
+  if (!mealCategories.length && !foodPreferences.length) return null;
+  const showAllMeals = mealCategories.length > 0;
+  const showAllPrefs = foodPreferences.length > 0;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="store-menu-filters">
+      {showAllMeals && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Meal category filter">
+          <button type="button" aria-pressed={selectedMeal === "all"} onClick={() => onSelectMeal("all")} className={chip(selectedMeal === "all")}>
+            All
+          </button>
+          {mealCategories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              aria-pressed={selectedMeal === cat}
+              onClick={() => onSelectMeal(selectedMeal === cat ? "all" : cat)}
+              className={chip(selectedMeal === cat)}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      )}
+      {showAllMeals && showAllPrefs && <span className="hidden h-6 w-px bg-stone-300 sm:inline-block" aria-hidden="true" />}
+      {showAllPrefs && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Food preference filter">
+          {!showAllMeals && (
+            <button type="button" aria-pressed={selectedPref === "all"} onClick={() => onSelectPref("all")} className={chip(selectedPref === "all")}>
+              All
+            </button>
+          )}
+          {foodPreferences.map((pref) => (
+            <button
+              key={pref.value}
+              type="button"
+              aria-pressed={selectedPref === pref.value}
+              onClick={() => onSelectPref(selectedPref === pref.value ? "all" : pref.value)}
+              className={chip(selectedPref === pref.value)}
+            >
+              {pref.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The values the schedule form opens with. A plan from the weekly menu sets the days; She Agent can also set the quantity, "Daily" and an end date. */
 export type PlanPreset = Omit<PlanChoice, "recurrence"> & { recurrence: PlanChoice["recurrence"] | "Daily"; quantity?: number; endDate?: string };
 export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Vendor; state: V3State; tomorrow: string; onPlan: (product: Product, preset: PlanPreset) => void }) {
@@ -99,8 +163,13 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
   const markup = plan ? state.markups?.[plan.id] || 0 : 0;
   const unitOn = (d: Weekday) => plan ? withMarkup(dayPrice(cellFor(menus, vendor.id, d, m, dt), plan.vendorPrice), markup) : 0;
   const weekTotal = open.reduce((sum, d) => sum + unitOn(d), 0);
+  const prefLabel = (d: Diet) => STORE_FOOD_PREF_OPTIONS.find((opt) => opt.value === d)?.label ?? DIET_LABEL[d];
   return <div className="space-y-3">
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Meal">{mealsOffered.map((x) => <button key={x} type="button" aria-pressed={m === x} onClick={() => setMeal(x)} className={chip(m === x)}>{MEAL_LABEL[x]}</button>)}<span className="mx-1 h-6 w-px bg-stone-300" />{dietsOffered.map((x) => <button key={x} type="button" aria-pressed={dt === x} onClick={() => setDiet(x)} className={chip(dt === x)}>{DIET_LABEL[x]}</button>)}</div>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="weekly-menu-filters">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Meal">{mealsOffered.map((x) => <button key={x} type="button" aria-pressed={m === x} onClick={() => setMeal(x)} className={chip(m === x)}>{MEAL_LABEL[x]}</button>)}</div>
+      {mealsOffered.length > 0 && dietsOffered.length > 0 && <span className="hidden h-6 w-px bg-stone-300 sm:inline-block" aria-hidden="true" />}
+      {dietsOffered.length > 0 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Food preference">{dietsOffered.map((x) => <button key={x} type="button" aria-pressed={dt === x} onClick={() => setDiet(x)} className={chip(dt === x)}>{prefLabel(x)}</button>)}</div>}
+    </div>
     <p className="text-xs font-bold text-stone-500">Same price every day. Each day has its own price. Orders and schedules start from tomorrow.</p>
     {!plan || !plan.active ? <div className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">This plan is not on sale right now.</div> : <>
       <button type="button" onClick={() => onPlan(plan, planChoice("whole_week", open[0], open, tomorrow))} className="w-full rounded-2xl bg-[#155F65] px-4 py-3 text-sm font-black text-white">Schedule the whole week ({open.length} day{open.length === 1 ? "" : "s"}) · ₹{Math.round(weekTotal)} a week</button>
