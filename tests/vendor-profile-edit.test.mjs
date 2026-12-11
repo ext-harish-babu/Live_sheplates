@@ -38,8 +38,8 @@ test("Food Drops: the disabled claim button is a muted teal-grey, not orange or 
   const discover = fs.readFileSync("components/customer-v2/discover.tsx", "utf8");
   const profile = fs.readFileSync("components/customer-v2/profile.tsx", "utf8");
 
-  assert.match(discover, /bg-\[#8FA9AB\]/);
-  assert.match(profile, /bg-\[#8FA9AB\]/);
+  assert.match(discover, /bg-\[#5F6F74\]/);
+  assert.match(profile, /bg-\[#5F6F74\]/);
   assert.doesNotMatch(discover, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.doesNotMatch(profile, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.match(discover, /Upcoming/);

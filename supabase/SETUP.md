@@ -69,8 +69,10 @@ For a new project, run in this order:
 4. `supabase/V4_UPGRADE.sql`
 5. Apply the existing staff-access and commerce migrations, including vendor delivery slots, third-party delivery, and pickup verification.
 6. Apply ticket migrations `20261208000100_sensitive_ticket_approval.sql` through `20261208000600_timestamp_ticket_numbers.sql` in order.
-7. Apply `supabase/migrations/20261208000700_vendor_order_slas.sql` and `supabase/migrations/20261211000100_ticket_two_way_chat.sql`.
-8. `npm run supabase:create-users`
+7. Apply `20261208000700_vendor_order_slas.sql`, then `20261209000100_order_sla_escalations_and_resolution.sql` and `20261209000200_p0_vendor_cover_image.sql`.
+8. Apply `20261210000100_vendor_onboarding_enhancements.sql` followed by `20261210000200_vendor_onboarding_brief_extras.sql`, after the vendor onboarding flow and email outbox migrations.
+9. Apply `20261211000100_ticket_two_way_chat.sql` and `20261211000150_weekly_plan_cuisine_health_tags.sql` (the latter after `20261108000100_home_weekly_menu.sql`), followed by `20261211000200_p0_email_payment_activation_images.sql` and `20261211000300_fail_closed_staff_rpc_authorization.sql`.
+10. `npm run supabase:create-users`
 
 ## Environment
 

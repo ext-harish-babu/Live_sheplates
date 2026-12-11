@@ -14,12 +14,13 @@ function sourceBetween(source, startText, endText) {
   return source.slice(start, end);
 }
 
-test("subscription vendors do not receive a Connect activation or WhatsApp registration control", () => {
+test("subscription onboarding keeps WhatsApp contact data separate from Connect activation controls", () => {
   const storeRadius = sourceBetween(app, "function StoreRadius(", "function VerificationView(");
   assert.doesNotMatch(storeRadius, /Connect settings|WhatsApp number|saveLiveVendorConnect/i);
-  assert.doesNotMatch(app, /label="WhatsApp number"|whatsappNumber|normalizeWhatsAppNumber/);
+  assert.match(app, /label="WhatsApp Number \*"/, "subscription onboarding collects its contact number");
+  assert.match(app, /Same as Contact Phone/);
   assert.doesNotMatch(onboarding, /export async function saveLiveVendorConnect/);
-  assert.doesNotMatch(onboarding, /whatsappNumber\?: string/);
+  assert.match(onboarding, /whatsappNumber\?: string/, "the number is saved as onboarding contact data");
 });
 
 test("P0 management owns the WhatsApp field and defaults the requested operating duration", () => {

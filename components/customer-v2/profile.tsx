@@ -170,7 +170,7 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
           aria-label={`Preorder ${drop.title}`}
           disabled={status !== "live" || drop.remainingQuantity <= 0}
           onClick={() => onPreorder(drop)}
-          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#8FA9AB]"}`}
+          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
         >
           {status === "live" ? "Preorder" : "Upcoming"}
         </button>
@@ -258,7 +258,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           title="Kitchen QR code"
           aria-label="Scan kitchen QR code"
           data-testid="kitchen-profile-qr-button"
-          className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow hover:bg-[#0e4449] transition cursor-pointer"
+          className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow hover:bg-[#0F4A4F] transition cursor-pointer"
         >
           <QrCode className="size-3.5" />
         </button>
