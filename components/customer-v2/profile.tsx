@@ -14,7 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { calculateBillingSummary } from "@/lib/billing";
 import { discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
 import type { Product, V3State } from "@/components/sheplates-v3";
-import { WeeklyMenuTab, type PlanPreset } from "@/components/weekly-menu";
+import { StoreMenuFilterBar, WeeklyMenuTab, type PlanPreset } from "@/components/weekly-menu";
+import { filterStoreProducts, getAvailableStoreMenuFilters } from "@/lib/store-menu-filters";
 import { plansOffered } from "@/lib/weekly-menu";
 import type { SocialApi } from "@/lib/social";
 import { Avatar, EmptyState, PhotoTile, SegTabs, Stars, money, priceOf, shortArea, useTicker, vendorPhoto, vendorRating } from "./kit";
@@ -188,6 +189,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
 }) {
   const [tab, setTab] = useState<VendorTabKey>("Menu");
   const [qrOpen, setQrOpen] = useState(false);
+  const [menuFilterState, setMenuFilterState] = useState<{ vendorId: string; meal: string; pref: string }>({ vendorId: "", meal: "all", pref: "all" });
   const vendor = vendorId ? state.vendors.find((v) => v.id === vendorId) : undefined;
   if (!vendor) return null;
 
@@ -221,6 +223,14 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   };
 
   const products = state.products.filter((p) => p.vendorId === vendor.id && p.active);
+  const availableFilters = getAvailableStoreMenuFilters(products);
+  const activeMealFilter = menuFilterState.vendorId === vendor.id && availableFilters.mealCategories.includes(menuFilterState.meal) ? menuFilterState.meal : "all";
+  const activePrefFilter = menuFilterState.vendorId === vendor.id && availableFilters.foodPreferences.some((p) => p.value === menuFilterState.pref) ? menuFilterState.pref : "all";
+  const filteredProducts = filterStoreProducts(products, { mealCategory: activeMealFilter, foodPreference: activePrefFilter });
+  const hasActiveMenuFilter = activeMealFilter !== "all" || activePrefFilter !== "all";
+  const selectMealFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: value, pref: activePrefFilter });
+  const selectPrefFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: activeMealFilter, pref: value });
+  const resetMenuFilters = () => setMenuFilterState({ vendorId: vendor.id, meal: "all", pref: "all" });
   const drops = state.foodDrops.filter((d) => d.vendorId === vendor.id && ["live", "scheduled"].includes(dropDisplayStatus(d)));
   const handlePreorderDrop = (d: FoodDrop) => {
     if (isGuest || !customerEmail) {
@@ -269,10 +279,54 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"><div className="min-w-0">
         <SegTabs tabs={VENDOR_TABS.filter((t) => (t !== "Shorts" || shorts.length > 0) && (t !== "Weekly menu" || plansOffered(state.weeklyMenus || [], vendor.id).length > 0)) as readonly VendorTabKey[]} value={tab} onChange={setTab} className="mt-4" />
         <div className="mt-4 space-y-2.5">
-          {tab === "Menu" && (products.length ? <><h3 className="text-sm font-black">Today&apos;s Menu ({products.length})</h3>{products.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}</> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
+          {tab === "Menu" && (products.length ? <div className="space-y-3">
+            <StoreMenuFilterBar
+              mealCategories={availableFilters.mealCategories}
+              foodPreferences={availableFilters.foodPreferences}
+              selectedMeal={activeMealFilter}
+              selectedPref={activePrefFilter}
+              onSelectMeal={selectMealFilter}
+              onSelectPref={selectPrefFilter}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black">Today&apos;s Menu ({filteredProducts.length}{hasActiveMenuFilter ? ` of ${products.length}` : ""})</h3>
+              {hasActiveMenuFilter && <button type="button" onClick={resetMenuFilters} className="text-xs font-bold text-[#155F65] hover:underline">Reset filters</button>}
+            </div>
+            {filteredProducts.length ? (
+              <div className="space-y-2.5">
+                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
+                <p className="text-sm font-bold text-stone-700">No items match the selected filters</p>
+                <p className="text-xs text-stone-500">Try a different meal category or food preference.</p>
+                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset filters</button>
+              </div>
+            )}
+          </div> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
           {tab === "Weekly menu" && <WeeklyMenuTab vendor={vendor} state={state} tomorrow={tomorrow} onPlan={handlePlan} />}
           {tab === "New Products" && (products.length ? products.slice(0, 4).map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} isNew />) : <EmptyState emoji="✨" title="No new products" body="Newly added items appear here first." />)}
-          {tab === "Schedule" && (products.length ? <><p className="text-xs font-bold text-stone-500">Pick any item and set how often you want it — daily, weekly or on custom days.</p>{products.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}</> : <EmptyState emoji="🔁" title="No scheduled items" body="Items you can schedule appear here." />)}
+          {tab === "Schedule" && (products.length ? <div className="space-y-3">
+            <p className="text-xs font-bold text-stone-500">Pick any item and set how often you want it — daily, weekly or on custom days.</p>
+            <StoreMenuFilterBar
+              mealCategories={availableFilters.mealCategories}
+              foodPreferences={availableFilters.foodPreferences}
+              selectedMeal={activeMealFilter}
+              selectedPref={activePrefFilter}
+              onSelectMeal={selectMealFilter}
+              onSelectPref={selectPrefFilter}
+            />
+            {filteredProducts.length ? (
+              <div className="space-y-2.5">
+                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
+                <p className="text-sm font-bold text-stone-700">No items match the selected filters</p>
+                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset filters</button>
+              </div>
+            )}
+          </div> : <EmptyState emoji="🔁" title="No scheduled items" body="Items you can schedule appear here." />)}
           {tab === "Food Drops" && (drops.length ? drops.map((d) => <VendorDropRow key={d.id} drop={d} product={products.find((p) => p.id === d.productId)} vendor={vendor} onPreorder={handlePreorderDrop} />) : <EmptyState emoji="⚡" title="No discounted offers" body="Follow this vendor to see their discounted Food Drop offers here." />)}
           {tab === "About" && (
             <div className="space-y-4 rounded-3xl border border-stone-200/70 bg-[#FBFDFD] p-5 sm:p-6 text-sm">

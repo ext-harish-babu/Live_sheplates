@@ -1,17 +1,49 @@
 "use client";
 // Home-food weekly menu. Vendor side: price each plan once, then write what is cooked on each weekday.
 // Customer side (WeeklyMenuTab): see the week, then order one day, subscribe to a weekday, or subscribe to the whole week.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AlertTriangle, Check, ChevronDown, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FoodTypeMark } from "@/components/food-type-mark";
 import { errorMessage } from "@/lib/error-message";
 import { isLiveSupabaseMode, saveLiveVendorProduct, saveLiveWeeklyMenuCells, updateLivePlanProduct } from "@/lib/supabase";
-import { DIETS, DIET_LABEL, MAX_DISHES, MEALS, MEAL_LABEL, WEEKDAYS, WEEKDAY_NAMES, cellFor, isOrderable, dayPrice, normalizeDishes, orderableDays, planChoice, planName, plansOffered, validateDayPrice, withMarkup, type Diet, type Meal, type MenuCell, type PlanChoice, type Weekday } from "@/lib/weekly-menu";
+import {
+  CUISINE_TAGS,
+  DIETS,
+  DIET_LABEL,
+  HEALTH_TAGS,
+  MAX_DISHES,
+  MEALS,
+  MEAL_LABEL,
+  WEEKDAYS,
+  WEEKDAY_NAMES,
+  allVendorPlanTags,
+  cellFor,
+  dayPrice,
+  hasSensitiveMedicalHealthTag,
+  isOrderable,
+  normalizeDishes,
+  orderableDays,
+  planChoice,
+  planName,
+  planTagsFor,
+  plansOffered,
+  validateDayPrice,
+  visibleCustomerHealthTags,
+  withMarkup,
+  type Diet,
+  type HealthTagVerificationStatus,
+  type Meal,
+  type MenuCell,
+  type PlanChoice,
+  type Weekday,
+} from "@/lib/weekly-menu";
+import { MENU_FILTER_CHIP, STORE_FOOD_PREF_OPTIONS } from "@/lib/store-menu-filters";
 import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
 
 type SetState = React.Dispatch<React.SetStateAction<V3State>>;
-const chip = (on: boolean) => `h-10 rounded-full px-4 text-sm font-bold transition ${on ? "bg-[#155F65] text-white" : "bg-white text-[#202827] ring-1 ring-stone-200 hover:bg-stone-50"}`;
+const chip = MENU_FILTER_CHIP;
 const field = "w-full rounded-2xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
@@ -32,11 +64,165 @@ export function WeeklyMenuManager({ vendor, state, setState }: { vendor: Vendor;
   </div>;
 }
 
+function MultiSelectTagDropdown({
+  label,
+  hint,
+  options,
+  selected,
+  onChange,
+  placeholder,
+  badgeClass,
+  testId,
+}: {
+  label: string;
+  hint?: string;
+  options: readonly string[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  placeholder: string;
+  badgeClass: string;
+  testId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [open]);
+
+  const toggle = (item: string) => {
+    onChange(selected.includes(item) ? selected.filter((x) => x !== item) : [...selected, item]);
+  };
+
+  return (
+    <div className="relative space-y-1.5" ref={boxRef} data-testid={testId}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-black uppercase tracking-wider text-stone-700">{label}</span>
+        {selected.length > 0 && (
+          <button type="button" onClick={() => onChange([])} className="text-[11px] font-bold text-[#155F65] hover:underline">
+            Clear ({selected.length})
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        onClick={() => setOpen((v) => !v)}
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-left text-sm transition hover:border-[#155F65] focus:border-[#155F65] focus:outline-none"
+      >
+        <span className={`truncate ${selected.length ? "font-bold text-[#202827]" : "text-stone-400"}`}>
+          {selected.length ? `${selected.length} selected: ${selected.join(", ")}` : placeholder}
+        </span>
+        <ChevronDown className={`size-4 shrink-0 text-stone-500 transition ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          className="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-2xl border border-stone-200 bg-white p-1.5 shadow-xl"
+        >
+          {options.map((opt) => {
+            const active = selected.includes(opt);
+            return (
+              <button
+                key={opt}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => toggle(opt)}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
+                  active ? "bg-[#EAF4F2] font-bold text-[#155F65]" : "text-stone-700 hover:bg-stone-50"
+                }`}
+              >
+                <span>{opt}</span>
+                <span className={`grid size-4 place-items-center rounded border ${active ? "border-[#155F65] bg-[#155F65] text-white" : "border-stone-300 bg-white"}`}>
+                  {active && <Check className="size-3" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {selected.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {selected.map((tag) => (
+            <span key={tag} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ${badgeClass}`}>
+              {tag}
+              <button type="button" aria-label={`Remove ${tag}`} onClick={() => toggle(tag)} className="rounded-full p-0.5 hover:bg-black/10">
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {hint && <p className="text-[11px] leading-4 text-stone-500">{hint}</p>}
+    </div>
+  );
+}
+
+export function WeeklyPlanTagBadges({
+  cuisineTags,
+  healthTags,
+  healthTagsStatus = "unverified",
+  compact = false,
+}: {
+  cuisineTags?: string[];
+  healthTags?: string[];
+  healthTagsStatus?: HealthTagVerificationStatus;
+  compact?: boolean;
+}) {
+  const cuisines = cuisineTags || [];
+  const healthInfo = visibleCustomerHealthTags(healthTags || [], healthTagsStatus);
+  if (!cuisines.length && !healthInfo.tags.length) return null;
+
+  return (
+    <div className={compact ? "space-y-1.5" : "space-y-2"} data-testid="weekly-plan-tags">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {cuisines.map((tag) => (
+          <span
+            key={`cuisine-${tag}`}
+            className="inline-flex items-center rounded-full border border-[#C5E3E4] bg-[#EAF4F2] px-2.5 py-0.5 text-[11px] font-bold text-[#155F65]"
+          >
+            {tag}
+          </span>
+        ))}
+        {healthInfo.tags.map((tag) => (
+          <span
+            key={`health-${tag}`}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+              healthInfo.isVerified
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-amber-200 bg-amber-50 text-amber-900"
+            }`}
+          >
+            {healthInfo.isVerified && <ShieldCheck className="size-3 shrink-0" />}
+            {tag}
+          </span>
+        ))}
+      </div>
+      {healthInfo.tags.length > 0 && healthInfo.label && (
+        <p className={`text-[11px] font-semibold ${healthInfo.isVerified ? "text-emerald-700" : "text-amber-800"}`}>
+          {healthInfo.label}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function PlanEditor({ vendor, state, setState, meal, diet }: { vendor: Vendor; state: V3State; setState: SetState; meal: Meal; diet: Diet }) {
   const menus = state.weeklyMenus || [];
   const product = planProductOf(state.products, vendor.id, meal, diet);
+  const initialPlanTags = planTagsFor(menus, vendor.id, meal, diet);
   type Draft = { open: boolean; text: string; price: string };
   const [draft, setDraft] = useState<Record<Weekday, Draft>>(() => Object.fromEntries(WEEKDAYS.map((d) => { const c = cellFor(menus, vendor.id, d, meal, diet); return [d, { open: c ? c.open : true, text: (c?.dishes || []).join("\n"), price: c?.price != null ? String(c.price) : product && c ? String(product.vendorPrice) : "" }]; })) as Record<Weekday, Draft>);
+  const [cuisineTags, setCuisineTags] = useState<string[]>(() => initialPlanTags.cuisineTags.length ? initialPlanTags.cuisineTags : (product?.cuisineTags || []));
+  const [healthTags, setHealthTags] = useState<string[]>(() => initialPlanTags.healthTags.length ? initialPlanTags.healthTags : (product?.healthTags || []));
   const [sameFor, setSameFor] = useState("");
   const [busy, setBusy] = useState(false);
   const isCooking = (d: Weekday) => draft[d].open && normalizeDishes(draft[d].text).length > 0;
@@ -44,6 +230,14 @@ function PlanEditor({ vendor, state, setState, meal, diet }: { vendor: Vendor; s
   const set = (day: Weekday, patch: Partial<Draft>) => setDraft((cur) => ({ ...cur, [day]: { ...cur[day], ...patch } }));
   const copyToAll = (from: Weekday) => { setDraft((cur) => Object.fromEntries(WEEKDAYS.map((d) => [d, d === from ? cur[d] : { ...cur[d], text: cur[from].text, open: cur[from].open }])) as typeof cur); toast.success(`${WEEKDAY_NAMES[from]}'s dishes copied to every day. Prices stay as they are. Change any day you like, then save.`); };
   const applyPrice = () => { const error = validateDayPrice(Number(sameFor)); if (error) return void toast.error(`Price: ${error}.`); setDraft((cur) => Object.fromEntries(WEEKDAYS.map((d) => [d, { ...cur[d], price: sameFor }])) as typeof cur); toast.success(`₹${sameFor} set for every day. You can still change any day.`); };
+
+  const priorHealthKey = [...initialPlanTags.healthTags].sort().join("|");
+  const currentHealthKey = [...healthTags].sort().join("|");
+  const nextHealthStatus: HealthTagVerificationStatus = !healthTags.length
+    ? "unverified"
+    : initialPlanTags.healthTagsStatus === "verified" && priorHealthKey === currentHealthKey
+      ? "verified"
+      : "pending_review";
 
   async function save() {
     for (const d of WEEKDAYS) if (isCooking(d)) { const error = validateDayPrice(Number(draft[d].price)); if (error) return void toast.error(`${WEEKDAY_NAMES[d]}: ${error}.`); }
@@ -55,22 +249,150 @@ function PlanEditor({ vendor, state, setState, meal, diet }: { vendor: Vendor; s
       // The catalogue product carries the plan's lowest day price (shown as "from") and is the fallback for a day without its own price.
       const lowest = prices.length ? Math.min(...prices) : product?.vendorPrice ?? 0;
       let plan = product;
-      if (plan) { if (live) await updateLivePlanProduct(plan.id, { price: lowest || plan.vendorPrice, active: on }); plan = { ...plan, vendorPrice: lowest || plan.vendorPrice, active: on }; }
-      else if (filledDays > 0) {
-        const productId = live ? await saveLiveVendorProduct({ vendorId: vendor.id, name: planName(meal, diet), category: "Home food", unit: "meal", price: lowest, stock: 10, active: on, calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0, dietaryTags: [], packAmount: 1, packMeasure: "meal", foodType: diet === "veg" ? "veg" : "non_veg", nutritionStatus: "pending_review" }) : newId("PRD");
-        plan = { id: productId, vendorId: vendor.id, name: planName(meal, diet), category: "Home food", emoji: "🍱", baseUnit: "meal", quantityStep: 1, vendorPrice: lowest, stock: 10, active: on, calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0, dietaryTags: [], nutritionStatus: "Pending review", foodType: diet === "veg" ? "veg" : "non_veg" };
+      if (plan) {
+        if (live) {
+          await updateLivePlanProduct(plan.id, {
+            price: lowest || plan.vendorPrice,
+            active: on,
+            cuisineTags,
+            healthTags,
+            healthTagsStatus: nextHealthStatus,
+          });
+        }
+        plan = {
+          ...plan,
+          vendorPrice: lowest || plan.vendorPrice,
+          active: on,
+          cuisineTags,
+          healthTags,
+          healthTagsStatus: nextHealthStatus,
+        };
+      } else if (filledDays > 0) {
+        const productId = live
+          ? await saveLiveVendorProduct({
+            vendorId: vendor.id,
+            name: planName(meal, diet),
+            category: "Home food",
+            unit: "meal",
+            price: lowest,
+            stock: 10,
+            active: on,
+            calories: 0,
+            protein: 0,
+            carbs: 0,
+            fat: 0,
+            fibre: 0,
+            dietaryTags: [],
+            packAmount: 1,
+            packMeasure: "meal",
+            foodType: diet === "veg" ? "veg" : "non_veg",
+            nutritionStatus: "pending_review",
+            cuisineTags,
+            healthTags,
+            healthTagsStatus: nextHealthStatus,
+          })
+          : newId("PRD");
+        plan = {
+          id: productId,
+          vendorId: vendor.id,
+          name: planName(meal, diet),
+          category: "Home food",
+          emoji: "🍱",
+          baseUnit: "meal",
+          quantityStep: 1,
+          vendorPrice: lowest,
+          stock: 10,
+          active: on,
+          calories: 0,
+          protein: 0,
+          carbs: 0,
+          fat: 0,
+          fibre: 0,
+          dietaryTags: [],
+          nutritionStatus: "Pending review",
+          foodType: diet === "veg" ? "veg" : "non_veg",
+          cuisineTags,
+          healthTags,
+          healthTagsStatus: nextHealthStatus,
+        };
       }
-      const cells: MenuCell[] = WEEKDAYS.map((d) => ({ vendorId: vendor.id, weekday: d, meal, diet, dishes: normalizeDishes(draft[d].text), open: isCooking(d), price: Number.isFinite(Number(draft[d].price)) && draft[d].price !== "" ? Number(draft[d].price) : null }));
+      const cells: MenuCell[] = WEEKDAYS.map((d) => ({
+        vendorId: vendor.id,
+        weekday: d,
+        meal,
+        diet,
+        dishes: normalizeDishes(draft[d].text),
+        open: isCooking(d),
+        price: Number.isFinite(Number(draft[d].price)) && draft[d].price !== "" ? Number(draft[d].price) : null,
+        cuisineTags,
+        healthTags,
+        healthTagsStatus: nextHealthStatus,
+      }));
       if (live) await saveLiveWeeklyMenuCells(cells);
       setState((s) => ({ ...s, products: plan ? (s.products.some((x) => x.id === plan!.id) ? s.products.map((x) => x.id === plan!.id ? plan! : x) : [plan!, ...s.products]) : s.products, weeklyMenus: [...(s.weeklyMenus || []).filter((c) => !(c.vendorId === vendor.id && c.meal === meal && c.diet === diet)), ...cells] }));
-      toast.success(`${planName(meal, diet)} saved: ${filledDays} day${filledDays === 1 ? "" : "s"} on the menu.${vendor.verification === "Verified" ? "" : " It goes on sale once Operations verifies your store."}`);
+      toast.success(`${planName(meal, diet)} saved: ${filledDays} day${filledDays === 1 ? "" : "s"} on the menu.${healthTags.length && nextHealthStatus === "pending_review" ? " Health tags sent for Operations verification." : ""}${vendor.verification === "Verified" ? "" : " It goes on sale once Operations verifies your store."}`);
     } catch (error) { toast.error(errorMessage(error, "The weekly menu could not be saved")); } finally { setBusy(false); }
   }
 
   return <div className="space-y-4">
-    <section className="flex flex-wrap items-end gap-4 rounded-3xl bg-white p-5"><div><h2 className="flex items-center gap-2 text-lg font-black"><FoodTypeMark type={diet === "veg" ? "veg" : "non_veg"} />{planName(meal, diet).replace(/^./, (c) => c.toUpperCase())}</h2><p className="mt-1 text-xs text-[#55656A]">Each day has its own price. Customers pay the price of the day they order.</p></div>
-      <label className="text-sm font-semibold">Same price for all days (₹)<span className="mt-1 flex gap-2"><input aria-label="Same price for all days" inputMode="decimal" value={sameFor} onChange={(e) => setSameFor(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} h-11 w-32 p-0 px-3`} /><Button type="button" variant="outline" onClick={applyPrice} className="h-11 rounded-xl">Apply</Button></span></label>
-      <p className="text-sm font-semibold text-[#155F65]">{filledDays} of 7 days on the menu</p></section>
+    <section className="space-y-4 rounded-3xl bg-white p-5">
+      <div className="flex flex-wrap items-end gap-4">
+        <div><h2 className="flex items-center gap-2 text-lg font-black"><FoodTypeMark type={diet === "veg" ? "veg" : "non_veg"} />{planName(meal, diet).replace(/^./, (c) => c.toUpperCase())}</h2><p className="mt-1 text-xs text-[#55656A]">Each day has its own price. Customers pay the price of the day they order.</p></div>
+        <label className="text-sm font-semibold">Same price for all days (₹)<span className="mt-1 flex gap-2"><input aria-label="Same price for all days" inputMode="decimal" value={sameFor} onChange={(e) => setSameFor(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} h-11 w-32 p-0 px-3`} /><Button type="button" variant="outline" onClick={applyPrice} className="h-11 rounded-xl">Apply</Button></span></label>
+        <p className="text-sm font-semibold text-[#155F65]">{filledDays} of 7 days on the menu</p>
+      </div>
+      <div className="grid gap-4 border-t border-stone-100 pt-4 md:grid-cols-2">
+        <MultiSelectTagDropdown
+          label="Cuisine Tags"
+          placeholder="Select cooking styles (Chettinad, Kongu Cuisine, etc.)"
+          options={CUISINE_TAGS}
+          selected={cuisineTags}
+          onChange={setCuisineTags}
+          badgeClass="bg-[#EAF4F2] text-[#155F65] ring-1 ring-[#C5E3E4]"
+          hint="Select one or more regional cuisines represented in this weekly plan."
+          testId="weekly-cuisine-tags-select"
+        />
+        <MultiSelectTagDropdown
+          label="Health Tags"
+          placeholder="Select dietary suitability (Diabetic Friendly, High Protein, etc.)"
+          options={HEALTH_TAGS}
+          selected={healthTags}
+          onChange={setHealthTags}
+          badgeClass="bg-amber-50 text-amber-900 ring-1 ring-amber-200"
+          hint="Only select accurate health/dietary suitability tags."
+          testId="weekly-health-tags-select"
+        />
+      </div>
+      {healthTags.length > 0 && (
+        <div className={`flex flex-wrap items-start gap-2.5 rounded-2xl border p-3.5 text-xs ${
+          nextHealthStatus === "verified"
+            ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+            : initialPlanTags.healthTagsStatus === "rejected" && priorHealthKey === currentHealthKey
+              ? "border-rose-200 bg-rose-50 text-rose-900"
+              : "border-amber-200 bg-amber-50 text-amber-950"
+        }`}>
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <div className="space-y-1">
+            <div className="font-black">
+              Health Tag Status:{" "}
+              {nextHealthStatus === "verified"
+                ? "Verified by Operations (Non-Medical Suitability)"
+                : initialPlanTags.healthTagsStatus === "rejected" && priorHealthKey === currentHealthKey
+                  ? "Rejected — Update dishes/tags and save to resubmit"
+                  : "Pending Verification"}
+            </div>
+            <p className="leading-relaxed">
+              {hasSensitiveMedicalHealthTag(healthTags)
+                ? "Diabetic Friendly and Renal-Friendly tags require strict accuracy and Operations verification before approval. Sheplates never presents health tags as medically certified unless verified."
+                : "Health tags are subject to Operations verification before approval and are never displayed as medically certified unless verified."}
+            </p>
+            {initialPlanTags.healthTagsReviewNote && (
+              <p className="font-bold">Operations note: {initialPlanTags.healthTagsReviewNote}</p>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
     <div className="grid gap-3 md:grid-cols-2">{WEEKDAYS.map((d) => <section key={d} aria-label={WEEKDAY_NAMES[d]} className={`rounded-3xl p-4 ${draft[d].open ? "bg-white" : "bg-stone-100"}`}>
       <div className="flex items-center justify-between gap-2"><h3 className="font-black">{WEEKDAY_NAMES[d]}</h3>
         <label className="flex cursor-pointer items-center gap-2 text-xs font-bold"><input type="checkbox" checked={draft[d].open} onChange={(e) => set(d, { open: e.target.checked })} className="size-4 accent-[#155F65]" />{draft[d].open ? "Cooking" : "Off"}</label></div>
@@ -83,29 +405,169 @@ function PlanEditor({ vendor, state, setState, meal, diet }: { vendor: Vendor; s
 }
 
 /* ---------------------------------------- Customer ---------------------------------------- */
+export function StoreMenuFilterBar({
+  mealCategories,
+  foodPreferences,
+  selectedMeal,
+  selectedPref,
+  onSelectMeal,
+  onSelectPref,
+}: {
+  mealCategories: string[];
+  foodPreferences: Array<{ value: string; label: string }>;
+  selectedMeal: string;
+  selectedPref: string;
+  onSelectMeal: (value: string) => void;
+  onSelectPref: (value: string) => void;
+}) {
+  if (!mealCategories.length && !foodPreferences.length) return null;
+  const showAllMeals = mealCategories.length > 0;
+  const showAllPrefs = foodPreferences.length > 0;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="store-menu-filters">
+      {showAllMeals && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Meal category filter">
+          <button type="button" aria-pressed={selectedMeal === "all"} onClick={() => onSelectMeal("all")} className={chip(selectedMeal === "all")}>
+            All
+          </button>
+          {mealCategories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              aria-pressed={selectedMeal === cat}
+              onClick={() => onSelectMeal(selectedMeal === cat ? "all" : cat)}
+              className={chip(selectedMeal === cat)}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      )}
+      {showAllMeals && showAllPrefs && <span className="hidden h-6 w-px bg-stone-300 sm:inline-block" aria-hidden="true" />}
+      {showAllPrefs && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Food preference filter">
+          {!showAllMeals && (
+            <button type="button" aria-pressed={selectedPref === "all"} onClick={() => onSelectPref("all")} className={chip(selectedPref === "all")}>
+              All
+            </button>
+          )}
+          {foodPreferences.map((pref) => (
+            <button
+              key={pref.value}
+              type="button"
+              aria-pressed={selectedPref === pref.value}
+              onClick={() => onSelectPref(selectedPref === pref.value ? "all" : pref.value)}
+              className={chip(selectedPref === pref.value)}
+            >
+              {pref.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The values the schedule form opens with. A plan from the weekly menu sets the days; She Agent can also set the quantity, "Daily" and an end date. */
 export type PlanPreset = Omit<PlanChoice, "recurrence"> & { recurrence: PlanChoice["recurrence"] | "Daily"; quantity?: number; endDate?: string };
 export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Vendor; state: V3State; tomorrow: string; onPlan: (product: Product, preset: PlanPreset) => void }) {
   const menus = useMemo(() => state.weeklyMenus || [], [state.weeklyMenus]);
   const offered = useMemo(() => plansOffered(menus, vendor.id), [menus, vendor.id]);
   const [meal, setMeal] = useState<Meal | null>(null), [diet, setDiet] = useState<Diet | null>(null);
+  const [cuisineFilter, setCuisineFilter] = useState<string>("all");
+  const [healthFilter, setHealthFilter] = useState<string>("all");
+
+  const vendorTags = useMemo(() => allVendorPlanTags(menus, vendor.id), [menus, vendor.id]);
+  const matchingOffered = useMemo(() => {
+    return offered.filter((o) => {
+      const tags = planTagsFor(menus, vendor.id, o.meal, o.diet);
+      const visibleHealth = visibleCustomerHealthTags(tags.healthTags, tags.healthTagsStatus).tags;
+      if (cuisineFilter !== "all" && !tags.cuisineTags.includes(cuisineFilter)) return false;
+      if (healthFilter !== "all" && !visibleHealth.includes(healthFilter)) return false;
+      return true;
+    });
+  }, [offered, menus, vendor.id, cuisineFilter, healthFilter]);
+
   if (!offered.length) return <div className="rounded-2xl bg-stone-50 p-6 text-center text-sm text-stone-500">This kitchen has not published a weekly menu yet.</div>;
-  const mealsOffered = MEALS.filter((m) => offered.some((o) => o.meal === m));
+  const activePool = matchingOffered;
+  const mealsOffered = MEALS.filter((m) => activePool.some((o) => o.meal === m));
   const m = meal && mealsOffered.includes(meal) ? meal : mealsOffered[0];
-  const dietsOffered = DIETS.filter((d) => offered.some((o) => o.meal === m && o.diet === d));
+  const dietsOffered = m ? DIETS.filter((d) => activePool.some((o) => o.meal === m && o.diet === d)) : [];
   const dt = diet && dietsOffered.includes(diet) ? diet : dietsOffered[0];
-  const plan = planProductOf(state.products, vendor.id, m, dt);
-  const open = orderableDays(menus, vendor.id, m, dt);
+  const plan = m && dt ? planProductOf(state.products, vendor.id, m, dt) : undefined;
+  const open = m && dt ? orderableDays(menus, vendor.id, m, dt) : [];
   const markup = plan ? state.markups?.[plan.id] || 0 : 0;
-  const unitOn = (d: Weekday) => plan ? withMarkup(dayPrice(cellFor(menus, vendor.id, d, m, dt), plan.vendorPrice), markup) : 0;
+  const unitOn = (d: Weekday) => (plan && m && dt) ? withMarkup(dayPrice(cellFor(menus, vendor.id, d, m, dt), plan.vendorPrice), markup) : 0;
   const weekTotal = open.reduce((sum, d) => sum + unitOn(d), 0);
+  const prefLabel = (d: Diet) => STORE_FOOD_PREF_OPTIONS.find((opt) => opt.value === d)?.label ?? DIET_LABEL[d];
+  const selectedPlanTags = m && dt ? planTagsFor(menus, vendor.id, m, dt) : { cuisineTags: [], healthTags: [], healthTagsStatus: "unverified" as HealthTagVerificationStatus };
+
   return <div className="space-y-3">
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Meal">{mealsOffered.map((x) => <button key={x} type="button" aria-pressed={m === x} onClick={() => setMeal(x)} className={chip(m === x)}>{MEAL_LABEL[x]}</button>)}<span className="mx-1 h-6 w-px bg-stone-300" />{dietsOffered.map((x) => <button key={x} type="button" aria-pressed={dt === x} onClick={() => setDiet(x)} className={chip(dt === x)}>{DIET_LABEL[x]}</button>)}</div>
-    <p className="text-xs font-bold text-stone-500">Same price every day. Each day has its own price. Orders and schedules start from tomorrow.</p>
-    {!plan || !plan.active ? <div className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">This plan is not on sale right now.</div> : <>
-      <button type="button" onClick={() => onPlan(plan, planChoice("whole_week", open[0], open, tomorrow))} className="w-full rounded-2xl bg-[#155F65] px-4 py-3 text-sm font-black text-white">Schedule the whole week ({open.length} day{open.length === 1 ? "" : "s"}) · ₹{Math.round(weekTotal)} a week</button>
-      <ul className="space-y-2">{WEEKDAYS.map((d) => { const cell = cellFor(menus, vendor.id, d, m, dt); const ok = isOrderable(cell); return <li key={d} className={`rounded-2xl p-3 ${ok ? "bg-white shadow-sm ring-1 ring-stone-200/70" : "bg-stone-100 text-stone-400"}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><b>{WEEKDAY_NAMES[d]}{ok && <span className="ml-2 text-sm font-black text-[#155F65]">₹{Math.round(unitOn(d))}</span>}</b>{ok ? <span className="flex gap-1.5"><button type="button" onClick={() => onPlan(plan, planChoice("single_day", d, open, tomorrow))} className="h-9 rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Order this day</button><button type="button" onClick={() => onPlan(plan, planChoice("weekly_day", d, open, tomorrow))} className="h-9 rounded-full bg-white px-4 text-xs font-bold ring-1 ring-stone-300">Every {d}</button></span> : <span className="text-xs font-bold">Not cooking</span>}</div>
-        {ok && <p className="mt-1.5 text-sm leading-6 text-stone-600">{cell!.dishes.join(" · ")}</p>}</li>; })}</ul></>}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="weekly-menu-filters">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Meal">{mealsOffered.map((x) => <button key={x} type="button" aria-pressed={m === x} onClick={() => setMeal(x)} className={chip(m === x)}>{MEAL_LABEL[x]}</button>)}</div>
+      {mealsOffered.length > 0 && dietsOffered.length > 0 && <span className="hidden h-6 w-px bg-stone-300 sm:inline-block" aria-hidden="true" />}
+      {dietsOffered.length > 0 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Food preference">{dietsOffered.map((x) => <button key={x} type="button" aria-pressed={dt === x} onClick={() => setDiet(x)} className={chip(dt === x)}>{prefLabel(x)}</button>)}</div>}
+    </div>
+    {(vendorTags.cuisineTags.length > 0 || vendorTags.healthTags.length > 0) && (
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#F4F9F8] p-2.5" data-testid="weekly-cuisine-health-filters">
+        {vendorTags.cuisineTags.length > 0 && (
+          <label className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
+            <span>Cuisine</span>
+            <select
+              aria-label="Filter weekly plans by cuisine"
+              value={cuisineFilter}
+              onChange={(e) => setCuisineFilter(e.target.value)}
+              className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
+            >
+              <option value="all">All cuisines</option>
+              {vendorTags.cuisineTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+            </select>
+          </label>
+        )}
+        {vendorTags.healthTags.length > 0 && (
+          <label className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
+            <span>Health</span>
+            <select
+              aria-label="Filter weekly plans by health tag"
+              value={healthFilter}
+              onChange={(e) => setHealthFilter(e.target.value)}
+              className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
+            >
+              <option value="all">All health tags</option>
+              {vendorTags.healthTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+            </select>
+          </label>
+        )}
+        {(cuisineFilter !== "all" || healthFilter !== "all") && (
+          <button
+            type="button"
+            onClick={() => { setCuisineFilter("all"); setHealthFilter("all"); }}
+            className="text-xs font-bold text-[#155F65] hover:underline px-2"
+          >
+            Reset tag filters
+          </button>
+        )}
+      </div>
+    )}
+    {(!m || !dt) ? (
+      <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
+        <p className="text-sm font-bold text-stone-700">No weekly plans match the selected Cuisine or Health tags</p>
+        <button type="button" onClick={() => { setCuisineFilter("all"); setHealthFilter("all"); }} className="inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset tag filters</button>
+      </div>
+    ) : (
+      <>
+        <WeeklyPlanTagBadges
+          cuisineTags={selectedPlanTags.cuisineTags}
+          healthTags={selectedPlanTags.healthTags}
+          healthTagsStatus={selectedPlanTags.healthTagsStatus}
+        />
+        <p className="text-xs font-bold text-stone-500">Same price every day. Each day has its own price. Orders and schedules start from tomorrow.</p>
+        {!plan || !plan.active ? <div className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">This plan is not on sale right now.</div> : <>
+          <button type="button" onClick={() => onPlan(plan, planChoice("whole_week", open[0], open, tomorrow))} className="w-full rounded-2xl bg-[#155F65] px-4 py-3 text-sm font-black text-white">Schedule the whole week ({open.length} day{open.length === 1 ? "" : "s"}) · ₹{Math.round(weekTotal)} a week</button>
+          <ul className="space-y-2">{WEEKDAYS.map((d) => { const cell = cellFor(menus, vendor.id, d, m, dt); const ok = isOrderable(cell); return <li key={d} className={`rounded-2xl p-3 ${ok ? "bg-white shadow-sm ring-1 ring-stone-200/70" : "bg-stone-100 text-stone-400"}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2"><b>{WEEKDAY_NAMES[d]}{ok && <span className="ml-2 text-sm font-black text-[#155F65]">₹{Math.round(unitOn(d))}</span>}</b>{ok ? <span className="flex gap-1.5"><button type="button" onClick={() => onPlan(plan, planChoice("single_day", d, open, tomorrow))} className="h-9 rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Order this day</button><button type="button" onClick={() => onPlan(plan, planChoice("weekly_day", d, open, tomorrow))} className="h-9 rounded-full bg-white px-4 text-xs font-bold ring-1 ring-stone-300">Every {d}</button></span> : <span className="text-xs font-bold">Not cooking</span>}</div>
+            {ok && <p className="mt-1.5 text-sm leading-6 text-stone-600">{cell!.dishes.join(" · ")}</p>}</li>; })}</ul></>}
+      </>
+    )}
   </div>;
 }

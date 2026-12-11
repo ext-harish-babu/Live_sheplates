@@ -162,3 +162,12 @@ test("Product HSN Code and GST Rate (%) rules for GST-registered vs unregistered
   assert.ok(rowProblems(parsed.rows[1], { gstRegistered: false }).length === 0);
   assert.ok(rowProblems(parsed.rows[1], { gstRegistered: true }).length >= 2);
 });
+
+test("Handwritten catalogue import route validates strict schema and handles PDF/image responses safely", async () => {
+  const route = await read("app/api/catalogue-import/route.ts");
+  assert.match(route, /required:\s*\["name",\s*"category",\s*"pack",\s*"price",\s*"stock",\s*"hsnCode",\s*"gstRate"\]/);
+  assert.match(route, /isPdf/);
+  assert.match(route, /type:\s*"file"/);
+  assert.match(route, /json_object/);
+  assert.match(route, /parseStructuredItems/);
+});

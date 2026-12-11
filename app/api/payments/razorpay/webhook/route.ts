@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { confirmPaidOrder } from "@/lib/payment-confirm";
+import { confirmP0VendorPayment, markP0VendorPaymentFailed } from "@/lib/p0-payment-server";
 import { confirmVendorSubscriptionPayment } from "@/lib/vendor-subscription-server";
 
 /**
@@ -55,7 +56,20 @@ export async function POST(request: Request) {
       if (subResult.reason === "amount_mismatch") {
         return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 422 });
       }
-      return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 200 });
+      const p0Result = await confirmP0VendorPayment(admin, {
+        paymentLinkId: String(pl.id),
+        paymentReference: pl.reference_id || undefined,
+        razorpayOrderId: pl.order_id || payment?.order_id,
+        razorpayPaymentId: payment?.id || String(pl.id),
+        amountPaise: Number(payment?.amount || pl.amount_paid || pl.amount || 0),
+      });
+      if (p0Result.ok) {
+        return NextResponse.json({ ok: true, alreadyPaid: p0Result.alreadyPaid, p0Payment: true });
+      }
+      if (p0Result.reason === "amount_mismatch") {
+        return NextResponse.json({ ok: false, reason: p0Result.reason }, { status: 422 });
+      }
+      return NextResponse.json({ ok: false, reason: p0Result.reason || subResult.reason }, { status: 200 });
     }
     if ((event.event === "payment_link.expired" || event.event === "payment_link.cancelled") && event.payload?.payment_link?.entity?.id) {
       const plId = event.payload.payment_link.entity.id;
@@ -83,6 +97,12 @@ export async function POST(request: Request) {
           entity_type: "vendor",
           entity_id: updated.data.vendor_id || null,
         }).then(() => null, () => null);
+      } else {
+        await markP0VendorPaymentFailed(admin, {
+          paymentLinkId: plId,
+          status: nextStatus === "expired" ? "expired" : "cancelled",
+          reason: `Razorpay payment link ${nextStatus}`,
+        });
       }
       return NextResponse.json({ ok: true, status: nextStatus });
     }
@@ -97,6 +117,17 @@ export async function POST(request: Request) {
       }
       if (subResult.reason === "amount_mismatch") {
         return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 422 });
+      }
+      const p0OrderResult = await confirmP0VendorPayment(admin, {
+        razorpayOrderId: payment.order_id,
+        razorpayPaymentId: payment.id,
+        amountPaise: Number(payment.amount || 0),
+      });
+      if (p0OrderResult.ok) {
+        return NextResponse.json({ ok: true, alreadyPaid: p0OrderResult.alreadyPaid, p0Payment: true });
+      }
+      if (p0OrderResult.reason === "amount_mismatch") {
+        return NextResponse.json({ ok: false, reason: p0OrderResult.reason }, { status: 422 });
       }
       const result = await confirmPaidOrder(admin, { razorpayOrderId: payment.order_id, razorpayPaymentId: payment.id, amountPaise: Number(payment.amount || 0), currency: payment.currency });
       if (!result.ok) {
@@ -128,6 +159,15 @@ export async function POST(request: Request) {
           entity_id: subFail.data.vendor_id || null,
         }).then(() => null, () => null);
         return NextResponse.json({ ok: true, subscriptionPaymentFailed: true });
+      }
+      const p0Fail = await markP0VendorPaymentFailed(admin, {
+        razorpayOrderId: payment.order_id,
+        paymentReference: payment.notes?.paymentReference,
+        reason: payment.error_description || "Payment failed",
+        status: "failed",
+      });
+      if (p0Fail.ok) {
+        return NextResponse.json({ ok: true, p0PaymentFailed: true });
       }
       const pmt = await admin.from("payments").update({ status: "failed", updated_at: new Date().toISOString() }).eq("provider_reference", payment.order_id).eq("status", "pending").select("order_id, customer_id").maybeSingle();
       if (pmt.data?.order_id) {

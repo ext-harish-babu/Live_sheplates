@@ -38,8 +38,8 @@ import { ComplianceStep, ComplianceDocumentList, TermsViewerDialog } from "@/com
 import { CommercialTermsPanel } from "@/components/vendor-commercial";
 import { DownloadInvoiceButton, WeeklyStatements } from "@/components/invoice-button";
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
-import { WeeklyMenuManager, type PlanPreset } from "@/components/weekly-menu";
-import { dayPrice, isOrderable, orderItemLabel, parsePlanName, weekdayOfDate, withMarkup, type MenuCell } from "@/lib/weekly-menu";
+import { WeeklyMenuManager, WeeklyPlanTagBadges, type PlanPreset } from "@/components/weekly-menu";
+import { allVendorPlanTags, dayPrice, isOrderable, orderItemLabel, parsePlanName, planTagsFor, plansOffered, visibleCustomerHealthTags, weekdayOfDate, withMarkup, type Diet, type HealthTagVerificationStatus, type Meal, type MenuCell } from "@/lib/weekly-menu";
 import { COMPLIANCE_DOCS, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, emailFieldProblem, fssaiFieldProblem, getComplianceDocSpecs, maskNumber, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validateGstPanConsistency, validatePdfDocument, type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
 import {
   BUSINESS_ENTITIES,
@@ -97,7 +97,7 @@ import {
   saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
-  loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup,
+  loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
   loadLiveGuestVendorStore,
   sendLiveVendorPhoneOtp, verifyLiveVendorPhoneOtp, reviewLiveVendorDocument, resubmitLiveVendorDocument, adminReviewLiveSpecialCase, createLiveVendorPaymentLink, activateLiveVerifiedVendor,
   type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type LiveVendorOutletRow, type MarketplaceDiagnostics,
@@ -199,6 +199,10 @@ export type Product = {
   unitType?: string;
   hsnCode?: string;
   gstRate?: number | null;
+  cuisineTags?: string[];
+  healthTags?: string[];
+  healthTagsStatus?: HealthTagVerificationStatus;
+  healthTagsReviewNote?: string | null;
 };
 type AgentMemory = { lastBudget?: number; favoriteCategories?: string[]; lastComplaintAt?: string; calorieTarget?: number; minProtein?: number; preferredDietaryTags?: string[]; preferredDeliveryPeriod?: string; favoriteProducts?: string[] };
 export type SelectableOrder = {
@@ -1002,6 +1006,10 @@ function productFromLive(row: LiveMenuItemRow): Product {
     unitType: row.unit_type || undefined,
     hsnCode: row.hsn_code || undefined,
     gstRate: row.gst_rate != null ? Number(row.gst_rate) : null,
+    cuisineTags: Array.isArray(row.cuisine_tags) ? row.cuisine_tags.filter(Boolean) : undefined,
+    healthTags: Array.isArray(row.health_tags) ? row.health_tags.filter(Boolean) : undefined,
+    healthTagsStatus: (row.health_tags_status as HealthTagVerificationStatus | undefined) || undefined,
+    healthTagsReviewNote: row.health_tags_review_note || undefined,
 };
 }
 function marketplaceProductFromLive(row: LiveMarketplaceRow): Product {
@@ -3556,6 +3564,8 @@ function Marketplace({
   const [aiPickIds, setAiPickIds] = useState<string[]>([]);
   const [aiPickMessage, setAiPickMessage] = useState("");
   const [aiPicksLoading, setAiPicksLoading] = useState(false);
+  const [homeChefCuisine, setHomeChefCuisine] = useState("all");
+  const [homeChefHealth, setHomeChefHealth] = useState("all");
   const [draftAddress, setDraftAddress] = useState(profile.address);
   const [draftCoords, setDraftCoords] = useState<{ lat?: number; lng?: number }>({ lat: profile.latitude, lng: profile.longitude });
   const locationConfirmed = Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude);
@@ -4018,7 +4028,53 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={null} />
     <VendorRow title="Nearby Businesses" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
-    <VendorRow title="Home Meals" vendors={popularVendors.filter((v) => v.category === "Home food")} state={state} profile={profile} onOpen={openVendor} />
+    {(() => {
+      const homeChefs = popularVendors.filter((v) => v.category === "Home food");
+      const allMenuCells = state.weeklyMenus || [];
+      const availableHomeCuisine = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).cuisineTags))];
+      const availableHomeHealth = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).healthTags))];
+      const filteredHomeChefs = homeChefs.filter((v) => {
+        const vt = allVendorPlanTags(allMenuCells, v.id);
+        if (homeChefCuisine !== "all" && !vt.cuisineTags.includes(homeChefCuisine)) return false;
+        if (homeChefHealth !== "all" && !vt.healthTags.includes(homeChefHealth)) return false;
+        return true;
+      });
+      return (
+        <div className="space-y-2.5">
+          {(availableHomeCuisine.length > 0 || availableHomeHealth.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#F4F9F8] p-2.5" data-testid="marketplace-homechef-tag-filters">
+              <span className="text-xs font-black uppercase tracking-wider text-[#155F65] px-1">Filter Home Chefs</span>
+              {availableHomeCuisine.length > 0 && (
+                <select
+                  aria-label="Filter Home Chefs by cuisine"
+                  value={homeChefCuisine}
+                  onChange={(e) => setHomeChefCuisine(e.target.value)}
+                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
+                >
+                  <option value="all">All cuisines</option>
+                  {availableHomeCuisine.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+                </select>
+              )}
+              {availableHomeHealth.length > 0 && (
+                <select
+                  aria-label="Filter Home Chefs by health tag"
+                  value={homeChefHealth}
+                  onChange={(e) => setHomeChefHealth(e.target.value)}
+                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
+                >
+                  <option value="all">All health tags</option>
+                  {availableHomeHealth.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+                </select>
+              )}
+              {(homeChefCuisine !== "all" || homeChefHealth !== "all") && (
+                <button type="button" onClick={() => { setHomeChefCuisine("all"); setHomeChefHealth("all"); }} className="text-xs font-bold text-[#155F65] hover:underline px-2">Reset</button>
+              )}
+            </div>
+          )}
+          <VendorRow title="Home Meals" vendors={filteredHomeChefs} state={state} profile={profile} onOpen={openVendor} />
+        </div>
+      );
+    })()}
 
       <TasteOnboardingBanner state={state} setState={setState} session={session} />
 
@@ -4222,7 +4278,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
       <span className="mt-1 block text-sm text-stone-600">{address.address}</span>
     </button>))}
     <button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)} className={`w-full rounded-2xl border p-3 text-left font-black ${scheduleUseNew ? "border-[#155F65] bg-[#EEF2F2]" : "border-stone-200 bg-white"}`}><span className="flex items-center gap-2"><Plus className="size-4" /> Use a new address</span></button>
-    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#EEF2F2] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#EEF2F2] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p><div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
+    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#EEF2F2] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#EEF2F2] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p>{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}<div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [selected, setSelected] = useState<Product | null>(null);
@@ -5065,6 +5121,14 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
         <div className="min-w-0 flex-1">
             <div className="font-black">{displayName}</div>
             <div className="mt-1 text-xs text-stone-500">{schedule.recurrence}{schedule.recurrence === "Custom" && schedule.weekdays.length ? ` · ${schedule.weekdays.join(", ")}` : ""} · {schedule.timeSlot}</div>
+            {(() => {
+              const pk = parsePlanName(product?.name || displayName);
+              const pt = pk
+                ? planTagsFor(state.weeklyMenus || [], schedule.vendorId, pk.meal, pk.diet)
+                : { cuisineTags: product?.cuisineTags || [], healthTags: product?.healthTags || [], healthTagsStatus: product?.healthTagsStatus || ("unverified" as HealthTagVerificationStatus) };
+              const hasAny = pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0;
+              return hasAny ? <div className="mt-2"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null;
+            })()}
       </div>
           <div className="flex items-center gap-1.5">
             <Status className={isExpiredSchedule && status !== "Cancelled" ? "border-red-200 bg-red-50 text-red-700 font-bold" : ""}>
@@ -11815,9 +11879,9 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
             method: "POST",
             signal: controller.signal,
             headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            body: JSON.stringify({ imageDataUrl, defaultCategory }),
+            body: JSON.stringify({ imageDataUrl, fileName: file.name, defaultCategory }),
           }).finally(() => window.clearTimeout(timer));
-          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
+          const json = await response.json().catch(() => ({})) as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
           if (!response.ok) return toast.error(json.error || "Could not read products from that handwritten document.");
           list = (json.items || [])
             .map((item) => {
@@ -13475,6 +13539,90 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                         <span className="text-[11px] font-mono text-stone-600">Ref: {fd.activePaymentLink.payment_reference}</span>
                       </>
                     )}
+                  </div>
+                </div>
+              );
+            })()}
+            {picked.category === "Home food" && (() => {
+              const plansWithTags = plansOffered(state.weeklyMenus || [], picked.id)
+                .map((p) => ({ ...p, ...planTagsFor(state.weeklyMenus || [], picked.id, p.meal, p.diet) }))
+                .filter((p) => p.cuisineTags.length > 0 || p.healthTags.length > 0);
+              if (!plansWithTags.length) return null;
+              return (
+                <div className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3" data-testid="ops-weekly-health-tag-review">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-black text-[#202827]">Home Chef Weekly Plan Cuisine &amp; Health Tags</h4>
+                    <span className="text-[11px] font-bold text-stone-500">Health claims require Operations review</span>
+                  </div>
+                  <div className="space-y-2.5">
+                    {plansWithTags.map((planInfo) => {
+                      const planKey = `${planInfo.meal}-${planInfo.diet}`;
+                      return (
+                        <div key={planKey} className="rounded-xl border border-stone-100 bg-[#F9FBFB] p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-black capitalize text-[#155F65]">{planInfo.diet === "veg" ? "Veg" : "Non-veg"} {planInfo.meal} plan</span>
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                              planInfo.healthTagsStatus === "verified" ? "bg-emerald-50 text-emerald-700"
+                              : planInfo.healthTagsStatus === "rejected" ? "bg-rose-50 text-rose-700"
+                              : "bg-amber-50 text-amber-800"
+                            }`}>
+                              {planInfo.healthTags.length ? `Health: ${planInfo.healthTagsStatus.replace("_", " ")}` : "Cuisine tags only"}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {planInfo.cuisineTags.map((t) => <span key={t} className="rounded-full bg-[#EAF4F2] px-2 py-0.5 text-[11px] font-bold text-[#155F65]">{t}</span>)}
+                            {planInfo.healthTags.map((t) => <span key={t} className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-900">{t}</span>)}
+                          </div>
+                          {planInfo.healthTags.length > 0 && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={actionBusy === `tag-${planKey}`}
+                                onClick={async () => {
+                                  setActionBusy(`tag-${planKey}`);
+                                  try {
+                                    if (isLiveSupabaseMode()) await reviewLiveWeeklyPlanHealthTags({ vendorId: picked.id, meal: planInfo.meal as Meal, diet: planInfo.diet as Diet, decision: "verified" });
+                                    setState((s) => ({
+                                      ...s,
+                                      weeklyMenus: (s.weeklyMenus || []).map((c) => c.vendorId === picked.id && c.meal === planInfo.meal && c.diet === planInfo.diet ? { ...c, healthTagsStatus: "verified" } : c),
+                                      audit: [audit(session, "Verified weekly plan health tags", `${picked.businessName} · ${planInfo.diet} ${planInfo.meal}`), ...s.audit],
+                                    }));
+                                    toast.success("Weekly plan health tags verified");
+                                  } catch (e) { toast.error(errorMessage(e, "Verification failed")); }
+                                  finally { setActionBusy(""); }
+                                }}
+                                className="h-7 rounded-lg bg-emerald-700 px-2.5 text-[11px] font-bold text-white"
+                              >
+                                Verify Health Tags
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={actionBusy === `tag-${planKey}`}
+                                onClick={async () => {
+                                  setActionBusy(`tag-${planKey}`);
+                                  try {
+                                    if (isLiveSupabaseMode()) await reviewLiveWeeklyPlanHealthTags({ vendorId: picked.id, meal: planInfo.meal as Meal, diet: planInfo.diet as Diet, decision: "rejected", note: "Requires verified nutritional substantiation before health claims can be displayed." });
+                                    setState((s) => ({
+                                      ...s,
+                                      weeklyMenus: (s.weeklyMenus || []).map((c) => c.vendorId === picked.id && c.meal === planInfo.meal && c.diet === planInfo.diet ? { ...c, healthTagsStatus: "rejected" } : c),
+                                      audit: [audit(session, "Rejected weekly plan health tags", `${picked.businessName} · ${planInfo.diet} ${planInfo.meal}`), ...s.audit],
+                                    }));
+                                    toast.success("Weekly plan health tags rejected");
+                                  } catch (e) { toast.error(errorMessage(e, "Rejection failed")); }
+                                  finally { setActionBusy(""); }
+                                }}
+                                className="h-7 rounded-lg border-rose-200 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                              >
+                                Reject Claims
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );
