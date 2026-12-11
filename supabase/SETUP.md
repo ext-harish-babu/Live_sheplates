@@ -69,7 +69,7 @@ For a new project, run in this order:
 4. `supabase/V4_UPGRADE.sql`
 5. Apply the existing staff-access and commerce migrations, including vendor delivery slots, third-party delivery, and pickup verification.
 6. Apply ticket migrations `20261208000100_sensitive_ticket_approval.sql` through `20261208000600_timestamp_ticket_numbers.sql` in order.
-7. Apply `supabase/migrations/20261208000700_vendor_order_slas.sql`.
+7. Apply `supabase/migrations/20261208000700_vendor_order_slas.sql` and `supabase/migrations/20261211000100_ticket_two_way_chat.sql`.
 8. `npm run supabase:create-users`
 
 ## Environment
