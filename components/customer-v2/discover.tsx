@@ -10,6 +10,7 @@ import { mergeMarketplaceAndConnectPins, uniqueById } from "@/lib/connect-map";
 import { BadgeCheck, InfoIcon as Info, List, MapPin, Search, Timer, Zap, MessageCircle, Soup, BowlFood, Fish, Carrot, Basket, Croissant, ChefHat, Drop, Cookie, Sparkles, Star } from "@/components/icons";
 import { toast } from "sonner";
 import { MARKET_GROUPS } from "@/lib/market-groups";
+import { allVendorPlanTags } from "@/lib/weekly-menu";
 import { calculateBillingSummary } from "@/lib/billing";
 import { claimedPercent, discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
 import { canCreateFoodDrop } from "@/lib/plans";
@@ -53,11 +54,21 @@ export function CategoryGrid({ selected, onSelect }: { selected: string; onSelec
 
 export function VendorMiniCard({ state, vendor, profile, onOpen }: { state: V3State; vendor: Vendor; profile: Coords; onOpen: (id: string) => void }) {
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor);
+  const planTags = vendor.category === "Home food" ? allVendorPlanTags(state.weeklyMenus || [], vendor.id) : { cuisineTags: [], healthTags: [] };
+  const previewBadges = [...planTags.cuisineTags.slice(0, 2), ...planTags.healthTags.slice(0, 1)];
   return <button type="button" onClick={() => onOpen(vendor.id)} aria-label={`Open ${vendor.businessName}`} className="sh k-kcard snap-start text-left">
     <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="k-kimg" emojiSize={42} />
     <span className="rate k-krate"><Star className="size-4" />{rating ? rating.average.toFixed(1) : "New"}</span>
     <div className="k-kbody"><div className="h4" style={{ fontSize: 16 }}>{vendor.businessName}</div>
-      <div className="s m row g4" style={{ marginTop: 2 }}><MapPin className="size-4" />{distance !== null ? `${distance.toFixed(1)} km` : vendor.category}</div></div>
+      <div className="s m row g4" style={{ marginTop: 2 }}><MapPin className="size-4" />{distance !== null ? `${distance.toFixed(1)} km` : vendor.category}</div>
+      {previewBadges.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {previewBadges.map((tag) => (
+            <span key={tag} className="rounded-full bg-[#EAF4F2] px-2 py-0.5 text-[10px] font-bold text-[#155F65]">{tag}</span>
+          ))}
+        </div>
+      )}
+    </div>
   </button>;
 }
 

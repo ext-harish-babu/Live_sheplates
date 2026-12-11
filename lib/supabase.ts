@@ -96,6 +96,10 @@ export type LiveMenuItemRow = {
   description?: string | null;
   hsn_code?: string | null;
   gst_rate?: number | null;
+  cuisine_tags?: string[] | null;
+  health_tags?: string[] | null;
+  health_tags_status?: string | null;
+  health_tags_review_note?: string | null;
 };
 
 export function getSupabaseBrowserClient() {
@@ -1107,6 +1111,7 @@ export async function saveLiveVendorProduct(input: {
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
   hsnCode?: string | null; gstRate?: number | null;
+  cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected";
   nutritionStatus?: "verified" | "estimated" | "pending_review"; nutritionConfidence?: number; nutritionNote?: string;
   skuGroupName?: string; packSize?: string; unitType?: string; skuId?: string; skuGroupId?: string;
 }) {
@@ -1140,9 +1145,16 @@ export async function saveLiveVendorProduct(input: {
     unit_type: input.unitType || null,
     sku_id: input.skuId || null,
     sku_group_id: input.skuGroupId || null,
+    ...(input.cuisineTags ? { cuisine_tags: input.cuisineTags } : {}),
+    ...(input.healthTags ? { health_tags: input.healthTags, health_tags_status: input.healthTags.length ? (input.healthTagsStatus || "pending_review") : "unverified" } : {}),
   };
   const payload = input.foodType ? { ...basePayload, food_type: input.foodType } : basePayload;
   let result = await supabase.from("vendor_menu_items").insert(payload).select("id").single();
+  if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
+    const { cuisine_tags: _ct, health_tags: _ht, health_tags_status: _hts, ...withoutPlanTags } = payload as Record<string, unknown>;
+    void _ct; void _ht; void _hts;
+    result = await supabase.from("vendor_menu_items").insert(withoutPlanTags).select("id").single();
+  }
   if (result.error && /hsn_code|gst_rate/i.test(result.error.message || "")) {
     const { hsn_code: _h, gst_rate: _gr, ...withoutGst } = payload;
     result = await supabase.from("vendor_menu_items").insert(withoutGst).select("id").single();
@@ -1178,6 +1190,7 @@ export async function updateLiveVendorProduct(input: {
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
   hsnCode?: string | null; gstRate?: number | null;
+  cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected";
   nutritionStatus?: "verified" | "estimated" | "pending_review"; nutritionConfidence?: number; nutritionNote?: string;
   skuGroupName?: string; packSize?: string; unitType?: string; skuId?: string; skuGroupId?: string;
 }) {
@@ -2851,15 +2864,52 @@ export async function loadLiveFoodDropClaims(dropIds: string[]): Promise<import(
   return result.data.map((row) => ({ id: row.id as string, dropId: row.drop_id as string, customerEmail: "", quantity: row.quantity as number, unitPrice: Number(row.unit_price), totalPrice: Number(row.total_price), claimedAt: row.claimed_at as string }));
 }
 
-// ---- Home-food weekly menu (V9_25). Tolerant: when the table is not there yet, the menu simply stays empty. ----
-type MenuRow = { id: string; vendor_id: string; weekday: string; meal: string; diet: string; dishes: string[] | null; is_open: boolean | null; price?: number | string | null };
-const mapMenuRow = (r: MenuRow): import("@/lib/weekly-menu").MenuCell => ({ id: r.id, vendorId: r.vendor_id, weekday: r.weekday as import("@/lib/weekly-menu").Weekday, meal: r.meal as import("@/lib/weekly-menu").Meal, diet: r.diet as import("@/lib/weekly-menu").Diet, dishes: r.dishes || [], open: r.is_open !== false, price: r.price == null ? null : Number(r.price) });
+// ---- Home-food weekly menu (V9_25 + Cuisine/Health tags). Tolerant: when new columns are not there yet, reads fall back safely. ----
+type MenuRow = {
+  id: string;
+  vendor_id: string;
+  weekday: string;
+  meal: string;
+  diet: string;
+  dishes: string[] | null;
+  is_open: boolean | null;
+  price?: number | string | null;
+  cuisine_tags?: string[] | null;
+  health_tags?: string[] | null;
+  health_tags_status?: string | null;
+  health_tags_review_note?: string | null;
+};
+const mapMenuRow = (r: MenuRow): import("@/lib/weekly-menu").MenuCell => {
+  const healthTags = Array.isArray(r.health_tags) ? r.health_tags.filter(Boolean) : [];
+  const rawStatus = String(r.health_tags_status || "").toLowerCase();
+  const healthTagsStatus: import("@/lib/weekly-menu").HealthTagVerificationStatus =
+    !healthTags.length ? "unverified"
+    : rawStatus === "verified" || rawStatus === "rejected" || rawStatus === "pending_review" ? rawStatus
+    : "pending_review";
+  return {
+    id: r.id,
+    vendorId: r.vendor_id,
+    weekday: r.weekday as import("@/lib/weekly-menu").Weekday,
+    meal: r.meal as import("@/lib/weekly-menu").Meal,
+    diet: r.diet as import("@/lib/weekly-menu").Diet,
+    dishes: r.dishes || [],
+    open: r.is_open !== false,
+    price: r.price == null ? null : Number(r.price),
+    cuisineTags: Array.isArray(r.cuisine_tags) ? r.cuisine_tags.filter(Boolean) : [],
+    healthTags,
+    healthTagsStatus,
+    healthTagsReviewNote: r.health_tags_review_note ?? null,
+  };
+};
 export async function loadLiveWeeklyMenus(vendorId?: string): Promise<import("@/lib/weekly-menu").MenuCell[] | null> {
   if (!isLiveSupabaseMode()) return null;
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return null;
   const run = (columns: string) => { let q = supabase.from("home_menu_days").select(columns); if (vendorId) q = q.eq("vendor_id", vendorId); return q.limit(5000); };
-  let result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open,price");
+  let result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open,price,cuisine_tags,health_tags,health_tags_status,health_tags_review_note");
+  if (result.error && /cuisine_tags|health_tags/i.test(result.error.message || "")) {
+    result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open,price");
+  }
   if (result.error && /price/i.test(result.error.message || "")) result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open"); // V9_26 not applied yet
   if (result.error || !result.data) return null;
   return (result.data as unknown as MenuRow[]).map(mapMenuRow);
@@ -2868,19 +2918,109 @@ export async function saveLiveWeeklyMenuCells(cells: import("@/lib/weekly-menu")
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   if (!cells.length) return;
-  const rows = cells.map((c) => ({ vendor_id: c.vendorId, weekday: c.weekday, meal: c.meal, diet: c.diet, dishes: c.dishes, is_open: c.open, price: c.price ?? null, updated_at: new Date().toISOString() }));
-  const result = await supabase.from("home_menu_days").upsert(rows, { onConflict: "vendor_id,weekday,meal,diet" });
+  const hasAnyTag = cells.some((c) => (c.cuisineTags?.length || 0) > 0 || (c.healthTags?.length || 0) > 0);
+  const rows = cells.map((c) => {
+    const healthTags = c.healthTags || [];
+    const healthStatus = !healthTags.length
+      ? "unverified"
+      : (c.healthTagsStatus === "verified" ? "pending_review" : c.healthTagsStatus || "pending_review");
+    return {
+      vendor_id: c.vendorId,
+      weekday: c.weekday,
+      meal: c.meal,
+      diet: c.diet,
+      dishes: c.dishes,
+      is_open: c.open,
+      price: c.price ?? null,
+      cuisine_tags: c.cuisineTags || [],
+      health_tags: healthTags,
+      health_tags_status: healthStatus,
+      updated_at: new Date().toISOString(),
+    };
+  });
+  let result = await supabase.from("home_menu_days").upsert(rows, { onConflict: "vendor_id,weekday,meal,diet" });
+  if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
+    if (hasAnyTag) {
+      throw new Error("Saving Cuisine & Health tags requires the database migration (20261211000100_weekly_plan_cuisine_health_tags.sql). Ask Operations/Admin to run it in Supabase SQL Editor.");
+    }
+    const legacyRows = rows.map(({ cuisine_tags: _c, health_tags: _h, health_tags_status: _hs, ...rest }) => {
+      void _c; void _h; void _hs;
+      return rest;
+    });
+    result = await supabase.from("home_menu_days").upsert(legacyRows, { onConflict: "vendor_id,weekday,meal,diet" });
+  }
   if (result.error && /price/i.test(result.error.message || "")) throw new Error("Day prices need the V9_26 database update. Ask Operations to run it, then save again.");
   if (result.error) throw new Error(/home_menu_days/i.test(result.error.message) ? "The weekly menu is not set up yet. Ask Operations to run the V9_25 database update." : result.error.message);
+
+  // Notify Operations/Admin when Health tags requiring verification are submitted
+  const healthSample = cells.find((c) => (c.healthTags?.length || 0) > 0);
+  if (healthSample && healthSample.healthTags?.length) {
+    try {
+      const [{ data: vInfo }, { data: staff }] = await Promise.all([
+        supabase.from("vendors").select("name").eq("id", healthSample.vendorId).maybeSingle(),
+        supabase.from("profiles").select("id").in("role", ["operations", "admin"]).limit(10),
+      ]);
+      if (staff?.length) {
+        const vName = (vInfo as { name?: string } | null)?.name || "A Home Chef";
+        await supabase.from("notifications").insert(
+          staff.map((s) => ({
+            recipient_id: s.id,
+            kind: "vendor_verification",
+            title: "Weekly plan health tags pending review",
+            body: `${vName} added health tag(s) (${healthSample.healthTags!.join(", ")}) on ${healthSample.diet === "veg" ? "Veg" : "Non-veg"} ${healthSample.meal} plan. Verify before approving claims.`,
+            entity_type: "vendor",
+            entity_id: healthSample.vendorId,
+          })),
+        );
+      }
+    } catch { /* non-blocking */ }
+  }
 }
 
 /** Changes a plan product's flat day price (and whether it is on sale). */
-export async function updateLivePlanProduct(productId: string, patch: { price: number; active: boolean }) {
+export async function updateLivePlanProduct(
+  productId: string,
+  patch: { price: number; active: boolean; cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected" },
+) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const result = await supabase.from("vendor_menu_items").update({ vendor_base_price: patch.price, active: patch.active, updated_at: new Date().toISOString() }).eq("id", productId).select("id").maybeSingle();
+  const payload: Record<string, unknown> = {
+    vendor_base_price: patch.price,
+    active: patch.active,
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.cuisineTags) payload.cuisine_tags = patch.cuisineTags;
+  if (patch.healthTags) {
+    payload.health_tags = patch.healthTags;
+    payload.health_tags_status = patch.healthTags.length ? (patch.healthTagsStatus || "pending_review") : "unverified";
+  }
+  let result = await supabase.from("vendor_menu_items").update(payload).eq("id", productId).select("id").maybeSingle();
+  if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
+    const { cuisine_tags: _c, health_tags: _h, health_tags_status: _hs, ...legacy } = payload;
+    void _c; void _h; void _hs;
+    result = await supabase.from("vendor_menu_items").update(legacy).eq("id", productId).select("id").maybeSingle();
+  }
   if (result.error) throw result.error;
   if (!result.data) throw new Error("That plan could not be found.");
+}
+
+export async function reviewLiveWeeklyPlanHealthTags(input: {
+  vendorId: string;
+  meal: import("@/lib/weekly-menu").Meal;
+  diet: import("@/lib/weekly-menu").Diet;
+  decision: "verified" | "rejected";
+  note?: string;
+}): Promise<void> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { error } = await supabase.rpc("review_weekly_plan_health_tags", {
+    target_vendor: input.vendorId,
+    target_meal: input.meal,
+    target_diet: input.diet,
+    decision: input.decision,
+    review_note: input.note?.trim() || null,
+  });
+  if (error) throw new Error(error.message || "Could not update health tag verification.");
 }
 
 /** What the signed-in staff member may open (from the database, the same answer the data rules use). Null when it cannot be read. */
