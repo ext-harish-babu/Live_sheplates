@@ -153,6 +153,8 @@ import { CampaignManager } from "@/components/admin/campaign-manager";
 import {
   loadLiveTickets, createLiveTicket, resolveLiveTicket, markLiveTicketSensitive,
   submitLiveTicketForApproval, approveLiveSensitiveTicket, rejectLiveSensitiveTicket, ticketAttachmentProblem, ticketAttachmentUrl,
+  requestLiveTicketChat, enableLiveTicketChat, sendLiveTicketChatMessage, markLiveTicketChatRead, subscribeLiveTicketChat,
+  type CommunicationMethod, type TicketChatMessage,
 } from "@/lib/tickets";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
 import { isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
@@ -352,7 +354,15 @@ type Cancellation = { id: string; orderId: string; customerEmail: string; reason
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
 type CampaignRequest = { id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
-type Ticket = { id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved"; description: string; isSensitive?: boolean; proposedResolutionRemarks?: string; rejectionRemarks?: string; attachmentName?: string; attachmentPath?: string; attachmentDataUrl?: string; attachmentMimeType?: string; resolutionRemarks?: string; resolvedBy?: string; resolvedByRole?: Role; resolvedAt?: string; createdVia: "Portal" | "She Agent"; at: string; number?: string };
+type Ticket = {
+  id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string;
+  priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved";
+  description: string; isSensitive?: boolean; proposedResolutionRemarks?: string; rejectionRemarks?: string;
+  communicationMethod?: CommunicationMethod; chatRequested?: boolean; chatEnabledAt?: string;
+  chatMessages?: TicketChatMessage[]; unreadChatCount?: number; lastReadBy?: Record<string, string>;
+  attachmentName?: string; attachmentPath?: string; attachmentDataUrl?: string; attachmentMimeType?: string;
+  resolutionRemarks?: string; resolvedBy?: string; resolvedByRole?: Role; resolvedAt?: string; createdVia: "Portal" | "She Agent"; at: string; number?: string;
+};
 const localTicketNumberSuffixes = new Map<string, number>();
 const TICKET_NUMBER_PATTERN = /^TKT-\d{2}_\d{2}_\d{4}_\d{2}_\d{2}_\d{2}(?:_\d+)?$/;
 
@@ -8915,14 +8925,26 @@ function dataUrlToBlobUrl(dataUrl?: string, fallbackMime = "application/pdf"): s
   }
 }
 
+function unreadCountForTicket(ticket: Ticket, session: DemoSession): number {
+  if (ticket.communicationMethod !== "chat") return 0;
+  if (isLiveSupabaseMode() && typeof ticket.unreadChatCount === "number") return ticket.unreadChatCount;
+  const msgs = ticket.chatMessages || [];
+  const lastRead = ticket.lastReadBy?.[session.email] || "";
+  return msgs.filter(
+    (m) => m.senderEmail !== session.email && m.senderName !== session.email && (!lastRead || m.rawCreatedAt > lastRead)
+  ).length;
+}
+
 function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; vendor?: Vendor; mode?: "manage" | "oversight" }) {
   const visible = session.role === "operations" || session.role === "admin" ? state.tickets : state.tickets.filter((x) => x.creatorEmail === session.email || (vendor && x.vendorId === vendor.id));
-  const [subject, setSubject] = useState(""), [description, setDescription] = useState(""), [category, setCategory] = useState("Order"), [file, setFile] = useState<File | null>(null), [fileDataUrl, setFileDataUrl] = useState(""), [readingFile, setReadingFile] = useState(false), [savingTicket, setSavingTicket] = useState(false);
+  const [subject, setSubject] = useState(""), [description, setDescription] = useState(""), [category, setCategory] = useState("Order"), [communicationMethod, setCommunicationMethod] = useState<CommunicationMethod>("standard"), [file, setFile] = useState<File | null>(null), [fileDataUrl, setFileDataUrl] = useState(""), [readingFile, setReadingFile] = useState(false), [savingTicket, setSavingTicket] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [ticketFilter, setTicketFilter] = useState<"all" | "pending" | "resolved" | "awaiting-approval" | "high" | "low">("all");
-  const [dialogMode, setDialogMode] = useState<"document" | "resolve" | "approval">("resolve");
+  const [dialogMode, setDialogMode] = useState<"document" | "resolve" | "approval" | "chat">("resolve");
   const [resolutionRemarks, setResolutionRemarks] = useState("");
   const [rejectionRemarks, setRejectionRemarks] = useState("");
+  const [chatDraft, setChatDraft] = useState("");
+  const [sendingChat, setSendingChat] = useState(false);
   const [showAttachmentPreview, setShowAttachmentPreview] = useState(false);
   const canResolve = session.role === "operations" || session.role === "admin";
   const isOperations = session.role === "operations";
@@ -8997,10 +9019,41 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
     reader.readAsDataURL(nextFile);
   }
 
+  useEffect(() => {
+    if (!isLiveSupabaseMode()) return;
+    return subscribeLiveTicketChat(() => {
+      void loadLiveTickets()
+        .then((tickets) => setState((current) => ({ ...current, tickets })))
+        .catch(() => undefined);
+    });
+  }, [setState]);
+
+  function markTicketRead(ticket: Ticket) {
+    if (ticket.communicationMethod !== "chat") return;
+    if (isLiveSupabaseMode()) void markLiveTicketChatRead(ticket.id);
+    const readIso = new Date().toISOString();
+    setState((s) => ({
+      ...s,
+      tickets: s.tickets.map((x) =>
+        x.id === ticket.id
+          ? { ...x, unreadChatCount: 0, lastReadBy: { ...(x.lastReadBy || {}), [session.email]: readIso } }
+          : x
+      ),
+    }));
+  }
+
   function openDocumentOnly(ticket: Ticket) {
     setSelectedTicketId(ticket.id);
     setDialogMode("document");
     setShowAttachmentPreview(true);
+  }
+
+  function openChatTicket(ticket: Ticket) {
+    setSelectedTicketId(ticket.id);
+    setDialogMode("chat");
+    setChatDraft("");
+    setShowAttachmentPreview(false);
+    markTicketRead(ticket);
   }
 
   function openResolveTicket(ticket: Ticket) {
@@ -9008,7 +9061,9 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
     setDialogMode("resolve");
     setResolutionRemarks(ticket.isSensitive ? "" : ticket.resolutionRemarks || "");
     setRejectionRemarks("");
+    setChatDraft("");
     setShowAttachmentPreview(Boolean(ticket.attachmentDataUrl || ticket.attachmentPath));
+    markTicketRead(ticket);
   }
 
   function openApprovalTicket(ticket: Ticket) {
@@ -9016,7 +9071,9 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
     setDialogMode("approval");
     setResolutionRemarks("");
     setRejectionRemarks("");
+    setChatDraft("");
     setShowAttachmentPreview(Boolean(ticket.attachmentDataUrl || ticket.attachmentPath));
+    markTicketRead(ticket);
   }
 
   async function markSensitive(ticket: Ticket) {
@@ -9031,6 +9088,106 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
       setSavingTicket(false);
     }
   }
+  async function requestChatSupport(ticket: Ticket) {
+    if (ticket.status === "Resolved" || ticket.status === "Rejected") return;
+    setSavingTicket(true);
+    try {
+      if (isLiveSupabaseMode()) await requestLiveTicketChat(ticket.id);
+      setState((s) => ({
+        ...s,
+        tickets: s.tickets.map((x) => x.id === ticket.id ? { ...x, chatRequested: true } : x),
+        notifications: [
+          notice("operations@sheplates.demo", "operations", "Chat support requested", `${ticket.number || ticket.id}: ${session.email} requested two-way chat.`),
+          ...s.notifications,
+        ],
+      }));
+      toast.success(`Chat support requested for ${ticket.number || ticket.id}`);
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not request chat support."));
+    } finally {
+      setSavingTicket(false);
+    }
+  }
+
+  async function enableChatSupport(ticket: Ticket) {
+    if (ticket.status === "Resolved" || ticket.status === "Rejected") return;
+    setSavingTicket(true);
+    try {
+      if (isLiveSupabaseMode()) await enableLiveTicketChat(ticket.id);
+      const enabledAt = now();
+      setState((s) => ({
+        ...s,
+        tickets: s.tickets.map((x) =>
+          x.id === ticket.id
+            ? { ...x, communicationMethod: "chat", chatEnabledAt: enabledAt, chatMessages: x.chatMessages || [] }
+            : x
+        ),
+        notifications: [
+          notice(ticket.creatorEmail, ticket.creatorRole, "Chat support enabled", `Two-way chat is now enabled on ticket ${ticket.number || ticket.id}.`),
+          ...s.notifications,
+        ],
+        audit: [audit(session, "Enabled two-way chat on ticket", `${ticket.number || ticket.id}`), ...s.audit],
+      }));
+      toast.success(`Chat support enabled for ${ticket.number || ticket.id}`);
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not enable chat support."));
+    } finally {
+      setSavingTicket(false);
+    }
+  }
+
+  async function sendChatMessage(ticket: Ticket) {
+    if (ticket.communicationMethod !== "chat") return;
+    if (ticket.status === "Resolved" || ticket.status === "Rejected") {
+      return toast.error("Messaging is disabled because this ticket is closed.");
+    }
+    const text = chatDraft.trim();
+    if (!text) return toast.error("Enter a message before sending.");
+    setSendingChat(true);
+    try {
+      if (isLiveSupabaseMode()) {
+        await sendLiveTicketChatMessage(ticket.id, text);
+        const refreshed = await loadLiveTickets();
+        setState((s) => ({ ...s, tickets: refreshed }));
+      } else {
+        const rawIso = new Date().toISOString();
+        const nextMsg: TicketChatMessage = {
+          id: id("MSG"),
+          senderName: session.name || session.email,
+          senderEmail: session.email,
+          senderRole: session.role,
+          body: text,
+          createdAt: now(),
+          rawCreatedAt: rawIso,
+        };
+        const targetEmail = canResolve ? ticket.creatorEmail : "operations@sheplates.demo";
+        const targetRole: Role = canResolve ? ticket.creatorRole : "operations";
+        setState((s) => ({
+          ...s,
+          tickets: s.tickets.map((x) =>
+            x.id === ticket.id
+              ? {
+                  ...x,
+                  chatMessages: [...(x.chatMessages || []), nextMsg],
+                  unreadChatCount: 0,
+                  lastReadBy: { ...(x.lastReadBy || {}), [session.email]: rawIso },
+                }
+              : x
+          ),
+          notifications: [
+            notice(targetEmail, targetRole, `New message on ${ticket.number || ticket.id}`, text.slice(0, 140)),
+            ...s.notifications,
+          ],
+        }));
+      }
+      setChatDraft("");
+    } catch (error) {
+      toast.error(errorMessage(error, "Message could not be sent."));
+    } finally {
+      setSendingChat(false);
+    }
+  }
+
   async function create() {
     if (!subject.trim() || !description.trim()) return toast.error("Add a subject and details");
     if (readingFile) return toast.error("Please wait for the attachment to finish loading");
@@ -9038,12 +9195,13 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
     try {
       let ticket: Ticket = {
         id: id("TKT"), number: nextLocalTicketNumber(state.tickets), creatorEmail: session.email, creatorRole: session.role, vendorId: vendor?.id, subject, description, category, priority: "Normal", status: "Open",
+        communicationMethod, chatMessages: [], chatEnabledAt: communicationMethod === "chat" ? now() : undefined,
         attachmentName: file?.name, attachmentDataUrl: fileDataUrl || undefined, attachmentMimeType: file?.type || undefined, createdVia: "Portal", at: now(),
       };
-      if (isLiveSupabaseMode()) ticket = { ...ticket, attachmentDataUrl: undefined, ...(await createLiveTicket({ subject, description, category, role: session.role, vendorId: vendor?.id, attachment: file || undefined })) };
+      if (isLiveSupabaseMode()) ticket = { ...ticket, attachmentDataUrl: undefined, ...(await createLiveTicket({ subject, description, category, role: session.role, vendorId: vendor?.id, attachment: file || undefined, communicationMethod })) };
       const created = ticket;
       setState((s) => ({ ...s, tickets: [created, ...s.tickets], notifications: [notice(session.email, session.role, "Ticket created", `${created.number || created.id} is open.`), ...s.notifications] }));
-      setSubject(""); setDescription(""); setFile(null); setFileDataUrl("");
+      setSubject(""); setDescription(""); setCommunicationMethod("standard"); setFile(null); setFileDataUrl("");
       toast.success(`${created.number || created.id} created`);
     } catch (error) {
       toast.error(errorMessage(error, "The ticket could not be saved. Please try again."));
@@ -9225,6 +9383,38 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
               </Field>
               <Field label="Subject"><input value={subject} onChange={(e) => setSubject(e.target.value)} className={inputClass} /></Field>
               <Field label="Details"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28 rounded-xl" /></Field>
+              <Field label="Preferred Communication Method">
+                <div className="space-y-2" role="radiogroup" aria-label="Preferred Communication Method">
+                  <label className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 text-left transition ${communicationMethod === "standard" ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200 bg-white hover:border-[#155F65]/40"}`}>
+                    <input
+                      type="radio"
+                      name="preferred-communication-method"
+                      value="standard"
+                      checked={communicationMethod === "standard"}
+                      onChange={() => setCommunicationMethod("standard")}
+                      className="mt-1 accent-[#155F65]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[#202827]">Standard Ticket (One-Way Communication)</span>
+                      <span className="block text-xs text-stone-500">Submit details and receive resolution remarks when resolved.</span>
+                    </span>
+                  </label>
+                  <label className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 text-left transition ${communicationMethod === "chat" ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200 bg-white hover:border-[#155F65]/40"}`}>
+                    <input
+                      type="radio"
+                      name="preferred-communication-method"
+                      value="chat"
+                      checked={communicationMethod === "chat"}
+                      onChange={() => setCommunicationMethod("chat")}
+                      className="mt-1 accent-[#155F65]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-[#202827]">Chat Support (Two-Way Communication)</span>
+                      <span className="block text-xs text-stone-500">Exchange messages with the support team until the issue is resolved.</span>
+                    </span>
+                  </label>
+                </div>
+              </Field>
               <label className="block cursor-pointer rounded-xl border border-dashed p-3 text-sm">
                 <input type="file" accept=".pdf,application/pdf,image/*" className="hidden" onChange={(e) => { handleAttachmentSelect(e.target.files?.[0] || null); e.target.value = ""; }} />
                 <Upload className="mr-2 inline size-4" />
@@ -9236,7 +9426,11 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
         )}
         <div className="space-y-3">
           {filteredTickets.length ? (
-            filteredTickets.map((ticket) => (
+            filteredTickets.map((ticket) => {
+              const isChatEnabled = ticket.communicationMethod === "chat";
+              const unreadChat = unreadCountForTicket(ticket, session);
+              const isClosed = ticket.status === "Resolved" || ticket.status === "Rejected";
+              return (
               <div
                 key={ticket.id}
                 className="surface-card rounded-3xl p-5"
@@ -9245,6 +9439,20 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                   <b>{ticket.subject}</b>
                   <Status>{ticket.status}</Status>
                   <Status>{ticket.creatorRole}</Status>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${isChatEnabled ? "bg-[#EAF4F2] text-[#155F65]" : "bg-stone-100 text-stone-600"}`}>
+                    {isChatEnabled ? <MessageCircle className="size-3" /> : null}
+                    {isChatEnabled ? "Chat Support" : "Standard"}
+                  </span>
+                  {ticket.chatRequested && !isChatEnabled && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                      Chat requested
+                    </span>
+                  )}
+                  {unreadChat > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#155F65] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                      {unreadChat} unread
+                    </span>
+                  )}
                   {ticket.isSensitive && <Status>Sensitive</Status>}
                   {ticket.attachmentName && (
                     <button
@@ -9284,42 +9492,67 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                     <p className="mt-1 whitespace-pre-wrap">{ticket.rejectionRemarks}</p>
                   </div>
                 )}
-                {canResolve && ticket.status !== "Resolved" && ticket.status !== "Rejected" && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {isOperations && !ticket.isSensitive && (
-                      <Button size="sm" variant="outline" disabled={savingTicket} onClick={() => void markSensitive(ticket)}>
-                        <ShieldCheck className="size-3.5" />
-                        Mark sensitive
-                      </Button>
-                    )}
-                    {isOperations && ticket.isSensitive && !ticket.rejectionRemarks && ticket.status !== "Awaiting Approval" && (
-                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
-                        <ShieldCheck className="size-3.5" />
-                        Submit for Admin Approval
-                      </Button>
-                    )}
-                    {isOperations && !ticket.isSensitive && (
-                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
-                        <CheckCircle2 className="size-3.5" />
-                        Resolve
-                      </Button>
-                    )}
-                    {isAdmin && ticket.isSensitive && ticket.status === "Awaiting Approval" && (
-                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openApprovalTicket(ticket)}>
-                        <Eye className="size-3.5" />
-                        Review for approval
-                      </Button>
-                    )}
-                    {isAdmin && !ticket.isSensitive && (
-                      <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
-                        <CheckCircle2 className="size-3.5" />
-                        Resolve
-                      </Button>
-                    )}
-                  </div>
-                )}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {isChatEnabled && (
+                    <Button size="sm" variant="outline" className="border-[#155F65]/30 text-[#155F65] hover:bg-[#EAF4F2]" onClick={() => openChatTicket(ticket)}>
+                      <MessageCircle className="size-3.5" />
+                      {isClosed ? "View Chat History" : "Open Chat"}
+                      {unreadChat > 0 ? <span className="ml-1 rounded-full bg-[#155F65] px-1.5 py-0.2 text-[10px] text-white">{unreadChat}</span> : null}
+                    </Button>
+                  )}
+                  {!isChatEnabled && !isClosed && !canResolve && !ticket.chatRequested && (
+                    <Button size="sm" variant="outline" disabled={savingTicket} onClick={() => void requestChatSupport(ticket)}>
+                      <MessageCircle className="size-3.5" />
+                      Request Chat Support
+                    </Button>
+                  )}
+                  {!isChatEnabled && !isClosed && !canResolve && ticket.chatRequested && (
+                    <span className="text-xs font-semibold text-amber-700">Chat support requested</span>
+                  )}
+                  {!isChatEnabled && !isClosed && canResolve && (
+                    <Button size="sm" variant="outline" disabled={savingTicket} onClick={() => void enableChatSupport(ticket)}>
+                      <MessageCircle className="size-3.5" />
+                      Enable Chat Support
+                    </Button>
+                  )}
+                  {canResolve && !isClosed && (
+                    <>
+                      {isOperations && !ticket.isSensitive && (
+                        <Button size="sm" variant="outline" disabled={savingTicket} onClick={() => void markSensitive(ticket)}>
+                          <ShieldCheck className="size-3.5" />
+                          Mark sensitive
+                        </Button>
+                      )}
+                      {isOperations && ticket.isSensitive && !ticket.rejectionRemarks && ticket.status !== "Awaiting Approval" && (
+                        <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
+                          <ShieldCheck className="size-3.5" />
+                          Submit for Admin Approval
+                        </Button>
+                      )}
+                      {isOperations && !ticket.isSensitive && (
+                        <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
+                          <CheckCircle2 className="size-3.5" />
+                          Resolve
+                        </Button>
+                      )}
+                      {isAdmin && ticket.isSensitive && ticket.status === "Awaiting Approval" && (
+                        <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openApprovalTicket(ticket)}>
+                          <Eye className="size-3.5" />
+                          Review for approval
+                        </Button>
+                      )}
+                      {isAdmin && !ticket.isSensitive && (
+                        <Button size="sm" disabled={savingTicket} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]" onClick={() => openResolveTicket(ticket)}>
+                          <CheckCircle2 className="size-3.5" />
+                          Resolve
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-            ))
+              );
+            })
           ) : (
             <Empty
               icon={TicketCheck}
@@ -9395,12 +9628,15 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
               </DialogFooter>
             </>
           )}
-          {selectedTicket && (dialogMode === "resolve" || dialogMode === "approval") && (
+          {selectedTicket && (dialogMode === "resolve" || dialogMode === "approval" || dialogMode === "chat") && (
             <>
               <DialogHeader>
                 <div className="flex flex-wrap items-center gap-2 pr-6">
                   <Status>{selectedTicket.status}</Status>
                   <Status>{selectedTicket.creatorRole}</Status>
+                  <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${selectedTicket.communicationMethod === "chat" ? "bg-[#EAF4F2] text-[#155F65]" : "bg-stone-100 text-stone-600"}`}>
+                    {selectedTicket.communicationMethod === "chat" ? "Chat Support" : "Standard"}
+                  </span>
                   <span className="font-mono text-xs text-stone-400">{selectedTicket.number || selectedTicket.id}</span>
                 </div>
                 <DialogTitle className="pt-1 text-xl font-black text-[#202827]">{selectedTicket.subject}</DialogTitle>
@@ -9478,6 +9714,79 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                     </div>
                   )}
                 </div>
+
+                {selectedTicket.communicationMethod === "chat" && (
+                  <div className="rounded-2xl border border-[#155F65]/20 bg-[#F8FBFA] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2.5">
+                      <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#155F65]">
+                        <MessageCircle className="size-4" />
+                        Conversation
+                      </div>
+                      <span className="text-xs font-semibold text-stone-500">
+                        {selectedTicket.status === "Resolved" || selectedTicket.status === "Rejected"
+                          ? "Closed · Read-only history"
+                          : "Two-way chat active"}
+                      </span>
+                    </div>
+                    <div className="mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1">
+                      {(selectedTicket.chatMessages || []).length ? (
+                        (selectedTicket.chatMessages || []).map((msg) => {
+                          const isMine = msg.senderEmail === session.email || msg.senderName === session.email || msg.senderRole === session.role;
+                          return (
+                            <div key={msg.id} className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
+                              <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm ${isMine ? "bg-[#155F65] text-white" : "border border-stone-200 bg-white text-[#202827]"}`}>
+                                <div className={`mb-1 flex flex-wrap items-center gap-1.5 text-[11px] font-bold ${isMine ? "text-teal-100" : "text-stone-500"}`}>
+                                  <span>{msg.senderName}</span>
+                                  <span className={`rounded-full px-1.5 py-0.2 text-[10px] uppercase ${isMine ? "bg-white/20 text-white" : "bg-stone-100 text-stone-600"}`}>
+                                    {roleName[msg.senderRole] || msg.senderRole}
+                                  </span>
+                                  <span>· {msg.createdAt}</span>
+                                </div>
+                                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
+                              </div>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <p className="rounded-xl bg-white p-3 text-center text-xs text-stone-500">
+                          No messages yet. Start the conversation below.
+                        </p>
+                      )}
+                    </div>
+                    {selectedTicket.status !== "Resolved" && selectedTicket.status !== "Rejected" ? (
+                      <div className="mt-3 flex gap-2">
+                        <Textarea
+                          aria-label="Chat message"
+                          value={chatDraft}
+                          onChange={(e) => setChatDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void sendChatMessage(selectedTicket);
+                            }
+                          }}
+                          rows={2}
+                          maxLength={4000}
+                          placeholder="Write a reply..."
+                          className="min-h-11 flex-1 rounded-xl bg-white"
+                        />
+                        <Button
+                          type="button"
+                          disabled={sendingChat || !chatDraft.trim()}
+                          onClick={() => void sendChatMessage(selectedTicket)}
+                          className="self-end bg-[#155F65] text-white hover:bg-[#0F4A4F]"
+                        >
+                          <Send className="size-4" />
+                          Send
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="mt-3 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-600">
+                        This ticket is {selectedTicket.status.toLowerCase()}. Further messaging is disabled, and the conversation history is retained for reference.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {selectedTicket.status === "Resolved" && (
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-950">
@@ -9567,6 +9876,34 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 <Button type="button" variant="outline" onClick={() => setSelectedTicketId(null)}>
                   Close
                 </Button>
+                {dialogMode === "chat" && canResolve && selectedTicket.status !== "Resolved" && selectedTicket.status !== "Rejected" && (
+                  <>
+                    {isOperations && !selectedTicket.isSensitive && (
+                      <Button type="button" onClick={() => setDialogMode("resolve")} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]">
+                        <CheckCircle2 className="size-4" />
+                        Resolve ticket
+                      </Button>
+                    )}
+                    {isOperations && selectedTicket.isSensitive && !selectedTicket.rejectionRemarks && selectedTicket.status !== "Awaiting Approval" && (
+                      <Button type="button" onClick={() => setDialogMode("resolve")} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]">
+                        <ShieldCheck className="size-4" />
+                        Submit for Admin Approval
+                      </Button>
+                    )}
+                    {isAdmin && selectedTicket.isSensitive && selectedTicket.status === "Awaiting Approval" && (
+                      <Button type="button" onClick={() => setDialogMode("approval")} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]">
+                        <Eye className="size-4" />
+                        Review for approval
+                      </Button>
+                    )}
+                    {isAdmin && !selectedTicket.isSensitive && (
+                      <Button type="button" onClick={() => setDialogMode("resolve")} className="bg-[#155F65] text-white hover:bg-[#0F4A4F]">
+                        <CheckCircle2 className="size-4" />
+                        Resolve ticket
+                      </Button>
+                    )}
+                  </>
+                )}
                 {dialogMode === "approval" && isAdmin && selectedTicket.status === "Awaiting Approval" ? (
                   <>
                     <Button

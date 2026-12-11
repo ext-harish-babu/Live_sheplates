@@ -166,4 +166,119 @@ test.describe("Ticket centre", () => {
     await expect(customerResolvedTicket.getByText("Admin final resolution.")).toBeVisible();
     await expect(customerResolvedTicket.getByText("Operations proposed approval.")).not.toBeVisible();
   });
+
+  test("Standard ticket defaults to one-way, can upgrade to chat support, and disables messaging once resolved", async ({ page }) => {
+    const subject = `E2E upgrade to chat ${Date.now()}`;
+    await loginAsCustomer(page);
+    await dismissTourIfOpen(page);
+    await page.locator('[data-tour="account"]:visible, [data-tour="account-mobile"]:visible').first().click();
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+
+    await expect(page.getByRole("radio", { name: /Standard Ticket/ })).toBeChecked();
+    await page.getByLabel("Subject").fill(subject);
+    await page.getByLabel("Details").fill("Playwright E2E: started as standard ticket.");
+    await page.getByRole("button", { name: "Create ticket" }).click();
+
+    const customerCard = page.locator(".surface-card", { hasText: subject });
+    await expect(customerCard.getByText("Standard", { exact: true })).toBeVisible();
+    const originalNumber = (await customerCard.locator("span.font-mono").textContent())?.trim();
+
+    await customerCard.getByRole("button", { name: "Request Chat Support" }).click();
+    await expect(customerCard.getByText("Chat requested", { exact: true })).toBeVisible();
+
+    await switchTo(page, "operations");
+    await openStaffNavIfCollapsed(page);
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+    const opsCard = page.locator(".surface-card", { hasText: subject });
+    await expect(opsCard.locator("span.font-mono")).toHaveText(originalNumber || "");
+    await expect(opsCard.getByText("Chat requested", { exact: true })).toBeVisible();
+    await opsCard.getByRole("button", { name: "Enable Chat Support" }).click();
+    await expect(opsCard.getByText("Chat Support", { exact: true })).toBeVisible();
+
+    await opsCard.getByRole("button", { name: /Open Chat/ }).click();
+    let dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Chat message").fill("Operations here, how can we help?");
+    await dialog.getByRole("button", { name: "Send" }).click();
+    await expect(dialog.getByText("Operations here, how can we help?")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    await switchTo(page, "customer");
+    await dismissTourIfOpen(page);
+    await page.locator('[data-tour="account"]:visible, [data-tour="account-mobile"]:visible').first().click();
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+    const customerChatCard = page.locator(".surface-card", { hasText: subject });
+    await expect(customerChatCard.getByText("1 unread")).toBeVisible();
+    await customerChatCard.getByRole("button", { name: /Open Chat/ }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Operations here, how can we help?")).toBeVisible();
+    await dialog.getByLabel("Chat message").fill("Please check order timing.");
+    await dialog.getByRole("button", { name: "Send" }).click();
+    await expect(dialog.getByText("Please check order timing.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    await switchTo(page, "operations");
+    await openStaffNavIfCollapsed(page);
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+    await opsCard.getByRole("button", { name: "Resolve" }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Please check order timing.")).toBeVisible();
+    await dialog.locator("#ticket-resolution-remarks").fill("Resolved after two-way chat.");
+    await dialog.getByRole("button", { name: "Resolve ticket" }).click();
+
+    await expect(opsCard.getByText("Resolved", { exact: true })).toBeVisible();
+    await opsCard.getByRole("button", { name: "View Chat History" }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Please check order timing.")).toBeVisible();
+    await expect(dialog.getByLabel("Chat message")).not.toBeVisible();
+    await expect(dialog.getByText(/Further messaging is disabled/)).toBeVisible();
+  });
+
+  test("Chat Support ticket allows Admin participation on sensitive tickets and preserves approval workflow", async ({ page }) => {
+    const subject = `E2E sensitive chat ${Date.now()}`;
+    await loginAsCustomer(page);
+    await dismissTourIfOpen(page);
+    await page.locator('[data-tour="account"]:visible, [data-tour="account-mobile"]:visible').first().click();
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+
+    await page.getByRole("radio", { name: /Chat Support/ }).click();
+    await page.getByLabel("Subject").fill(subject);
+    await page.getByLabel("Details").fill("Playwright E2E: sensitive issue with chat enabled.");
+    await page.getByRole("button", { name: "Create ticket" }).click();
+
+    const customerCard = page.locator(".surface-card", { hasText: subject });
+    await expect(customerCard.getByText("Chat Support", { exact: true })).toBeVisible();
+
+    await switchTo(page, "operations");
+    await openStaffNavIfCollapsed(page);
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+    const opsCard = page.locator(".surface-card", { hasText: subject });
+    await opsCard.getByRole("button", { name: "Mark sensitive" }).click();
+    await opsCard.getByRole("button", { name: "Submit for Admin Approval" }).click();
+    let dialog = page.getByRole("dialog");
+    await dialog.locator("#ticket-resolution-remarks").fill("Private internal ops proposal.");
+    await dialog.getByRole("button", { name: "Submit for Admin Approval" }).click();
+
+    await switchTo(page, "admin");
+    await openStaffNavIfCollapsed(page);
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+    const adminCard = page.locator(".surface-card", { hasText: subject });
+    await adminCard.getByRole("button", { name: /Open Chat/ }).click();
+    dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Chat message").fill("Admin joining to confirm refund details.");
+    await dialog.getByRole("button", { name: "Send" }).click();
+    await expect(dialog.getByText("Admin joining to confirm refund details.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Review for approval" }).click();
+    await expect(dialog.getByText("Private internal ops proposal.")).toBeVisible();
+    await dialog.locator("#ticket-admin-resolution-remarks").fill("Approved and resolved by Admin.");
+    await dialog.getByRole("button", { name: "Approve & Resolve" }).click();
+
+    await expect(adminCard.getByText("Resolved", { exact: true })).toBeVisible();
+    await switchTo(page, "customer");
+    await dismissTourIfOpen(page);
+    await page.locator('[data-tour="account"]:visible, [data-tour="account-mobile"]:visible').first().click();
+    await page.getByRole("button", { name: "Ticket centre" }).click();
+    const resolvedCustomerCard = page.locator(".surface-card", { hasText: subject });
+    await expect(resolvedCustomerCard.getByText("Approved and resolved by Admin.")).toBeVisible();
+    await expect(resolvedCustomerCard.getByText("Private internal ops proposal.")).not.toBeVisible();
+  });
 });
