@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken, normalizeWhatsAppNumber, uploadLiveCertificate } from "@/lib/supabase";
-import { fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
+import { emailFieldProblem, fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
 import { P0VendorLocationPicker } from "@/components/p0-vendor-location-picker";
 import {
   Select,
@@ -90,6 +90,8 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
 type Permission = "can_create" | "can_review" | "can_cancel" | "can_reactivate" | "can_upgrade" | "can_upload";
 type Permissions = Record<Permission, boolean>;
 
+type P0PaymentStatus = "awaiting_payment" | "payment_link_sent" | "paid" | "failed";
+
 type P0Vendor = {
   id: string;
   name: string;
@@ -102,16 +104,51 @@ type P0Vendor = {
   service_radius_km: number;
   p0_contact_name: string;
   p0_contact_phone: string;
+  p0_business_email?: string | null;
   p0_fssai_required: boolean;
   p0_cancelled_at: string | null;
   verification_status: string;
   operational_status: string;
   marketplace_visible: boolean;
   connect_enabled: boolean;
+  p0_payment_status?: P0PaymentStatus;
+  p0_payment_plan_code?: string | null;
+  p0_payment_link_id?: string | null;
+  p0_payment_link_url?: string | null;
+  p0_payment_reference?: string | null;
+  p0_payment_id?: string | null;
+  p0_payment_amount_inr?: number | null;
+  p0_payment_sent_at?: string | null;
+  p0_paid_at?: string | null;
+  p0_payment_failure_reason?: string | null;
+  p0_activated_at?: string | null;
   whatsapp_number: string;
   logo_url: string | null;
   banner_url: string | null;
+  business_image_url?: string | null;
+  product_image_url?: string | null;
 };
+
+type P0ImageKind = "shop" | "cover" | "business" | "product";
+
+const PAYMENT_STATUS_META: Record<P0PaymentStatus, { label: string; className: string }> = {
+  awaiting_payment: { label: "Awaiting Payment", className: "bg-[#FFF4CF] text-[#795900]" },
+  payment_link_sent: { label: "Payment Link Sent", className: "bg-[#edf3fd] text-[#285fba]" },
+  paid: { label: "Paid", className: "bg-[#eaf5ec] text-[#21683b]" },
+  failed: { label: "Payment Failed", className: "bg-[#fdecef] text-[#b42332]" },
+};
+
+const P0_IMAGE_FIELDS: Array<{
+  kind: P0ImageKind;
+  title: string;
+  fieldKey: "logo_url" | "banner_url" | "business_image_url" | "product_image_url";
+  emptyText: string;
+}> = [
+  { kind: "shop", title: "Shop image", fieldKey: "logo_url", emptyText: "No shop image uploaded" },
+  { kind: "cover", title: "Cover image", fieldKey: "banner_url", emptyText: "No cover image uploaded" },
+  { kind: "business", title: "Business image", fieldKey: "business_image_url", emptyText: "No business image uploaded" },
+  { kind: "product", title: "Product image", fieldKey: "product_image_url", emptyText: "No product image uploaded" },
+];
 
 type VendorDocument = {
   vendor_id: string;
@@ -135,6 +172,8 @@ type P0Response = {
   documents?: VendorDocument[];
   invitations?: UpgradeInvitation[];
   permissions?: Permissions;
+  teamCanWrite?: boolean;
+  teamWriteMessage?: string | null;
   operationsUsers?: OperationsUser[];
   error?: string;
 };
@@ -170,9 +209,26 @@ async function p0Request<T>(action: string, body?: Record<string, unknown> | For
     },
     ...(method === "POST" ? { body: isFormData ? body : JSON.stringify({ action, ...body }) } : {}),
   });
-  const result = await response.json() as T & { error?: string };
-  if (!response.ok) throw new Error(result.error || "P0 vendor request failed.");
-  return result;
+  const rawText = await response.text();
+  let result: (T & { error?: string }) | null = null;
+  if (rawText) {
+    try {
+      result = JSON.parse(rawText) as T & { error?: string };
+    } catch {
+      result = null;
+    }
+  }
+  if (!response.ok) {
+    const fallback = response.status === 413
+      ? "Uploaded files exceed the server limit. Keep each image under 10 MB."
+      : response.status === 403
+        ? "Your account or Operations team is not authorized to create/edit P0 vendors."
+        : rawText || response.statusText || `P0 vendor request failed (HTTP ${response.status}).`;
+    const err = new Error(result?.error || fallback) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+  return (result || {}) as T;
 }
 
 export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
@@ -181,6 +237,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [documents, setDocuments] = useState<VendorDocument[]>([]);
   const [invitations, setInvitations] = useState<UpgradeInvitation[]>([]);
   const [permissions, setPermissions] = useState<Permissions>(EMPTY_PERMISSIONS);
+  const [teamCanWrite, setTeamCanWrite] = useState(true);
+  const [teamWriteMessage, setTeamWriteMessage] = useState<string | null>(null);
   const [operationsUsers, setOperationsUsers] = useState<OperationsUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -189,20 +247,25 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [form, setForm] = useState({
     name: "", category: "", description: "", locality: "", address: "",
     latitude: "", longitude: "", radius: "5", contactName: "", contactPhone: "",
-    whatsappNumber: "", durationHours: "7", fssaiRequired: false,
+    businessEmail: "", whatsappNumber: "", durationHours: "7", fssaiRequired: false,
     fssaiNumber: "", expiryDate: "",
   });
   const [certificate, setCertificate] = useState<File | null>(null);
   const [otherCategory, setOtherCategory] = useState("");
   const [shopImage, setShopImage] = useState<File | null>(null);
   const [coverImage, setCoverImage] = useState<File | null>(null);
+  const [businessImage, setBusinessImage] = useState<File | null>(null);
+  const [productImage, setProductImage] = useState<File | null>(null);
   // A Connect vendor has no login, so Operations keeps the owner's ID, bank and address proof on the record.
   const [proofs, setProofs] = useState<{ government_id: File | null; bank_details: File | null; address_proof: File | null }>({ government_id: null, bank_details: null, address_proof: null });
   const [proofError, setProofError] = useState("");
   const shopImageInput = useRef<HTMLInputElement>(null);
   const coverImageInput = useRef<HTMLInputElement>(null);
+  const businessImageInput = useRef<HTMLInputElement>(null);
+  const productImageInput = useRef<HTMLInputElement>(null);
   const certInputRef = useRef<HTMLInputElement>(null);
   // Per-field inline validation errors (kept even after submit so the user sees what to fix)
+  const [emailError, setEmailError] = useState("");
   const [phoneError, setPhoneError] = useState("");
   const [waError, setWaError] = useState("");
   const [fssaiError, setFssaiError] = useState("");
@@ -210,11 +273,17 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [certError, setCertError] = useState("");
   const [shopImageError, setShopImageError] = useState("");
   const [coverImageError, setCoverImageError] = useState("");
+  const [businessImageError, setBusinessImageError] = useState("");
+  const [productImageError, setProductImageError] = useState("");
+  const [emailDrafts, setEmailDrafts] = useState<Record<string, string>>({});
+  const [editingEmailId, setEditingEmailId] = useState<string | null>(null);
+  const [paymentPlanDrafts, setPaymentPlanDrafts] = useState<Record<string, string>>({});
+  const [lastPaymentLinkByVendor, setLastPaymentLinkByVendor] = useState<Record<string, { landingUrl: string; paymentLinkUrl: string; emailMessage: string }>>({});
   const [upgrade, setUpgrade] = useState<Record<string, { email: string; planCode: string }>>({});
   const [certificateInputs, setCertificateInputs] = useState<Record<string, { number: string; expiry: string; file: File | null }>>({});
   const [permissionDrafts, setPermissionDrafts] = useState<Record<string, Permissions>>({});
   const [claimLink, setClaimLink] = useState("");
-  const [p0Tab, setP0Tab] = useState<"All" | "Pending approval" | "Live" | "Cancelled">("All");
+  const [p0Tab, setP0Tab] = useState<"All" | "Pending approval" | "Verified · Payment" | "Live" | "Cancelled">("All");
 
   const reload = useCallback(async () => {
     setError("");
@@ -224,6 +293,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       setDocuments(result.documents || []);
       setInvitations(result.invitations || []);
       setPermissions(result.permissions || EMPTY_PERMISSIONS);
+      setTeamCanWrite(result.teamCanWrite !== false);
+      setTeamWriteMessage(result.teamWriteMessage || null);
       setOperationsUsers(result.operationsUsers || []);
       setPermissionDrafts(Object.fromEntries((result.operationsUsers || []).map((user) => [user.id, user.permissions])));
     } catch (caught) {
@@ -259,6 +330,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     if (!permissions.can_create && !isAdmin) return setError("Your account is not authorized to create P0 vendors.");
 
     // --- client-side field validation (values are kept on error) ---
+    const emailProblem = emailFieldProblem(form.businessEmail, "business email address", true);
     const phoneProblem = phoneFieldProblem(form.contactPhone, "contact phone number");
     const waProblem = phoneFieldProblem(form.whatsappNumber, "WhatsApp number");
     const fssaiProblem = form.fssaiRequired ? fssaiFieldProblem(form.fssaiNumber, true) : null;
@@ -268,6 +340,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       : null;
     const certMissing = form.fssaiRequired && !certificate ? "Upload the FSSAI certificate PDF to continue." : null;
 
+    setEmailError(emailProblem ?? "");
     setPhoneError(phoneProblem ?? "");
     setWaError(waProblem ?? "");
     setFssaiError(fssaiProblem ?? "");
@@ -277,7 +350,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       ? `Upload the owner's ${[!proofs.government_id && "ID proof", !proofs.bank_details && "bank proof", !proofs.address_proof && "address proof"].filter(Boolean).join(", ")} to continue.` : "";
     setProofError(proofMissing);
 
-    if (phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || proofMissing) return;
+    if (emailProblem || phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || proofMissing) return;
 
     // Certificate file type / size checks
     if (certificate) {
@@ -290,23 +363,20 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         return;
       }
     }
-    if (shopImage) {
-      if (!["image/png", "image/jpeg", "image/webp"].includes(shopImage.type)) {
-        setShopImageError("Choose a PNG, JPG or WebP image.");
+    const imageChecks = [
+      { file: shopImage, setErr: setShopImageError },
+      { file: coverImage, setErr: setCoverImageError },
+      { file: businessImage, setErr: setBusinessImageError },
+      { file: productImage, setErr: setProductImageError },
+    ];
+    for (const check of imageChecks) {
+      if (!check.file) continue;
+      if (!["image/png", "image/jpeg", "image/webp"].includes(check.file.type)) {
+        check.setErr("Choose a PNG, JPG or WebP image.");
         return;
       }
-      if (shopImage.size > 10 * 1024 * 1024) {
-        setShopImageError("Image must be under 10 MB.");
-        return;
-      }
-    }
-    if (coverImage) {
-      if (!["image/png", "image/jpeg", "image/webp"].includes(coverImage.type)) {
-        setCoverImageError("Choose a PNG, JPG or WebP image.");
-        return;
-      }
-      if (coverImage.size > 10 * 1024 * 1024) {
-        setCoverImageError("Image must be under 10 MB.");
+      if (check.file.size > MAX_UPLOAD_BYTES) {
+        check.setErr("Image must be under 10 MB.");
         return;
       }
     }
@@ -316,22 +386,50 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     const whatsappNumber = `+91${rawWaDigits}`;
     const contactPhone = normalizeIndianMobile(form.contactPhone)!;
 
-    if (form.fssaiRequired && !isAdmin && !permissions.can_upload) return setError("Your Operations account also needs certificate-upload permission.");
+    if (form.fssaiRequired && !isAdmin && !permissions.can_upload) {
+      const msg = "Your Operations account also needs certificate-upload permission.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
 
     setBusy(true);
     setError("");
     setNotice("");
     let createdVendorId: string | null = null;
     try {
-      const request = new FormData();
-      request.append("action", "create");
-      request.append("name", form.name);
+      const buildCreateForm = (includeImages: boolean) => {
+        const payload = new FormData();
+        payload.append("action", "create");
+        payload.append("name", form.name);
+        payload.append("category", effectiveCategory);
+        payload.append("description", form.description);
+        payload.append("locality", form.locality);
+        payload.append("address", form.address);
+        payload.append("latitude", String(latNum));
+        payload.append("longitude", String(lngNum));
+        payload.append("serviceRadiusKm", String(Number(form.radius)));
+        payload.append("contactName", form.contactName);
+        payload.append("contactPhone", contactPhone);
+        payload.append("businessEmail", form.businessEmail.trim().toLowerCase());
+        payload.append("whatsappNumber", whatsappNumber);
+        payload.append("durationHours", form.durationHours);
+        payload.append("fssaiRequired", String(form.fssaiRequired));
+        if (includeImages) {
+          if (shopImage) payload.append("shopImage", shopImage);
+          if (coverImage) payload.append("coverImage", coverImage);
+          if (businessImage) payload.append("businessImage", businessImage);
+          if (productImage) payload.append("productImage", productImage);
+        }
+        return payload;
+      };
       const effectiveCategory = form.category === "Other" ? otherCategory.trim() : form.category.trim();
-      if (!effectiveCategory) return setError("Please select or enter a business category.");
-      request.append("category", effectiveCategory);
-      request.append("description", form.description);
-      request.append("locality", form.locality);
-      request.append("address", form.address);
+      if (!effectiveCategory) {
+        const msg = "Please select or enter a business category.";
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
       // The pin decides which customers see the shop. It may be left blank, and is then found from the address.
       let latNum = form.latitude.trim() === "" ? NaN : Number(form.latitude);
       let lngNum = form.longitude.trim() === "" ? NaN : Number(form.longitude);
@@ -341,18 +439,61 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         latNum = Number(place?.latitude);
         lngNum = Number(place?.longitude);
       }
-      if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || (latNum === 0 && lngNum === 0)) return setError("We could not find this address on the map. Pin the shop on the map, or enter its latitude and longitude.");
+      if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || (latNum === 0 && lngNum === 0)) {
+        const msg = "We could not find this address on the map. Pin the shop on the map, or enter its latitude and longitude.";
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
+
+      const request = new FormData();
+      request.append("action", "create");
+      request.append("name", form.name);
+      request.append("category", effectiveCategory);
+      request.append("description", form.description);
+      request.append("locality", form.locality);
+      request.append("address", form.address);
       request.append("latitude", String(latNum));
       request.append("longitude", String(lngNum));
       request.append("serviceRadiusKm", String(Number(form.radius)));
       request.append("contactName", form.contactName);
       request.append("contactPhone", contactPhone);
+      request.append("businessEmail", form.businessEmail.trim().toLowerCase());
       request.append("whatsappNumber", whatsappNumber);
       request.append("durationHours", form.durationHours);
       request.append("fssaiRequired", String(form.fssaiRequired));
       if (shopImage) request.append("shopImage", shopImage);
       if (coverImage) request.append("coverImage", coverImage);
-      const result = await p0Request<{ vendorId: string }>("create", request);
+      if (businessImage) request.append("businessImage", businessImage);
+      if (productImage) request.append("productImage", productImage);
+
+      let result: { vendorId: string };
+      try {
+        result = await p0Request<{ vendorId: string }>("create", request);
+      } catch (createErr) {
+        const errStatus = (createErr as { status?: number })?.status;
+        const hasAnyImage = Boolean(shopImage || coverImage || businessImage || productImage);
+        if (errStatus === 413 && hasAnyImage) {
+          // Retry creation without images, then upload each image individually to avoid combined payload 413 caps.
+          result = await p0Request<{ vendorId: string }>("create", buildCreateForm(false));
+          const individualImages: Array<[string, File | null]> = [
+            ["shopImage", shopImage],
+            ["coverImage", coverImage],
+            ["businessImage", businessImage],
+            ["productImage", productImage],
+          ];
+          for (const [fieldKey, file] of individualImages) {
+            if (!file) continue;
+            const imgForm = new FormData();
+            imgForm.append("action", "update_images");
+            imgForm.append("vendorId", result.vendorId);
+            imgForm.append(fieldKey, file);
+            await p0Request("update_images", imgForm);
+          }
+        } else {
+          throw createErr;
+        }
+      }
       createdVendorId = result.vendorId;
       if (form.fssaiRequired && certificate) {
         await uploadLiveCertificate({
@@ -366,44 +507,153 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         const proof = proofs[documentType];
         if (proof) await uploadLiveCertificate({ vendorId: result.vendorId, file: proof, documentType });
       }
-      setNotice("P0 vendor saved as pending, inactive and hidden until authorized approval.");
+      const successMsg = "P0 vendor saved as pending, inactive and hidden until verification, payment and activation.";
+      setNotice(successMsg);
+      toast.success(successMsg);
       setProofs({ government_id: null, bank_details: null, address_proof: null }); setProofError("");
       setCertificate(null);
       setShopImage(null);
       setCoverImage(null);
+      setBusinessImage(null);
+      setProductImage(null);
       if (shopImageInput.current) shopImageInput.current.value = "";
       if (coverImageInput.current) coverImageInput.current.value = "";
+      if (businessImageInput.current) businessImageInput.current.value = "";
+      if (productImageInput.current) productImageInput.current.value = "";
       if (certInputRef.current) certInputRef.current.value = "";
       setOtherCategory("");
-      setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError(""); setShopImageError(""); setCoverImageError("");
+      setEmailError(""); setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError("");
+      setShopImageError(""); setCoverImageError(""); setBusinessImageError(""); setProductImageError("");
       setForm({
         name: "", category: "", description: "", locality: "", address: "",
         latitude: "", longitude: "", radius: "5", contactName: "", contactPhone: "",
-        whatsappNumber: "", durationHours: "7", fssaiRequired: false, fssaiNumber: "", expiryDate: "",
+        businessEmail: "", whatsappNumber: "", durationHours: "7", fssaiRequired: false, fssaiNumber: "", expiryDate: "",
       });
       await reload();
     } catch (caught) {
-      const message = errorMessage(caught, "P0 vendor could not be created.");
-      setError(createdVendorId
-        ? `P0 vendor ${createdVendorId} was created, but a follow-up step failed: ${message}. Do not create it again; use its listing below to retry the certificate upload.`
-        : message);
+      const rawMessage = errorMessage(caught, "P0 vendor could not be created.");
+      const message = createdVendorId
+        ? `P0 vendor ${createdVendorId} was created, but a follow-up step failed: ${rawMessage}. Do not create it again; use its listing below to retry.`
+        : rawMessage;
+      setError(message);
+      toast.error(message);
       await reload();
     } finally {
       setBusy(false);
     }
   }
   async function review(vendorId: string, decision: "verified" | "rejected") {
-    const question = decision === "verified" ? "Approve and make this eligible P0 vendor visible?" : "Reject this P0 vendor application?";
+    const question = decision === "verified"
+      ? "Verify and approve this P0 vendor? The vendor will remain inactive and hidden until payment is confirmed and you click Activate Vendor."
+      : "Reject this P0 vendor application?";
     if (!window.confirm(question)) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       await p0Request("review", { vendorId, decision });
-      setNotice(decision === "verified" ? "P0 vendor approved." : "P0 vendor rejected.");
+      const msg = decision === "verified"
+        ? "P0 vendor verified. Send the payment link to collect the fee before activating."
+        : "P0 vendor rejected.";
+      setNotice(msg);
+      toast.success(msg);
       await reload();
     } catch (caught) {
-      setError(errorMessage(caught, "P0 review could not be saved."));
+      const message = errorMessage(caught, "P0 review could not be saved.");
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveBusinessEmail(vendor: P0Vendor) {
+    const nextEmail = (emailDrafts[vendor.id] ?? vendor.p0_business_email ?? "").trim().toLowerCase();
+    const problem = emailFieldProblem(nextEmail, "business email address", true);
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await p0Request("update_email", { vendorId: vendor.id, email: nextEmail });
+      setEditingEmailId(null);
+      setNotice(`Business email updated to ${nextEmail}.`);
+      toast.success("Business email updated.");
+      await reload();
+    } catch (caught) {
+      setError(errorMessage(caught, "Business email could not be updated."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendPaymentLink(vendor: P0Vendor) {
+    const planCode = paymentPlanDrafts[vendor.id] || vendor.p0_payment_plan_code || "taster";
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await p0Request<{
+        paymentLinkUrl: string;
+        landingUrl: string;
+        paymentReference: string;
+        amountInr: number;
+        emailSent: boolean;
+        emailMessage: string;
+      }>("send_payment_link", { vendorId: vendor.id, planCode });
+      setLastPaymentLinkByVendor((current) => ({
+        ...current,
+        [vendor.id]: {
+          landingUrl: result.landingUrl,
+          paymentLinkUrl: result.paymentLinkUrl,
+          emailMessage: result.emailMessage,
+        },
+      }));
+      const msg = result.emailSent
+        ? `Payment link (₹${result.amountInr.toFixed(2)}) created and emailed via Supabase Auth to ${vendor.p0_business_email}.`
+        : `Payment link (₹${result.amountInr.toFixed(2)}) created (${result.paymentReference}). Email note: ${result.emailMessage}`;
+      setNotice(msg);
+      toast.success(result.emailSent ? "Payment link sent via Supabase Auth." : "Payment link generated.");
+      await reload();
+    } catch (caught) {
+      setError(errorMessage(caught, "Payment link could not be created."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function syncPaymentStatus(vendorId: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await p0Request<{ paymentStatus: string }>("sync_payment_status", { vendorId });
+      const msg = res.paymentStatus === "paid"
+        ? "Payment confirmed! You can now click Activate Vendor."
+        : `Payment status checked: ${res.paymentStatus.replace(/_/g, " ")}.`;
+      setNotice(msg);
+      toast.success(msg);
+      await reload();
+    } catch (caught) {
+      setError(errorMessage(caught, "Could not refresh payment status."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function activateVendor(vendor: P0Vendor) {
+    if (!window.confirm(`Activate ${vendor.name} on the Customer Marketplace now?`)) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await p0Request("activate", { vendorId: vendor.id });
+      const msg = `${vendor.name} is now active and visible on Customer Marketplace.`;
+      setNotice(msg);
+      toast.success(msg);
+      await reload();
+    } catch (caught) {
+      setError(errorMessage(caught, "P0 vendor could not be activated."));
     } finally {
       setBusy(false);
     }
@@ -506,7 +756,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     }
   }
 
-  async function updateVendorImage(vendorId: string, kind: "shop" | "cover", file: File | null, clear = false) {
+  async function updateVendorImage(vendorId: string, kind: P0ImageKind, file: File | null, clear = false) {
     if (file) {
       if (file.size <= 0) return setError("The selected file is empty (0 bytes).");
       if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) return setError("Choose a PNG, JPG or WebP image.");
@@ -519,16 +769,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       const formData = new FormData();
       formData.append("action", "update_images");
       formData.append("vendorId", vendorId);
-      if (kind === "shop") {
-        if (clear) formData.append("clearShopImage", "true");
-        else if (file) formData.append("shopImage", file);
-      } else {
-        if (clear) formData.append("clearCoverImage", "true");
-        else if (file) formData.append("coverImage", file);
-      }
+      const paramMap: Record<P0ImageKind, { uploadKey: string; clearKey: string; label: string }> = {
+        shop: { uploadKey: "shopImage", clearKey: "clearShopImage", label: "Shop image" },
+        cover: { uploadKey: "coverImage", clearKey: "clearCoverImage", label: "Cover image" },
+        business: { uploadKey: "businessImage", clearKey: "clearBusinessImage", label: "Business image" },
+        product: { uploadKey: "productImage", clearKey: "clearProductImage", label: "Product image" },
+      };
+      const target = paramMap[kind];
+      if (clear) formData.append(target.clearKey, "true");
+      else if (file) formData.append(target.uploadKey, file);
+
       await p0Request("update_images", formData);
-      const label = kind === "shop" ? "Shop image" : "Cover image";
-      const message = clear ? `${label} removed.` : `${label} updated.`;
+      const message = clear ? `${target.label} removed.` : `${target.label} updated.`;
       setNotice(message);
       toast.success(message);
       await reload();
@@ -541,11 +793,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
   const hasPermission = (permission: Permission) => isAdmin || permissions[permission];
 
-  const livePlanless = vendors.filter((v) => v.verification_status === "verified" && !v.p0_cancelled_at);
+  const livePlanless = vendors.filter((v) => v.verification_status === "verified" && v.operational_status === "active" && !v.p0_cancelled_at);
+  const awaitingPaymentOrActivation = vendors.filter((v) => v.verification_status === "verified" && v.operational_status !== "active" && !v.p0_cancelled_at);
   const waiting = vendors.filter((v) => ["submitted", "under_review", "changes_required"].includes(v.verification_status) && !v.p0_cancelled_at);
   const cancelledList = vendors.filter((v) => Boolean(v.p0_cancelled_at));
   const pendingInvites = invitations.filter((i) => i.status === "pending");
-  const tabs = [["All", vendors], ["Pending approval", waiting], ["Live", livePlanless], ["Cancelled", cancelledList]] as const;
+  const tabs = [
+    ["All", vendors],
+    ["Pending approval", waiting],
+    ["Verified · Payment", awaitingPaymentOrActivation],
+    ["Live", livePlanless],
+    ["Cancelled", cancelledList],
+  ] as const;
   const shownVendors = (tabs.find(([name]) => name === p0Tab) || tabs[0])[1];
   return <div className="space-y-5">
     <header>
@@ -591,6 +850,13 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
             const approvalPending = ["submitted", "under_review", "changes_required"].includes(vendor.verification_status);
             const upgradeValue = upgrade[vendor.id] || { email: "", planCode: "crave" };
             const certificateValue = certificateInputs[vendor.id] || { number: "", expiry: "", file: null };
+            const paymentStatus: P0PaymentStatus = vendor.p0_payment_status || "awaiting_payment";
+            const paymentBadge = PAYMENT_STATUS_META[paymentStatus] || PAYMENT_STATUS_META.awaiting_payment;
+            const paymentReadyForActivation = vendor.verification_status === "verified" && paymentStatus === "paid";
+            const emailEditing = editingEmailId === vendor.id;
+            const draftedEmail = emailDrafts[vendor.id] ?? vendor.p0_business_email ?? "";
+            const recentLink = lastPaymentLinkByVendor[vendor.id];
+            const selectedPayPlan = paymentPlanDrafts[vendor.id] || vendor.p0_payment_plan_code || "taster";
             return <article key={vendor.id} className="surface-card rounded-3xl p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -598,8 +864,54 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                   <p className="text-xs text-stone-500">{vendor.category} · {vendor.locality} · {vendor.service_radius_km} km</p>
                   <p className="mt-1 text-xs text-stone-500">ID {vendor.id} · {vendor.latitude}, {vendor.longitude}</p>
                   <p className="mt-1 text-xs text-stone-500">Contact: {vendor.p0_contact_name} · {vendor.p0_contact_phone} · WhatsApp {vendor.whatsapp_number}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-600">
+                    <span>Business email: <b>{vendor.p0_business_email || "Not set"}</b></span>
+                    {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (emailEditing) {
+                            setEditingEmailId(null);
+                          } else {
+                            setEmailDrafts((c) => ({ ...c, [vendor.id]: vendor.p0_business_email || "" }));
+                            setEditingEmailId(vendor.id);
+                          }
+                        }}
+                        className="font-bold text-[#155F65] underline"
+                      >
+                        {emailEditing ? "Cancel" : "Edit email"}
+                      </button>
+                    )}
+                  </div>
+                  {emailEditing && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        type="email"
+                        aria-label={`Business email for ${vendor.name}`}
+                        value={draftedEmail}
+                        onChange={(event) => setEmailDrafts((c) => ({ ...c, [vendor.id]: event.target.value }))}
+                        placeholder="business@example.com"
+                        className="min-w-[220px] flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void saveBusinessEmail(vendor)}
+                        className="rounded-lg bg-[#155F65] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        Save email
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-[#fdecef] text-[#b42332]" : vendor.verification_status === "verified" ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#FFF4CF] text-[#795900]"}`}>{cancelled ? "Cancelled" : `${vendor.verification_status} · ${vendor.operational_status}`}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-[#fdecef] text-[#b42332]" : vendor.verification_status === "verified" ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#FFF4CF] text-[#795900]"}`}>{cancelled ? "Cancelled" : `${vendor.verification_status} · ${vendor.operational_status}`}</span>
+                  {!cancelled && (
+                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${paymentBadge.className}`}>
+                      {paymentBadge.label}
+                    </span>
+                  )}
+                </div>
               </div>
               {vendor.p0_fssai_required && <p className={`mt-3 text-xs font-semibold ${certificateValid ? "text-[#21683b]" : "text-[#795900]"}`}>
                 FSSAI {certificateValid ? `on file · expires ${document?.expiry_date}` : "required · certificate not current"}
@@ -607,83 +919,49 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
               {invitation && <p className="mt-2 text-xs text-stone-600">Upgrade invite: {invitation.invited_email} · {invitation.status} · expires {new Date(invitation.expires_at).toLocaleDateString()}</p>}
 
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-stone-200 bg-[#EEF2F2] p-3">
-                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#202827]">
-                    <span>Shop image</span>
-                    {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
-                      <div className="flex items-center gap-1.5">
-                        <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
-                          {vendor.logo_url ? "Replace" : "Upload"}
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            disabled={busy}
-                            className="sr-only"
-                            onChange={(event) => {
-                              const picked = event.target.files?.[0] || null;
-                              event.target.value = "";
-                              if (picked) void updateVendorImage(vendor.id, "shop", picked);
-                            }}
-                          />
-                        </label>
-                        {vendor.logo_url && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void updateVendorImage(vendor.id, "shop", null, true)}
-                            className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
-                          >
-                            Remove
-                          </button>
+                {P0_IMAGE_FIELDS.map(({ kind, title, fieldKey, emptyText }) => {
+                  const imageUrl = vendor[fieldKey] || null;
+                  return (
+                    <div key={kind} className="rounded-2xl border border-stone-200 bg-[#EEF2F2] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#202827]">
+                        <span>{title}</span>
+                        {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
+                          <div className="flex items-center gap-1.5">
+                            <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                              {imageUrl ? "Replace" : "Upload"}
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                disabled={busy}
+                                className="sr-only"
+                                onChange={(event) => {
+                                  const picked = event.target.files?.[0] || null;
+                                  event.target.value = "";
+                                  if (picked) void updateVendorImage(vendor.id, kind, picked);
+                                }}
+                              />
+                            </label>
+                            {imageUrl && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void updateVendorImage(vendor.id, kind, null, true)}
+                                className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
-                  </div>
-                  {vendor.logo_url ? (
-                    <img src={vendor.logo_url} alt={`${vendor.name} shop`} className="mt-2 h-24 w-full rounded-xl border border-stone-200 bg-white object-cover" />
-                  ) : (
-                    <p className="mt-2 text-[11px] text-stone-500">No shop image uploaded</p>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-stone-200 bg-[#EEF2F2] p-3">
-                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#202827]">
-                    <span>Cover image</span>
-                    {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
-                      <div className="flex items-center gap-1.5">
-                        <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
-                          {vendor.banner_url ? "Replace" : "Upload"}
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            disabled={busy}
-                            className="sr-only"
-                            onChange={(event) => {
-                              const picked = event.target.files?.[0] || null;
-                              event.target.value = "";
-                              if (picked) void updateVendorImage(vendor.id, "cover", picked);
-                            }}
-                          />
-                        </label>
-                        {vendor.banner_url && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void updateVendorImage(vendor.id, "cover", null, true)}
-                            className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  {vendor.banner_url ? (
-                    <img src={vendor.banner_url} alt={`${vendor.name} cover`} className="mt-2 h-24 w-full rounded-xl border border-stone-200 bg-white object-cover" />
-                  ) : (
-                    <p className="mt-2 text-[11px] text-stone-500">No cover image uploaded</p>
-                  )}
-                </div>
+                      {imageUrl ? (
+                        <img src={imageUrl} alt={`${vendor.name} ${title.toLowerCase()}`} className="mt-2 h-24 w-full rounded-xl border border-stone-200 bg-white object-cover" />
+                      ) : (
+                        <p className="mt-2 text-[11px] text-stone-500">{emptyText}</p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               {vendor.p0_fssai_required && !certificateValid && hasPermission("can_upload") && !cancelled && <div className="mt-4 grid gap-2 rounded-xl bg-[#FFF4CF] p-3 sm:grid-cols-4">
@@ -692,6 +970,105 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 <input aria-label="Certificate file" type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(event) => { const f = event.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { setError(`"${f.name}" is empty (0 bytes). Please upload a valid document.`); event.target.value = ""; return; } setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: f } })); }} className="min-w-0 rounded-lg border border-amber-200 px-3 py-2 text-xs" />
                 <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
               </div>}
+
+              {!cancelled && vendor.verification_status === "verified" && vendor.operational_status !== "active" && (
+                <div className="mt-4 space-y-2.5 rounded-2xl border border-stone-200 bg-[#FAF8F5] p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-[#202827]">
+                      Payment &amp; Activation Workflow
+                    </div>
+                    {vendor.p0_payment_amount_inr && (
+                      <span className="font-semibold text-stone-600">
+                        Fee: ₹{Number(vendor.p0_payment_amount_inr).toFixed(2)} {vendor.p0_payment_reference ? `· Ref ${vendor.p0_payment_reference}` : ""}
+                      </span>
+                    )}
+                  </div>
+                  {vendor.p0_payment_failure_reason && paymentStatus === "failed" && (
+                    <p className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 font-semibold text-red-700">
+                      Failure reason: {vendor.p0_payment_failure_reason}
+                    </p>
+                  )}
+                  {(vendor.p0_payment_link_url || recentLink) && paymentStatus !== "paid" && (
+                    <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 text-[11px] text-sky-900">
+                      <div className="font-semibold">Payment link generated for {vendor.p0_business_email || "vendor"}</div>
+                      {recentLink?.landingUrl && (
+                        <div className="mt-1 break-all">
+                          <span className="font-semibold">Vendor Pay Page: </span>{recentLink.landingUrl}
+                        </div>
+                      )}
+                      {vendor.p0_payment_link_url && (
+                        <div className="mt-1 break-all">
+                          <span className="font-semibold">Razorpay URL: </span>{vendor.p0_payment_link_url}
+                        </div>
+                      )}
+                      <div className="mt-1.5 flex flex-wrap gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void navigator.clipboard.writeText(recentLink?.landingUrl || vendor.p0_payment_link_url || "")}
+                          className="font-black underline"
+                        >
+                          Copy payment link
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {paymentStatus === "paid" && (
+                    <p className="font-semibold text-[#21683b]">
+                      Payment confirmed{vendor.p0_payment_id ? ` (${vendor.p0_payment_id})` : ""}. Ready for final activation.
+                    </p>
+                  )}
+                  {hasPermission("can_review") && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {paymentStatus !== "paid" && (
+                        <>
+                          <select
+                            aria-label={`P0 fee tier for ${vendor.name}`}
+                            value={selectedPayPlan}
+                            onChange={(event) => setPaymentPlanDrafts((c) => ({ ...c, [vendor.id]: event.target.value }))}
+                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold"
+                          >
+                            <option value="taster">Taster · ₹499 + GST</option>
+                            <option value="crave">Crave · ₹699 + GST</option>
+                            <option value="thrive">Thrive · ₹799 + GST</option>
+                            <option value="crown">Crown · ₹999 + GST</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={busy || !vendor.p0_business_email}
+                            onClick={() => void sendPaymentLink(vendor)}
+                            className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                          >
+                            {paymentStatus === "payment_link_sent" || paymentStatus === "failed" ? "Resend Payment Link" : "Send Payment Link"}
+                          </button>
+                        </>
+                      )}
+                      {paymentStatus === "payment_link_sent" && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void syncPaymentStatus(vendor.id)}
+                          className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                        >
+                          Refresh payment status
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy || !paymentReadyForActivation}
+                        onClick={() => void activateVendor(vendor)}
+                        className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        Activate Vendor
+                      </button>
+                    </div>
+                  )}
+                  {!paymentReadyForActivation && (
+                    <p className="text-[11px] text-stone-500">
+                      Vendor remains hidden from the Customer Marketplace until payment is confirmed and you click Activate Vendor.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="mt-4 flex flex-wrap gap-2">
                 {approvalPending && !cancelled && hasPermission("can_review") && <>
@@ -715,6 +1092,11 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     {hasPermission("can_create") && <form onSubmit={(event) => void createVendor(event)} className="surface-card h-fit rounded-3xl p-5 xl:order-2">
       <h2 className="text-lg font-semibold">Add a Connect vendor</h2>
       <p className="mt-1 text-xs text-stone-500">Creates one unowned vendor record; it starts pending, inactive and hidden. Coordinates and WhatsApp are required for later discovery.</p>
+      {!teamCanWrite && teamWriteMessage && (
+        <p role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+          {teamWriteMessage}
+        </p>
+      )}
       <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-1">
         <label className="grid content-start text-xs font-bold">Business name<input required value={form.name} onChange={(event) => updateForm("name", event.target.value)} className={inputClass} /></label>
         <div className="flex flex-col text-xs font-bold">
@@ -749,6 +1131,24 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           </label>
         )}
         <label className="grid content-start text-xs font-bold">Contact person<input required value={form.contactName} onChange={(event) => updateForm("contactName", event.target.value)} className={inputClass} /></label>
+        <div className="grid content-start gap-1 text-xs font-bold">
+          <label htmlFor="p0-business-email">Business Email Address <span className="text-red-600">*</span></label>
+          <input
+            id="p0-business-email"
+            required
+            type="email"
+            value={form.businessEmail}
+            onChange={(event) => {
+              updateForm("businessEmail", event.target.value);
+              if (emailError) setEmailError("");
+            }}
+            onBlur={() => setEmailError(emailFieldProblem(form.businessEmail, "business email address", true) ?? "")}
+            placeholder="owner@business.com"
+            className={inputClass}
+          />
+          <span className="mt-0.5 font-normal text-stone-500">Used to send Razorpay payment link &amp; notifications</span>
+          {emailError && <p role="alert" className="text-xs font-semibold text-red-600">{emailError}</p>}
+        </div>
         <div className="grid content-start gap-1 text-xs font-bold">
           <label htmlFor="p0-contact-phone">Contact phone</label>
           <input
@@ -868,6 +1268,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         <label className="grid content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
         <UploadField label="Shop image (optional)" kind="image" file={shopImage} error={shopImageError} inputRef={shopImageInput} onPick={(f) => { setShopImage(f); setShopImageError(""); }} onClear={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} />
         <UploadField label="Cover image (optional)" kind="image" file={coverImage} error={coverImageError} inputRef={coverImageInput} onPick={(f) => { setCoverImage(f); setCoverImageError(""); }} onClear={() => { setCoverImage(null); setCoverImageError(""); if (coverImageInput.current) coverImageInput.current.value = ""; }} />
+        <UploadField label="Business image (optional)" kind="image" file={businessImage} error={businessImageError} inputRef={businessImageInput} onPick={(f) => { setBusinessImage(f); setBusinessImageError(""); }} onClear={() => { setBusinessImage(null); setBusinessImageError(""); if (businessImageInput.current) businessImageInput.current.value = ""; }} />
+        <UploadField label="Product image (optional)" kind="image" file={productImage} error={productImageError} inputRef={productImageInput} onPick={(f) => { setProductImage(f); setProductImageError(""); }} onClear={() => { setProductImage(null); setProductImageError(""); if (productImageInput.current) productImageInput.current.value = ""; }} />
         <label className="grid content-start text-xs font-bold md:col-span-2">Description<textarea value={form.description} onChange={(event) => updateForm("description", event.target.value)} className={inputClass} /></label>
       </div>
       <label className="mt-4 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.fssaiRequired} onChange={(event) => updateForm("fssaiRequired", event.target.checked)} />FSSAI certificate is required for this business</label>
@@ -922,13 +1324,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         </div>
         {proofError && <p role="alert" className="mt-2 text-xs font-semibold text-red-600">{proofError}</p>}
       </fieldset>
-      {(phoneError || waError || fssaiError || expiryError || certError) && (
+      {(emailError || phoneError || waError || fssaiError || expiryError || certError) && (
         <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
           Correct the highlighted fields above before creating the vendor.
         </p>
       )}
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+          {error}
+        </p>
+      )}
       <button
-        disabled={busy || Boolean(phoneError || waError || fssaiError || expiryError || certError)}
+        disabled={busy || !teamCanWrite || Boolean(phoneError || waError || fssaiError || expiryError || certError || emailError)}
         className="mt-4 h-12 w-full rounded-full bg-[#155F65] px-5 text-sm font-bold text-white disabled:opacity-50"
       >
         {busy ? "Saving…" : "Create pending P0 vendor"}

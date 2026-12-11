@@ -1,6 +1,52 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import {
+  buildP0PayLandingUrl,
+  createP0RazorpayPaymentLink,
+  reconcilePendingP0Links,
+  sendP0PaymentLinkViaSupabaseAuth,
+} from "@/lib/p0-payment-server";
+import { emailFieldProblem } from "@/lib/vendor-compliance";
+import { normalizePlanCode } from "@/lib/plans";
+
+const ALLOWED_IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
+const MAX_P0_IMAGE_BYTES = 10 * 1024 * 1024;
+const P0_BUCKET_MARKER = "/storage/v1/object/public/p0-shop-images/";
+
+function requestAppOrigin(request: Request): string {
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  const base = process.env.NEXT_PUBLIC_APP_URL
+    || (forwardedHost ? `${request.headers.get("x-forwarded-proto") || "https"}://${forwardedHost}` : request.headers.get("origin"))
+    || new URL(request.url).origin;
+  return base.replace(/\/$/, "");
+}
+
+function validateImageFile(file: File | null, label: string): { error: string; status: number } | null {
+  if (!file) return null;
+  if (!ALLOWED_IMAGE_MIME.includes(file.type as (typeof ALLOWED_IMAGE_MIME)[number])) {
+    return { error: `Upload a PNG, JPG or WebP ${label.toLowerCase()}.`, status: 400 };
+  }
+  if (file.size > MAX_P0_IMAGE_BYTES) {
+    return { error: `${label} must be under 10 MB.`, status: 413 };
+  }
+  return null;
+}
+
+async function uploadP0ImageObject(admin: SupabaseClient, file: File, path: string): Promise<string> {
+  const uploaded = await admin.storage.from("p0-shop-images").upload(path, file, {
+    contentType: file.type,
+    upsert: false,
+  });
+  if (uploaded.error) throw uploaded.error;
+  return admin.storage.from("p0-shop-images").getPublicUrl(path).data.publicUrl;
+}
+
+function extractBucketPath(url: string | null | undefined): string | null {
+  if (typeof url !== "string") return null;
+  const idx = url.indexOf(P0_BUCKET_MARKER);
+  return idx >= 0 ? url.slice(idx + P0_BUCKET_MARKER.length) : null;
+}
 
 type AppRole = "customer" | "vendor" | "operations" | "admin";
 type P0Action = "create" | "review" | "cancel" | "reactivate" | "upgrade" | "upload";
@@ -85,7 +131,7 @@ function errorResponse(error: unknown) {
     : typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
       ? error.message
       : "P0 vendor request failed.";
-  if (/p0_vendor_permissions|p0_upgrade_invitations|vendor_kind|p0_actor_can|p0_create_vendor|p0_update_vendor_images|banner_url/i.test(message)) {
+  if (/p0_vendor_permissions|p0_upgrade_invitations|vendor_kind|p0_actor_can|p0_create_vendor|p0_update_vendor_images|p0_update_business_email|p0_activate_vendor|p0_vendor_payments|p0_business_email|business_image_url|product_image_url|p0_payment_status|banner_url/i.test(message)) {
     return NextResponse.json(
       { error: "P0 Connect is unavailable until the reviewed P0 lifecycle migration is applied." },
       { status: 503 },
@@ -169,12 +215,29 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Your Operations account has no assigned P0 permissions." }, { status: 403 });
     }
 
-    const { data: vendors, error: vendorsError } = await ctx.admin
+    const selectCols = "id,vendor_kind,p0_contact_name,p0_contact_phone,p0_business_email,p0_fssai_required,p0_cancelled_at,name,category,description,locality,address,latitude,longitude,service_radius_km,verification_status,operational_status,marketplace_visible,connect_enabled,p0_payment_status,p0_payment_plan_code,p0_payment_link_id,p0_payment_link_url,p0_payment_reference,p0_payment_id,p0_payment_amount_inr,p0_payment_sent_at,p0_paid_at,p0_payment_failure_reason,p0_activated_at,whatsapp_number,logo_url,banner_url,business_image_url,product_image_url,created_at";
+    const { data: initialVendors, error: vendorsError } = await ctx.admin
       .from("vendors")
-      .select("id,vendor_kind,p0_contact_name,p0_contact_phone,p0_fssai_required,p0_cancelled_at,name,category,description,locality,address,latitude,longitude,service_radius_km,verification_status,operational_status,marketplace_visible,connect_enabled,whatsapp_number,logo_url,banner_url,created_at")
+      .select(selectCols)
       .eq("vendor_kind", "p0_connect")
       .order("created_at", { ascending: false });
     if (vendorsError) throw vendorsError;
+    let vendors = initialVendors;
+
+    const awaitingSyncIds = (vendors || [])
+      .filter((vendor) => vendor.p0_payment_status === "payment_link_sent" && vendor.p0_payment_link_id)
+      .map((vendor) => vendor.id);
+    if (awaitingSyncIds.length) {
+      const synced = await reconcilePendingP0Links(ctx.admin, awaitingSyncIds);
+      if (synced) {
+        const refreshed = await ctx.admin
+          .from("vendors")
+          .select(selectCols)
+          .eq("vendor_kind", "p0_connect")
+          .order("created_at", { ascending: false });
+        if (!refreshed.error && refreshed.data) vendors = refreshed.data;
+      }
+    }
 
     const ids = (vendors || []).map((vendor) => vendor.id);
     const [{ data: documents, error: documentsError }, { data: invitations, error: invitationsError }] = await Promise.all([
@@ -207,11 +270,20 @@ export async function GET(request: Request) {
       }));
     }
 
+    const deniedWrite = await staffGuard(ctx.caller, { module: "p0_connect", need: "write" });
+    let teamWriteMessage: string | null = null;
+    if (deniedWrite) {
+      const deniedBody = await deniedWrite.json().catch(() => null) as { error?: string } | null;
+      teamWriteMessage = deniedBody?.error || "Your team can view P0 Connect but cannot create or edit records.";
+    }
+
     return NextResponse.json({
       vendors: vendors || [],
       documents: documents || [],
       invitations: invitations || [],
       permissions: ctx.permissions,
+      teamCanWrite: !deniedWrite,
+      teamWriteMessage,
       operationsUsers,
     });
   } catch (error) {
@@ -228,19 +300,33 @@ export async function POST(request: Request) {
     let body: Record<string, unknown>;
     let shopImage: File | null = null;
     let coverImage: File | null = null;
+    let businessImage: File | null = null;
+    let productImage: File | null = null;
     if (request.headers.get("content-type")?.includes("multipart/form-data")) {
       const form = await request.formData();
-      const imageValue = form.get("shopImage");
-      if (imageValue !== null) {
-        if (!(imageValue instanceof File)) return NextResponse.json({ error: "Choose a valid shop image file." }, { status: 400 });
-        if (imageValue.size > 0) shopImage = imageValue;
-      }
-      const coverValue = form.get("coverImage");
-      if (coverValue !== null) {
-        if (!(coverValue instanceof File)) return NextResponse.json({ error: "Choose a valid cover image file." }, { status: 400 });
-        if (coverValue.size > 0) coverImage = coverValue;
-      }
-      body = Object.fromEntries([...form.entries()].filter(([key]) => key !== "shopImage" && key !== "coverImage"));
+      const readFileField = (key: string, label: string): { file: File | null; error?: NextResponse } => {
+        const value = form.get(key);
+        if (value === null) return { file: null };
+        if (!(value instanceof File)) {
+          return { file: null, error: NextResponse.json({ error: `Choose a valid ${label} file.` }, { status: 400 }) };
+        }
+        return { file: value.size > 0 ? value : null };
+      };
+      const shopPicked = readFileField("shopImage", "shop image");
+      if (shopPicked.error) return shopPicked.error;
+      shopImage = shopPicked.file;
+      const coverPicked = readFileField("coverImage", "cover image");
+      if (coverPicked.error) return coverPicked.error;
+      coverImage = coverPicked.file;
+      const businessPicked = readFileField("businessImage", "business image");
+      if (businessPicked.error) return businessPicked.error;
+      businessImage = businessPicked.file;
+      const productPicked = readFileField("productImage", "product image");
+      if (productPicked.error) return productPicked.error;
+      productImage = productPicked.file;
+      body = Object.fromEntries(
+        [...form.entries()].filter(([key]) => !["shopImage", "coverImage", "businessImage", "productImage"].includes(key)),
+      );
     } else {
       body = await request.json() as Record<string, unknown>;
     }
@@ -291,6 +377,12 @@ export async function POST(request: Request) {
       if (!/^\+91[6-9]\d{9}$/.test(whatsappRaw)) {
         return NextResponse.json({ error: "WhatsApp number must be in format +91XXXXXXXXXX with a valid 10-digit Indian mobile number." }, { status: 400 });
       }
+      // Server-side business email validation
+      const businessEmailRaw = String(body.businessEmail || "").trim().toLowerCase();
+      const businessEmailProblem = emailFieldProblem(businessEmailRaw, "business email address", true);
+      if (businessEmailProblem) {
+        return NextResponse.json({ error: businessEmailProblem }, { status: 400 });
+      }
       // Server-side FSSAI validation (only when fssaiRequired=true)
       if (body.fssaiRequired === true || body.fssaiRequired === "true") {
         const fssaiRaw = String(body.fssaiNumber || "").trim();
@@ -298,16 +390,20 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: "FSSAI number must be exactly 14 digits." }, { status: 400 });
         }
       }
-      if (shopImage && !["image/png", "image/jpeg", "image/webp"].includes(shopImage.type)) {
-        return NextResponse.json({ error: "Upload a PNG, JPG or WebP shop image." }, { status: 400 });
-      }
-      if (coverImage && !["image/png", "image/jpeg", "image/webp"].includes(coverImage.type)) {
-        return NextResponse.json({ error: "Upload a PNG, JPG or WebP cover image." }, { status: 400 });
+      for (const [imgFile, imgLabel] of [
+        [shopImage, "Shop image"],
+        [coverImage, "Cover image"],
+        [businessImage, "Business image"],
+        [productImage, "Product image"],
+      ] as const) {
+        const problem = validateImageFile(imgFile, imgLabel);
+        if (problem) return NextResponse.json({ error: problem.error }, { status: problem.status });
       }
       let imagePath: string | null = null;
       let logoUrl = body.logoUrl || null;
+      const uploadedPaths: string[] = [];
       if (shopImage) {
-        if (shopImage.size > 10 * 1024 * 1024) return NextResponse.json({ error: "Shop image must be under 10 MB." }, { status: 413 });
+        if (shopImage.size > MAX_P0_IMAGE_BYTES) return NextResponse.json({ error: "Shop image must be under 10 MB." }, { status: 413 });
         const extension = shopImage.type === "image/jpeg" ? "jpg" : shopImage.type === "image/png" ? "png" : "webp";
         imagePath = `p0-connect/${crypto.randomUUID()}.${extension}`;
         const uploaded = await ctx.admin.storage.from("p0-shop-images").upload(imagePath, shopImage, {
@@ -315,13 +411,14 @@ export async function POST(request: Request) {
           upsert: false,
         });
         if (uploaded.error) throw uploaded.error;
+        uploadedPaths.push(imagePath);
         logoUrl = ctx.admin.storage.from("p0-shop-images").getPublicUrl(imagePath).data.publicUrl;
       }
       let coverImagePath: string | null = null;
       let bannerUrl = body.bannerUrl || null;
       if (coverImage) {
-        if (coverImage.size > 10 * 1024 * 1024) {
-          if (imagePath) await ctx.admin.storage.from("p0-shop-images").remove([imagePath]).catch(() => undefined);
+        if (coverImage.size > MAX_P0_IMAGE_BYTES) {
+          if (uploadedPaths.length) await ctx.admin.storage.from("p0-shop-images").remove(uploadedPaths).catch(() => undefined);
           return NextResponse.json({ error: "Cover image must be under 10 MB." }, { status: 413 });
         }
         const coverExtension = coverImage.type === "image/jpeg" ? "jpg" : coverImage.type === "image/png" ? "png" : "webp";
@@ -331,10 +428,35 @@ export async function POST(request: Request) {
           upsert: false,
         });
         if (uploadedCover.error) {
-          if (imagePath) await ctx.admin.storage.from("p0-shop-images").remove([imagePath]).catch(() => undefined);
+          if (uploadedPaths.length) await ctx.admin.storage.from("p0-shop-images").remove(uploadedPaths).catch(() => undefined);
           throw uploadedCover.error;
         }
+        uploadedPaths.push(coverImagePath);
         bannerUrl = ctx.admin.storage.from("p0-shop-images").getPublicUrl(coverImagePath).data.publicUrl;
+      }
+      let businessImageUrl = body.businessImageUrl || null;
+      if (businessImage) {
+        const ext = businessImage.type === "image/jpeg" ? "jpg" : businessImage.type === "image/png" ? "png" : "webp";
+        const path = `p0-connect/business/${crypto.randomUUID()}.${ext}`;
+        try {
+          businessImageUrl = await uploadP0ImageObject(ctx.admin, businessImage, path);
+          uploadedPaths.push(path);
+        } catch (err) {
+          if (uploadedPaths.length) await ctx.admin.storage.from("p0-shop-images").remove(uploadedPaths).catch(() => undefined);
+          throw err;
+        }
+      }
+      let productImageUrl = body.productImageUrl || null;
+      if (productImage) {
+        const ext = productImage.type === "image/jpeg" ? "jpg" : productImage.type === "image/png" ? "png" : "webp";
+        const path = `p0-connect/products/${crypto.randomUUID()}.${ext}`;
+        try {
+          productImageUrl = await uploadP0ImageObject(ctx.admin, productImage, path);
+          uploadedPaths.push(path);
+        } catch (err) {
+          if (uploadedPaths.length) await ctx.admin.storage.from("p0-shop-images").remove(uploadedPaths).catch(() => undefined);
+          throw err;
+        }
       }
       try {
         const { data, error } = await ctx.admin.rpc("p0_create_vendor", {
@@ -354,13 +476,15 @@ export async function POST(request: Request) {
           p_logo_url: logoUrl,
           p_operating_hours: { duration_hours: durationHours },
           p_banner_url: bannerUrl,
+          p_business_email: businessEmailRaw,
+          p_business_image_url: businessImageUrl,
+          p_product_image_url: productImageUrl,
         });
         if (error) throw error;
         return NextResponse.json({ vendorId: data }, { status: 201 });
       } catch (error) {
-        const toCleanup = [imagePath, coverImagePath].filter((value): value is string => Boolean(value));
-        if (toCleanup.length) {
-          const removed = await ctx.admin.storage.from("p0-shop-images").remove(toCleanup);
+        if (uploadedPaths.length) {
+          const removed = await ctx.admin.storage.from("p0-shop-images").remove(uploadedPaths);
           if (removed.error) console.error("P0 shop image cleanup failed:", removed.error.message);
         }
         throw error;
@@ -376,25 +500,27 @@ export async function POST(request: Request) {
 
       const clearShopImage = body.clearShopImage === true || body.clearShopImage === "true";
       const clearCoverImage = body.clearCoverImage === true || body.clearCoverImage === "true";
-      if (!shopImage && !coverImage && !clearShopImage && !clearCoverImage) {
+      const clearBusinessImage = body.clearBusinessImage === true || body.clearBusinessImage === "true";
+      const clearProductImage = body.clearProductImage === true || body.clearProductImage === "true";
+      if (
+        !shopImage && !coverImage && !businessImage && !productImage &&
+        !clearShopImage && !clearCoverImage && !clearBusinessImage && !clearProductImage
+      ) {
         return NextResponse.json({ error: "Select an image to upload or clear." }, { status: 400 });
       }
-      if (shopImage && !["image/png", "image/jpeg", "image/webp"].includes(shopImage.type)) {
-        return NextResponse.json({ error: "Upload a PNG, JPG or WebP shop image." }, { status: 400 });
-      }
-      if (coverImage && !["image/png", "image/jpeg", "image/webp"].includes(coverImage.type)) {
-        return NextResponse.json({ error: "Upload a PNG, JPG or WebP cover image." }, { status: 400 });
-      }
-      if (shopImage && shopImage.size > 10 * 1024 * 1024) {
-        return NextResponse.json({ error: "Shop image must be under 10 MB." }, { status: 413 });
-      }
-      if (coverImage && coverImage.size > 10 * 1024 * 1024) {
-        return NextResponse.json({ error: "Cover image must be under 10 MB." }, { status: 413 });
+      for (const [imgFile, imgLabel] of [
+        [shopImage, "Shop image"],
+        [coverImage, "Cover image"],
+        [businessImage, "Business image"],
+        [productImage, "Product image"],
+      ] as const) {
+        const problem = validateImageFile(imgFile, imgLabel);
+        if (problem) return NextResponse.json({ error: problem.error }, { status: problem.status });
       }
 
       const existingVendor = await ctx.admin
         .from("vendors")
-        .select("id,vendor_kind,logo_url,banner_url")
+        .select("id,vendor_kind,logo_url,banner_url,business_image_url,product_image_url")
         .eq("id", vendorId)
         .maybeSingle();
       if (existingVendor.error) throw existingVendor.error;
@@ -402,31 +528,23 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "P0 vendor not found." }, { status: 404 });
       }
 
-      let newShopPath: string | null = null;
-      let newShopUrl: string | null = null;
-      let newCoverPath: string | null = null;
-      let newCoverUrl: string | null = null;
+      const newlyUploadedPaths: string[] = [];
       try {
-        if (shopImage && !clearShopImage) {
-          const ext = shopImage.type === "image/jpeg" ? "jpg" : shopImage.type === "image/png" ? "png" : "webp";
-          newShopPath = `p0-connect/${crypto.randomUUID()}.${ext}`;
-          const up = await ctx.admin.storage.from("p0-shop-images").upload(newShopPath, shopImage, {
-            contentType: shopImage.type,
-            upsert: false,
-          });
-          if (up.error) throw up.error;
-          newShopUrl = ctx.admin.storage.from("p0-shop-images").getPublicUrl(newShopPath).data.publicUrl;
-        }
-        if (coverImage && !clearCoverImage) {
-          const ext = coverImage.type === "image/jpeg" ? "jpg" : coverImage.type === "image/png" ? "png" : "webp";
-          newCoverPath = `p0-connect/covers/${crypto.randomUUID()}.${ext}`;
-          const up = await ctx.admin.storage.from("p0-shop-images").upload(newCoverPath, coverImage, {
-            contentType: coverImage.type,
-            upsert: false,
-          });
-          if (up.error) throw up.error;
-          newCoverUrl = ctx.admin.storage.from("p0-shop-images").getPublicUrl(newCoverPath).data.publicUrl;
-        }
+        const nextUrlFor = async (file: File | null, clearing: boolean, folder: string) => {
+          if (!file || clearing) return null;
+          const ext = file.type === "image/jpeg" ? "jpg" : file.type === "image/png" ? "png" : "webp";
+          const path = `${folder}/${crypto.randomUUID()}.${ext}`;
+          const url = await uploadP0ImageObject(ctx.admin, file, path);
+          newlyUploadedPaths.push(path);
+          return url;
+        };
+
+        const [newShopUrl, newCoverUrl, newBusinessUrl, newProductUrl] = await Promise.all([
+          nextUrlFor(shopImage, clearShopImage, "p0-connect"),
+          nextUrlFor(coverImage, clearCoverImage, "p0-connect/covers"),
+          nextUrlFor(businessImage, clearBusinessImage, "p0-connect/business"),
+          nextUrlFor(productImage, clearProductImage, "p0-connect/products"),
+        ]);
 
         const { data: updatedImages, error: rpcError } = await ctx.admin.rpc("p0_update_vendor_images", {
           p_actor: ctx.userId,
@@ -435,31 +553,215 @@ export async function POST(request: Request) {
           p_banner_url: newCoverUrl,
           p_clear_logo: clearShopImage,
           p_clear_banner: clearCoverImage,
+          p_business_image_url: newBusinessUrl,
+          p_product_image_url: newProductUrl,
+          p_clear_business_image: clearBusinessImage,
+          p_clear_product_image: clearProductImage,
         });
         if (rpcError) throw rpcError;
 
-        const bucketMarker = "/storage/v1/object/public/p0-shop-images/";
-        const oldPaths: string[] = [];
-        if ((clearShopImage || newShopUrl) && typeof existingVendor.data.logo_url === "string") {
-          const idx = existingVendor.data.logo_url.indexOf(bucketMarker);
-          if (idx >= 0) oldPaths.push(existingVendor.data.logo_url.slice(idx + bucketMarker.length));
-        }
-        if ((clearCoverImage || newCoverUrl) && typeof existingVendor.data.banner_url === "string") {
-          const idx = existingVendor.data.banner_url.indexOf(bucketMarker);
-          if (idx >= 0) oldPaths.push(existingVendor.data.banner_url.slice(idx + bucketMarker.length));
-        }
+        const oldPaths = [
+          (clearShopImage || newShopUrl) ? extractBucketPath(existingVendor.data.logo_url) : null,
+          (clearCoverImage || newCoverUrl) ? extractBucketPath(existingVendor.data.banner_url) : null,
+          (clearBusinessImage || newBusinessUrl) ? extractBucketPath(existingVendor.data.business_image_url) : null,
+          (clearProductImage || newProductUrl) ? extractBucketPath(existingVendor.data.product_image_url) : null,
+        ].filter((path): path is string => Boolean(path));
+
         if (oldPaths.length) {
           await ctx.admin.storage.from("p0-shop-images").remove(oldPaths).catch(() => undefined);
         }
 
         return NextResponse.json({ success: true, images: updatedImages });
       } catch (error) {
-        const toCleanup = [newShopPath, newCoverPath].filter((value): value is string => Boolean(value));
-        if (toCleanup.length) {
-          await ctx.admin.storage.from("p0-shop-images").remove(toCleanup).catch(() => undefined);
+        if (newlyUploadedPaths.length) {
+          await ctx.admin.storage.from("p0-shop-images").remove(newlyUploadedPaths).catch(() => undefined);
         }
         throw error;
       }
+    }
+
+    if (action === "update_email") {
+      if (!can(ctx, "create") && !can(ctx, "review")) {
+        return NextResponse.json({ error: "Your account is not authorized to update P0 vendor email." }, { status: 403 });
+      }
+      const vendorId = String(body.vendorId || "").trim();
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+      const problem = emailFieldProblem(email, "business email address", true);
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+
+      const { data: updatedEmail, error: rpcError } = await ctx.admin.rpc("p0_update_business_email", {
+        p_actor: ctx.userId,
+        p_vendor: vendorId,
+        p_email: email,
+      });
+      if (rpcError) throw rpcError;
+      return NextResponse.json({ success: true, email: updatedEmail });
+    }
+
+    if (action === "send_payment_link") {
+      if (!can(ctx, "review")) {
+        return NextResponse.json({ error: "Your account is not authorized to send P0 payment links." }, { status: 403 });
+      }
+      const vendorId = String(body.vendorId || "").trim();
+      if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+
+      const { data: vendor, error: vErr } = await ctx.admin
+        .from("vendors")
+        .select("id,name,vendor_kind,verification_status,p0_cancelled_at,p0_contact_name,p0_contact_phone,p0_business_email,p0_payment_status,p0_payment_plan_code")
+        .eq("id", vendorId)
+        .maybeSingle();
+      if (vErr) throw vErr;
+      if (!vendor || vendor.vendor_kind !== "p0_connect") {
+        return NextResponse.json({ error: "P0 vendor not found." }, { status: 404 });
+      }
+      if (vendor.p0_cancelled_at) {
+        return NextResponse.json({ error: "Reactivate this P0 vendor before sending a payment link." }, { status: 400 });
+      }
+      if (vendor.verification_status !== "verified") {
+        return NextResponse.json({ error: "Approve/verify the P0 vendor before sending the payment link." }, { status: 400 });
+      }
+      if (vendor.p0_payment_status === "paid") {
+        return NextResponse.json({ error: "Payment has already been confirmed for this P0 vendor." }, { status: 409 });
+      }
+
+      const businessEmail = String(vendor.p0_business_email || "").trim().toLowerCase();
+      const emailErr = emailFieldProblem(businessEmail, "business email address", true);
+      if (emailErr) {
+        return NextResponse.json({ error: "Save a valid business email address on this P0 vendor before sending a payment link." }, { status: 400 });
+      }
+
+      const nowIso = new Date().toISOString();
+      await ctx.admin
+        .from("p0_vendor_payments")
+        .update({ status: "expired", updated_at: nowIso })
+        .eq("vendor_id", vendorId)
+        .in("status", ["created", "pending"]);
+
+      const planCode = normalizePlanCode(String(body.planCode || vendor.p0_payment_plan_code || "taster"));
+      const paymentReference = `SHP-P0-${vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+      const expiresAt = new Date(Date.now() + 7 * 86_400_000);
+      const appOrigin = requestAppOrigin(request);
+
+      const link = await createP0RazorpayPaymentLink({
+        appOrigin,
+        vendorId,
+        planCode,
+        paymentReference,
+        vendorName: vendor.name,
+        businessEmail,
+        contactPhone: vendor.p0_contact_phone || "",
+        expiresAtUnix: Math.floor(expiresAt.getTime() / 1000),
+      });
+
+      const { error: pmtErr } = await ctx.admin.from("p0_vendor_payments").insert({
+        vendor_id: vendorId,
+        plan_code: planCode,
+        payment_reference: paymentReference,
+        razorpay_order_id: link.id,
+        payment_link_id: link.id,
+        payment_link_url: link.shortUrl,
+        sent_to_email: businessEmail,
+        amount_paise: link.billing.totalPaise,
+        base_amount_inr: link.billing.baseInr,
+        gst_percent: link.billing.gstPercent,
+        gst_amount_inr: link.billing.gstInr,
+        total_amount_inr: link.billing.totalInr,
+        status: "pending",
+        sent_by: ctx.userId,
+        sent_at: nowIso,
+        expires_at: expiresAt.toISOString(),
+      });
+      if (pmtErr) throw pmtErr;
+
+      const { error: vUpErr } = await ctx.admin
+        .from("vendors")
+        .update({
+          p0_payment_status: "payment_link_sent",
+          p0_payment_plan_code: planCode,
+          p0_payment_link_id: link.id,
+          p0_payment_link_url: link.shortUrl,
+          p0_payment_reference: paymentReference,
+          p0_payment_amount_inr: link.billing.totalInr,
+          p0_payment_sent_at: nowIso,
+          p0_payment_failure_reason: null,
+          updated_at: nowIso,
+        })
+        .eq("id", vendorId);
+      if (vUpErr) throw vUpErr;
+
+      const landingUrl = buildP0PayLandingUrl(appOrigin, vendorId, paymentReference);
+      const emailDispatch = await sendP0PaymentLinkViaSupabaseAuth(ctx.admin, {
+        email: businessEmail,
+        contactName: vendor.p0_contact_name || vendor.name,
+        vendorId,
+        redirectUrl: landingUrl,
+      });
+
+      await ctx.admin
+        .from("audit_logs")
+        .insert({
+          actor_id: ctx.userId,
+          actor_role: ctx.role,
+          action: "p0_payment_link_sent",
+          entity_type: "vendor",
+          entity_id: vendorId,
+          after_data: {
+            paymentReference,
+            paymentLinkId: link.id,
+            planCode,
+            totalInr: link.billing.totalInr,
+            businessEmail,
+            emailSentViaSupabaseAuth: emailDispatch.sent,
+            emailDispatchNote: emailDispatch.message,
+          },
+        })
+        .then(() => null, () => null);
+
+      return NextResponse.json({
+        success: true,
+        paymentReference,
+        paymentLinkUrl: link.shortUrl,
+        landingUrl,
+        amountInr: link.billing.totalInr,
+        testMode: link.testMode,
+        emailSent: emailDispatch.sent,
+        emailMessage: emailDispatch.message,
+      });
+    }
+
+    if (action === "sync_payment_status") {
+      if (!can(ctx, "review") && !can(ctx, "create")) {
+        return NextResponse.json({ error: "Your account is not authorized to refresh P0 payment status." }, { status: 403 });
+      }
+      const vendorId = String(body.vendorId || "").trim();
+      if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+      const changed = await reconcilePendingP0Links(ctx.admin, [vendorId]);
+      const { data: vRow } = await ctx.admin
+        .from("vendors")
+        .select("p0_payment_status,operational_status")
+        .eq("id", vendorId)
+        .maybeSingle();
+      return NextResponse.json({
+        success: true,
+        changed,
+        paymentStatus: vRow?.p0_payment_status || "awaiting_payment",
+        operationalStatus: vRow?.operational_status || "inactive",
+      });
+    }
+
+    if (action === "activate") {
+      if (!can(ctx, "review")) {
+        return NextResponse.json({ error: "Your account is not authorized to activate P0 vendors." }, { status: 403 });
+      }
+      const vendorId = String(body.vendorId || "").trim();
+      if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+      const { error: actErr } = await ctx.admin.rpc("p0_activate_vendor", {
+        p_actor: ctx.userId,
+        p_vendor: vendorId,
+      });
+      if (actErr) throw actErr;
+      return NextResponse.json({ success: true });
     }
 
     if (action === "review") {
