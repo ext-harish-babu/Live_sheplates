@@ -303,7 +303,7 @@ export function CustomerSearchBar({
               <button
                 type="button"
                 onClick={handleRetry}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#155F65] px-4 py-1.5 text-xs font-black text-white hover:bg-[#124d52] transition"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#155F65] px-4 py-1.5 text-xs font-black text-white hover:bg-[#0F4A4F] transition"
               >
                 <RefreshCcw className="size-3" />
                 Try again

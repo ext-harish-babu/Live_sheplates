@@ -111,7 +111,7 @@ test("aggregates plan tags across weekday cells and enforces non-medical verific
 });
 
 test("database migration, Vendor multi-select dropdowns, Ops verification and Customer filtering are wired", () => {
-  const sql = read("supabase/migrations/20261211000100_weekly_plan_cuisine_health_tags.sql");
+  const sql = read("supabase/migrations/20261211000150_weekly_plan_cuisine_health_tags.sql");
   assert.match(sql, /ALTER TABLE public\.home_menu_days/);
   assert.match(sql, /ALTER TABLE public\.vendor_menu_items/);
   assert.match(sql, /enforce_weekly_health_tags_verification/);

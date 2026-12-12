@@ -4000,7 +4000,7 @@ placeholder="Any grams (up to 150)" className={inputClass} /></Field>}
             <Button
           type="button"
               onClick={applyFilters}
-              className="flex-1 rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#114d52]"
+              className="flex-1 rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]"
         >
               Apply filters{hasPendingFilterChanges ? " •" : ""}
             </Button>
@@ -7373,7 +7373,7 @@ function VerifyOrderCodeDialog({
             <Button type="button" variant="outline" onClick={close} className="rounded-xl">
             Cancel
             </Button>
-            <Button type="submit" disabled={submitting || code.length !== 6} className="rounded-xl bg-[#155F65] hover:bg-[#114d52]">
+            <Button type="submit" disabled={submitting || code.length !== 6} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">
               {submitting ? "Verifying…" : modeLabel === "pickup" ? "Verify & Complete" : "Verify & Mark Delivered"}
             </Button>
       </div>
@@ -8044,7 +8044,7 @@ function CustomerOrderCard({
   const isExpired =
     order.status === "Expired" ||
     order.payment === "Expired" ||
-    (order.date < todayISO() && !["Completed", "Delivered", "Cancelled"].includes(order.status));
+    (order.date < todayISO() && !["Completed", "Order Completed", "Delivered", "Cancelled"].includes(order.status));
 
   return (
     <div className="surface-card rounded-[28px] p-5 sm:p-6 transition-all hover:shadow-md">
@@ -8077,8 +8077,8 @@ function CustomerOrderCard({
           type="button"
               onClick={() => onCancelOrder(order)}
               className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
-              title="Close this missed order"
-              aria-label="Close this missed order"
+              title="Cancel expired scheduled order (X)"
+              aria-label="Cancel expired scheduled order"
         >
               <X className="size-3.5" />
               </button>
@@ -8620,13 +8620,13 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
                 <Button size="sm" variant="outline" onClick={() => { setStaffCancelling(order); setStaffCancelReason(""); }} className="rounded-xl border-red-300 text-red-700 hover:bg-red-50" data-testid="staff-cancel-order">Cancel order</Button>
               )}
               {scope === "vendor" && !isFoodDrop && order.mode === "Self pickup" && (order.status === "Ready for pickup" || order.status === "Ready") && (
-                <Button size="sm" onClick={() => setVerifyingCodeOrder({ order, modeLabel: "pickup" })} className="rounded-xl bg-[#155F65] hover:bg-[#114d52]">
+                <Button size="sm" onClick={() => setVerifyingCodeOrder({ order, modeLabel: "pickup" })} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">
             <KeyRound className="size-4" />
                   Enter pickup code
             </Button>
         )}
               {scope === "vendor" && !isFoodDrop && order.mode === "Vendor delivery" && order.status === "Out for delivery" && (
-                <Button size="sm" onClick={() => setVerifyingCodeOrder({ order, modeLabel: "delivery" })} className="rounded-xl bg-[#155F65] hover:bg-[#114d52]">
+                <Button size="sm" onClick={() => setVerifyingCodeOrder({ order, modeLabel: "delivery" })} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">
             <KeyRound className="size-4" />
                   Enter delivery code
             </Button>
@@ -11640,7 +11640,7 @@ setCertError(certProblem); return toast.error(certProblem);
             <Button
           type="button"
             onClick={confirmDowngrade}
-            className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#114b50]"
+            className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]"
         >
             Confirm
             </Button>
@@ -12748,7 +12748,7 @@ function DeliveryTeam({ vendor, state, setState, session }: { vendor: Vendor; st
       <div className="surface-card rounded-[28px] p-5"><div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Staff name" className={inputClass} /><input value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^\d+ ]/g, ""))} placeholder="Phone number (10 digits)" className={inputClass} maxLength={16} inputMode="tel" /><Button onClick={savePerson} className="h-11 rounded-xl bg-[#155F65]">{editing ? <Pencil /> : <Plus />}{editing ? "Save changes" : "Add staff"}</Button></div>{editing && <button onClick={() => { setEditing(null); setName(""); setPhone(""); }} className="mt-3 text-xs font-black text-stone-500">Cancel editing</button>}</div>
       {people.length ? <div className="grid gap-3 md:grid-cols-2">{people.map((person) => <div key={person.id} className="surface-card flex items-center gap-3 rounded-[22px] p-4"><div className="grid size-11 place-items-center rounded-full bg-[#EAF4F2] font-black text-[#155F65]">{person.name[0]}</div><div className="min-w-0 flex-1"><b className="block truncate">{person.name}</b><div className="text-xs text-stone-500">{person.phone}</div></div><button onClick={() => { setEditing(person); setName(person.name); setPhone(person.phone); }} className="grid size-9 place-items-center rounded-xl hover:bg-stone-100" title="Edit"><Pencil className="size-4" /></button><button onClick={() => remove(person)} className="grid size-9 place-items-center rounded-xl text-red-600 hover:bg-red-50" title="Delete"><Trash2 className="size-4" /></button><Switch checked={person.active} onCheckedChange={(value) => { void (async () => { try { if (isLiveSupabaseMode()) await saveLiveDeliveryStaff({ staffId: person.id, name: person.name, phone: person.phone, active: value }); setState((s) => ({ ...s, staff: s.staff.map((x) => x.id === person.id ? { ...x, active: value } : x) })); } catch (error) { toast.error(errorMessage(error, "Staff status could not be changed")); } })(); }} /></div>)}</div> : <Empty icon={Truck} title="No delivery staff yet" body="Add a delivery person above to assign them to orders." />}
     <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Today&apos;s assignments</h3>
-      {(() => { const rows = state.orders.filter((o) => o.vendorId === vendor.id && o.payment === "Paid" && !["Completed", "Delivered", "Cancelled"].includes(o.status) && o.mode === "Vendor delivery").slice(0, 8); return rows.length ? <div className="mt-3 space-y-2">{rows.map((o) => { const a = state.assignments.find((x) => x.orderId === o.id); const who = state.staff.find((m) => m.id === a?.staffId); return <div key={o.id} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-[18px] bg-[#EEF2F2] px-4 py-3 text-sm sm:grid-cols-[1fr_0.9fr_1.2fr_0.9fr_auto_auto]"><b className="truncate">{o.orderNumber || o.id}</b><span>{o.slot}</span><span className="truncate text-[#2F3C3F]">{o.deliveryAddress || "Address on order"}</span><span className={who ? "font-medium" : "text-[#55656A]"}>{who?.name || "Not assigned"}</span><span className={`rounded-full px-3 py-1 text-xs font-semibold ${who ? "bg-[#edf3fd] text-[#285fba]" : "bg-[#FFF4CF] text-[#795900]"}`}>{who ? o.status : "Assign in Orders"}</span>{o.status === "Out for delivery" ? <Button size="sm" onClick={() => setVerifyingOrder(o)} className="rounded-xl bg-[#155F65] hover:bg-[#114d52]"><KeyRound className="size-3.5" />Enter delivery code</Button> : <span />}</div>; })}</div> : <p className="mt-3 rounded-2xl bg-[#EEF2F2] p-4 text-sm text-[#55656A]">No open deliveries to assign right now.</p>; })()}
+      {(() => { const rows = state.orders.filter((o) => o.vendorId === vendor.id && o.payment === "Paid" && !["Completed", "Delivered", "Cancelled"].includes(o.status) && o.mode === "Vendor delivery").slice(0, 8); return rows.length ? <div className="mt-3 space-y-2">{rows.map((o) => { const a = state.assignments.find((x) => x.orderId === o.id); const who = state.staff.find((m) => m.id === a?.staffId); return <div key={o.id} className="grid grid-cols-[1fr_auto] items-center gap-2 rounded-[18px] bg-[#EEF2F2] px-4 py-3 text-sm sm:grid-cols-[1fr_0.9fr_1.2fr_0.9fr_auto_auto]"><b className="truncate">{o.orderNumber || o.id}</b><span>{o.slot}</span><span className="truncate text-[#2F3C3F]">{o.deliveryAddress || "Address on order"}</span><span className={who ? "font-medium" : "text-[#55656A]"}>{who?.name || "Not assigned"}</span><span className={`rounded-full px-3 py-1 text-xs font-semibold ${who ? "bg-[#edf3fd] text-[#285fba]" : "bg-[#FFF4CF] text-[#795900]"}`}>{who ? o.status : "Assign in Orders"}</span>{o.status === "Out for delivery" ? <Button size="sm" onClick={() => setVerifyingOrder(o)} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><KeyRound className="size-3.5" />Enter delivery code</Button> : <span />}</div>; })}</div> : <p className="mt-3 rounded-2xl bg-[#EEF2F2] p-4 text-sm text-[#55656A]">No open deliveries to assign right now.</p>; })()}
         </section>
     <p className="rounded-3xl bg-[#edf3fd] p-4 text-sm font-medium text-[#285fba]">Customers see the delivery person&apos;s first name and phone number only while their order is on the way. Delivery staff must enter the customer&apos;s 6-digit verification code to mark an order Delivered.</p>
     <VerifyOrderCodeDialog

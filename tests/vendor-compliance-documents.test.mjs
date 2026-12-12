@@ -21,6 +21,14 @@ test("Compliance documents: the database update adds file details and keeps PAN 
   assert.equal(fs.existsSync(path.resolve("supabase/migrations/20261104000500_vendor_compliance_documents.sql")), true);
 });
 
+test("staff role lookup and compliance retention purge fail closed for unauthenticated callers", () => {
+  const sql = read("supabase/migrations/20261211000300_fail_closed_staff_rpc_authorization.sql");
+  assert.match(sql, /coalesce\([\s\S]*'customer'::public\.app_role/);
+  assert.match(sql, /actor IS NULL\s+OR public\.current_app_role\(\) NOT IN \('admin', 'operations'\)/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.purge_expired_vendor_compliance_records\(uuid\) FROM PUBLIC, anon/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.purge_expired_vendor_compliance_records\(uuid\) TO authenticated, service_role/);
+});
+
 test("Compliance documents: every document must be a PDF, in the form, the client library and the server route", () => {
   const route = read("app/api/vendor/onboarding/route.ts");
   assert.ok(route.includes("application/pdf") && route.includes("must be in PDF format (.pdf) only"));

@@ -508,7 +508,7 @@ function DiscountDropCard({
             disabled={left <= 0 || status !== "live"}
             onClick={() => onPreorder(drop)}
             className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
-              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#8FA9AB]"
+              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#5F6F74]"
             }`}
           >
             {status === "live" ? "Preorder" : "Upcoming"}

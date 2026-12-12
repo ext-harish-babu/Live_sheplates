@@ -20,13 +20,27 @@ test("Onboarding: PAN, Government ID, address proof and bank proof are all requi
   const c = await load("lib/vendor-compliance.ts");
   assert.deepEqual([...c.REQUIRED_COMPLIANCE_KEYS].sort(), ["address_proof", "bank_details", "government_id", "pan"]);
   assert.equal(c.isRequiredCompliance("product_information"), false);
-  assert.deepEqual(c.COMPLIANCE_DOCS.map((d) => d.key), ["pan", "government_id", "address_proof", "bank_details", "product_information"]);
+  assert.deepEqual(c.COMPLIANCE_DOCS.map((d) => d.key), ["pan", "government_id", "address_proof", "bank_details"]);
   const missing = c.requiredComplianceProblems({}, c.EMPTY_COMPLIANCE_FIELDS);
   assert.equal(missing[0].inputId, "pan-number-input", "PAN is asked for first");
   for (const key of ["pan", "government_id", "address_proof", "bank_details"]) assert.ok(missing.some((p) => p.key === key), key);
   const pdf = { name: "a.pdf", size: 10, type: "application/pdf" };
   const fields = { ...c.EMPTY_COMPLIANCE_FIELDS, panNumber: "ABCDE1234F", govIdNumber: "123456789012", bankName: "HDFC Bank", bankAccountNumber: "123456789", bankIfsc: "HDFC0001234" };
   assert.deepEqual(c.requiredComplianceProblems({ pan: pdf, government_id: pdf, address_proof: pdf, bank_details: pdf }, fields), []);
+  const companyContext = {
+    businessEntity: "Private Limited Company",
+    premisesOwnership: "Rented / Leased",
+    gstRegistered: true,
+    repDesignation: "Authorised Signatory",
+  };
+  const companyMissing = c.requiredComplianceProblems(
+    { pan: pdf, government_id: pdf, address_proof: pdf, bank_details: pdf },
+    fields,
+    companyContext,
+  );
+  for (const key of ["premises_supporting_proof", "entity_incorporation", "entity_moa", "entity_aoa", "rep_authorisation"]) {
+    assert.ok(companyMissing.some((problem) => problem.key === key), `${key} remains mandatory for this entity`);
+  }
   // the GST certificate sits under its own question but its number is still checked
   assert.equal(c.complianceFieldProblems({ ...fields, businessRegType: "GSTIN Certificate", businessRegNumber: "BAD" }, { business_details: pdf }).length > 0, true);
 });

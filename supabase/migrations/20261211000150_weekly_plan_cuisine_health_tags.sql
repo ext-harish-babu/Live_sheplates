@@ -1,4 +1,4 @@
--- Cuisine & Health Tags for Home Chef Weekly Plans
+-- Cuisine & Health Tags for Home Chef Weekly Plans (ordered after ticket chat)
 -- Non-destructive additive migration safe to run multiple times.
 
 ALTER TABLE public.home_menu_days
