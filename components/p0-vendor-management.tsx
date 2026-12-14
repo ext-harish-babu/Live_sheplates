@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken, normalizeWhatsAppNumber, uploadLiveCertificate } from "@/lib/supabase";
 import { emailFieldProblem, fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
+import { requestDocumentValidation } from "@/lib/document-validation";
+import { DocumentValidationBadge, type DocumentValidationEntry } from "@/components/document-validation-badge";
 import { P0VendorLocationPicker } from "@/components/p0-vendor-location-picker";
 import {
   Select,
@@ -31,8 +33,8 @@ export const VENDOR_ONBOARDING_CATEGORIES = [
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 /** One document upload. The file row wraps on a narrow screen, so a long file name never runs into the buttons next to it. */
-function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
-  label: string; kind: "pdf" | "image"; file: File | null; error: string; onPick: (file: File) => void; onClear: () => void; inputRef?: React.RefObject<HTMLInputElement | null>;
+function UploadField({ label, kind, file, error, onPick, onClear, inputRef, validation }: {
+  label: string; kind: "pdf" | "image"; file: File | null; error: string; onPick: (file: File) => void; onClear: () => void; inputRef?: React.RefObject<HTMLInputElement | null>; validation?: DocumentValidationEntry | null;
 }) {
   const accept = kind === "pdf" ? "application/pdf,.pdf" : "image/png,image/jpeg,image/webp";
   const [localError, setLocalError] = useState("");
@@ -64,7 +66,7 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
   const shown = error || localError;
   return <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
     <span>{label}</span>
-    {file ? <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
+    {file ? <div className="space-y-1.5"><div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
       {kind === "image" && previewUrl && (
         <img src={previewUrl} alt={`${label} preview`} className="h-24 w-full rounded-lg border border-emerald-200 bg-white object-cover" />
       )}
@@ -77,12 +79,18 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
           <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
         </span>
       </div>
-    </div>
-    : <label className="mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
+    </div><DocumentValidationBadge entry={validation} compact /></div>
+    : <div className="space-y-1.5"><label className={`mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed px-3 py-2.5 transition ${validation?.status === "invalid_document" ? "border-rose-300 bg-rose-50/40" : validation?.status === "validating" ? "border-sky-300 bg-sky-50/40" : "border-stone-300 bg-white hover:border-[#155F65]"}`}>
       <span className="text-stone-400">↑</span>
-      <span className="min-w-0 font-normal text-stone-600">{kind === "pdf" ? "PDF only" : "PNG, JPG or WebP"} · max 10 MB</span>
-      <input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} />
-    </label>}
+      <span className="min-w-0 font-normal text-stone-600">
+        {validation?.status === "validating"
+          ? `Validating ${label}…`
+          : validation?.status === "invalid_document"
+            ? `Rejected · Re-upload ${label}`
+            : `${kind === "pdf" ? "PDF only" : "PNG, JPG or WebP"} · max 10 MB`}
+      </span>
+      <input ref={ref} type="file" accept={accept} disabled={validation?.status === "validating"} className="sr-only" onChange={choose} />
+    </label><DocumentValidationBadge entry={validation} compact /></div>}
     {shown && <p role="alert" className="text-xs font-semibold text-red-600">{shown}</p>}
   </div>;
 }
@@ -281,6 +289,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [lastPaymentLinkByVendor, setLastPaymentLinkByVendor] = useState<Record<string, { landingUrl: string; paymentLinkUrl: string; emailMessage: string }>>({});
   const [upgrade, setUpgrade] = useState<Record<string, { email: string; planCode: string }>>({});
   const [certificateInputs, setCertificateInputs] = useState<Record<string, { number: string; expiry: string; file: File | null }>>({});
+  const [certCardValidations, setCertCardValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const [docValidations, setDocValidations] = useState<Record<string, DocumentValidationEntry>>({});
   const [permissionDrafts, setPermissionDrafts] = useState<Record<string, Permissions>>({});
   const [claimLink, setClaimLink] = useState("");
   const [p0Tab, setP0Tab] = useState<"All" | "Pending approval" | "Verified · Payment" | "Live" | "Cancelled">("All");
@@ -325,6 +335,31 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  async function validateP0Doc(key: string, expectedType: string, file: File | null, onAccepted?: (validFile: File | null) => void) {
+    if (!file) {
+      setDocValidations((prev) => { const next = { ...prev }; delete next[key]; return next; });
+      onAccepted?.(null);
+      return;
+    }
+    onAccepted?.(null);
+    setDocValidations((prev) => ({ ...prev, [key]: { status: "validating" } }));
+    const res = await requestDocumentValidation({ file, expectedType });
+    if (res.status === "invalid_document") {
+      const reason = /re-?upload|upload again/i.test(res.reason)
+        ? res.reason
+        : `${res.reason} Please re-upload a valid ${res.expectedLabel}.`;
+      setDocValidations((prev) => ({ ...prev, [key]: { status: "invalid_document", result: { ...res, reason } } }));
+      onAccepted?.(null);
+      toast.error(reason);
+      return;
+    }
+    setDocValidations((prev) => ({ ...prev, [key]: { status: res.status, result: res } }));
+    onAccepted?.(file);
+    if (res.status === "manual_verification_required") {
+      toast.info(`${res.expectedLabel}: flagged for Manual Verification Required.`);
+    }
+  }
+
   async function createVendor(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!permissions.can_create && !isAdmin) return setError("Your account is not authorized to create P0 vendors.");
@@ -351,6 +386,28 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setProofError(proofMissing);
 
     if (emailProblem || phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || proofMissing) return;
+
+    const activeDocKeys = [
+      ...(form.fssaiRequired && certificate ? ["food_certificate"] : []),
+      ...(proofs.government_id ? ["government_id"] : []),
+      ...(proofs.bank_details ? ["bank_details"] : []),
+      ...(proofs.address_proof ? ["address_proof"] : []),
+    ];
+    for (const k of activeDocKeys) {
+      const v = docValidations[k];
+      if (v?.status === "validating") {
+        const msg = "Please wait for AI document validation to complete before creating the vendor.";
+        setError(msg);
+        toast.info(msg);
+        return;
+      }
+      if (v?.status === "invalid_document") {
+        const msg = v.result?.reason || "Replace the invalid document before creating the P0 vendor.";
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
+    }
 
     // Certificate file type / size checks
     if (certificate) {
@@ -523,6 +580,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       if (certInputRef.current) certInputRef.current.value = "";
       setOtherCategory("");
       setEmailError(""); setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError("");
+      setDocValidations({});
       setShopImageError(""); setCoverImageError(""); setBusinessImageError(""); setProductImageError("");
       setForm({
         name: "", category: "", description: "", locality: "", address: "",
@@ -722,6 +780,14 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     const value = certificateInputs[vendorId];
     if (!value?.file || !value.number.trim() || !value.expiry) return setError("Enter the certificate number, expiry and file.");
     if (value.file.size <= 0 || /^blank[._-]/i.test(value.file.name)) return setError("The selected certificate file is empty (0 bytes). Please upload a valid document.");
+    const vCheck = certCardValidations[vendorId];
+    if (vCheck?.status === "validating") return setError("Please wait for AI document validation to complete.");
+    if (vCheck?.status === "invalid_document") {
+      const msg = vCheck.result?.reason || "Replace the invalid FSSAI certificate before uploading.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -964,11 +1030,38 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 })}
               </div>
 
-              {vendor.p0_fssai_required && !certificateValid && hasPermission("can_upload") && !cancelled && <div className="mt-4 grid gap-2 rounded-xl bg-[#FFF4CF] p-3 sm:grid-cols-4">
-                <input aria-label="FSSAI number" placeholder="FSSAI number" value={certificateValue.number} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, number: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <input aria-label="Certificate expiry" type="date" value={certificateValue.expiry} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, expiry: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <input aria-label="Certificate file" type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(event) => { const f = event.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { setError(`"${f.name}" is empty (0 bytes). Please upload a valid document.`); event.target.value = ""; return; } setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: f } })); }} className="min-w-0 rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
+              {vendor.p0_fssai_required && !certificateValid && hasPermission("can_upload") && !cancelled && <div className="mt-4 space-y-2 rounded-xl bg-[#FFF4CF] p-3">
+                <div className="grid gap-2 sm:grid-cols-4">
+                  <input aria-label="FSSAI number" placeholder="FSSAI number" value={certificateValue.number} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, number: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
+                  <input aria-label="Certificate expiry" type="date" value={certificateValue.expiry} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, expiry: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
+                  <input aria-label="Certificate file" type="file" accept=".pdf,application/pdf" onChange={(event) => {
+                    const f = event.target.files?.[0] || null;
+                    if (!f) return;
+                    if (f.size <= 0 || /^blank[._-]/i.test(f.name)) {
+                      setError(`"${f.name}" is empty (0 bytes). Please re-upload a valid document.`);
+                      event.target.value = "";
+                      return;
+                    }
+                    event.target.value = "";
+                    setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: null } }));
+                    setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: "validating" } }));
+                    void requestDocumentValidation({ file: f, expectedType: "food_certificate" }).then((res) => {
+                      if (res.status === "invalid_document") {
+                        const reason = /re-?upload|upload again/i.test(res.reason)
+                          ? res.reason
+                          : `${res.reason} Please re-upload a valid FSSAI certificate.`;
+                        setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: "invalid_document", result: { ...res, reason } } }));
+                        setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: null } }));
+                        toast.error(reason);
+                        return;
+                      }
+                      setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: res.status, result: res } }));
+                      setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: f } }));
+                    });
+                  }} className="min-w-0 rounded-lg border border-amber-200 px-3 py-2 text-xs" />
+                  <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy || certCardValidations[vendor.id]?.status === "validating" || certCardValidations[vendor.id]?.status === "invalid_document"} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
+                </div>
+                <DocumentValidationBadge entry={certCardValidations[vendor.id]} compact />
               </div>}
 
               {!cancelled && vendor.verification_status === "verified" && vendor.operational_status !== "active" && (
@@ -1312,15 +1405,15 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           />
           {expiryError && <p role="alert" className="text-xs font-semibold text-red-600">{expiryError}</p>}
         </div>
-        <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} onPick={(f) => { setCertificate(f); setCertError(""); }} onClear={() => { setCertificate(null); setCertError(""); if (certInputRef.current) certInputRef.current.value = ""; }} />
+        <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} validation={docValidations.food_certificate} onPick={(f) => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", f, (accepted) => setCertificate(accepted)); }} onClear={() => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", null, () => setCertificate(null)); if (certInputRef.current) certInputRef.current.value = ""; }} />
       </div>}
       <fieldset className="mt-4 rounded-2xl border border-stone-200 p-4">
         <legend className="px-1 text-sm font-bold">Owner documents <span className="text-red-600">*</span></legend>
         <p className="mb-3 text-xs text-stone-600">Required for every Connect vendor. They are kept on the vendor record and are not shown to customers. The bank proof is visible only to staff with bank access.</p>
         <div className="grid gap-3 sm:grid-cols-3">
-          <UploadField label="ID proof (PDF)" kind="pdf" file={proofs.government_id} error="" onPick={(f) => { setProofs((c) => ({ ...c, government_id: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, government_id: null }))} />
-          <UploadField label="Bank proof (PDF)" kind="pdf" file={proofs.bank_details} error="" onPick={(f) => { setProofs((c) => ({ ...c, bank_details: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, bank_details: null }))} />
-          <UploadField label="Address proof (PDF)" kind="pdf" file={proofs.address_proof} error="" onPick={(f) => { setProofs((c) => ({ ...c, address_proof: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, address_proof: null }))} />
+          <UploadField label="ID proof (PDF)" kind="pdf" file={proofs.government_id} error="" validation={docValidations.government_id} onPick={(f) => { setProofError(""); void validateP0Doc("government_id", "government_id", f, (accepted) => setProofs((c) => ({ ...c, government_id: accepted }))); }} onClear={() => { void validateP0Doc("government_id", "government_id", null, () => setProofs((c) => ({ ...c, government_id: null }))); }} />
+          <UploadField label="Bank proof (PDF)" kind="pdf" file={proofs.bank_details} error="" validation={docValidations.bank_details} onPick={(f) => { setProofError(""); void validateP0Doc("bank_details", "bank_details", f, (accepted) => setProofs((c) => ({ ...c, bank_details: accepted }))); }} onClear={() => { void validateP0Doc("bank_details", "bank_details", null, () => setProofs((c) => ({ ...c, bank_details: null }))); }} />
+          <UploadField label="Address proof (PDF)" kind="pdf" file={proofs.address_proof} error="" validation={docValidations.address_proof} onPick={(f) => { setProofError(""); void validateP0Doc("address_proof", "address_proof", f, (accepted) => setProofs((c) => ({ ...c, address_proof: accepted }))); }} onClear={() => { void validateP0Doc("address_proof", "address_proof", null, () => setProofs((c) => ({ ...c, address_proof: null }))); }} />
         </div>
         {proofError && <p role="alert" className="mt-2 text-xs font-semibold text-red-600">{proofError}</p>}
       </fieldset>
@@ -1335,7 +1428,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         </p>
       )}
       <button
-        disabled={busy || !teamCanWrite || Boolean(phoneError || waError || fssaiError || expiryError || certError || emailError)}
+        disabled={busy || !teamCanWrite || Object.values(docValidations).some((v) => v.status === "validating" || v.status === "invalid_document") || Boolean(phoneError || waError || fssaiError || expiryError || certError || emailError)}
         className="mt-4 h-12 w-full rounded-full bg-[#155F65] px-5 text-sm font-bold text-white disabled:opacity-50"
       >
         {busy ? "Saving…" : "Create pending P0 vendor"}

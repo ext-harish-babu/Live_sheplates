@@ -13,6 +13,8 @@ import { getAccessToken } from "@/lib/supabase";
 import { AGREEMENT_DOCUMENTS, CONSENT_TEXT } from "@/lib/agreements";
 import { STATE_LABEL, UPLOAD_MAX_BYTES, type DocState } from "@/lib/agreement-status";
 import { calculatePlanBilling } from "@/lib/vendor-onboarding-config";
+import { requestDocumentValidation } from "@/lib/document-validation";
+import { DocumentValidationBadge, type DocumentValidationEntry } from "@/components/document-validation-badge";
 
 export type VendorAgreementDetails = {
   id: string;
@@ -186,6 +188,7 @@ useEffect(() => {
 /** Sign on paper: download each document, sign it, then upload a scan or photo. Operations reviews every upload. */
 function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: boolean; onChanged: () => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [busy, setBusy] = useState<string | null>(null), [files, setFiles] = useState<Record<string, File | null>>({});
+  const [validations, setValidations] = useState<Record<string, DocumentValidationEntry>>({});
   const [demo, setDemo] = useState<Record<string, DocState>>({});
   const [tick, setTick] = useState(0);
   const refresh = useCallback(async () => { setTick((t) => t + 1); }, []);
@@ -197,9 +200,43 @@ useEffect(() => {
   }, [vendorId, live, tick]);
   const view: DocView[] = live ? docs || [] : AGREEMENT_DOCUMENTS.map((d) => ({ id: d.id, title: d.title, version: d.version, url: d.url, state: demo[d.id] || "not_signed" }));
 
+  async function pickSignedFile(doc: DocView, file: File | null) {
+    if (!file) return;
+    if (file.size <= 0 || /^blank[._-]/i.test(file.name)) {
+      return void toast.error(`"${file.name}" is empty (0 bytes). Please re-upload a valid signed copy.`);
+    }
+    if (file.size > UPLOAD_MAX_BYTES) {
+      return void toast.error("The file must be under 10 MB.");
+    }
+    // Hold out of files[doc.id] until AI validation confirms the document is not invalid.
+    setFiles((cur) => ({ ...cur, [doc.id]: null }));
+    setValidations((cur) => ({ ...cur, [doc.id]: { status: "validating" } }));
+    const res = await requestDocumentValidation({
+      file,
+      expectedType: "vendor_partnership_agreement",
+      expectedSubType: doc.title,
+    });
+    if (res.status === "invalid_document") {
+      const reason = /re-?upload|upload again/i.test(res.reason)
+        ? res.reason
+        : `${res.reason} Please re-upload a valid ${doc.title}.`;
+      setValidations((cur) => ({ ...cur, [doc.id]: { status: "invalid_document", result: { ...res, reason } } }));
+      toast.error(reason);
+      return;
+    }
+    setValidations((cur) => ({ ...cur, [doc.id]: { status: res.status, result: res } }));
+    setFiles((cur) => ({ ...cur, [doc.id]: file }));
+    if (res.status === "manual_verification_required") {
+      toast.info(`${doc.title}: marked for Manual Verification Required by Operations.`);
+    }
+  }
+
   async function upload(id: string) {
     const file = files[id];
     if (!file) return void toast.error("Choose the signed file first.");
+    const v = validations[id];
+    if (v?.status === "validating") return void toast.info("Please wait for AI document validation to complete.");
+    if (v?.status === "invalid_document") return void toast.error(v.result?.reason || "Replace the invalid document before uploading.");
     if (file.size <= 0 || /^blank[._-]/i.test(file.name)) return void toast.error(`"${file.name}" is empty (0 bytes). Please upload a valid signed copy.`);
     if (file.size > UPLOAD_MAX_BYTES) return void toast.error("The file must be under 10 MB.");
     setBusy(id);
@@ -207,6 +244,7 @@ useEffect(() => {
       if (live) await uploadSigned(vendorId, id, file); else setDemo((cur) => ({ ...cur, [id]: "upload_pending" }));
       toast.success("Uploaded. Operations will review it and you will get an email.");
       setFiles((cur) => ({ ...cur, [id]: null }));
+      setValidations((cur) => { const next = { ...cur }; delete next[id]; return next; });
       await refresh(); onChanged();
     } catch (error) { toast.error(errorMessage(error, "The upload failed")); } finally { setBusy(null); }
 }
@@ -214,7 +252,7 @@ useEffect(() => {
   return <div className="mt-5 space-y-3" data-testid="manual-signing">
     <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-[#2F3C3F]"><li>Download each document and print it.</li><li>Read it, then sign and date it by hand on every place marked for a signature.</li><li>Scan or photograph every page (a single PDF is best) and upload it below.</li></ol>
     <p className="text-xs text-[#55656A]">PDF, PNG, JPG or WebP, up to 10 MB each. Operations checks that it is signed and complete, usually within one working day. You can still sign online instead.</p>
-    <ul className="space-y-2">{view.map((d) => { const done = d.state === "signed_online" || d.state === "upload_accepted"; return <li key={d.id} className="rounded-2xl bg-white p-3 text-sm">
+    <ul className="space-y-2">{view.map((d) => { const done = d.state === "signed_online" || d.state === "upload_accepted"; const val = validations[d.id]; const uploadBlocked = !files[d.id] || busy === d.id || val?.status === "validating" || val?.status === "invalid_document"; return <li key={d.id} className="rounded-2xl bg-white p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2"><FileText className="size-4 text-[#155F65]" /><b className="flex-1">{d.title} <span className="font-normal text-[#55656A]">v{d.version}</span></b>
         <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span></div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -222,10 +260,11 @@ useEffect(() => {
           ? <button type="button" onClick={() => void downloadFilledAgreement(vendorId).catch((error) => toast.error(errorMessage(error, "The agreement could not be prepared")))} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EEF2F2] px-3 text-xs font-bold text-[#155F65]"><Download className="size-4" />Download to sign</button>
           : <a href={d.url} download className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EEF2F2] px-3 text-xs font-bold text-[#155F65]"><Download className="size-4" />Download to sign</a>}
         {!done && <>
-          <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-[#155F65] bg-white px-3 text-xs font-bold text-[#155F65]"><Upload className="size-4" />{files[d.id] ? "Change file" : "Choose signed file"}<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" aria-label={`Signed ${d.title}`} className="hidden" onChange={(e) => { const f = e.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { toast.error(`"${f.name}" is empty (0 bytes). Please upload a valid signed copy.`); e.target.value = ""; return; } setFiles((cur) => ({ ...cur, [d.id]: f })); e.target.value = ""; }} /></label>
+          <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-[#155F65] bg-white px-3 text-xs font-bold text-[#155F65]"><Upload className="size-4" />{files[d.id] ? "Change file" : "Choose signed file"}<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" aria-label={`Signed ${d.title}`} className="hidden" onChange={(e) => { void pickSignedFile(d, e.target.files?.[0] || null); e.target.value = ""; }} /></label>
           {files[d.id] && <span className="max-w-[12rem] truncate text-xs text-[#55656A]">{files[d.id]!.name}</span>}
-          <Button type="button" size="sm" disabled={!files[d.id] || busy === d.id} onClick={() => void upload(d.id)} className="h-9 rounded-xl bg-[#155F65]">{busy === d.id ? "Uploading…" : "Upload signed copy"}</Button></>}
+          <Button type="button" size="sm" disabled={uploadBlocked} onClick={() => void upload(d.id)} className="h-9 rounded-xl bg-[#155F65]">{busy === d.id ? "Uploading…" : "Upload signed copy"}</Button></>}
         {d.upload?.url && <a href={d.upload.url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#155F65] underline">View my upload</a>}</div>
+      {val && <DocumentValidationBadge entry={val} />}
       {d.state === "upload_rejected" && <p className="mt-2 rounded-xl bg-[#FDE4E4] p-2 text-xs text-[#8a1f1f]"><b>Not accepted:</b> {d.note || "Please upload a clear, fully signed copy."} Upload it again above.</p>}</li>; })}</ul></div>;
 }
 

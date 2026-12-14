@@ -25,6 +25,7 @@ import {
 import { staffGuard } from "@/lib/staff-guard";
 import { getTransport } from "@/lib/email/transport";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { validateStorageDocumentWithAi } from "@/lib/document-validation-server";
 
 export const dynamic = "force-dynamic";
 
@@ -746,6 +747,13 @@ export async function POST(request: Request) {
     if (!vRec || (ctx.profile.role === "vendor" && vRec.owner_id !== ctx.user.id)) {
       return NextResponse.json({ error: "Not authorized to update this document." }, { status: 403 });
     }
+    const { data: existingDoc } = await ctx.admin
+      .from("vendor_documents")
+      .select("id,document_type,metadata")
+      .eq("id", documentId)
+      .eq("vendor_id", vendorId)
+      .maybeSingle();
+
     const updatePayload: Record<string, unknown> = {
       document_status: "uploaded",
       verification_status: "submitted",
@@ -757,7 +765,30 @@ export async function POST(request: Request) {
       if (!sp.startsWith(`${vRec.owner_id}/`)) {
         return NextResponse.json({ error: "Uploaded file path is invalid for this vendor." }, { status: 400 });
       }
+      const existingMeta = (existingDoc?.metadata as Record<string, unknown>) || {};
+      const expectedSubType = String(existingMeta.idType || existingMeta.proofType || existingMeta.regType || "") || null;
+      const aiValidation = await validateStorageDocumentWithAi({
+        admin: ctx.admin,
+        bucket: "vendor-certificates",
+        storagePath: sp,
+        expectedType: String(existingDoc?.document_type || "compliance_document"),
+        expectedSubType,
+        fileName: body.fileName ? String(body.fileName) : null,
+      });
+      if (aiValidation.status === "invalid_document") {
+        await ctx.admin.storage.from("vendor-certificates").remove([sp]).catch(() => null);
+        return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
+      }
       updatePayload.storage_path = sp;
+      updatePayload.metadata = {
+        ...existingMeta,
+        ai_validation: {
+          status: aiValidation.status,
+          statusLabel: aiValidation.statusLabel,
+          detectedLabel: aiValidation.detectedLabel,
+          evaluatedAt: nowIso,
+        },
+      };
     }
     if (body.fileName) updatePayload.file_name = String(body.fileName);
     if (body.documentNumber !== undefined) updatePayload.document_number = body.documentNumber ? String(body.documentNumber).trim() : null;

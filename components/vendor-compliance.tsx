@@ -20,6 +20,14 @@ import {
   type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
 import { FSSAI_LICENCE_TYPES, GST_SUPPLY_TYPES, type GstSupplyType } from "@/lib/vendor-onboarding-config";
+import {
+  requestDocumentValidation,
+  type DocumentValidationResult,
+} from "@/lib/document-validation";
+import {
+  DocumentValidationBadge,
+  type DocumentValidationEntry,
+} from "@/components/document-validation-badge";
 
 const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
@@ -119,24 +127,60 @@ export function PrivacyPolicyDialog({ open, onClose, onAccept }: { open: boolean
   );
 }
 
-type UploadProps = { inputId: string; label: string; file: File | null; setFile: (file: File | null) => void; uploadLabel: string; onPreview: (file: File, title: string) => void; previewTitle: string };
+type UploadProps = {
+  inputId: string;
+  label: string;
+  file: File | null;
+  setFile: (file: File | null) => void;
+  uploadLabel: string;
+  onPreview: (file: File, title: string) => void;
+  previewTitle: string;
+  validation?: DocumentValidationEntry | null;
+  onValidateFile?: (file: File | null) => Promise<DocumentValidationResult | null>;
+};
 
-function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, previewTitle }: UploadProps) {
+function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, previewTitle, validation, onValidateFile }: UploadProps) {
   async function choose(next: File | null) {
     if (!next) return;
     const problem = await validatePdfDocument(next, label);
     if (problem) return void toast.error(problem);
+    if (onValidateFile) {
+      // Do not store or display the file as uploaded until AI validation accepts or flags it for manual review.
+      setFile(null);
+      const res = await onValidateFile(next);
+      if (res?.status === "invalid_document") {
+        return;
+      }
+    }
     setFile(next);
-    toast.success(`${label} attached in PDF format`);
-}
-  if (file) return <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E3E4] bg-[#EAF4F2] p-3">
-    <div className="flex min-w-0 items-center gap-2"><span className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-red-700">PDF</span><span className="truncate text-xs font-bold text-[#202827]">{file.name}</span><span className="shrink-0 font-mono text-[10px] text-stone-500">({(file.size / 1024).toFixed(1)} KB)</span></div>
-    <div className="flex shrink-0 items-center gap-1"><button type="button" aria-label={`Preview ${file.name}`} onClick={() => onPreview(file, previewTitle)} className="grid size-8 place-items-center rounded-lg text-stone-600 hover:bg-white"><Eye className="size-4" /></button><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setFile(null)} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-white"><Trash2 className="size-4" /></button></div>
+    toast.success(`${label} uploaded in PDF format`);
+  }
+  const isInvalid = validation?.status === "invalid_document";
+  const isValidating = validation?.status === "validating";
+  if (file) return <div className="space-y-1.5">
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E3E4] bg-[#EAF4F2] p-3">
+      <div className="flex min-w-0 items-center gap-2"><span className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-red-700">PDF</span><span className="truncate text-xs font-bold text-[#202827]">{file.name}</span><span className="shrink-0 font-mono text-[10px] text-stone-500">({(file.size / 1024).toFixed(1)} KB)</span></div>
+      <div className="flex shrink-0 items-center gap-1">
+        <label htmlFor={`${inputId}-replace`} className="cursor-pointer rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+          Replace
+          <input id={`${inputId}-replace`} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] || null); event.target.value = ""; }} />
+        </label>
+        <button type="button" aria-label={`Preview ${file.name}`} onClick={() => onPreview(file, previewTitle)} className="grid size-8 place-items-center rounded-lg text-stone-600 hover:bg-white"><Eye className="size-4" /></button>
+        <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { setFile(null); void onValidateFile?.(null); }} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-white"><Trash2 className="size-4" /></button>
+      </div>
+    </div>
+    <DocumentValidationBadge entry={validation} />
   </div>;
-  return <label htmlFor={inputId} className="grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed border-stone-300 bg-white p-3 text-center transition hover:border-[#155F65]">
-    <input id={inputId} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] || null); event.target.value = ""; }} />
-    <span className="flex items-center gap-1.5 text-xs font-bold text-stone-700"><Upload className="size-3.5 text-stone-400" />{uploadLabel}</span>
-  </label>;
+  return <div className="space-y-1.5">
+    <label htmlFor={inputId} className={`grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed p-3 text-center transition ${isInvalid ? "border-rose-300 bg-rose-50/40 hover:border-rose-400" : isValidating ? "border-sky-300 bg-sky-50/40" : "border-stone-300 bg-white hover:border-[#155F65]"}`}>
+      <input id={inputId} type="file" accept=".pdf,application/pdf" disabled={isValidating} className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] || null); event.target.value = ""; }} />
+      <span className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
+        <Upload className="size-3.5 text-stone-400" />
+        {isValidating ? `Validating ${label}…` : isInvalid ? `Upload rejected · Re-upload ${label}` : uploadLabel}
+      </span>
+    </label>
+    <DocumentValidationBadge entry={validation} />
+  </div>;
 }
 
 export type ComplianceStepProps = {
@@ -168,6 +212,8 @@ export type ComplianceStepProps = {
   /** Open this document (used when a required one is missing). `at` changes each time so the same document can be asked for again. */
   openDoc?: { key: OptionalComplianceKey; at: number } | null;
   docProblem?: { key: OptionalComplianceKey; message: string } | null;
+  validationStates?: Record<string, DocumentValidationEntry>;
+  onValidationChange?: (key: string, entry: DocumentValidationEntry | null) => void;
     };
 
 export function ComplianceStep(p: ComplianceStepProps) {
@@ -189,6 +235,67 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const [localSupplyType, setLocalSupplyType] = useState<GstSupplyType>("goods");
   const gstSupplyType = p.gstSupplyType ?? localSupplyType;
   const setGstSupplyType = p.setGstSupplyType ?? setLocalSupplyType;
+  const [localValidations, setLocalValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const validationStates = p.validationStates ?? localValidations;
+  const updateValidation = (key: string, entry: DocumentValidationEntry | null) => {
+    if (p.onValidationChange) {
+      p.onValidationChange(key, entry);
+      return;
+    }
+    setLocalValidations((prev) => {
+      if (!entry) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: entry };
+    });
+  };
+
+  function subTypeForDocKey(key: string): string | null {
+    if (key === "food_certificate") return p.fssaiLicenceType || null;
+    if (key === "government_id") return p.fields.govIdType || null;
+    if (key === "address_proof") return p.fields.addressProofType || null;
+    if (key === "premises_supporting_proof") return p.fields.premisesSupportingType || null;
+    if (key === "business_details") return p.fields.businessRegType || "GSTIN Certificate";
+    if (key === "entity_proof") return p.fields.entityProofType || null;
+    if (key === "entity_incorporation") {
+      return p.businessEntity === "LLP" ? "LLP Agreement" : "Certificate of Incorporation";
+    }
+    return null;
+  }
+
+  async function runAiValidation(key: string, file: File | null, title: string): Promise<DocumentValidationResult | null> {
+    if (!file) {
+      updateValidation(key, null);
+      return null;
+    }
+    updateValidation(key, { status: "validating" });
+    try {
+      const res: DocumentValidationResult = await requestDocumentValidation({
+        file,
+        expectedType: key,
+        expectedSubType: subTypeForDocKey(key),
+      });
+      if (res.status === "invalid_document") {
+        const reasonWithPrompt = /re-?upload|upload again/i.test(res.reason)
+          ? res.reason
+          : `${res.reason} Please re-upload a valid ${title}.`;
+        const updated = { ...res, reason: reasonWithPrompt };
+        updateValidation(key, { status: "invalid_document", result: updated });
+        toast.error(reasonWithPrompt);
+        return updated;
+      }
+      updateValidation(key, { status: res.status, result: res });
+      if (res.status === "manual_verification_required") {
+        toast.info(`${title}: flagged for Manual Verification Required.`);
+      }
+      return res;
+    } catch {
+      updateValidation(key, { status: "manual_verification_required" });
+      return null;
+    }
+  }
 
   const gstPanCheck = validateGstPanConsistency({
     gstRegistered,
@@ -536,7 +643,17 @@ export function ComplianceStep(p: ComplianceStepProps) {
           </div>
         )}
         <div className="md:col-span-2">
-          <PdfUpload inputId="fssai-file-input" label="Food Safety Certificate" file={p.certificate} setFile={p.setCertificate} uploadLabel="Upload FSSAI certificate PDF" onPreview={openPreview} previewTitle="Food Safety Certificate (FSSAI)" />
+          <PdfUpload
+            inputId="fssai-file-input"
+            label="Food Safety Certificate"
+            file={p.certificate}
+            setFile={p.setCertificate}
+            uploadLabel="Upload FSSAI certificate PDF"
+            onPreview={openPreview}
+            previewTitle="Food Safety Certificate (FSSAI)"
+            validation={validationStates.food_certificate}
+            onValidateFile={(nextFile) => runAiValidation("food_certificate", nextFile, "Food Safety Certificate (FSSAI)")}
+          />
           {err(p.certificateError)}
         </div>
         <div className="md:col-span-2 space-y-3 border-t border-stone-200 pt-4">
@@ -618,6 +735,8 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   uploadLabel="Upload GST certificate PDF"
                   onPreview={openPreview}
                   previewTitle="GST Certificate"
+                  validation={validationStates.business_details}
+                  onValidateFile={(nextFile) => runAiValidation("business_details", nextFile, "GST Certificate")}
                 />
               </div>
             </div>
@@ -796,6 +915,8 @@ export function ComplianceStep(p: ComplianceStepProps) {
                     uploadLabel={doc.uploadLabel}
                     onPreview={openPreview}
                     previewTitle={doc.title}
+                    validation={validationStates[doc.key]}
+                    onValidateFile={(nextFile) => runAiValidation(doc.key, nextFile, doc.title)}
                   />
         </div>
 
@@ -918,6 +1039,11 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
               {shownNum && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-600">{shownNum}</div>}
               {doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}
               {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
+              {Boolean((doc.metadata as { ai_validation?: { statusLabel?: string } } | undefined)?.ai_validation?.statusLabel) && (
+                <div className="mt-1 text-[10px] font-semibold text-stone-600">
+                  AI Screen: {String((doc.metadata as { ai_validation?: { statusLabel?: string; detectedLabel?: string } }).ai_validation?.statusLabel)}
+                </div>
+              )}
               {doc.reviewRemark && <div className="mt-1 rounded bg-rose-100/80 px-2 py-1 text-[10px] font-semibold text-rose-800">Remark: {doc.reviewRemark}</div>}
             </div>
           </div>

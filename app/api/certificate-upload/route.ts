@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
-import { isPdfBlankOrEmpty } from "@/lib/vendor-compliance";
+import { validateVendorDocumentWithAi } from "@/lib/document-validation-server";
 
 export async function POST(request: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -38,6 +38,19 @@ export async function POST(request: Request) {
   const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
   if (!isPdf) return NextResponse.json({ error: "Only PDF files are accepted for certificates. Upload a .pdf file." }, { status: 400 });
 
+  const fileBytes = new Uint8Array(await file.arrayBuffer());
+  const expectedSubType = String(form.get("expectedSubType") || "").trim() || null;
+  const aiValidation = await validateVendorDocumentWithAi({
+    bytes: fileBytes,
+    mimeType: file.type || "application/pdf",
+    fileName: file.name,
+    expectedType: requestedType,
+    expectedSubType,
+  });
+  if (aiValidation.status === "invalid_document") {
+    return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
+  }
+
   const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: vendor, error: vendorError } = await admin.from("vendors")
     .select("id,vendor_kind")
@@ -72,11 +85,19 @@ export async function POST(request: Request) {
   }
   const ext = file.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || (file.type === "application/pdf" ? "pdf" : "jpg");
   const path = `${vendorId}/${outletId || "main"}/${crypto.randomUUID()}.${ext}`;
-  const uploaded = await admin.storage.from("vendor-certificates").upload(path, Buffer.from(await file.arrayBuffer()), { contentType: file.type, upsert: false });
+  const uploaded = await admin.storage.from("vendor-certificates").upload(path, Buffer.from(fileBytes), { contentType: file.type, upsert: false });
   if (uploaded.error) return NextResponse.json({ error: uploaded.error.message }, { status: 500 });
+  const aiMeta = {
+    ai_validation: {
+      status: aiValidation.status,
+      statusLabel: aiValidation.statusLabel,
+      detectedLabel: aiValidation.detectedLabel,
+      evaluatedAt: new Date().toISOString(),
+    },
+  };
   if (outletId) await admin.from("vendor_outlets").update({ certificate_storage_path: path, updated_at: new Date().toISOString() }).eq("id", outletId).eq("vendor_id", vendorId);
   else if (vendor.vendor_kind === "p0_connect") {
-    const saved = await admin.from("vendor_documents").insert({
+    const p0Payload: Record<string, unknown> = {
       vendor_id: vendorId,
       document_type: requestedType,
       document_number: documentNumber || null,
@@ -86,7 +107,13 @@ export async function POST(request: Request) {
       mime_type: file.type || "application/pdf",
       expiry_date: isOwnerProof ? null : expiryDate,
       verification_status: "submitted",
-    });
+      metadata: aiMeta,
+    };
+    let saved = await admin.from("vendor_documents").insert(p0Payload);
+    if (saved.error && /metadata/i.test(saved.error.message || "")) {
+      delete p0Payload.metadata;
+      saved = await admin.from("vendor_documents").insert(p0Payload);
+    }
     if (saved.error) return NextResponse.json({ error: "The file uploaded but its certificate record could not be saved. Retry with a new upload." }, { status: 500 });
   }
   else {
@@ -100,18 +127,20 @@ export async function POST(request: Request) {
       mime_type: file.type || "application/pdf",
       expiry_date: expiryDate || null,
       verification_status: "submitted",
+      metadata: aiMeta,
       created_at: new Date().toISOString(),
     };
     const docRes = await admin.from("vendor_documents").insert(newDoc);
-    if (docRes.error && /file_name|file_size|mime_type/i.test(docRes.error.message)) {
+    if (docRes.error && /file_name|file_size|mime_type|metadata/i.test(docRes.error.message)) {
       delete newDoc.file_name;
       delete newDoc.file_size;
       delete newDoc.mime_type;
+      delete newDoc.metadata;
       const retryRes = await admin.from("vendor_documents").insert(newDoc);
       if (retryRes.error) return NextResponse.json({ error: retryRes.error.message }, { status: 500 });
     } else if (docRes.error) {
       return NextResponse.json({ error: docRes.error.message }, { status: 500 });
     }
   }
-  return NextResponse.json({ path, fileName: file.name });
+  return NextResponse.json({ path, fileName: file.name, validation: aiValidation });
 }
