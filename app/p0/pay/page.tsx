@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Wordmark } from "@/components/brand";
 
+import { formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
+
 type P0PaySummary = {
   vendorId: string;
   vendorName: string;
@@ -26,6 +28,8 @@ type P0PaySummary = {
   paidAt: string | null;
   failureReason: string | null;
   expiresAt: string | null;
+  paymentLinkStatus?: string;
+  isExpired?: boolean;
   testMode: boolean;
 };
 
@@ -160,18 +164,22 @@ function P0PayContent() {
                     className={`rounded-full px-3 py-1 text-xs font-bold ${
                       summary.paymentStatus === "paid"
                         ? "bg-[#eaf5ec] text-[#21683b]"
-                        : summary.paymentStatus === "failed"
+                        : summary.isExpired
                           ? "bg-[#fdecef] text-[#b42332]"
-                          : "bg-[#FFF4CF] text-[#795900]"
+                          : summary.paymentStatus === "failed"
+                            ? "bg-[#fdecef] text-[#b42332]"
+                            : "bg-[#FFF4CF] text-[#795900]"
                     }`}
                   >
                     {summary.paymentStatus === "paid"
                       ? "Paid"
-                      : summary.paymentStatus === "payment_link_sent"
-                        ? "Payment Link Sent"
-                        : summary.paymentStatus === "failed"
-                          ? "Payment Failed"
-                          : "Awaiting Payment"}
+                      : summary.isExpired
+                        ? "Expired"
+                        : summary.paymentStatus === "payment_link_sent"
+                          ? "Payment Link Sent"
+                          : summary.paymentStatus === "failed"
+                            ? "Payment Failed"
+                            : "Awaiting Payment"}
                   </span>
                 </div>
 
@@ -192,6 +200,14 @@ function P0PayContent() {
                     <dt className="text-stone-600">GST ({summary.gstPercent}%)</dt>
                     <dd>₹{summary.gstAmountInr.toFixed(2)}</dd>
                   </div>
+                  {summary.expiresAt && summary.paymentStatus !== "paid" && (
+                    <div className="flex justify-between">
+                      <dt className="text-stone-600">{summary.isExpired ? "Expired at" : "Valid until"}</dt>
+                      <dd className={`font-semibold ${summary.isExpired ? "text-[#b42332]" : ""}`}>
+                        {formatPaymentLinkExpiryIst(summary.expiresAt)}
+                      </dd>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t border-stone-200 pt-1.5 text-sm font-bold text-[#202827]">
                     <dt>Total Payable</dt>
                     <dd>₹{summary.totalAmountInr.toFixed(2)}</dd>
@@ -212,6 +228,23 @@ function P0PayContent() {
                       Transaction ID: {summary.razorpayPaymentId}
                     </p>
                   )}
+                </div>
+              ) : summary.isExpired ? (
+                <div className="space-y-3">
+                  <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                    <p className="font-bold">Payment Link Expired</p>
+                    <p className="mt-1 text-xs">
+                      This payment link expired after 48 hours{summary.expiresAt ? ` (${formatPaymentLinkExpiryIst(summary.expiresAt)})` : ""}. Please contact Operations to generate and send a new payment link.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void syncPayment()}
+                    className="inline-flex h-10 w-full items-center justify-center rounded-full border border-stone-300 bg-white px-4 text-xs font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    {busy ? "Checking…" : "Refresh payment status"}
+                  </button>
                 </div>
               ) : (
                 <div className="space-y-3">

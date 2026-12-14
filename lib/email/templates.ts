@@ -3,9 +3,11 @@
  * All text that comes from a person (names, notes, addresses) is escaped before it goes into the HTML.
  * Emails here are service messages about an order, an account or a payout, never marketing, so they carry no unsubscribe link.
  */
+import { PAYMENT_LINK_VALIDITY_NOTICE } from "../payment-link-expiry.ts";
+
 export type EmailTemplate =
   | "order_confirmed" | "order_status" | "order_cancelled" | "payment_failed" | "refund_issued"
-  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt";
+  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt" | "vendor_payment_link";
 
 export type Rendered = { subject: string; html: string; text: string };
 
@@ -95,6 +97,26 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
     }
     case "staff_account":
       return { subject: "Your Sheplates team account", html: layout("Your team account is ready", p(`Hi ${escapeHtml(s(d.name))}, you can now sign in to Sheplates as <b>${escapeHtml(s(d.role))}</b> with this email address.`) + (d.link ? button("Set your password", s(d.link)) : "") + p("For your security, set your own password the first time you sign in.")), text: `Your Sheplates ${s(d.role)} account is ready. Set your password: ${s(d.link)}` };
+    case "vendor_payment_link":
+      return {
+        subject: `Sheplates payment link — ${s(d.planName)} plan`,
+        html: layout(
+          "Your payment link is ready",
+          p(`Hi ${escapeHtml(s(d.vendorName || "Partner"))}, your payment link for the <b>${escapeHtml(s(d.planName))}</b> plan is ready.`) +
+            table(
+              row("Payment Reference", escapeHtml(s(d.orderId))) +
+                row("Payment Link ID", escapeHtml(s(d.paymentId))) +
+                row("Plan fee", escapeHtml(s(d.baseAmount))) +
+                row("GST", escapeHtml(s(d.gstAmount))) +
+                row("Total payable", escapeHtml(s(d.totalAmount))) +
+                row("Valid until", escapeHtml(s(d.expiresAt))),
+            ) +
+            p(`<b>${escapeHtml(PAYMENT_LINK_VALIDITY_NOTICE)}</b>`) +
+            (d.paymentLinkUrl ? button("Complete Payment", s(d.paymentLinkUrl)) : ""),
+          `Questions? Write to ${BRAND.partnerSupport}.`,
+        ),
+        text: `Your payment link for ${s(d.planName)} plan is ready. Ref: ${s(d.orderId)}. Total: ${s(d.totalAmount)}. Valid until: ${s(d.expiresAt)}. ${PAYMENT_LINK_VALIDITY_NOTICE} ${d.paymentLinkUrl ? `Pay here: ${s(d.paymentLinkUrl)}` : ""}`.trim(),
+      };
     case "vendor_subscription_receipt":
       return {
         subject: `Sheplates subscription receipt — ${s(d.planName)} plan`,

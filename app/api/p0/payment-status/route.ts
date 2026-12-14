@@ -6,6 +6,7 @@ import {
   reconcilePendingP0Links,
 } from "@/lib/p0-payment-server";
 import { verifyRazorpayPaymentLinkSignature } from "@/lib/vendor-subscription-server";
+import { isPaymentLinkExpired } from "@/lib/payment-link-expiry";
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -69,6 +70,11 @@ async function loadPaymentSummary(admin: NonNullable<ReturnType<typeof getAdminC
       paidAt: paymentRow.paid_at || vendor.p0_paid_at,
       failureReason: paymentRow.failure_reason || vendor.p0_payment_failure_reason,
       expiresAt: paymentRow.expires_at,
+      paymentLinkStatus: String(paymentRow.status || ""),
+      isExpired: isPaymentLinkExpired(
+        paymentRow.expires_at ? String(paymentRow.expires_at) : null,
+        String(paymentRow.status || ""),
+      ),
       testMode: isSim,
     },
   };
@@ -152,6 +158,16 @@ export async function POST(request: Request) {
   if (body.action === "confirm_simulated") {
     const loadedBefore = await loadPaymentSummary(admin, vendorId, paymentRef);
     if ("error" in loadedBefore) return NextResponse.json({ error: loadedBefore.error }, { status: loadedBefore.status });
+
+    if (loadedBefore.summary.isExpired) {
+      await markP0VendorPaymentFailed(admin, {
+        paymentLinkId: loadedBefore.summary.paymentLinkId || undefined,
+        paymentReference: paymentRef,
+        status: "expired",
+        reason: "Payment link expired after 48 hours",
+      });
+      return NextResponse.json({ error: "This payment link has expired. Please contact Operations to send a new link." }, { status: 400 });
+    }
 
     const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
     const keySecret = process.env.RAZORPAY_KEY_SECRET || "";

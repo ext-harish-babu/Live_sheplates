@@ -150,6 +150,7 @@ import { VendorPlanAndPaymentFlow } from "@/components/vendor-onboarding-flow";
 import { VendorAgreementSection } from "@/components/vendor-agreement-modal";
 import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
+import { formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
 import {
   loadLiveTickets, createLiveTicket, resolveLiveTicket, markLiveTicketSensitive,
   submitLiveTicketForApproval, approveLiveSensitiveTicket, rejectLiveSensitiveTicket, ticketAttachmentProblem, ticketAttachmentUrl,
@@ -11175,6 +11176,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     lifecycleStage?: string;
     activationReadiness?: { agreementSigned?: boolean };
     activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; plan_code?: string; base_amount_inr?: number; gst_percent?: number; gst_amount_inr?: number; total_amount_inr?: number; expires_at?: string } | null;
+    expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; expires_at?: string; status?: string } | null;
     paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string } | null;
     documents?: Array<{ id: string; document_type: string; file_name?: string; document_number?: string; document_status?: string; review_remark?: string }>;
   } | null>(null);
@@ -11407,6 +11409,7 @@ setCertError(certProblem); return toast.error(certProblem);
       {(() => {
         const currentStage = flowSnapshot?.lifecycleStage || formatLifecycleStage({ onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational, paymentStatus: flowSnapshot?.paidPayment ? "paid" : undefined });
         const link = flowSnapshot?.activePaymentLink;
+        const expiredLink = flowSnapshot?.expiredPaymentLink;
         const paid = flowSnapshot?.paidPayment;
         const rejectedDocs = (flowSnapshot?.documents || []).filter((d) => d.document_status === "rejected");
         return (
@@ -11434,6 +11437,11 @@ setCertError(certProblem); return toast.error(certProblem);
                     <div>
                       <b className="text-sm text-[#155F65]">Subscription Payment Link Available</b>
                       <p className="text-xs text-stone-600">Ref: <span className="font-mono font-bold">{link.payment_reference || link.payment_link_id}</span> · Plan: <b className="capitalize">{link.plan_code}</b></p>
+                      {link.expires_at && (
+                        <p className="mt-0.5 text-xs text-stone-700">
+                          Valid until (48 hrs): <b>{formatPaymentLinkExpiryIst(link.expires_at)}</b>
+                        </p>
+                      )}
                     </div>
                     <div className="text-right">
                       <div className="text-lg font-black text-[#202827]">₹{Number(link.total_amount_inr || 0).toFixed(2)}</div>
@@ -11450,6 +11458,14 @@ setCertError(certProblem); return toast.error(certProblem);
                       {syncingPay ? "Checking Razorpay…" : "Check Payment Status"}
                     </Button>
                   </div>
+                </div>
+              )}
+              {!link && expiredLink && vendor.verification === "Verified" && !paid && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 space-y-1">
+                  <b className="text-sm">Payment Link Expired</b>
+                  <p className="text-xs">
+                    Your previous payment link{expiredLink.payment_reference ? ` (${expiredLink.payment_reference})` : ""} expired after 48 hours{expiredLink.expires_at ? ` on ${formatPaymentLinkExpiryIst(expiredLink.expires_at)}` : ""}. Please contact Operations to generate and send a new payment link.
+                  </p>
                 </div>
               )}
               {paid && (
@@ -12973,7 +12989,8 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     lifecycleStage?: string;
     complianceProfile?: Record<string, unknown> | null;
     documents?: Array<{ id: string; document_type: string; document_number?: string; masked_number?: string; file_name?: string; expiry_date?: string; document_status?: string; verification_status?: string; review_remark?: string }>;
-    activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; status?: string; total_amount_inr?: number } | null;
+    activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; status?: string; total_amount_inr?: number; expires_at?: string } | null;
+    expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; status?: string; expires_at?: string } | null;
     paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string } | null;
     activationReadiness?: { docsVerified: boolean; agreementSigned: boolean; adminReviewDone: boolean; paymentConfirmed: boolean; canActivate: boolean };
   } | null>(null);
@@ -13458,7 +13475,15 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                     <div><span className="text-stone-500">Document Verification:</span> <b className={docsVerified ? "text-emerald-700" : "text-amber-700"}>{docsVerified ? "Verified" : "Pending"}</b></div>
                     <div><span className="text-stone-500">Agreement Status:</span> <b className={sigDone ? "text-emerald-700" : "text-amber-700"}>{sigDone ? "Signed" : "Pending"}</b></div>
                     <div><span className="text-stone-500">Selected Plan:</span> <b>{picked.plan}</b></div>
-                    <div><span className="text-stone-500">Payment Status:</span> <b className={payConfirmed ? "text-emerald-700" : "text-amber-700"}>{fd?.paidPayment ? "Paid" : fd?.activePaymentLink ? "Link Sent (Pending)" : picked.plan === "Taster" ? "Taster Plan" : "Awaiting Payment"}</b></div>
+                    <div><span className="text-stone-500">Payment Status:</span> <b className={payConfirmed ? "text-emerald-700" : fd?.expiredPaymentLink && !fd?.activePaymentLink ? "text-rose-700" : "text-amber-700"}>{fd?.paidPayment ? "Paid" : fd?.activePaymentLink ? "Link Sent (Pending)" : fd?.expiredPaymentLink ? "Link Expired" : picked.plan === "Taster" ? "Taster Plan" : "Awaiting Payment"}</b></div>
+                    {(fd?.activePaymentLink?.expires_at || fd?.expiredPaymentLink?.expires_at) && !fd?.paidPayment && (
+                      <div>
+                        <span className="text-stone-500">{fd?.activePaymentLink ? "Payment Link Expires:" : "Expired At:"}</span>{" "}
+                        <b className={fd?.activePaymentLink ? "" : "text-rose-700"}>
+                          {formatPaymentLinkExpiryIst(fd?.activePaymentLink?.expires_at || fd?.expiredPaymentLink?.expires_at)}
+                        </b>
+                      </div>
+                    )}
                     {fd?.paidPayment?.razorpay_payment_id && <div><span className="text-stone-500">Payment Transaction ID:</span> <b className="font-mono">{fd.paidPayment.razorpay_payment_id}</b></div>}
                     {fd?.paidPayment?.paid_at && <div><span className="text-stone-500">Payment Date &amp; Time:</span> <b>{new Date(fd.paidPayment.paid_at).toLocaleString("en-IN")}</b></div>}
                     <div><span className="text-stone-500">Activation Status:</span> <b className={stage === "Active" ? "text-emerald-700" : "text-stone-700"}>{stage === "Active" ? "Active" : "Not Activated"}</b></div>
@@ -13521,7 +13546,13 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                     {picked.verification === "Verified" && stage !== "Active" && !fd?.paidPayment && picked.plan !== "Taster" && (
                       <Button type="button" disabled={actionBusy === "payment_link" || !adminDone} onClick={() => void handleSendPaymentLink(picked)} className="rounded-xl bg-[#155F65] text-white">
                         <CreditCard className="size-4 mr-1.5" />
-                        {actionBusy === "payment_link" ? "Sending Link…" : fd?.activePaymentLink ? "Resend Payment Link" : "Send Payment Link"}
+                        {actionBusy === "payment_link"
+                          ? "Sending Link…"
+                          : fd?.activePaymentLink
+                            ? "Resend Payment Link"
+                            : fd?.expiredPaymentLink
+                              ? "Generate & Resend Payment Link"
+                              : "Send Payment Link"}
                       </Button>
                     )}
                     {stage !== "Active" && (

@@ -7,6 +7,8 @@ import {
   reconcilePendingP0Links,
   sendP0PaymentLinkViaSupabaseAuth,
 } from "@/lib/p0-payment-server";
+import { computePaymentLinkExpiry, formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
+import { enqueueEmail } from "@/lib/email/outbox";
 import { emailFieldProblem } from "@/lib/vendor-compliance";
 import { normalizePlanCode } from "@/lib/plans";
 
@@ -240,16 +242,33 @@ export async function GET(request: Request) {
     }
 
     const ids = (vendors || []).map((vendor) => vendor.id);
-    const [{ data: documents, error: documentsError }, { data: invitations, error: invitationsError }] = await Promise.all([
+    const [{ data: documents, error: documentsError }, { data: invitations, error: invitationsError }, { data: p0Payments }] = await Promise.all([
       ids.length
         ? ctx.admin.from("vendor_documents").select("id,vendor_id,document_number,expiry_date,verification_status,storage_path").in("vendor_id", ids).eq("document_type", "food_certificate").order("created_at", { ascending: false })
         : Promise.resolve({ data: [], error: null }),
       ids.length
         ? ctx.admin.from("p0_upgrade_invitations").select("id,vendor_id,invited_email,status,expires_at,created_at,plan_id").in("vendor_id", ids).order("created_at", { ascending: false })
         : Promise.resolve({ data: [], error: null }),
+      ids.length
+        ? ctx.admin.from("p0_vendor_payments").select("vendor_id,payment_reference,status,expires_at,created_at").in("vendor_id", ids).order("created_at", { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
     ]);
     if (documentsError) throw documentsError;
     if (invitationsError) throw invitationsError;
+    const latestP0PaymentByVendor = new Map<string, { status?: string | null; expires_at?: string | null }>();
+    for (const pmt of (p0Payments || []) as Array<{ vendor_id: string; status?: string | null; expires_at?: string | null }>) {
+      if (!latestP0PaymentByVendor.has(pmt.vendor_id)) {
+        latestP0PaymentByVendor.set(pmt.vendor_id, pmt);
+      }
+    }
+    vendors = (vendors || []).map((vendor) => {
+      const latestPmt = latestP0PaymentByVendor.get(vendor.id);
+      return {
+        ...vendor,
+        p0_payment_expires_at: latestPmt?.expires_at || null,
+        p0_payment_link_status: latestPmt?.status || null,
+      };
+    });
 
     let operationsUsers: Array<{ id: string; full_name: string; permissions: P0Permissions }> = [];
     if (ctx.role === "admin") {
@@ -640,7 +659,7 @@ export async function POST(request: Request) {
 
       const planCode = normalizePlanCode(String(body.planCode || vendor.p0_payment_plan_code || "taster"));
       const paymentReference = `SHP-P0-${vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
-      const expiresAt = new Date(Date.now() + 7 * 86_400_000);
+      const expiresAt = computePaymentLinkExpiry(new Date(nowIso).getTime());
       const appOrigin = requestAppOrigin(request);
 
       const link = await createP0RazorpayPaymentLink({
@@ -691,12 +710,29 @@ export async function POST(request: Request) {
       if (vUpErr) throw vUpErr;
 
       const landingUrl = buildP0PayLandingUrl(appOrigin, vendorId, paymentReference);
+      const expiresAtFormatted = formatPaymentLinkExpiryIst(expiresAt.toISOString());
       const emailDispatch = await sendP0PaymentLinkViaSupabaseAuth(ctx.admin, {
         email: businessEmail,
         contactName: vendor.p0_contact_name || vendor.name,
         vendorId,
         redirectUrl: landingUrl,
       });
+      await enqueueEmail(ctx.admin, {
+        to: businessEmail,
+        template: "vendor_payment_link",
+        dedupeKey: `p0_payment_link:${paymentReference}`,
+        data: {
+          vendorName: vendor.p0_contact_name || vendor.name,
+          planName: link.billing.planName,
+          orderId: paymentReference,
+          paymentId: link.id,
+          baseAmount: `₹${link.billing.baseInr.toFixed(2)}`,
+          gstAmount: `₹${link.billing.gstInr.toFixed(2)} (${link.billing.gstPercent}%)`,
+          totalAmount: `₹${link.billing.totalInr.toFixed(2)}`,
+          expiresAt: expiresAtFormatted,
+          paymentLinkUrl: landingUrl,
+        },
+      }).catch(() => null);
 
       await ctx.admin
         .from("audit_logs")
