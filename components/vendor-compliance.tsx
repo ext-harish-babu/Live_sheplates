@@ -15,7 +15,7 @@ import {
   RENTED_ADDRESS_PROOF_TYPES, SHARED_ADDRESS_PROOF_TYPES, SOLE_PROP_ENTITY_PROOF_TYPES,
   VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
   fssaiClassificationAdvisory, fssaiFieldProblem, getComplianceDocProblems, getComplianceDocSpecs,
-  getSupportingPremisesProofChoices, isRequiredCompliance, maskNumber, pdfProblem,
+  getSupportingPremisesProofChoices, isRequiredCompliance, maskNumber, pdfProblem, shouldShowAddressProofRef,
   validateGstPanConsistency, validatePdfDocument,
   type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
@@ -224,7 +224,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const text = (id: string, value: string, onChange: (value: string) => void, placeholder: string, extra?: { maxLength?: number; inputMode?: "numeric" | "text"; ref?: React.Ref<HTMLInputElement> }) => <input id={id} ref={extra?.ref} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={extra?.maxLength} inputMode={extra?.inputMode} className={fieldInput} />;
 
   const getDocProblems = (key: OptionalComplianceKey) =>
-    getComplianceDocProblems(key, p.fields, Boolean(p.files[key]));
+    getComplianceDocProblems(key, p.fields, Boolean(p.files[key]), complianceContext);
 
   const docProblems = getDocProblems(activeDocKey);
   const err = (message?: string | null) => message ? <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{message}</p> : null;
@@ -291,6 +291,10 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const addressTypeChoices: readonly string[] = gstRegistered && !baseAddressChoices.includes("GST Registration Certificate" as never)
     ? [...baseAddressChoices, "GST Registration Certificate"]
     : baseAddressChoices;
+  const effectiveAddressProofType = (addressTypeChoices as readonly string[]).includes(p.fields.addressProofType)
+    ? p.fields.addressProofType
+    : addressTypeChoices[0];
+  const showAddressProofRef = shouldShowAddressProofRef(p.premisesOwnership, effectiveAddressProofType);
 
   const entityProofChoices = p.businessEntity === "Partnership Firm"
     ? PARTNERSHIP_ENTITY_PROOF_TYPES
@@ -342,45 +346,47 @@ export function ComplianceStep(p: ComplianceStepProps) {
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Labelled label="Document Type" htmlFor="addressproof-type-input">
-            {select("addressproof-type-input", (addressTypeChoices as readonly string[]).includes(p.fields.addressProofType) ? p.fields.addressProofType : addressTypeChoices[0], addressTypeChoices, (v) => p.setField("addressProofType", v))}
+            {select("addressproof-type-input", effectiveAddressProofType, addressTypeChoices, (v) => p.setField("addressProofType", v))}
           </Labelled>
-          <Labelled
-            label={
-              p.fields.addressProofType === "Aadhaar Card"
-                ? "Aadhaar Number (stored masked)"
-                : p.fields.addressProofType === "Electricity Bill"
-                ? "Consumer / CA Number"
-                : p.fields.addressProofType === "Water Bill"
-                ? "Connection / Consumer Number"
-                : p.fields.addressProofType === "GST Registration Certificate"
-                ? "GSTIN on Certificate"
-                : /Rent|Lease/i.test(p.fields.addressProofType)
-                ? "Agreement / Registration Ref"
-                : p.fields.addressProofType === "Property Tax Receipt"
-                ? "Assessment / Receipt Number"
-                : "Bill / Doc Ref"
-            }
-            htmlFor="addressproof-ref-input"
-          >
-            {text(
-              "addressproof-ref-input",
-              p.fields.addressProofRef,
-              (v) => {
-                if (p.fields.addressProofType === "Aadhaar Card") {
-                  p.setField("addressProofRef", v.replace(/[^\d ]/g, ""));
-                } else {
-                  p.setField("addressProofRef", v);
-                }
-              },
-              p.fields.addressProofType === "Aadhaar Card"
-                ? "12-digit Aadhaar number"
-                : "Enter document reference / consumer #",
-              p.fields.addressProofType === "Aadhaar Card"
-                ? { maxLength: 14, inputMode: "numeric" }
-                : { maxLength: 35 }
-            )}
-            {err(docProblems[0])}
-          </Labelled>
+          {showAddressProofRef && (
+            <Labelled
+              label={
+                effectiveAddressProofType === "Aadhaar Card"
+                  ? "Aadhaar Number (stored masked)"
+                  : effectiveAddressProofType === "Electricity Bill"
+                  ? "Consumer / CA Number"
+                  : effectiveAddressProofType === "Water Bill"
+                  ? "Connection / Consumer Number"
+                  : effectiveAddressProofType === "GST Registration Certificate"
+                  ? "GSTIN on Certificate"
+                  : /Rent|Lease/i.test(effectiveAddressProofType)
+                  ? "Agreement / Registration Ref"
+                  : effectiveAddressProofType === "Property Tax Receipt"
+                  ? "Assessment / Receipt Number"
+                  : "Bill / Doc Ref"
+              }
+              htmlFor="addressproof-ref-input"
+            >
+              {text(
+                "addressproof-ref-input",
+                p.fields.addressProofRef,
+                (v) => {
+                  if (effectiveAddressProofType === "Aadhaar Card") {
+                    p.setField("addressProofRef", v.replace(/[^\d ]/g, ""));
+                  } else {
+                    p.setField("addressProofRef", v);
+                  }
+                },
+                effectiveAddressProofType === "Aadhaar Card"
+                  ? "12-digit Aadhaar number"
+                  : "Enter document reference / consumer #",
+                effectiveAddressProofType === "Aadhaar Card"
+                  ? { maxLength: 14, inputMode: "numeric" }
+                  : { maxLength: 35 }
+              )}
+              {err(docProblems[0])}
+            </Labelled>
+          )}
           <Labelled label="Name appearing on address document (if different)" htmlFor="premises-owner-name">
             {text("premises-owner-name", p.fields.premisesOwnerName || "", (v) => p.setField("premisesOwnerName", v), "Owner / landlord / entity name on document")}
           </Labelled>
