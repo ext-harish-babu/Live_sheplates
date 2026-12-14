@@ -2930,7 +2930,7 @@ export async function saveLiveWeeklyMenuCells(cells: import("@/lib/weekly-menu")
     const healthTags = c.healthTags || [];
     const healthStatus = !healthTags.length
       ? "unverified"
-      : (c.healthTagsStatus === "verified" ? "pending_review" : c.healthTagsStatus || "pending_review");
+      : (c.healthTagsStatus || "pending_review");
     return {
       vendor_id: c.vendorId,
       weekday: c.weekday,
@@ -3009,6 +3009,49 @@ export async function updateLivePlanProduct(
   }
   if (result.error) throw result.error;
   if (!result.data) throw new Error("That plan could not be found.");
+}
+
+/** Deletes a single weekday row for a Home Chef weekly plan. */
+export async function deleteLiveWeeklyMenuDay(input: {
+  vendorId: string;
+  weekday: import("@/lib/weekly-menu").Weekday;
+  meal: import("@/lib/weekly-menu").Meal;
+  diet: import("@/lib/weekly-menu").Diet;
+}): Promise<void> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { error } = await supabase
+    .from("home_menu_days")
+    .delete()
+    .eq("vendor_id", input.vendorId)
+    .eq("weekday", input.weekday)
+    .eq("meal", input.meal)
+    .eq("diet", input.diet);
+  if (error) throw new Error(error.message || "Could not delete that day from the weekly menu.");
+}
+
+/** Deletes an entire weekly meal plan (all weekday cells + removes or deactivates its plan product). */
+export async function deleteLiveWeeklyMenuPlan(input: {
+  vendorId: string;
+  meal: import("@/lib/weekly-menu").Meal;
+  diet: import("@/lib/weekly-menu").Diet;
+  planProductId?: string;
+}): Promise<{ productDeleted: boolean; removedFromBaskets: number }> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { error } = await supabase
+    .from("home_menu_days")
+    .delete()
+    .eq("vendor_id", input.vendorId)
+    .eq("meal", input.meal)
+    .eq("diet", input.diet);
+  if (error) throw new Error(error.message || "Could not delete the weekly plan.");
+
+  if (input.planProductId) {
+    const prodRes = await deleteLiveVendorProduct(input.planProductId);
+    return { productDeleted: prodRes.deleted, removedFromBaskets: prodRes.removedFromBaskets };
+  }
+  return { productDeleted: false, removedFromBaskets: 0 };
 }
 
 export async function reviewLiveWeeklyPlanHealthTags(input: {
