@@ -15,6 +15,7 @@ import { STATE_LABEL, UPLOAD_MAX_BYTES, type DocState } from "@/lib/agreement-st
 import { calculatePlanBilling } from "@/lib/vendor-onboarding-config";
 import { requestDocumentValidation } from "@/lib/document-validation";
 import { DocumentValidationBadge, type DocumentValidationEntry } from "@/components/document-validation-badge";
+import { DocumentPreviewModal, type PreviewDocumentInput } from "@/components/document-preview-modal";
 
 export type VendorAgreementDetails = {
   id: string;
@@ -309,6 +310,7 @@ useEffect(() => {
 /** Operations: the vendor's agreement, any hand-signed upload waiting for review, and accept / reject. Reports whether the vendor is fully signed. */
 export function OpsAgreementPanel({ vendorId, live, onComplete }: { vendorId: string; live: boolean; onComplete: (vendorId: string, complete: boolean | null) => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [rejecting, setRejecting] = useState<string | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [tick, setTick] = useState(0);
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocumentInput>(null);
   const refresh = useCallback(async () => { setTick((t) => t + 1); }, []);
 useEffect(() => {
     if (!live) return;
@@ -333,11 +335,11 @@ useEffect(() => {
   return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#155F65]">Partnership Agreement</h3>
     {docs === null ? <p className="mt-2 text-sm text-[#55656A]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => <li key={d.id} className="text-sm">
       <div className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>
-        {d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#155F65] underline">Open signed copy</a>}
-        {d.upload?.url && <a href={d.upload.url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#155F65] underline">Open uploaded file ({d.upload.fileName})</a>}</div>
+        {d.signedPdfUrl && <button type="button" onClick={() => setPreviewDoc({ title: `${d.title} (Signed Copy)`, fileName: `${d.id}-signed.pdf`, url: d.signedPdfUrl! })} className="text-xs font-bold text-[#155F65] underline cursor-pointer">Open signed copy</button>}
+        {d.upload?.url && <button type="button" onClick={() => setPreviewDoc({ title: d.title, fileName: d.upload!.fileName || "signed-agreement.pdf", url: d.upload!.url! })} className="text-xs font-bold text-[#155F65] underline cursor-pointer">Open uploaded file ({d.upload.fileName})</button>}</div>
       {d.state === "upload_pending" && d.upload && <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" disabled={busy} onClick={() => void review(d.upload!.id, "accepted")} className="rounded-xl bg-[#155F65]">Accept signed copy</Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRejecting(rejecting === d.upload!.id ? null : d.upload!.id)} className="rounded-xl">Reject</Button>
         {rejecting === d.upload.id && <div className="flex w-full flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-xs font-semibold">What should the vendor fix?<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="For example: signature missing on the last page" className={`${input} mt-1`} /></label><Button type="button" size="sm" disabled={busy || note.trim().length < 3} onClick={() => void review(d.upload!.id, "rejected")} className="rounded-xl bg-[#b42332] text-white">Send rejection</Button></div>}</div>}
-      {d.state === "upload_rejected" && <p className="mt-1 text-xs text-[#8a1f1f]">Rejected: {d.note}. Waiting for a new upload.</p>}</li>)}</ul>}</section>;
+      {d.state === "upload_rejected" && <p className="mt-1 text-xs text-[#8a1f1f]">Rejected: {d.note}. Waiting for a new upload.</p>}</li>)}</ul>}<DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} /></section>;
 }

@@ -4,7 +4,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AGREEMENT_DOCUMENTS } from "@/lib/agreements";
 import { toast } from "sonner";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Eye, FileText, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, FileText, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { DocumentPreviewModal, type PreviewDocumentInput } from "@/components/document-preview-modal";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
@@ -35,19 +36,9 @@ function Labelled({ label, htmlFor, children }: { label: string; htmlFor?: strin
   return <div className="min-w-0"><label htmlFor={htmlFor} className="mb-1.5 block text-xs font-black uppercase tracking-[.12em] text-stone-500">{label}</label>{children}</div>;
 }
 
-/** Shows a PDF held in the browser (an upload the vendor just chose) or one with a web address. */
-export function PdfPreviewDialog({ doc, onClose }: { doc: { title: string; fileName: string; url: string } | null; onClose: () => void }) {
-  return <Dialog open={Boolean(doc)} onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[94vh] w-[95vw] max-w-4xl overflow-hidden rounded-[28px] p-0 sm:max-w-4xl">
-      <div className="flex h-[85vh] flex-col">
-<div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
-          <div className="min-w-0"><DialogTitle className="truncate text-lg font-black text-[#202827]">{doc?.title || "Document preview"}</DialogTitle><DialogDescription className="truncate font-mono text-xs text-stone-500">{doc?.fileName || "document.pdf"}</DialogDescription></div>
-          {doc?.url && <a href={doc.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-bold text-[#202827] hover:bg-stone-50"><ExternalLink className="size-3.5 text-[#155F65]" />Open in new tab</a>}
-        </div>
-        <div className="min-h-0 flex-1 bg-stone-100">{doc?.url ? <iframe src={`${doc.url}#toolbar=1&navpanes=0`} title={doc.title || "PDF document"} className="h-full w-full border-0" /> : <div className="grid h-full place-items-center p-8 text-center"><div><FileText className="mx-auto size-14 text-red-500" /><p className="mt-3 font-black text-[#202827]">{doc?.title}</p><p className="mx-auto mt-2 max-w-sm text-sm text-stone-600">Uploaded files are kept on the live site only. In the live app this opens the vendor’s PDF here.</p></div></div>}</div>
-        </div>
-    </DialogContent>
-  </Dialog>;
+/** Shows an uploaded document (PDF or image) in the custom in-app preview modal without browser PDF toolbars or external links. */
+export function PdfPreviewDialog({ doc, onClose }: { doc: PreviewDocumentInput; onClose: () => void }) {
+  return <DocumentPreviewModal doc={doc} onClose={onClose} />;
 }
 
 /** Document viewer dialog for Terms & Conditions or Privacy Policy. `onAccept` adds an "Accept & close" button. */
