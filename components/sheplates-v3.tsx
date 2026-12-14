@@ -2696,7 +2696,7 @@ function Review({ label, value }: { label: string; value: string }) { return <di
 function OrderDetail({ label, value }: { label: string; value: React.ReactNode }) { return <div className="flex h-full min-h-20 min-w-0 flex-col items-start gap-2 rounded-2xl border border-stone-100 bg-stone-50/80 px-3.5 py-3"><span className="text-[11px] font-black uppercase tracking-wide text-stone-500">{label}</span><b className="min-w-0 w-full wrap-break-word text-left text-sm leading-5 text-stone-800">{value}</b></div>; }
 
 function VendorOnboarding({ session, setState, onLogout, operationsCreated = false, close, onSubmitted }: { session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void; onSubmitted?: (vendorId: string) => void }) {
-  const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(1), [locatingTarget, setLocatingTarget] = useState<"registered" | "operating" | null>(null), [mapBusyTarget, setMapBusyTarget] = useState<"registered" | "operating" | null>(null), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
   const [termsOk, setTermsOk] = useState(false), [termsViewOpen, setTermsViewOpen] = useState(false); // Terms & Conditions must be accepted before the application can be submitted
   const [phase, setPhase] = useState<"details" | "plan_and_pay">("details");
   const [savedDraftPlan, setSavedDraftPlan] = useState<"taster" | "crave" | "thrive" | "crown" | null>(null);
@@ -2741,10 +2741,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   const [gstRegistered, setGstRegistered] = useState(false), [gstSupplyType, setGstSupplyType] = useState<GstSupplyType>("restaurant_services"), [gstUnregisteredDeclaration, setGstUnregisteredDeclaration] = useState(false), [gstEnrolmentEligible, setGstEnrolmentEligible] = useState(false), [gstEnrolmentNumber, setGstEnrolmentNumber] = useState("");
   const [addressFssaiConfirmed, setAddressFssaiConfirmed] = useState(false);
 
-  const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
+  const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), registeredAddressRef = useRef<HTMLTextAreaElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
   const [docProblem, setDocProblem] = useState<{ key: OptionalComplianceKey; message: string } | null>(null), [openDoc, setOpenDoc] = useState<{ key: OptionalComplianceKey; at: number } | null>(null);
   const [docValidations, setDocValidations] = useState<Record<string, DocumentValidationEntry>>({});
-  const [businessNameError, setBusinessNameError] = useState(""), [phoneError, setPhoneError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
+  const [businessNameError, setBusinessNameError] = useState(""), [phoneError, setPhoneError] = useState(""), [registeredAddressError, setRegisteredAddressError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
 
   const allowedEntities = allowedBusinessEntitiesForVendorType(form.vendorType);
   const complianceContext: ComplianceRequirementContext = {
@@ -3125,15 +3125,83 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       }
     }
     if (step === 1 && form.category === "Other" && !otherCategory.trim() && form.vendorType !== "Other") { otherCategoryRef.current?.focus(); return toast.error("Enter your business category"); }
-    if (step === 2 && !form.registeredAddress.trim()) { return toast.error(`Please enter your ${["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address" : "Registered Office Address"}`); }
+    if (step === 2 && !form.registeredAddress.trim()) {
+      const label = ["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address" : "Registered Office Address";
+      setRegisteredAddressError(`Please enter your ${label}.`);
+      registeredAddressRef.current?.focus();
+      return toast.error(`Please enter your ${label}`);
+    }
     if (step === 2 && !form.address.trim()) { setAddressError("Please enter the Principal Operating Address."); addressRef.current?.focus(); return toast.error("Please enter the Principal Operating Address"); }
     if (step === 3 && !form.delivery && !form.pickup) return toast.error("Enable delivery or pickup.");
     const nextStep = step + 1;
     void persistOnboardingDraft(nextStep, false).catch(() => null);
     setStep(nextStep);
   }
-  function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); if (addressError) setAddressError(""); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
-  async function locateAddress() { const query = (form.address || form.registeredAddress).trim(); if (!query) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: query }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
+  function applyAddressLocation(target: "registered" | "operating", nextAddress: string, point?: { lat: number; lng: number }) {
+    setForm((f) => {
+      const next = { ...f };
+      if (target === "registered") {
+        next.registeredAddress = nextAddress;
+        if (f.sameAsRegisteredAddress) {
+          next.address = nextAddress;
+          if (point) { next.lat = point.lat; next.lng = point.lng; }
+        }
+      } else {
+        next.address = nextAddress;
+        if (point) { next.lat = point.lat; next.lng = point.lng; }
+        if (f.sameAsRegisteredAddress) {
+          next.registeredAddress = nextAddress;
+        }
+      }
+      return next;
+    });
+    if (registeredAddressError && (target === "registered" || form.sameAsRegisteredAddress)) setRegisteredAddressError("");
+    if (addressError && (target === "operating" || form.sameAsRegisteredAddress)) setAddressError("");
+  }
+  function detectLocation(target: "registered" | "operating") {
+    if (!navigator.geolocation) return toast.error("Location is unavailable");
+    setLocatingTarget(target);
+    navigator.geolocation.getCurrentPosition(async (position) => {
+      const point = { lat: position.coords.latitude, lng: position.coords.longitude };
+      const gpsLabel = target === "registered" ? "business" : "store";
+      applyAddressLocation(target, `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add ${gpsLabel} details`, point);
+      try {
+        const place = await findLocation(point);
+        applyAddressLocation(target, place.address, { lat: place.latitude, lng: place.longitude });
+        toast.success(`Actual ${gpsLabel} GPS location detected (±${Math.round(position.coords.accuracy)} m)`);
+      } catch (error) {
+        toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : `The exact GPS pin is saved; add the ${gpsLabel} details.`);
+      } finally {
+        setLocatingTarget(null);
+      }
+    }, () => {
+      setLocatingTarget(null);
+      toast.info(`Allow precise location in Chrome, or search the complete ${target === "registered" ? "business" : "store"} address`);
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+  async function locateAddressFor(target: "registered" | "operating") {
+    const query = (target === "registered" ? form.registeredAddress : form.address).trim();
+    if (!query) {
+      if (target === "registered") {
+        setRegisteredAddressError("Please enter the business / registered address.");
+        registeredAddressRef.current?.focus();
+        return toast.error("Enter the business address first");
+      }
+      setAddressError("Please enter the store address.");
+      addressRef.current?.focus();
+      return toast.error("Enter the store address first");
+    }
+    setMapBusyTarget(target);
+    try {
+      const place = await findLocation({ address: query });
+      applyAddressLocation(target, place.address, { lat: place.latitude, lng: place.longitude });
+      toast.success(target === "registered" && !form.sameAsRegisteredAddress ? "Business address found" : "Store address pinned on the map");
+    } catch (error) {
+      toast.error(errorMessage(error, "Address was not found"));
+    } finally {
+      setMapBusyTarget(null);
+    }
+  }
   const [savingAddress, setSavingAddress] = useState(false);
   async function saveStoreAddress() {
     const trimmed = form.address.trim();
@@ -3244,8 +3312,20 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     )}{operationsCreated && isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2" data-testid="owner-login-note"><p className="font-semibold">The owner gets the login</p><p className="text-sm text-[#55656A]">When you submit, the owner is emailed an invitation to choose their own password. The store and every document you attach are saved with it. You never see or set the password, and the owner still signs the Partnership Agreement before you can verify the store.</p></div>}{operationsCreated && !isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
   {step === 2 && <div className="mt-7 grid gap-6 lg:grid-cols-[.85fr_1.15fr]"><div className="space-y-4">
     <Field label={["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address *" : "Registered Office Address *"}>
-      <Textarea id="vendor-registered-address-input" value={form.registeredAddress} onChange={(e) => set("registeredAddress", e.target.value)} className="min-h-20 rounded-xl" placeholder="Official communication / registered address with city and PIN" />
+      <Textarea ref={registeredAddressRef} id="vendor-registered-address-input" value={form.registeredAddress} onChange={(e) => { set("registeredAddress", e.target.value); if (registeredAddressError) setRegisteredAddressError(""); }} className="min-h-20 rounded-xl" placeholder="Official communication / registered address with city and PIN" />
+      {registeredAddressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{registeredAddressError}</p>}
     </Field>
+    <LocationSuggestions query={form.registeredAddress} onSelect={(place) => applyAddressLocation("registered", place.address, { lat: place.latitude, lng: place.longitude })} />
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" onClick={() => detectLocation("registered")} disabled={locatingTarget !== null} variant="outline" className="rounded-xl">
+        <LocateFixed className={locatingTarget === "registered" ? "animate-spin" : ""} />
+        {locatingTarget === "registered" ? "Finding current address…" : "Use current location"}
+      </Button>
+      <Button type="button" onClick={() => void locateAddressFor("registered")} disabled={mapBusyTarget !== null} variant="outline" className="rounded-xl">
+        <Search className={mapBusyTarget === "registered" ? "animate-pulse" : ""} />
+        {mapBusyTarget === "registered" ? "Finding…" : "Find typed address"}
+      </Button>
+    </div>
     <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#155F65]">
       <input type="checkbox" checked={form.sameAsRegisteredAddress} onChange={(e) => set("sameAsRegisteredAddress", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
       Same as Registered / Business Address
@@ -3254,13 +3334,28 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} disabled={form.sameAsRegisteredAddress} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-24 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
       {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
     </Field>
+    {!form.sameAsRegisteredAddress && (
+      <>
+        <LocationSuggestions query={form.address} onSelect={(place) => applyAddressLocation("operating", place.address, { lat: place.latitude, lng: place.longitude })} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={() => detectLocation("operating")} disabled={locatingTarget !== null} variant="outline" className="rounded-xl">
+            <LocateFixed className={locatingTarget === "operating" ? "animate-spin" : ""} />
+            {locatingTarget === "operating" ? "Finding current address…" : "Use current location"}
+          </Button>
+          <Button type="button" onClick={() => void locateAddressFor("operating")} disabled={mapBusyTarget !== null} variant="outline" className="rounded-xl">
+            <Search className={mapBusyTarget === "operating" ? "animate-pulse" : ""} />
+            {mapBusyTarget === "operating" ? "Finding…" : "Find typed address"}
+          </Button>
+        </div>
+      </>
+    )}
     <Field label="Premises Ownership *" hint={form.premisesOwnership === "Owned" ? "Requires current utility/tax bill" : form.premisesOwnership === "Rented / Leased" ? "Requires Rent/Lease agreement + supporting utility proof" : "Requires occupancy agreement, owner consent & Admin review"}>
       <Select value={form.premisesOwnership} onValueChange={(v) => set("premisesOwnership", v)}>
         <SelectTrigger id="vendor-premises-ownership-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
         <SelectContent>{PREMISES_OWNERSHIP_OPTIONS.map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}</SelectContent>
       </Select>
     </Field>
-    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+    <Button type="button" onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
 {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /></div>}
   {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[#155F65] underline">Vendor Partnership Agreement</button>. The button below stays off until this is ticked.</label></div>}

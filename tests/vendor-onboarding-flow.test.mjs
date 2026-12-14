@@ -199,3 +199,14 @@ test("Subscription payment confirmation moves onboarding to awaiting activation 
   assert.equal(vendorUpdate?.payload.operational_status, "inactive");
   assert.equal(vendorUpdate?.payload.store_open_today, false);
 });
+
+test("Step 2 supports GPS detection, address search, and autocomplete suggestions for Business / Registered Address as well as Principal Operating Address", () => {
+  const v3Ui = fs.readFileSync(new URL("../components/sheplates-v3.tsx", import.meta.url), "utf8");
+  assert.match(v3Ui, /LocationSuggestions query=\{form\.registeredAddress\}/);
+  assert.match(v3Ui, /detectLocation\("registered"\)/);
+  assert.match(v3Ui, /locateAddressFor\("registered"\)/);
+  assert.match(v3Ui, /detectLocation\("operating"\)/);
+  assert.match(v3Ui, /locateAddressFor\("operating"\)/);
+  assert.match(v3Ui, /applyAddressLocation/);
+});
+
