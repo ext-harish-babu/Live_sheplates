@@ -61,6 +61,12 @@ export function extractNotificationType(item: NotificationItem): string {
   if (item.kind && item.kind !== "general") {
     const k = item.kind.toLowerCase();
     if ([
+      "vendor_subscription_renewal",
+      "vendor_subscription_renewed",
+    ].includes(k)) {
+      return k;
+    }
+    if ([
       "verification",
       "vendor_verification",
       "vendor_verification_update",
@@ -75,6 +81,7 @@ export function extractNotificationType(item: NotificationItem): string {
   }
   if (item.entityType) {
     const et = item.entityType.toLowerCase();
+    if (et === "vendor_subscription") return "vendor_subscription_renewal";
     if (et === "campaign_request" || et === "campaign_decision") return et;
     if (et === "vendor") return "vendor_verification_update";
     if (et === "customer_follow_request") return "customer_follow_request";
@@ -462,6 +469,18 @@ export function resolveNotificationTarget(
       module,
       view,
       targetType: "payout",
+      url: buildNotificationUrl(view),
+    };
+  }
+
+  // 7B. VENDOR SUBSCRIPTION EXPIRY & RENEWAL
+  if (type === "vendor_subscription_renewal" || type === "vendor_subscription_renewed") {
+    const view = module === "vendor" ? "Dashboard" : module === "admin" ? "Vendors and Plans" : "Vendor verification";
+    return {
+      module,
+      view,
+      targetId,
+      targetType: "vendor_subscription",
       url: buildNotificationUrl(view),
     };
   }

@@ -448,3 +448,54 @@ export function canUploadFoodShort(plan: string, countTodayIst: number): { allow
 export function canGenerateAiPicture(plan?: string, countTodayIst: number = 0): { allowed: boolean; limit: number; message?: string; reason?: string } {
   return { allowed: true, limit: Infinity };
 }
+
+export const PAID_VENDOR_PLANS: readonly PlanCode[] = ["taster", "crave", "thrive", "crown"] as const;
+
+export function isPaidVendorPlan(plan?: string | null): boolean {
+  if (!plan) return false;
+  return (PAID_VENDOR_PLANS as readonly string[]).includes(normalizePlanCode(plan));
+}
+
+export function getIstDateKeyFromValue(value: Date | string = new Date()): string {
+  const dt = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(dt.getTime())) return "";
+  return getIstDateKey(dt);
+}
+
+/** Adds one billing month to a Date, clamping day-of-month safely (e.g. Jan 31 -> Feb 28/29). */
+export function addBillingCycleMonth(from: Date | string = new Date()): Date {
+  const start = from instanceof Date ? new Date(from.getTime()) : new Date(from);
+  const year = start.getUTCFullYear();
+  const month = start.getUTCMonth();
+  const day = start.getUTCDate();
+  const hours = start.getUTCHours();
+  const minutes = start.getUTCMinutes();
+  const seconds = start.getUTCSeconds();
+  const targetMonthIndex = month + 1;
+  const maxDayInTarget = new Date(Date.UTC(year, targetMonthIndex + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, targetMonthIndex, Math.min(day, maxDayInTarget), hours, minutes, seconds));
+}
+
+/** Signed difference in whole IST calendar days (`expiryIstDay - nowIstDay`). */
+export function computeRemainingSubscriptionDays(expiresAtIso?: string | null, now: Date = new Date()): number | null {
+  if (!expiresAtIso) return null;
+  const expiryKey = getIstDateKeyFromValue(expiresAtIso);
+  const todayKey = getIstDateKey(now);
+  if (!expiryKey || !todayKey) return null;
+  const expiryUtc = Date.parse(`${expiryKey}T00:00:00Z`);
+  const todayUtc = Date.parse(`${todayKey}T00:00:00Z`);
+  return Math.round((expiryUtc - todayUtc) / 86_400_000);
+}
+
+export function formatSubscriptionDateDisplay(iso?: string | null): string {
+  if (!iso) return "—";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return String(iso);
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(dt);
+}
+

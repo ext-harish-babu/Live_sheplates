@@ -5,7 +5,7 @@
  */
 export type EmailTemplate =
   | "order_confirmed" | "order_status" | "order_cancelled" | "payment_failed" | "refund_issued"
-  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt";
+  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt" | "vendor_subscription_expiry_reminder";
 
 export type Rendered = { subject: string; html: string; text: string };
 
@@ -95,23 +95,76 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
     }
     case "staff_account":
       return { subject: "Your Sheplates team account", html: layout("Your team account is ready", p(`Hi ${escapeHtml(s(d.name))}, you can now sign in to Sheplates as <b>${escapeHtml(s(d.role))}</b> with this email address.`) + (d.link ? button("Set your password", s(d.link)) : "") + p("For your security, set your own password the first time you sign in.")), text: `Your Sheplates ${s(d.role)} account is ready. Set your password: ${s(d.link)}` };
-    case "vendor_subscription_receipt":
+    case "vendor_subscription_receipt": {
+      const isRenewal = d.isRenewal === true;
       return {
-        subject: `Sheplates subscription receipt — ${s(d.planName)} plan`,
+        subject: isRenewal ? `Sheplates subscription renewed — ${s(d.planName)} plan` : `Sheplates subscription receipt — ${s(d.planName)} plan`,
         html: layout(
-          "Subscription payment received",
-          p(`Thank you! Your payment for the <b>${escapeHtml(s(d.planName))}</b> plan has been confirmed. Your store application is now with Operations for review.`) +
+          isRenewal ? "Subscription renewed" : "Subscription payment received",
+          p(isRenewal
+            ? `Thank you! Your renewal payment for the <b>${escapeHtml(s(d.planName))}</b> subscription has been confirmed.${d.validUntil ? ` Your subscription is now valid until <b>${escapeHtml(s(d.validUntil))}</b>.` : ""}`
+            : `Thank you! Your payment for the <b>${escapeHtml(s(d.planName))}</b> plan has been confirmed. Your store application is now with Operations for review.`) +
             table(
               row("Order ID", escapeHtml(s(d.orderId))) +
                 row("Payment ID", escapeHtml(s(d.paymentId))) +
                 row("Plan fee", escapeHtml(s(d.baseAmount))) +
                 row("GST", escapeHtml(s(d.gstAmount))) +
                 row("Total paid", escapeHtml(s(d.totalAmount))) +
-                row("Date", escapeHtml(s(d.paidAt))),
+                row("Date", escapeHtml(s(d.paidAt))) +
+                (d.validUntil ? row("Valid until", escapeHtml(s(d.validUntil))) : ""),
             ),
           `Questions? Write to ${BRAND.partnerSupport}.`,
         ),
-        text: `Payment confirmed for ${s(d.planName)} plan. Order ${s(d.orderId)}, Payment ${s(d.paymentId)}, Total ${s(d.totalAmount)}.`,
+        text: isRenewal
+          ? `Subscription renewed for ${s(d.planName)} plan.${d.validUntil ? ` Valid until ${s(d.validUntil)}.` : ""} Order ${s(d.orderId)}, Payment ${s(d.paymentId)}, Total ${s(d.totalAmount)}.`
+          : `Payment confirmed for ${s(d.planName)} plan. Order ${s(d.orderId)}, Payment ${s(d.paymentId)}, Total ${s(d.totalAmount)}.`,
       };
+    }
+    case "vendor_subscription_expiry_reminder": {
+      const vendorName = s(d.vendorName, "Partner");
+      const planName = s(d.planName, "Sheplates");
+      const expiryDate = s(d.expiryDate);
+      const remainingDays = Number(d.remainingDays ?? 3);
+      const remainingText = remainingDays === 3 ? "in 3 days" : remainingDays === 1 ? "in 1 day" : remainingDays <= 0 ? "today" : `in ${remainingDays} days`;
+      const renewalUrl = s(d.paymentLinkUrl);
+      const summaryRows = [
+        row("Current Plan", escapeHtml(planName)),
+        row("Subscription Expiry Date", escapeHtml(expiryDate)),
+        row("Remaining Days", escapeHtml(`${Math.max(0, remainingDays)} ${remainingDays === 1 ? "day" : "days"}`)),
+        row("Renewal Amount", escapeHtml(s(d.renewalAmountDisplay || rupees(d.renewalAmount)))),
+      ].join("");
+
+      return {
+        subject: "Upcoming Subscription Renewal – Sheplates",
+        html: layout(
+          "Upcoming Subscription Renewal – Sheplates",
+          p(`Dear ${escapeHtml(vendorName)},`) +
+            p(`Your Sheplates <b>${escapeHtml(planName)}</b> subscription is due to expire on <b>${escapeHtml(expiryDate)}</b>, ${escapeHtml(remainingText)}.`) +
+            table(summaryRows) +
+            p("Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services.") +
+            (renewalUrl ? button("Renew Subscription", renewalUrl) : "") +
+            p("Thank you for being a valued Sheplates partner.") +
+            p("Regards,<br><b>Team Sheplates</b>"),
+          `Questions? Write to ${BRAND.partnerSupport}.`,
+        ),
+        text: [
+          `Dear ${vendorName},`,
+          "",
+          `Your Sheplates ${planName} subscription is due to expire on ${expiryDate}, ${remainingText}.`,
+          `Current Plan: ${planName}`,
+          `Subscription Expiry Date: ${expiryDate}`,
+          `Remaining Days: ${Math.max(0, remainingDays)}`,
+          `Renewal Amount: ${s(d.renewalAmountDisplay || rupees(d.renewalAmount))}`,
+          "",
+          "Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services.",
+          ...(renewalUrl ? ["", `Renew Subscription: ${renewalUrl}`] : []),
+          "",
+          "Thank you for being a valued Sheplates partner.",
+          "",
+          "Regards,",
+          "Team Sheplates",
+        ].join("\n"),
+      };
+    }
   }
 }

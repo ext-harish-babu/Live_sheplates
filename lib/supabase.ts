@@ -49,6 +49,9 @@ export type LiveVendorRow = {
   legal_business_name?: string | null; trade_name?: string | null; vendor_type?: string | null; business_entity?: string | null;
   onboarding_status?: string | null; gst_registered?: boolean; admin_review_required?: boolean; admin_review_status?: string | null;
   activated_at?: string | null;
+  subscription_started_at?: string | null;
+  subscription_expires_at?: string | null;
+  subscription_renewed_at?: string | null;
   latitude: number | null; longitude: number | null; service_radius_km: number;
   delivery_enabled: boolean; pickup_enabled: boolean; store_open_today: boolean;
   verification_status: string; operational_status: string; marketplace_visible: boolean;
@@ -809,7 +812,11 @@ export async function loadConnectVendorsNearby(
 export async function loadLiveVendorWorkspace(vendorId: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const vendorPromise = supabase.from("vendors").select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
+  let vendorResult: { data: unknown; error: { message?: string; code?: string } | null } = await supabase.from("vendors").select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,subscription_started_at,subscription_expires_at,subscription_renewed_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
+  if (vendorResult.error && /subscription_/i.test(vendorResult.error.message || "")) {
+    vendorResult = await supabase.from("vendors").select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
+  }
+  const vendorPromise = Promise.resolve(vendorResult);
   const documentsPromise = supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   const outletsPromise = supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").eq("vendor_id", vendorId).order("created_at", { ascending: true });
   let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });

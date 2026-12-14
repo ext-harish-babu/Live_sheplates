@@ -50,6 +50,7 @@ import {
   VENDOR_LIFECYCLE_STAGES,
   VENDOR_TYPES,
   allowedBusinessEntitiesForVendorType,
+  calculatePlanBilling,
   defaultSupplyTypeForVendorType,
   formatLifecycleStage,
   isVendorActivatedForOperations,
@@ -87,6 +88,9 @@ import {
   isScheduledDowngradeDue,
   applyScheduledPlanDowngrade,
   isSameIstDay,
+  addBillingCycleMonth,
+  computeRemainingSubscriptionDays,
+  formatSubscriptionDateDisplay,
 } from "@/lib/plans";
 import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
 import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
@@ -275,6 +279,7 @@ export type Vendor = {
   id: string; ownerEmail: string; ownerName: string; businessName: string; category: string;
   legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
   onboardingStatus?: string; gstRegistered?: boolean; adminReviewRequired?: boolean; adminReviewStatus?: string; activatedAt?: string;
+  subscriptionStartedAt?: string; subscriptionExpiresAt?: string; subscriptionRenewedAt?: string;
   pendingCategory?: string;
   ownerRole?: string;
   phone?: string;
@@ -355,7 +360,7 @@ type Assignment = { id: string; orderId: string; staffId: string; assignedAt: st
 type RequirementItem = { id: string; name: string; quantity: number; unit: string; brand: string };
 type Requirement = { id: string; customerEmail: string; title: string; deliveryDate: string; closingDate?: string; sourceFileName?: string; items: RequirementItem[]; status: "Draft" | "Quoting" | "Quotes received" | "Awarded"; invitedVendorIds?: string[] };
 type Quote = { id: string; requirementId: string; vendorId: string; total: number; deliveryFee: number; note: string; status: "Submitted" | "Selected" | "Not selected" };
-type Notification = { id: string; recipient: string; recipientRole: Role; title: string; body: string; at: string; read: boolean; href?: string; entityType?: string | null; entityId?: string | null; type?: string };
+type Notification = { id: string; recipient: string; recipientRole: Role; title: string; body: string; at: string; read: boolean; href?: string; entityType?: string | null; entityId?: string | null; type?: string; kind?: string };
 type Cancellation = { id: string; orderId: string; customerEmail: string; reason: string; aiDecision: string; confidence: number; status: "Awaiting operations" | "Approved" | "Rejected" | "Refunded"; kind?: "cancellation" | "quality_complaint"; recommendedRefundAmount?: number; attachmentName?: string };
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
@@ -954,6 +959,9 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     adminReviewRequired: row.admin_review_required === true,
     adminReviewStatus: row.admin_review_status || undefined,
     activatedAt: row.activated_at || undefined,
+    subscriptionStartedAt: row.subscription_started_at || undefined,
+    subscriptionExpiresAt: row.subscription_expires_at || undefined,
+    subscriptionRenewedAt: row.subscription_renewed_at || undefined,
     pendingCategory: pendingCategoryDoc?.document_number ? String(pendingCategoryDoc.document_number) : undefined,
     address: row.address || row.locality,
     latitude: row.latitude === null ? undefined : Number(row.latitude), longitude: row.longitude === null ? undefined : Number(row.longitude),
@@ -1662,14 +1670,26 @@ export function SheplatesV3() {
             razorpay_signature: sig,
           }),
         });
+        const resJson = await res.json().catch(() => ({})) as { ok?: boolean; changeType?: string; subscriptionExpiresAt?: string | null };
         const cleanParams = new URLSearchParams(window.location.search);
         ["razorpay_payment_id", "razorpay_payment_link_id", "razorpay_payment_link_reference_id", "razorpay_payment_link_status", "razorpay_signature", "subscriptionPaymentRef", "paymentLinkId"].forEach((k) => cleanParams.delete(k));
         const nextUrl = `${window.location.pathname}${cleanParams.toString() ? `?${cleanParams.toString()}` : ""}`;
         window.history.replaceState({ page: active }, "", nextUrl);
         if (cancelled) return;
         if (res.ok) {
-          toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
-          if (session.role === "vendor") setActive("Verification");
+          if (resJson.changeType === "renewal") {
+            toast.success("Subscription renewed successfully! Your plan validity has been extended.");
+            if (resJson.subscriptionExpiresAt && session.vendorId) {
+              setState((s) => ({
+                ...s,
+                vendors: s.vendors.map((v) => v.id === session.vendorId ? { ...v, subscriptionExpiresAt: resJson.subscriptionExpiresAt || v.subscriptionExpiresAt, subscriptionRenewedAt: new Date().toISOString() } : v),
+              }));
+            }
+            if (session.role === "vendor") setActive("Dashboard");
+          } else {
+            toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+            if (session.role === "vendor") setActive("Verification");
+          }
         }
       } catch { /* ignore */ }
     })();
@@ -6599,6 +6619,65 @@ function FoodDropsManager({ vendor, state, setState }: { vendor: Vendor; state: 
 
 function VendorArea({ active, session, state, setState, shorts, onOpenVendorProfile, onNavigate }: { active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; shorts: ShortsApi; onOpenVendorProfile?: () => void; onNavigate?: (view: string) => void }) {
   const vendor = vendorFor(state, session)!;
+  const [subSummary, setSubSummary] = useState<{
+    planCode: string;
+    planName: string;
+    startedAt: string | null;
+    expiresAt: string | null;
+    expiryDateLabel: string | null;
+    remainingDays: number | null;
+    renewedAt: string | null;
+    baseInr: number;
+    gstPercent: number;
+    gstInr: number;
+    totalInr: number;
+    activeRenewalLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; total_amount_inr?: number } | null;
+    latestRenewalPaid?: { paid_at?: string; razorpay_payment_id?: string } | null;
+    reminderActive?: boolean;
+  } | null>(null);
+  const [renewBusy, setRenewBusy] = useState(false);
+  const [checkingRenewPay, setCheckingRenewPay] = useState(false);
+
+  const loadSubscriptionSummary = useCallback(async () => {
+    if (!vendor?.id || !isLiveSupabaseMode()) return;
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const res = await fetch("/api/vendor/onboarding-flow", { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const json = await res.json().catch(() => ({})) as { subscriptionSummary?: typeof subSummary };
+      if (json.subscriptionSummary) {
+        setSubSummary(json.subscriptionSummary);
+        if (json.subscriptionSummary.expiresAt) {
+          setState((s) => ({
+            ...s,
+            vendors: s.vendors.map((x) =>
+              x.id === vendor.id
+                ? {
+                    ...x,
+                    subscriptionStartedAt: json.subscriptionSummary?.startedAt || x.subscriptionStartedAt,
+                    subscriptionExpiresAt: json.subscriptionSummary?.expiresAt || x.subscriptionExpiresAt,
+                    subscriptionRenewedAt: json.subscriptionSummary?.renewedAt || x.subscriptionRenewedAt,
+                  }
+                : x,
+            ),
+          }));
+        }
+      }
+    } catch { /* ignore */ }
+  }, [setState, vendor?.id]);
+
+  useEffect(() => {
+    if (active !== "Dashboard") return;
+    void loadSubscriptionSummary();
+  }, [active, loadSubscriptionSummary]);
+
+  useEffect(() => {
+    if (active !== "Dashboard" || !subSummary?.activeRenewalLink || typeof window === "undefined") return;
+    const onFocus = () => { void loadSubscriptionSummary(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [active, subSummary?.activeRenewalLink, loadSubscriptionSummary]);
 
   useEffect(() => {
     if (!vendor?.scheduledPlanChange) return;
@@ -6681,6 +6760,120 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
 }
   const planNote: Record<string, string> = { Taster: "Food Drops and quotation requests need Crave, Thrive or Crown.", Crave: "Food Drops are on (up to 2/day). Upgrade to Thrive for 5/day or Crown for quotation requests.", Thrive: "Food Drops are on (up to 5/day). Upgrade to Crown to receive customer quotation requests.", Crown: "Food Drops (up to 15/day) and customer quotation requests are both on." };
 
+  const fallbackBilling = calculatePlanBilling(vendor.plan);
+  const effectiveExpiresAt = subSummary?.expiresAt ?? vendor.subscriptionExpiresAt ?? null;
+  const effectiveRemainingDays = subSummary?.remainingDays ?? computeRemainingSubscriptionDays(effectiveExpiresAt);
+  const effectiveExpiryLabel = subSummary?.expiryDateLabel ?? (effectiveExpiresAt ? formatSubscriptionDateDisplay(effectiveExpiresAt) : null);
+  const effectivePlanName = subSummary?.planName ?? vendor.plan;
+  const effectiveTotalInr = subSummary?.totalInr ?? fallbackBilling.totalInr;
+  const effectiveBaseInr = subSummary?.baseInr ?? fallbackBilling.baseInr;
+  const effectiveGstPercent = subSummary?.gstPercent ?? fallbackBilling.gstPercent;
+  const activeRenewalLink = subSummary?.activeRenewalLink || null;
+  const renewalUrgent = effectiveRemainingDays !== null && effectiveRemainingDays <= 3;
+
+  async function handleRenewSubscription() {
+    setRenewBusy(true);
+    try {
+      if (!isLiveSupabaseMode()) {
+        const base = effectiveExpiresAt && new Date(effectiveExpiresAt).getTime() > Date.now() ? new Date(effectiveExpiresAt) : new Date();
+        const nextExp = addBillingCycleMonth(base).toISOString();
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, subscriptionExpiresAt: nextExp, subscriptionRenewedAt: new Date().toISOString() } : x),
+          notifications: [
+            notice(vendor.ownerEmail, "vendor", `Subscription renewed — ${effectivePlanName}`, `Your ${effectivePlanName} subscription has been renewed and is valid until ${formatSubscriptionDateDisplay(nextExp)}.`, { entityType: "vendor_subscription", entityId: vendor.id, type: "vendor_subscription_renewed" }),
+            ...s.notifications,
+          ],
+          audit: [audit(session, "Renewed vendor subscription", `${vendor.businessName} · ${effectivePlanName} until ${formatSubscriptionDateDisplay(nextExp)}`), ...s.audit],
+        }));
+        toast.success(`Subscription renewed until ${formatSubscriptionDateDisplay(nextExp)}`);
+        return;
+      }
+
+      const token = await getAccessToken();
+      if (!token) throw new Error("Sign in again to renew your subscription.");
+
+      let targetLink = activeRenewalLink;
+      if (!targetLink?.payment_link_url) {
+        const res = await fetch("/api/vendor/onboarding-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ action: "create_renewal_link", vendorId: vendor.id, planCode: vendor.plan }),
+        });
+        const json = await res.json().catch(() => ({})) as { ok?: boolean; alreadyRenewed?: boolean; payment?: typeof activeRenewalLink; paymentLinkUrl?: string; error?: string; message?: string };
+        if (!res.ok) throw new Error(json.error || "Could not prepare renewal payment link.");
+        if (json.alreadyRenewed) {
+          toast.info(json.message || "Your subscription is already renewed for this billing cycle.");
+          await loadSubscriptionSummary();
+          return;
+        }
+        targetLink = json.payment || (json.paymentLinkUrl ? { payment_link_url: json.paymentLinkUrl } : null);
+        await loadSubscriptionSummary();
+      }
+
+      if (targetLink?.payment_link_url && !targetLink.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(targetLink.payment_link_url)) {
+        window.open(targetLink.payment_link_url, "_blank", "noopener,noreferrer");
+        toast.info("Opened Razorpay renewal payment link. Complete payment and click Check Payment Status.");
+        return;
+      }
+
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: targetLink?.payment_link_id || "",
+          razorpay_order_id: targetLink?.payment_link_id || "",
+          razorpay_payment_id: `pay_ren_${Date.now()}`,
+          razorpay_signature: "",
+        }),
+      });
+      const verifyJson = await verifyRes.json().catch(() => ({})) as { ok?: boolean; subscriptionExpiresAt?: string | null; error?: string };
+      if (!verifyRes.ok) throw new Error(verifyJson.error || "Renewal payment verification failed.");
+      toast.success("Subscription renewed successfully! Validity extended.");
+      await loadSubscriptionSummary();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not renew subscription"));
+    } finally {
+      setRenewBusy(false);
+    }
+  }
+
+  async function handleCheckRenewalStatus() {
+    if (!activeRenewalLink?.payment_link_id) {
+      await loadSubscriptionSummary();
+      return;
+    }
+    setCheckingRenewPay(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: activeRenewalLink.payment_link_id,
+          razorpay_order_id: activeRenewalLink.payment_link_id,
+          razorpay_payment_id: activeRenewalLink.payment_link_id.startsWith("plink_sim_") ? `pay_ren_${Date.now()}` : "",
+          razorpay_signature: "",
+        }),
+      });
+      const json = await verifyRes.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!verifyRes.ok) {
+        toast.info(json.error || "Renewal payment is still awaiting confirmation from Razorpay.");
+        await loadSubscriptionSummary();
+        return;
+      }
+      toast.success("Subscription renewed successfully! Validity extended.");
+      await loadSubscriptionSummary();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not check renewal payment status"));
+    } finally {
+      setCheckingRenewPay(false);
+    }
+  }
+
   return <div className="space-y-5">
     {vendor.scheduledPlanChange && (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 shadow-sm">
@@ -6722,7 +6915,74 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
         <div className="mt-4 flex h-44 items-end gap-2">{byDay.map((d, i) => <div key={d.key} className="flex h-full flex-1 flex-col items-center justify-end gap-2" title={`${d.label}: ${money(d.total)}`}><div className="w-full rounded-xl" style={{ height: `${Math.max(8, Math.round((d.total / maxDay) * 100))}%`, background: i === 6 ? "#155F65" : "#C5E3E4" }} /><span className="text-[11px] text-[#55656A]">{d.label}</span></div>)}</div></section>
       </div>
     <div className="grid gap-5 xl:grid-cols-[1.4fr_.9fr]">
-      <div className="rounded-3xl bg-[#155F65] p-5 text-white"><div className="flex items-center gap-3"><Crown className="size-9 shrink-0" /><div><div className="text-lg font-bold">You are on the {vendor.plan} plan</div><div className="text-xs font-medium">{planNote[vendor.plan] || ""}</div></div></div></div>
+      <div className={`rounded-3xl p-5 space-y-3 ${renewalUrgent ? "border border-amber-300 bg-[#FFF4CF] text-[#202827]" : "bg-[#155F65] text-white"}`} data-testid="vendor-subscription-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Crown className={`size-9 shrink-0 ${renewalUrgent ? "text-[#155F65]" : ""}`} />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-lg font-bold">You are on the {effectivePlanName} plan</div>
+                {effectiveRemainingDays !== null && (
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                    effectiveRemainingDays <= 0
+                      ? "bg-[#b42332] text-white"
+                      : effectiveRemainingDays <= 3
+                        ? "bg-amber-700 text-white"
+                        : "bg-white/20 text-white"
+                  }`}>
+                    {effectiveRemainingDays < 0
+                      ? "Expired"
+                      : effectiveRemainingDays === 0
+                        ? "Expires today"
+                        : `${effectiveRemainingDays} ${effectiveRemainingDays === 1 ? "day" : "days"} remaining`}
+                  </span>
+                )}
+              </div>
+              <div className={`text-xs font-medium ${renewalUrgent ? "text-[#55656A]" : "text-white/85"}`}>{planNote[vendor.plan] || ""}</div>
+            </div>
+          </div>
+          {effectiveExpiryLabel && (
+            <div className={`rounded-2xl px-3.5 py-2 text-xs ${renewalUrgent ? "bg-white border border-amber-200 text-[#202827]" : "bg-white/10 text-white"}`}>
+              <div>Expires on: <b>{effectiveExpiryLabel}</b></div>
+              <div>Renewal amount: <b>₹{effectiveTotalInr.toFixed(2)}</b> <span className="opacity-80">(₹{effectiveBaseInr.toFixed(0)} + {effectiveGstPercent}% GST)</span></div>
+            </div>
+          )}
+        </div>
+        {(renewalUrgent || Boolean(activeRenewalLink)) && (
+          <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 text-xs ${renewalUrgent ? "bg-white border border-amber-200 text-[#202827]" : "bg-white/10 text-white"}`}>
+            <div className="space-y-0.5">
+              <div className="font-black text-sm">Upcoming Subscription Renewal</div>
+              <p className="opacity-90">
+                Your Sheplates {effectivePlanName} subscription {effectiveRemainingDays !== null && effectiveRemainingDays <= 0 ? "requires immediate renewal" : `is due to expire on ${effectiveExpiryLabel || "soon"}`}. Kindly renew before expiry for uninterrupted access.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeRenewalLink?.payment_link_url && !activeRenewalLink.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(activeRenewalLink.payment_link_url) ? (
+                <a
+                  href={activeRenewalLink.payment_link_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#155F65] px-4 text-xs font-black text-white hover:bg-[#0F4A4F]"
+                >
+                  <CreditCard className="size-4" />
+                  Renew Subscription
+                </a>
+              ) : (
+                <Button type="button" size="sm" disabled={renewBusy} onClick={() => void handleRenewSubscription()} className="h-10 rounded-xl bg-[#155F65] px-4 font-black text-white hover:bg-[#0F4A4F]">
+                  <CreditCard className="size-4 mr-1.5" />
+                  {renewBusy ? "Preparing link…" : "Renew Subscription"}
+                </Button>
+              )}
+              {activeRenewalLink?.payment_link_id && (
+                <Button type="button" size="sm" variant="outline" disabled={checkingRenewPay} onClick={() => void handleCheckRenewalStatus()} className="h-10 rounded-xl bg-white text-[#155F65] border-[#155F65]">
+                  <RefreshCcw className={`size-3.5 mr-1.5 ${checkingRenewPay ? "animate-spin" : ""}`} />
+                  {checkingRenewPay ? "Checking…" : "Check Payment Status"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
       <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Low stock</h3>{lowStock.length ? <div className="mt-3 space-y-2">{lowStock.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 text-sm"><span className="min-w-0 truncate">{item.name}</span><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${item.stock <= 2 ? "bg-[#fdecef] text-[#b42332]" : "bg-[#fdecef] text-[#795900]"}`}>{item.stock} left</span></div>)}</div> : <p className="mt-3 text-sm text-[#55656A]">Every active product has healthy stock.</p>}</section>
       </div>
     {vendor.verification !== "Verified" && <div className="rounded-3xl bg-[#FFF4CF] p-4 text-sm text-[#795900]"><AlertTriangle className="mr-2 inline size-4" />Marketplace remains locked until Operations verifies your application and activates your account.</div>}
@@ -15113,6 +15373,14 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
           <Button type="button" size="sm" variant="outline" disabled={busyRequest === item.id} onClick={(e) => { e.stopPropagation(); void respondToFollowRequest(item, false); }} className="rounded-full font-black">Decline</Button>
       </div>
         )}
+      {session.role === "vendor" && (item.type === "vendor_subscription_renewal" || item.kind === "vendor_subscription_renewal" || item.title.includes("Upcoming Subscription Renewal")) && (
+        <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
+          <Button type="button" size="sm" onClick={(e) => { e.stopPropagation(); void handleNotificationClick(item); }} className="rounded-xl bg-[#155F65] text-xs font-black text-white hover:bg-[#0F4A4F]">
+            <CreditCard className="size-3.5 mr-1.5" />
+            Renew Subscription
+          </Button>
+        </div>
+      )}
       </div>
           );
 
