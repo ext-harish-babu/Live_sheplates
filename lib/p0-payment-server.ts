@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { calculatePlanBilling } from "./vendor-onboarding-config.ts";
 import { normalizeIndianMobile } from "./vendor-compliance.ts";
+import { isPaymentLinkExpired } from "./payment-link-expiry.ts";
 
 export type P0PaymentStatus = "awaiting_payment" | "payment_link_sent" | "paid" | "failed";
 
@@ -210,6 +211,15 @@ export async function confirmP0VendorPayment(
   if (row.status === "expired" || row.status === "cancelled") {
     return { ok: false, reason: `payment_${String(row.status)}`, vendorId };
   }
+  if (row.expires_at && isPaymentLinkExpired(String(row.expires_at), String(row.status || ""))) {
+    await markP0VendorPaymentFailed(admin, {
+      paymentLinkId: row.payment_link_id ? String(row.payment_link_id) : undefined,
+      paymentReference: row.payment_reference ? String(row.payment_reference) : undefined,
+      status: "expired",
+      reason: "Payment link expired after 48 hours",
+    });
+    return { ok: false, reason: "payment_expired", vendorId };
+  }
   if (input.amountPaise && Number(input.amountPaise) !== Number(row.amount_paise)) {
     return { ok: false, reason: "amount_mismatch", vendorId };
   }
@@ -374,6 +384,16 @@ export async function reconcilePendingP0Links(admin: SupabaseClient, vendorIds: 
 
   for (const row of pendingRows) {
     const linkId = String(row.payment_link_id || "");
+    if (isPaymentLinkExpired(row.expires_at ? String(row.expires_at) : null, String(row.status || ""))) {
+      const expired = await markP0VendorPaymentFailed(admin, {
+        paymentLinkId: linkId || undefined,
+        paymentReference: row.payment_reference ? String(row.payment_reference) : undefined,
+        status: "expired",
+        reason: "Payment link expired after 48 hours",
+      });
+      if (expired.ok) changed = true;
+      continue;
+    }
     if (!linkId || linkId.startsWith("plink_sim_")) continue;
     const pl = await fetchRazorpayPaymentLink(linkId);
     if (!pl) continue;

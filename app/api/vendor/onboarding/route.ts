@@ -8,10 +8,13 @@ import {
 } from "@/lib/vendor-onboarding-config";
 import { normalizePlanCode } from "@/lib/plans";
 import {
+  EMPTY_COMPLIANCE_FIELDS,
   GSTIN_PATTERN,
   emailFieldProblem,
+  getComplianceDocProblems,
   maskAadhaarForStorage,
   phoneFieldProblem,
+  shouldShowAddressProofRef,
   validateGstPanConsistency,
 } from "@/lib/vendor-compliance";
 import { validateStorageDocumentWithAi } from "@/lib/document-validation-server";
@@ -228,6 +231,34 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
+
+      if (String(doc.documentType) === "address_proof") {
+        const meta = (doc.metadata as Record<string, unknown>) || {};
+        const proofType = typeof meta.proofType === "string" ? meta.proofType : EMPTY_COMPLIANCE_FIELDS.addressProofType;
+        if (shouldShowAddressProofRef(premisesOwnership || undefined, proofType)) {
+          const docNum = doc.documentNumber ? String(doc.documentNumber) : "";
+          const addrProblems = getComplianceDocProblems(
+            "address_proof",
+            { ...EMPTY_COMPLIANCE_FIELDS, addressProofType: proofType, addressProofRef: docNum },
+            true,
+            { premisesOwnership: premisesOwnership || undefined }
+          );
+          if (addrProblems.length) {
+            return NextResponse.json({ error: addrProblems[0] }, { status: 400 });
+          }
+        }
+      }
+    }
+
+    if (body.vendorType && rawDocuments.length > 0 && premisesOwnership === "Rented / Leased") {
+      const hasRentAgreement = rawDocuments.some((d) => String(d.documentType) === "address_proof");
+      const hasSupportingProof = rawDocuments.some((d) => String(d.documentType) === "premises_supporting_proof");
+      if (!hasRentAgreement) {
+        return NextResponse.json({ error: "Rent / Lease Agreement PDF is mandatory for rented or leased premises." }, { status: 400 });
+      }
+      if (!hasSupportingProof) {
+        return NextResponse.json({ error: "Supporting Premises Ownership Proof PDF is mandatory for rented or leased premises." }, { status: 400 });
+      }
     }
 
     if (!businessName || !category || !address || !fssaiNumber || !expiryDate) {
@@ -439,7 +470,8 @@ export async function POST(request: Request) {
       if (docType === "food_certificate") fssaiInserted = true;
       const meta = (doc.metadata as Record<string, unknown>) || {};
       const isAadhaarDoc = meta.idType === "Aadhaar Card" || meta.proofType === "Aadhaar Card" || meta.maskedAadhaar === true;
-      const rawDocNum = doc.documentNumber ? String(doc.documentNumber).trim() : null;
+      const hideAddressRef = docType === "address_proof" && !shouldShowAddressProofRef(premisesOwnership || undefined, typeof meta.proofType === "string" ? meta.proofType : undefined);
+      const rawDocNum = hideAddressRef ? null : (doc.documentNumber ? String(doc.documentNumber).trim() : null);
       const safeDocNum = rawDocNum && isAadhaarDoc ? maskAadhaarForStorage(rawDocNum) : rawDocNum;
       const sp = String(doc.storagePath || "pending-upload");
       const aiVal = validationByKey.get(sp);

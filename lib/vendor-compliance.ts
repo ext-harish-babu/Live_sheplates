@@ -486,10 +486,15 @@ export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A
 export const AADHAAR_PATTERN = /^\d{12}$/;
 
 /** Format and required-field checks for an individual compliance document. */
+export function shouldShowAddressProofRef(premisesOwnership?: string, _addressProofType?: string): boolean {
+  return premisesOwnership !== "Rented / Leased";
+}
+
 export function getComplianceDocProblems(
   key: OptionalComplianceKey,
   fields: ComplianceFields,
-  hasFile = false
+  hasFile = false,
+  context?: ComplianceRequirementContext,
 ): string[] {
   const problems: string[] = [];
 
@@ -525,6 +530,9 @@ export function getComplianceDocProblems(
       break;
     }
     case "address_proof": {
+      if (!shouldShowAddressProofRef(context?.premisesOwnership, fields.addressProofType)) {
+        break;
+      }
       const ref = fields.addressProofRef.trim();
       const clean = ref.replace(/\s+/g, "");
       const type = fields.addressProofType;
@@ -647,7 +655,7 @@ export function complianceFieldProblems(
   const problems: string[] = [];
   for (const doc of getComplianceDocSpecs(context)) {
     const hasFile = Boolean(files?.[doc.key]);
-    problems.push(...getComplianceDocProblems(doc.key, fields, hasFile));
+    problems.push(...getComplianceDocProblems(doc.key, fields, hasFile, context));
   }
   // the GST certificate (business_details) sits under the GST question, not in the list above
   if (files?.business_details || fields.businessRegNumber.trim()) problems.push(...getComplianceDocProblems("business_details", fields, Boolean(files?.business_details)));
@@ -710,7 +718,11 @@ export function requiredComplianceProblems(
 }
 
 /** What is stored as the document's number and extra details, per document. Returns nothing the vendor did not type. */
-export function documentEntry(key: OptionalComplianceKey, fields: ComplianceFields): { documentNumber?: string; metadata?: Record<string, unknown>; title: string } {
+export function documentEntry(
+  key: OptionalComplianceKey,
+  fields: ComplianceFields,
+  context?: ComplianceRequirementContext,
+): { documentNumber?: string; metadata?: Record<string, unknown>; title: string } {
   const clean = (value: string) => value.trim() || undefined;
   switch (key) {
     case "pan": return { title: "PAN Card", documentNumber: clean(fields.panNumber.toUpperCase()) };
@@ -726,15 +738,23 @@ export function documentEntry(key: OptionalComplianceKey, fields: ComplianceFiel
       };
     }
     case "address_proof": {
-      const isAadhaar = fields.addressProofType === "Aadhaar Card";
-      const storedNum = isAadhaar && fields.addressProofRef.trim()
-        ? maskAadhaarForStorage(fields.addressProofRef)
-        : clean(fields.addressProofRef);
+      const showRef = shouldShowAddressProofRef(context?.premisesOwnership, fields.addressProofType);
+      const effectiveType = context?.premisesOwnership === "Rented / Leased"
+        && !(RENTED_ADDRESS_PROOF_TYPES as readonly string[]).includes(fields.addressProofType)
+        && fields.addressProofType !== "GST Registration Certificate"
+        ? RENTED_ADDRESS_PROOF_TYPES[0]
+        : fields.addressProofType;
+      const isAadhaar = showRef && effectiveType === "Aadhaar Card";
+      const storedNum = !showRef
+        ? undefined
+        : isAadhaar && fields.addressProofRef.trim()
+          ? maskAadhaarForStorage(fields.addressProofRef)
+          : clean(fields.addressProofRef);
       return {
-        title: `Address Proof (${fields.addressProofType})`,
+        title: `Address Proof (${effectiveType})`,
         documentNumber: storedNum,
         metadata: {
-          proofType: fields.addressProofType,
+          proofType: effectiveType,
           nameOnDoc: clean(fields.premisesOwnerName || "") ?? null,
           relationToVendor: clean(fields.premisesOwnerRelation || "") ?? null,
           ...(isAadhaar ? { maskedAadhaar: true } : {}),

@@ -292,3 +292,55 @@ test("Custom Inspect Document preview modal avoids browser PDF toolbars and Open
   assert.match(signingUi, /<DocumentPreviewModal\s+doc=\{previewDoc\}/);
 });
 
+test("Rented / Leased premises hides Consumer / CA Number and skips its mandatory validation while retaining agreement & supporting proof", async () => {
+  const c = await load("lib/vendor-compliance.ts");
+
+  assert.equal(c.shouldShowAddressProofRef("Rented / Leased", "Rent Agreement"), false);
+  assert.equal(c.shouldShowAddressProofRef("Rented / Leased", "Electricity Bill"), false);
+  assert.equal(c.shouldShowAddressProofRef("Owned", "Electricity Bill"), true);
+  assert.equal(c.shouldShowAddressProofRef("Other / Third-party or Shared Premises", "Occupancy Agreement"), true);
+
+  // Rented / Leased: no Consumer / CA Number or reference validation even when PDF is attached
+  assert.deepEqual(
+    c.getComplianceDocProblems(
+      "address_proof",
+      { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: "Electricity Bill", addressProofRef: "" },
+      true,
+      { premisesOwnership: "Rented / Leased" },
+    ),
+    [],
+  );
+
+  // Owned: Consumer / CA Number remains mandatory when Electricity Bill PDF is attached
+  const ownedProblems = c.getComplianceDocProblems(
+    "address_proof",
+    { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: "Electricity Bill", addressProofRef: "" },
+    true,
+    { premisesOwnership: "Owned" },
+  );
+  assert.ok(ownedProblems.some((m) => /consumer number/i.test(m)));
+
+  // Rented / Leased still requires Rent / Lease Agreement PDF and Supporting Premises Proof PDF
+  const rentedMissing = c.requiredComplianceProblems(
+    {},
+    c.EMPTY_COMPLIANCE_FIELDS,
+    { businessEntity: "Individual", premisesOwnership: "Rented / Leased" },
+  );
+  assert.ok(rentedMissing.some((m) => m.key === "address_proof"));
+  assert.ok(rentedMissing.some((m) => m.key === "premises_supporting_proof"));
+
+  // documentEntry omits documentNumber and records Rent Agreement for Rented / Leased
+  const rentedEntry = c.documentEntry(
+    "address_proof",
+    { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: "Electricity Bill", addressProofRef: "CA-99999" },
+    { premisesOwnership: "Rented / Leased" },
+  );
+  assert.equal(rentedEntry.documentNumber, undefined);
+  assert.equal(rentedEntry.metadata?.proofType, "Rent Agreement");
+
+  // UI hides addressproof-ref-input via shouldShowAddressProofRef, and backend route checks it too
+  const complianceUi = read("components/vendor-compliance.tsx");
+  assert.match(complianceUi, /showAddressProofRef\s*&&\s*\(/);
+  const onboardingRoute = read("app/api/vendor/onboarding/route.ts");
+  assert.match(onboardingRoute, /shouldShowAddressProofRef/);
+});

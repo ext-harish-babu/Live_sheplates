@@ -22,6 +22,11 @@ import {
   verifyRazorpayCheckoutSignature,
   verifyRazorpayPaymentLinkSignature,
 } from "@/lib/vendor-subscription-server";
+import {
+  computePaymentLinkExpiry,
+  formatPaymentLinkExpiryIst,
+  isPaymentLinkExpired,
+} from "@/lib/payment-link-expiry";
 import { staffGuard } from "@/lib/staff-guard";
 import { canRoleInspectAgreement, sanitizeDocumentRowForRole } from "@/lib/document-privacy";
 import { getTransport } from "@/lib/email/transport";
@@ -85,18 +90,44 @@ async function reconcilePendingRazorpayLinks(
   admin: NonNullable<Awaited<ReturnType<typeof getAuthContext>>>["admin"],
   rows: Array<Record<string, unknown>>,
 ): Promise<boolean> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  let changed = false;
+
+  // Automatically mark any unpaid payment links as expired once their 48-hour validity window elapses.
+  const locallyExpired = rows.filter(
+    (r) =>
+      (r.status === "pending" || r.status === "created") &&
+      isPaymentLinkExpired(r.expires_at ? String(r.expires_at) : null, String(r.status || ""), nowMs),
+  );
+  for (const row of locallyExpired) {
+    await admin
+      .from("vendor_subscription_payments")
+      .update({ status: "expired", updated_at: nowIso })
+      .eq("id", String(row.id))
+      .in("status", ["created", "pending"]);
+    if (row.vendor_id) {
+      await admin
+        .from("vendors")
+        .update({ onboarding_status: "verified_awaiting_payment", updated_at: nowIso })
+        .eq("id", String(row.vendor_id))
+        .eq("onboarding_status", "payment_link_sent");
+    }
+    changed = true;
+  }
+
   const pendingRealLinks = rows
     .filter(
       (r) =>
         (r.status === "pending" || r.status === "created") &&
+        !isPaymentLinkExpired(r.expires_at ? String(r.expires_at) : null, String(r.status || ""), nowMs) &&
         typeof r.payment_link_id === "string" &&
         r.payment_link_id.startsWith("plink_") &&
         !r.payment_link_id.startsWith("plink_sim_"),
     )
     .slice(0, 10);
 
-  if (!pendingRealLinks.length) return false;
-  let changed = false;
+  if (!pendingRealLinks.length) return changed;
 
   for (const row of pendingRealLinks) {
     const linkId = String(row.payment_link_id);
@@ -672,7 +703,7 @@ export async function POST(request: Request) {
     const planCode = normalizePlanCode(String(body.planCode || (planEmbed as { code?: string } | undefined)?.code || "crave"));
     const billing = calculatePlanBilling(planCode);
     const paymentReference = `SHP-SUB-${vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
-    const expiresAt = new Date(Date.now() + 7 * 86_400_000);
+    const expiresAt = computePaymentLinkExpiry(new Date(nowIso).getTime());
 
     const [{ data: ownerProfile }, ownerAuth, { data: compProf }] = await Promise.all([
       vRec.owner_id ? ctx.admin.from("profiles").select("full_name,phone").eq("id", vRec.owner_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -741,27 +772,30 @@ export async function POST(request: Request) {
     await ctx.admin.from("vendors").update({ onboarding_status: "payment_link_sent", updated_at: nowIso }).eq("id", vendorId);
     if (vRec.owner_id) {
       await ctx.admin.from("vendor_onboarding_drafts").update({ onboarding_status: "payment_link_sent", updated_at: nowIso }).eq("user_id", vRec.owner_id);
+      const expiresAtFormatted = formatPaymentLinkExpiryIst(expiresAt.toISOString());
       await ctx.admin.from("notifications").insert({
         recipient_id: vRec.owner_id,
         kind: "vendor_payment_link",
         title: "Subscription payment link ready",
-        body: `Your documents are verified! Pay ₹${billing.totalInr.toFixed(2)} for the ${billing.planName} plan using your subscription payment link (Ref: ${paymentReference}).`,
+        body: `Your documents are verified! Pay ₹${billing.totalInr.toFixed(2)} for the ${billing.planName} plan using your subscription payment link (Ref: ${paymentReference}). Valid until ${expiresAtFormatted}.`,
         entity_type: "vendor",
         entity_id: vendorId,
       });
       if (customerEmail) {
         await enqueueEmail(ctx.admin, {
           to: customerEmail,
-          template: "vendor_subscription_receipt",
+          template: "vendor_payment_link",
           dedupeKey: `vendor_payment_link:${paymentReference}`,
           data: {
-            planName: `${billing.planName} (Payment Link: ${link.shortUrl})`,
+            vendorName: String(vRec.name || customerName),
+            planName: billing.planName,
             orderId: paymentReference,
             paymentId: link.id,
             baseAmount: `₹${billing.baseInr.toFixed(2)}`,
             gstAmount: `₹${billing.gstInr.toFixed(2)} (${billing.gstPercent}%)`,
             totalAmount: `₹${billing.totalInr.toFixed(2)}`,
-            paidAt: "Payment Pending",
+            expiresAt: expiresAtFormatted,
+            paymentLinkUrl: link.shortUrl,
           },
         }).catch(() => null);
       }

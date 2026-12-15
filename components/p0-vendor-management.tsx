@@ -7,6 +7,7 @@ import { getAccessToken, normalizeWhatsAppNumber, uploadLiveCertificate } from "
 import { emailFieldProblem, fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
 import { requestDocumentValidation } from "@/lib/document-validation";
 import { DocumentValidationBadge, type DocumentValidationEntry } from "@/components/document-validation-badge";
+import { formatPaymentLinkExpiryIst, isPaymentLinkExpired } from "@/lib/payment-link-expiry";
 import { P0VendorLocationPicker } from "@/components/p0-vendor-location-picker";
 import { ComplianceDocumentList } from "@/components/vendor-compliance";
 import { Button } from "@/components/ui/button";
@@ -131,6 +132,8 @@ type P0Vendor = {
   p0_payment_id?: string | null;
   p0_payment_amount_inr?: number | null;
   p0_payment_sent_at?: string | null;
+  p0_payment_expires_at?: string | null;
+  p0_payment_link_status?: string | null;
   p0_paid_at?: string | null;
   p0_payment_failure_reason?: string | null;
   p0_activated_at?: string | null;
@@ -1294,30 +1297,52 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                       Failure reason: {vendor.p0_payment_failure_reason}
                     </p>
                   )}
-                  {(vendor.p0_payment_link_url || recentLink) && paymentStatus !== "paid" && (
-                    <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 text-[11px] text-sky-900">
-                      <div className="font-semibold">Payment link generated for {vendor.p0_business_email || "vendor"}</div>
-                      {recentLink?.landingUrl && (
+                  {(vendor.p0_payment_link_url || recentLink) && paymentStatus !== "paid" && (() => {
+                    const linkExpired = isPaymentLinkExpired(vendor.p0_payment_expires_at, vendor.p0_payment_link_status)
+                      || (paymentStatus === "failed" && /expired/i.test(String(vendor.p0_payment_failure_reason || "")));
+                    const expiresLabel = formatPaymentLinkExpiryIst(vendor.p0_payment_expires_at);
+                    return (
+                    <div className={`rounded-xl border p-2.5 text-[11px] ${linkExpired ? "border-red-200 bg-red-50 text-red-900" : "border-sky-200 bg-sky-50 text-sky-900"}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          {linkExpired ? `Expired payment link for ${vendor.p0_business_email || "vendor"}` : `Payment link generated for ${vendor.p0_business_email || "vendor"}`}
+                        </span>
+                        {linkExpired && (
+                          <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold uppercase text-red-800">
+                            Expired
+                          </span>
+                        )}
+                      </div>
+                      {expiresLabel && (
+                        <div className="mt-1">
+                          <span className="font-semibold">{linkExpired ? "Expired at: " : "Valid until (48 hrs): "}</span>
+                          <b>{expiresLabel}</b>
+                        </div>
+                      )}
+                      {!linkExpired && recentLink?.landingUrl && (
                         <div className="mt-1 break-all">
                           <span className="font-semibold">Vendor Pay Page: </span>{recentLink.landingUrl}
                         </div>
                       )}
-                      {vendor.p0_payment_link_url && (
+                      {!linkExpired && vendor.p0_payment_link_url && (
                         <div className="mt-1 break-all">
                           <span className="font-semibold">Razorpay URL: </span>{vendor.p0_payment_link_url}
                         </div>
                       )}
-                      <div className="mt-1.5 flex flex-wrap gap-3">
-                        <button
-                          type="button"
-                          onClick={() => void navigator.clipboard.writeText(recentLink?.landingUrl || vendor.p0_payment_link_url || "")}
-                          className="font-black underline"
-                        >
-                          Copy payment link
-                        </button>
-                      </div>
+                      {!linkExpired && (
+                        <div className="mt-1.5 flex flex-wrap gap-3">
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard.writeText(recentLink?.landingUrl || vendor.p0_payment_link_url || "")}
+                            className="font-black underline"
+                          >
+                            Copy payment link
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
+                    );
+                  })()}
                   {paymentStatus === "paid" && (
                     <p className="font-semibold text-[#21683b]">
                       Payment confirmed{vendor.p0_payment_id ? ` (${vendor.p0_payment_id})` : ""}. Ready for final activation.
@@ -1344,7 +1369,11 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                             onClick={() => void sendPaymentLink(vendor)}
                             className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
                           >
-                            {paymentStatus === "payment_link_sent" || paymentStatus === "failed" ? "Resend Payment Link" : "Send Payment Link"}
+                            {paymentStatus === "failed" && /expired/i.test(String(vendor.p0_payment_failure_reason || ""))
+                              ? "Generate & Resend Payment Link"
+                              : paymentStatus === "payment_link_sent" || paymentStatus === "failed"
+                                ? "Resend Payment Link"
+                                : "Send Payment Link"}
                           </button>
                         </>
                       )}
