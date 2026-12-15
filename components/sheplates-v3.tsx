@@ -59,6 +59,7 @@ import {
   type GstSupplyType,
 } from "@/lib/vendor-onboarding-config";
 import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, parseGstRateInput, readCatalogueText, rowProblems, validateProductGstFields, type CatalogueDraftRow } from "@/lib/catalogue-import";
+import { enrichCatalogueItemsWithHsn, lookupHsnDirectory, searchHsnDirectory, type HsnDirectoryEntry } from "@/lib/hsn-directory";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -12227,7 +12228,7 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
 }
 
 
-type BulkCatalogDraft = { id: string; name: string; category: string; pack: string; price: number; stock: number; foodType?: FoodType; description?: string; hsnCode?: string; gstRate?: number | null; imageUrl?: string; generating?: boolean; error?: string };
+type BulkCatalogDraft = { id: string; name: string; category: string; pack: string; price: number; stock: number; foodType?: FoodType; description?: string; hsnCode?: string; gstRate?: number | null; hsnManuallyEdited?: boolean; hsnLookupNote?: string; imageUrl?: string; generating?: boolean; error?: string };
 const bulkCatalogGridClass = "lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.8fr)_minmax(0,.65fr)_minmax(0,.45fr)_minmax(0,.45fr)_minmax(0,.55fr)_minmax(0,.45fr)_minmax(0,.7fr)_6rem]";
 const BULK_FILE_LIMIT = 2 * 1024 * 1024;
 function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { open: boolean; close: () => void; vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
@@ -12240,8 +12241,24 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
   const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
   const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   const defaultCategory = vendor.category in unitsByCategory ? vendor.category : "Groceries";
-  const patch = (rowId: string, change: Partial<BulkCatalogDraft>) => setRows((current) => current.map((item) => item.id === rowId ? { ...item, ...change, error: undefined } : item));
-  const toDraft = (item: CatalogueDraftRow): BulkCatalogDraft => ({ id: id("BULK"), name: item.name, category: item.category, pack: item.pack, price: item.price, stock: item.stock, foodType: item.foodType, description: item.description, hsnCode: item.hsnCode, gstRate: item.gstRate ?? null });
+  const patch = (rowId: string, change: Partial<BulkCatalogDraft>) => setRows((current) => current.map((item) => {
+    if (item.id !== rowId) return item;
+    const next = { ...item, ...change, error: undefined };
+    const touchedIdentity = "name" in change || "category" in change;
+    if (touchedIdentity && !next.hsnManuallyEdited) {
+      const lookup = lookupHsnDirectory({ vendorType: vendor.vendorType, category: next.category, productName: next.name, description: next.description });
+      if (lookup.status === "matched" && lookup.hsnCode) {
+        next.hsnCode = lookup.hsnCode;
+        if (lookup.gstRate !== null) next.gstRate = lookup.gstRate;
+      } else {
+        next.hsnCode = "";
+        next.gstRate = null;
+      }
+      next.hsnLookupNote = lookup.reason;
+    }
+    return next;
+  }));
+  const toDraft = (item: CatalogueDraftRow & { hsnSource?: string; hsnLookupReason?: string }): BulkCatalogDraft => ({ id: id("BULK"), name: item.name, category: item.category, pack: item.pack, price: item.price, stock: item.stock, foodType: item.foodType, description: item.description, hsnCode: item.hsnCode, gstRate: item.gstRate ?? null, hsnManuallyEdited: item.hsnSource === "manual", hsnLookupNote: item.hsnLookupReason });
 
   async function fileToText(file: File): Promise<string> {
     if (/\.(xlsx|xlsm|xls)$/i.test(file.name)) {
@@ -12287,13 +12304,13 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
             method: "POST",
             signal: controller.signal,
             headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            body: JSON.stringify({ imageDataUrl, fileName: file.name, defaultCategory }),
+            body: JSON.stringify({ imageDataUrl, fileName: file.name, defaultCategory, vendorType: vendor.vendorType }),
           }).finally(() => window.clearTimeout(timer));
-          const json = await response.json().catch(() => ({})) as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
+          const json = await response.json().catch(() => ({})) as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null; hsnSource?: string; hsnLookupReason?: string }>; error?: string };
           if (!response.ok) return toast.error(json.error || "Could not read products from that handwritten document.");
           list = (json.items || [])
             .map((item) => {
-              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null };
+              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null, hsnSource: item.hsnSource, hsnLookupReason: item.hsnLookupReason };
               return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow;
             })
             .filter((item) => item.name)
@@ -12304,7 +12321,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
       if (!text.trim()) return toast.error(`"${file.name}" contains no readable data. Please upload a valid product list file (Excel or CSV).`);
       const reading = readCatalogueText(text, { categories: categoryNames, defaultCategory });
       if (!reading.rows.length) return toast.error("No products were found in that file. Use a header row like Name, Category, Pack, Price, Stock, or download the template.");
-          list = reading.rows;
+          list = enrichCatalogueItemsWithHsn(reading.rows, { vendorType: vendor.vendorType, defaultCategory }).map((row) => ({ ...row, problems: rowProblems(row, { gstRegistered: isVendorGstRegistered }) }));
           readingSkipped = reading.skipped;
           readingTruncated = reading.truncated;
       // A list that has no header and no prices is just names; the smart reader may tidy it. Anything it cannot do falls back to what we read.
@@ -12312,9 +12329,9 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
       try {
       const token = await getAccessToken();
           const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), 20000);
-          const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory }) }).finally(() => window.clearTimeout(timer));
-          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
-          if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null }; return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow; }).filter((item) => item.name);
+          const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory, vendorType: vendor.vendorType }) }).finally(() => window.clearTimeout(timer));
+          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null; hsnSource?: string; hsnLookupReason?: string }>; error?: string };
+          if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null, hsnSource: item.hsnSource, hsnLookupReason: item.hsnLookupReason }; return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow; }).filter((item) => item.name);
         } catch { /* keep the rows read directly from the file */ }
 }
         }
@@ -12407,7 +12424,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
         <div className="min-w-0">Product name</div><div className="min-w-0">Category</div><div className="min-w-0">Pack size</div><div className="min-w-0">Price (₹)</div><div className="min-w-0">Stock</div><div className="min-w-0">HSN Code{isVendorGstRegistered ? " *" : ""}</div><div className="min-w-0">GST %{isVendorGstRegistered ? " *" : ""}</div><div className="min-w-0">Food type</div><div className="w-24" aria-hidden="true" />
       </div>
       {rows.map((row, index) => {
-        const problems = rowProblems(row, { gstRegistered: isVendorGstRegistered }); return <div key={row.id} data-testid="bulk-row" className={`surface-card grid gap-3 rounded-3xl p-4 ${bulkCatalogGridClass} ${row.error ? "ring-2 ring-red-300" : ""}`}><input aria-label={`Product name, row ${index + 1}`} maxLength={60} value={row.name} onChange={(e) => patch(row.id, { name: e.target.value.slice(0, 60) })} className={`${inputClass} min-w-0`} placeholder="Product" /><Select value={row.category} onValueChange={(value) => patch(row.id, { category: value })}><SelectTrigger aria-label={`Category, row ${index + 1}`} className="min-w-0"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><input aria-label={`Pack size, row ${index + 1}`} value={row.pack} onChange={(e) => patch(row.id, { pack: e.target.value })} className={`${inputClass} min-w-0`} placeholder="Pack" /><input aria-label={`Price, row ${index + 1}`} type="number" min="0" value={row.price || ""} onChange={(e) => patch(row.id, { price: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.price > 0 ? "" : "border-amber-400"}`} placeholder="₹" /><input aria-label={`Stock, row ${index + 1}`} type="number" min="1" value={row.stock || ""} onChange={(e) => patch(row.id, { stock: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.stock > 0 ? "" : "border-amber-400"}`} placeholder="Stock" /><input aria-label={`HSN Code, row ${index + 1}`} value={row.hsnCode || ""} onChange={(e) => patch(row.id, { hsnCode: e.target.value.replace(/\D/g, "").slice(0, 8) })} className={`${inputClass} min-w-0 font-mono`} placeholder={isVendorGstRegistered ? "HSN *" : "HSN opt."} /><input aria-label={`GST Rate (%), row ${index + 1}`} type="number" min="0" max="100" step="0.5" value={row.gstRate ?? ""} onChange={(e) => { const p = parseGstRateInput(e.target.value); patch(row.id, { gstRate: p.error ? null : p.value }); }} className={`${inputClass} min-w-0`} placeholder={isVendorGstRegistered ? "GST% *" : "Opt."} />
+        const problems = rowProblems(row, { gstRegistered: isVendorGstRegistered }); return <div key={row.id} data-testid="bulk-row" className={`surface-card grid gap-3 rounded-3xl p-4 ${bulkCatalogGridClass} ${row.error ? "ring-2 ring-red-300" : ""}`}><input aria-label={`Product name, row ${index + 1}`} maxLength={60} value={row.name} onChange={(e) => patch(row.id, { name: e.target.value.slice(0, 60) })} className={`${inputClass} min-w-0`} placeholder="Product" /><Select value={row.category} onValueChange={(value) => patch(row.id, { category: value })}><SelectTrigger aria-label={`Category, row ${index + 1}`} className="min-w-0"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><input aria-label={`Pack size, row ${index + 1}`} value={row.pack} onChange={(e) => patch(row.id, { pack: e.target.value })} className={`${inputClass} min-w-0`} placeholder="Pack" /><input aria-label={`Price, row ${index + 1}`} type="number" min="0" value={row.price || ""} onChange={(e) => patch(row.id, { price: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.price > 0 ? "" : "border-amber-400"}`} placeholder="₹" /><input aria-label={`Stock, row ${index + 1}`} type="number" min="1" value={row.stock || ""} onChange={(e) => patch(row.id, { stock: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.stock > 0 ? "" : "border-amber-400"}`} placeholder="Stock" /><input aria-label={`HSN Code, row ${index + 1}`} value={row.hsnCode || ""} title={row.hsnLookupNote || undefined} onChange={(e) => patch(row.id, { hsnManuallyEdited: true, hsnCode: e.target.value.replace(/\D/g, "").slice(0, 8) })} className={`${inputClass} min-w-0 font-mono ${isVendorGstRegistered && !row.hsnCode ? "border-amber-400" : ""}`} placeholder={isVendorGstRegistered ? "HSN *" : "HSN opt."} /><input aria-label={`GST Rate (%), row ${index + 1}`} type="number" min="0" max="100" step="0.5" value={row.gstRate ?? ""} onChange={(e) => { const p = parseGstRateInput(e.target.value); patch(row.id, { hsnManuallyEdited: true, gstRate: p.error ? null : p.value }); }} className={`${inputClass} min-w-0 ${isVendorGstRegistered && row.gstRate == null ? "border-amber-400" : ""}`} placeholder={isVendorGstRegistered ? "GST% *" : "Opt."} />
           <select aria-label={`Food type, row ${index + 1}`} value={row.foodType ?? ""} onChange={(e) => patch(row.id, { foodType: normalizeFoodType(e.target.value) })} className={`${inputClass} min-w-0`}><option value="">Not set</option>{FOOD_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select>
           <div className="flex w-24 gap-2"><button type="button" onClick={() => void generateImage(row)} className="grid size-11 place-items-center rounded-xl border" title="Create optional image" aria-label={`Create image, row ${index + 1}`}>{row.generating ? <RefreshCcw className="size-4 animate-spin" /> : row.imageUrl ? <img src={row.imageUrl} alt="" className="size-9 rounded-lg object-cover" /> : <Sparkles className="size-4" />}</button><button type="button" onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))} className="grid size-11 place-items-center rounded-xl border text-red-600" aria-label={`Remove row ${index + 1}`}><Trash2 className="size-4" /></button></div>
           {(row.error || problems.length > 0) && <p className={`text-xs font-bold lg:col-span-full ${row.error ? "text-red-700" : "text-amber-800"}`}>{row.error || problems.join(" · ")}</p>}
@@ -12442,6 +12459,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const [stock, setStock] = useState(0);
   const [hsnCode, setHsnCode] = useState("");
   const [gstRateInput, setGstRateInput] = useState("");
+  const [hsnManuallyEdited, setHsnManuallyEdited] = useState(false);
+  const [gstManuallyEdited, setGstManuallyEdited] = useState(false);
+  const [hsnSearchOpen, setHsnSearchOpen] = useState(false);
+  const [hsnSearchQuery, setHsnSearchQuery] = useState("");
   const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
   const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   const [nutrition, setNutrition] = useState<Nutrition>({ calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0 });
@@ -12476,6 +12497,22 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const effectiveGroup = skuGroup === "Other" ? (customGroup.trim() || "Other") : skuGroup;
   const effectivePack = packSize === "Other" ? (customPackSize.trim() || "1 pack") : packSize;
   const effectiveUnit = (packSize === "Other" || skuGroup === "Other") ? (customUnit || "pack/set/loaf") : (unitType || "pack/set/loaf");
+
+  const hsnSuggestion = useMemo(
+    () =>
+      lookupHsnDirectory({
+        vendorType: vendor.vendorType,
+        category,
+        skuGroup: effectiveGroup,
+        productName: name,
+        description,
+      }),
+    [vendor.vendorType, category, effectiveGroup, name, description],
+  );
+  const hsnDirectoryMatches = useMemo<HsnDirectoryEntry[]>(
+    () => (hsnSearchOpen ? searchHsnDirectory(hsnSearchQuery, { limit: 8 }) : []),
+    [hsnSearchOpen, hsnSearchQuery],
+  );
 
   useEffect(() => {
     if (editingProduct) {
@@ -12519,6 +12556,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setStock(editingProduct.stock);
       setHsnCode(editingProduct.hsnCode || "");
       setGstRateInput(editingProduct.gstRate != null ? String(editingProduct.gstRate) : "");
+      setHsnManuallyEdited(true);
+      setGstManuallyEdited(editingProduct.gstRate != null);
+      setHsnSearchOpen(false);
+      setHsnSearchQuery("");
       setFoodType(editingProduct.foodType || "");
       setImageUrl(editingProduct.imageUrl || "");
       setOriginalImageUrl(editingProduct.originalImageUrl || editingProduct.imageUrl || "");
@@ -12552,6 +12593,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setStock(0);
       setHsnCode("");
       setGstRateInput("");
+      setHsnManuallyEdited(false);
+      setGstManuallyEdited(false);
+      setHsnSearchOpen(false);
+      setHsnSearchQuery("");
       setFoodType("");
       setImageUrl("");
       setOriginalImageUrl("");
@@ -12563,6 +12608,19 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setFoodNameError(false);
 }
   }, [editingProduct, open, vendor.category]);
+
+  useEffect(() => {
+    if (!open || hsnManuallyEdited) return;
+    if (hsnSuggestion.status === "matched" && hsnSuggestion.hsnCode) {
+      setHsnCode(hsnSuggestion.hsnCode);
+      if (!gstManuallyEdited && hsnSuggestion.gstRate !== null) {
+        setGstRateInput(String(hsnSuggestion.gstRate));
+      }
+    } else {
+      setHsnCode("");
+      if (!gstManuallyEdited) setGstRateInput("");
+    }
+  }, [open, hsnManuallyEdited, gstManuallyEdited, hsnSuggestion]);
 
   function handleCategoryChange(newCat: string) {
     setCategory(newCat);
@@ -13005,11 +13063,109 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             <input type="number" min="1" step="1" value={stock || ""} onChange={(e) => setStock(Number(e.target.value))} className={inputClass} placeholder="Stock quantity" />
     </Field>
           <Field label={`HSN Code${isVendorGstRegistered ? " *" : " (optional)"}`} hint={isVendorGstRegistered ? "Mandatory for GST-registered vendors (4–8 digits)" : "Optional for GST-unregistered vendors"}>
-            <input id="product-hsn-code-input" value={hsnCode} maxLength={8} inputMode="numeric" onChange={(e) => setHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8))} className={`${inputClass} font-mono`} placeholder="e.g. 2106 or 996331" />
+            <input id="product-hsn-code-input" value={hsnCode} maxLength={8} inputMode="numeric" onChange={(e) => { setHsnManuallyEdited(true); setHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8)); }} className={`${inputClass} font-mono`} placeholder="e.g. 0407 or 996331" />
           </Field>
           <Field label={`GST Rate (%)${isVendorGstRegistered ? " *" : " (optional)"}`} hint="Numeric percentage (0% allowed; omit if optional)">
-            <input id="product-gst-rate-input" type="number" min="0" max="100" step="0.5" value={gstRateInput} onChange={(e) => setGstRateInput(e.target.value)} className={inputClass} placeholder="e.g. 0, 5, 12, 18" />
+            <input id="product-gst-rate-input" type="number" min="0" max="100" step="0.5" value={gstRateInput} onChange={(e) => { setGstManuallyEdited(true); setGstRateInput(e.target.value); }} className={inputClass} placeholder="e.g. 0, 5, 12, 18" />
           </Field>
+          <div className="sm:col-span-2 rounded-2xl border border-[#C5E3E4] bg-[#F7FAFA] p-3 text-xs space-y-2" data-testid="hsn-directory-helper">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#155F65]">
+                {hsnSuggestion.status === "matched" && hsnSuggestion.entry ? (
+                  <span>
+                    GST Directory:{" "}
+                    <span className="font-mono">{hsnSuggestion.hsnCode}</span> · {hsnSuggestion.gstRate}% GST
+                    {hsnManuallyEdited ? (hsnCode === hsnSuggestion.hsnCode ? " (Locked)" : " (Manual HSN kept)") : " (Auto-populated)"}
+                  </span>
+                ) : (
+                  <span className="text-amber-800">GST Directory: No reliable auto-match — enter HSN Code manually or search Directory</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {hsnManuallyEdited && hsnSuggestion.status === "matched" && hsnSuggestion.hsnCode && hsnCode !== hsnSuggestion.hsnCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHsnCode(hsnSuggestion.hsnCode || "");
+                      if (hsnSuggestion.gstRate !== null) setGstRateInput(String(hsnSuggestion.gstRate));
+                      setHsnManuallyEdited(false);
+                      setGstManuallyEdited(false);
+                    }}
+                    className="rounded-lg border border-[#155F65]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#155F65] hover:bg-[#EAF4F2]"
+                  >
+                    Use {hsnSuggestion.hsnCode} ({hsnSuggestion.gstRate}%)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHsnSearchOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                >
+                  <Search className="size-3" />
+                  {hsnSearchOpen ? "Hide HSN Directory" : "Search HSN Directory"}
+                </button>
+              </div>
+            </div>
+            <p className="text-[11px] text-stone-600">{hsnSuggestion.reason}</p>
+            {hsnSuggestion.alternatives.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] font-semibold text-stone-500">Other applicable GST rates:</span>
+                {hsnSuggestion.alternatives.slice(0, 3).map((alt) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() => {
+                      setHsnCode(alt.primaryCode);
+                      setGstRateInput(String(alt.igstRate));
+                      setHsnManuallyEdited(true);
+                      setGstManuallyEdited(true);
+                    }}
+                    title={alt.description}
+                    className="rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-700 hover:border-[#155F65] hover:text-[#155F65]"
+                  >
+                    <span className="font-mono">{alt.primaryCode}</span> · {alt.igstRate}% ({alt.schedule})
+                  </button>
+                ))}
+              </div>
+            )}
+            {hsnSearchOpen && (
+              <div className="space-y-2 border-t border-stone-200 pt-2">
+                <input
+                  value={hsnSearchQuery}
+                  onChange={(e) => setHsnSearchQuery(e.target.value)}
+                  placeholder="Search GST Directory by product (e.g. ghee, cake, batter, egg) or HSN code (e.g. 0407, 1905)..."
+                  className={`${inputClass} h-9 text-xs`}
+                />
+                <div className="max-h-44 overflow-y-auto divide-y divide-stone-100 rounded-xl border border-stone-200 bg-white">
+                  {hsnDirectoryMatches.length > 0 ? hsnDirectoryMatches.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => {
+                        setHsnCode(entry.primaryCode);
+                        setGstRateInput(String(entry.igstRate));
+                        setHsnManuallyEdited(true);
+                        setGstManuallyEdited(true);
+                        setHsnSearchOpen(false);
+                      }}
+                      className="flex w-full items-start justify-between gap-3 px-3 py-2 text-left hover:bg-[#EAF4F2]/60"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#202827]">
+                          <span className="font-mono text-[#155F65]">{entry.primaryCode || entry.hsnHeading}</span> · {entry.igstRate}% GST
+                          <span className="ml-1.5 text-[10px] font-semibold text-stone-500">({entry.schedule === "SAC" ? "SAC" : `Schedule ${entry.schedule} · ${entry.sNo}`})</span>
+                        </div>
+                        <div className="line-clamp-2 text-[11px] text-stone-600">{entry.description}</div>
+                      </div>
+                      <span className="shrink-0 rounded-md bg-[#155F65] px-2 py-0.5 text-[10px] font-bold text-white">Select</span>
+                    </button>
+                  )) : (
+                    <p className="p-3 text-[11px] text-stone-500">No matching entry found in the GST Directory. Enter HSN Code manually above.</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <div className="flex items-end sm:col-span-2">
             <Button onClick={calculate} disabled={busy} variant="outline" title="Calculate for this pack" className="h-11 w-full"><Sparkles />{busy ? "Calculating…" : "Calculate with She Agent"}</Button>
       </div>

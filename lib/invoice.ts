@@ -63,7 +63,7 @@ export type InvoiceOrder = {
   subtotal: number; gstRate: number; gstAmount: number; deliveryFee: number; discountAmount: number; totalAmount: number; gstMode: GstMode;
   deliveryAddress?: string | null; fulfilmentMode?: string | null;
 };
-export type InvoiceItem = { name: string; quantity: number; unit?: string; price: number };
+export type InvoiceItem = { name: string; quantity: number; unit?: string; price: number; hsnCode?: string | null };
 export type InvoiceVendor = { id: string; name: string; category?: string; address?: string | null; gstin?: string | null; state?: string | null };
 export type InvoiceCustomer = { name: string; address?: string | null; gstin?: string | null; state?: string | null };
 
@@ -119,12 +119,14 @@ export function buildCustomerInvoice(input: { invoiceNo: string; issuedOn: strin
   const platform = mode === "platform";
   const category = vendor.category || "";
   const restaurantLike = category === "Home food" || category === "Caterer";
+  const itemHsns = input.items.map((item) => String(item.hsnCode || "").trim()).filter(Boolean);
+  const resolvedHsn = itemHsns.length ? [...new Set(itemHsns)].join(", ") : hsnFor(category);
   return {
     kind, title: kind === "tax_invoice" ? "TAX INVOICE" : "BILL OF SUPPLY", invoiceNo: input.invoiceNo, issuedOn: input.issuedOn, orderId: order.id, orderNumber: order.orderNumber,
     seller, vendor, customer: { ...customer, gstin: customer.gstin || "Unregistered" },
     placeOfSupply: customer.state || seller.state,
     serviceDescription: restaurantLike ? "Restaurant Service" : "Supply of goods",
-    hsn: hsnFor(category), reverseCharge: "No",
+    hsn: resolvedHsn, reverseCharge: "No",
     issuedByLine: `Invoice issued by ${seller.legalName} on behalf of:`,
     taxNote: !taxCharged ? "No tax is charged on this supply (the vendor is not registered for GST or the goods are exempt)."
       : platform ? `GST on this supply is payable by ${seller.legalName} as the e-commerce operator under Section 9(5) of the CGST Act.` : "GST on this supply is the responsibility of the vendor named above.",

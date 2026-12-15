@@ -3006,7 +3006,7 @@ export async function saveLiveWeeklyMenuCells(cells: import("@/lib/weekly-menu")
 /** Changes a plan product's flat day price (and whether it is on sale). */
 export async function updateLivePlanProduct(
   productId: string,
-  patch: { price: number; active: boolean; cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected" },
+  patch: { price: number; active: boolean; hsnCode?: string | null; gstRate?: number | null; cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected" },
 ) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
@@ -3015,12 +3015,23 @@ export async function updateLivePlanProduct(
     active: patch.active,
     updated_at: new Date().toISOString(),
   };
+  if (patch.hsnCode !== undefined) {
+    payload.hsn_code = patch.hsnCode ? String(patch.hsnCode).trim() : null;
+  }
+  if (patch.gstRate !== undefined) {
+    payload.gst_rate = patch.gstRate !== null && Number.isFinite(Number(patch.gstRate)) ? Number(patch.gstRate) : null;
+  }
   if (patch.cuisineTags) payload.cuisine_tags = patch.cuisineTags;
   if (patch.healthTags) {
     payload.health_tags = patch.healthTags;
     payload.health_tags_status = patch.healthTags.length ? (patch.healthTagsStatus || "pending_review") : "unverified";
   }
   let result = await supabase.from("vendor_menu_items").update(payload).eq("id", productId).select("id").maybeSingle();
+  if (result.error && /hsn_code|gst_rate/i.test(result.error.message || "")) {
+    const { hsn_code: _hc, gst_rate: _gr, ...withoutGst } = payload;
+    void _hc; void _gr;
+    result = await supabase.from("vendor_menu_items").update(withoutGst).eq("id", productId).select("id").maybeSingle();
+  }
   if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
     const { cuisine_tags: _c, health_tags: _h, health_tags_status: _hs, ...legacy } = payload;
     void _c; void _h; void _hs;

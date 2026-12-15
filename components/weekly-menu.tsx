@@ -51,6 +51,8 @@ import {
   type WeeklyPlanDayDraft,
 } from "@/lib/weekly-menu";
 import { MENU_FILTER_CHIP, STORE_FOOD_PREF_OPTIONS } from "@/lib/store-menu-filters";
+import { HOME_CHEF_DEFAULT_GST_RATE, HOME_CHEF_DEFAULT_HSN, lookupHsnDirectory } from "@/lib/hsn-directory";
+import { validateProductGstFields } from "@/lib/catalogue-import";
 import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
 
 type SetState = React.Dispatch<React.SetStateAction<V3State>>;
@@ -419,6 +421,15 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
   const [draft, setDraft] = useState<Record<Weekday, WeeklyPlanDayDraft>>(() => buildWeeklyPlanDraft(menus, vendor.id, meal, diet, product));
   const [cuisineTags, setCuisineTags] = useState<string[]>(() => initialPlanTags.cuisineTags.length ? initialPlanTags.cuisineTags : (product?.cuisineTags || []));
   const [healthTags, setHealthTags] = useState<string[]>(() => initialPlanTags.healthTags.length ? initialPlanTags.healthTags : (product?.healthTags || []));
+  const defaultPlanLookup = useMemo(
+    () => lookupHsnDirectory({ vendorType: vendor.vendorType || "Home Chef", category: "Home food", productName: planName(meal, diet), isWeeklyPlan: true }),
+    [vendor.vendorType, meal, diet],
+  );
+  const [planHsnCode, setPlanHsnCode] = useState<string>(() => product?.hsnCode || defaultPlanLookup.hsnCode || HOME_CHEF_DEFAULT_HSN);
+  const [planGstRateInput, setPlanGstRateInput] = useState<string>(() =>
+    product?.gstRate != null ? String(product.gstRate) : String(defaultPlanLookup.gstRate ?? HOME_CHEF_DEFAULT_GST_RATE),
+  );
+  const [planHsnManuallyEdited, setPlanHsnManuallyEdited] = useState<boolean>(() => Boolean(product?.hsnCode));
   const [dirty, setDirty] = useState(false);
   const [syncedSignature, setSyncedSignature] = useState(savedSignature);
   if (syncedSignature !== savedSignature) {
@@ -427,6 +438,11 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
       setDraft(buildWeeklyPlanDraft(menus, vendor.id, meal, diet, product));
       setCuisineTags(initialPlanTags.cuisineTags.length ? initialPlanTags.cuisineTags : (product?.cuisineTags || []));
       setHealthTags(initialPlanTags.healthTags.length ? initialPlanTags.healthTags : (product?.healthTags || []));
+      if (!planHsnManuallyEdited) {
+        setPlanHsnCode(product?.hsnCode || defaultPlanLookup.hsnCode || HOME_CHEF_DEFAULT_HSN);
+        setPlanGstRateInput(product?.gstRate != null ? String(product.gstRate) : String(defaultPlanLookup.gstRate ?? HOME_CHEF_DEFAULT_GST_RATE));
+      }
+      if (product?.hsnCode) setPlanHsnManuallyEdited(true);
     }
   }
   const [sameFor, setSameFor] = useState("");
@@ -480,8 +496,14 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
       ? "verified"
       : "pending_review";
 
+  const isVendorGstRegistered = Boolean(
+    vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber),
+  );
+
   async function save() {
     for (const d of WEEKDAYS) if (isCooking(d)) { const error = validateDayPrice(Number(draft[d].price)); if (error) return void toast.error(`${WEEKDAY_NAMES[d]}: ${error}.`); }
+    const gstCheck = validateProductGstFields({ gstRegistered: isVendorGstRegistered, hsnCode: planHsnCode, gstRate: planGstRateInput });
+    if (!gstCheck.ok) return void toast.error(gstCheck.errors[0]);
     const prices = WEEKDAYS.filter(isCooking).map((d) => Number(draft[d].price));
     setBusy(true);
     try {
@@ -495,6 +517,8 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
           await updateLivePlanProduct(plan.id, {
             price: lowest || plan.vendorPrice,
             active: on,
+            hsnCode: gstCheck.hsnCode,
+            gstRate: gstCheck.gstRate,
             cuisineTags,
             healthTags,
             healthTagsStatus: nextHealthStatus,
@@ -504,6 +528,8 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
           ...plan,
           vendorPrice: lowest || plan.vendorPrice,
           active: on,
+          hsnCode: gstCheck.hsnCode ?? undefined,
+          gstRate: gstCheck.gstRate,
           cuisineTags,
           healthTags,
           healthTagsStatus: nextHealthStatus,
@@ -527,6 +553,8 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
             packAmount: 1,
             packMeasure: "meal",
             foodType: diet === "veg" ? "veg" : "non_veg",
+            hsnCode: gstCheck.hsnCode,
+            gstRate: gstCheck.gstRate,
             nutritionStatus: "pending_review",
             cuisineTags,
             healthTags,
@@ -552,6 +580,8 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
           dietaryTags: [],
           nutritionStatus: "Pending review",
           foodType: diet === "veg" ? "veg" : "non_veg",
+          hsnCode: gstCheck.hsnCode ?? undefined,
+          gstRate: gstCheck.gstRate,
           cuisineTags,
           healthTags,
           healthTagsStatus: nextHealthStatus,
@@ -581,6 +611,8 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
       <div className="flex flex-wrap items-end gap-4">
         <div><h2 className="flex items-center gap-2 text-lg font-black"><FoodTypeMark type={diet === "veg" ? "veg" : "non_veg"} />{planName(meal, diet).replace(/^./, (c) => c.toUpperCase())}</h2><p className="mt-1 text-xs text-[#55656A]">Each day has its own price. Customers pay the price of the day they order.</p></div>
         <label className="text-sm font-semibold">Same price for all days (₹)<span className="mt-1 flex gap-2"><input aria-label="Same price for all days" inputMode="decimal" value={sameFor} onChange={(e) => setSameFor(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} h-11 w-32 p-0 px-3`} /><Button type="button" variant="outline" onClick={applyPrice} className="h-11 rounded-xl">Apply</Button></span></label>
+        <label className="text-sm font-semibold">HSN / SAC{isVendorGstRegistered ? " *" : ""}<span className="mt-1 flex items-center gap-2"><input aria-label="Weekly plan HSN/SAC code" value={planHsnCode} maxLength={8} inputMode="numeric" onChange={(e) => { setDirty(true); setPlanHsnManuallyEdited(true); setPlanHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8)); }} className={`${field} h-11 w-28 p-0 px-3 font-mono`} placeholder="996331" /></span></label>
+        <label className="text-sm font-semibold">GST %{isVendorGstRegistered ? " *" : ""}<span className="mt-1 flex items-center gap-2"><input aria-label="Weekly plan GST rate (%)" type="number" min="0" max="100" step="0.5" value={planGstRateInput} onChange={(e) => { setDirty(true); setPlanHsnManuallyEdited(true); setPlanGstRateInput(e.target.value); }} className={`${field} h-11 w-20 p-0 px-3`} placeholder="5" /></span></label>
         <p className="text-sm font-semibold text-[#155F65]">{filledDays} of 7 days on the menu</p>
         {hasSavedPlanData && onRequestDeletePlan && (
           <Button

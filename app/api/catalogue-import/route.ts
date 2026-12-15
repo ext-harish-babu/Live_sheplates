@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { uruvChat, uruvApiKey, UruvAiError } from "@/lib/uruv-ai";
 import { adminClient } from "@/lib/product-image-server";
 import { checkVendorAiUse, recordVendorAiUse } from "@/lib/ai-fair-use";
+import { enrichCatalogueItemsWithHsn, normalizeHsnCodePreserveZeros } from "@/lib/hsn-directory";
 
 function extractText(payload: Record<string, unknown>) {
   const choices = Array.isArray(payload.choices) ? (payload.choices as Array<Record<string, unknown>>) : [];
@@ -39,7 +40,7 @@ export async function POST(request: Request) {
   if (!auth.user) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
   const { data: profile } = await caller.from("profiles").select("role,vendor_id").eq("id", auth.user.id).maybeSingle();
   if (!profile || !["vendor", "admin", "operations"].includes(profile.role)) return NextResponse.json({ error: "Vendor access is required." }, { status: 403 });
-  const body = await request.json() as { text?: string; imageDataUrl?: string; fileName?: string; defaultCategory?: string };
+  const body = await request.json() as { text?: string; imageDataUrl?: string; fileName?: string; defaultCategory?: string; vendorType?: string };
   const raw = String(body.text || "").trim().slice(0, 30000);
   const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl.trim() : "";
   const isPdf = /^data:application\/pdf;base64,/i.test(imageDataUrl);
@@ -116,12 +117,25 @@ export async function POST(request: Request) {
     }
 
     const parsed = parseStructuredItems(extractText(json));
+    const rawItems = Array.isArray(parsed.items) ? (parsed.items as Array<Record<string, unknown>>) : [];
+    const normalizedItems = enrichCatalogueItemsWithHsn(
+      rawItems.map((row) => ({
+        name: String(row?.name || "").trim(),
+        category: String(row?.category || body.defaultCategory || "Groceries"),
+        pack: String(row?.pack || "1 pack"),
+        price: Number(row?.price || 0),
+        stock: Math.max(1, Number(row?.stock || 1)),
+        hsnCode: normalizeHsnCodePreserveZeros(row?.hsnCode),
+        gstRate: row?.gstRate !== undefined && row?.gstRate !== null && Number.isFinite(Number(row.gstRate)) ? Number(row.gstRate) : null,
+      })).filter((r) => r.name),
+      { vendorType: body.vendorType, defaultCategory: body.defaultCategory }
+    );
 
     if (profile.role === "vendor" && profile.vendor_id && admin) {
       await recordVendorAiUse(admin, profile.vendor_id, "catalogue_import");
     }
 
-    return NextResponse.json({ items: parsed.items || [] });
+    return NextResponse.json({ items: normalizedItems });
   } catch (err) {
     console.error("[catalogue-import] failed:", {
       name: err instanceof Error ? err.name : typeof err,
