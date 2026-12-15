@@ -19,7 +19,18 @@ export async function POST(request: Request) {
 
   const now = new Date().toISOString();
   // Only a pending upload can be reviewed, and only once: the update matches nothing if somebody else got there first.
-  const updated = await ctx.admin.from("vendor_signature_uploads").update({ status: decision, reviewed_by: ctx.user.id, reviewed_at: now, review_note: note || null }).eq("id", String(body.uploadId || "")).eq("status", "pending").select("id,vendor_id,document_id,document_version");
+  const reviewUpdatePayload: Record<string, unknown> = {
+    status: decision,
+    reviewed_by: ctx.user.id,
+    reviewed_at: now,
+    review_note: note || null,
+    ...(decision === "accepted" ? { access_revoked_at: now } : {}),
+  };
+  let updated = await ctx.admin.from("vendor_signature_uploads").update(reviewUpdatePayload).eq("id", String(body.uploadId || "")).eq("status", "pending").select("id,vendor_id,document_id,document_version");
+  if (updated.error && /access_revoked_at/i.test(updated.error.message || "")) {
+    delete reviewUpdatePayload.access_revoked_at;
+    updated = await ctx.admin.from("vendor_signature_uploads").update(reviewUpdatePayload).eq("id", String(body.uploadId || "")).eq("status", "pending").select("id,vendor_id,document_id,document_version");
+  }
   if (updated.error) return NextResponse.json({ error: "The review could not be saved." }, { status: 500 });
   const row = (updated.data || [])[0] as { id: string; vendor_id: string; document_id: string; document_version: string } | undefined;
   if (!row) return NextResponse.json({ error: "This upload was already reviewed, or no longer exists." }, { status: 409 });

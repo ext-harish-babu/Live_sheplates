@@ -9,6 +9,7 @@ import {
 } from "@/lib/p0-payment-server";
 import { emailFieldProblem } from "@/lib/vendor-compliance";
 import { normalizePlanCode } from "@/lib/plans";
+import { canRoleInspectVendorDocument, sanitizeDocumentRowForRole } from "@/lib/document-privacy";
 
 const ALLOWED_IMAGE_MIME = ["image/png", "image/jpeg", "image/webp"] as const;
 const MAX_P0_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -126,14 +127,14 @@ function can(contextValue: P0Context, action: P0Action) {
 }
 
 function errorResponse(error: unknown) {
-  const message = error instanceof Error
+    const message = error instanceof Error
     ? error.message
     : typeof error === "object" && error !== null && "message" in error && typeof error.message === "string"
       ? error.message
-      : "P0 vendor request failed.";
-  if (/p0_vendor_permissions|p0_upgrade_invitations|vendor_kind|p0_actor_can|p0_create_vendor|p0_update_vendor_images|p0_update_business_email|p0_activate_vendor|p0_vendor_payments|p0_business_email|business_image_url|product_image_url|p0_payment_status|banner_url/i.test(message)) {
+      : "Taster vendor request failed.";
+  if (/p0_vendor_permissions|p0_upgrade_invitations|vendor_kind|p0_actor_can|p0_create_vendor|p0_update_vendor_images|p0_update_business_email|p0_activate_vendor|p0_review_vendor_document|p0_vendor_payments|p0_business_email|business_image_url|product_image_url|p0_payment_status|banner_url/i.test(message)) {
     return NextResponse.json(
-      { error: "P0 Connect is unavailable until the reviewed P0 lifecycle migration is applied." },
+      { error: "Taster Vendors is unavailable until the latest reviewed Taster Vendor migration is applied." },
       { status: 503 },
     );
   }
@@ -212,7 +213,66 @@ export async function GET(request: Request) {
     const denied = await staffGuard(ctx.caller, { module: "p0_connect", need: "read" });
     if (denied) return denied;
     if (ctx.role !== "admin" && !Object.values(ctx.permissions).some(Boolean)) {
-      return NextResponse.json({ error: "Your Operations account has no assigned P0 permissions." }, { status: 403 });
+      return NextResponse.json({ error: "Your Operations account has no assigned Taster Vendor permissions." }, { status: 403 });
+    }
+
+    const reqUrl = new URL(request.url);
+    const inspectDocId = reqUrl.searchParams.get("inspectDocumentId")?.trim();
+    if (inspectDocId) {
+      const fetchDoc = async () => {
+        const res = await ctx.admin
+          .from("vendor_documents")
+          .select("id,vendor_id,document_type,storage_path,file_name,document_status,verification_status,access_revoked_at,created_at")
+          .eq("id", inspectDocId)
+          .maybeSingle();
+        if (!res.error || !/access_revoked_at|document_status|file_name/i.test(res.error.message || "")) return res;
+        const fb = await ctx.admin
+          .from("vendor_documents")
+          .select("id,vendor_id,document_type,storage_path,verification_status,created_at")
+          .eq("id", inspectDocId)
+          .maybeSingle();
+        return {
+          data: fb.data ? { ...fb.data, file_name: null, document_status: null, access_revoked_at: null } : null,
+          error: fb.error,
+        };
+      };
+      const { data: docRow, error: docErr } = await fetchDoc();
+      if (docErr) throw docErr;
+      if (!docRow || !docRow.storage_path) {
+        return NextResponse.json({ error: "Compliance document file not found." }, { status: 404 });
+      }
+      const { data: targetVendor, error: vErr } = await ctx.admin
+        .from("vendors")
+        .select("id,vendor_kind")
+        .eq("id", docRow.vendor_id)
+        .maybeSingle();
+      if (vErr) throw vErr;
+      if (!targetVendor || targetVendor.vendor_kind !== "p0_connect") {
+        return NextResponse.json({ error: "Taster vendor document not found." }, { status: 404 });
+      }
+      const { data: newerRows } = await ctx.admin
+        .from("vendor_documents")
+        .select("id")
+        .eq("vendor_id", docRow.vendor_id)
+        .eq("document_type", String(docRow.document_type))
+        .gt("created_at", String(docRow.created_at))
+        .limit(1);
+      const isHistory = Boolean(newerRows && newerRows.length > 0);
+      const decision = canRoleInspectVendorDocument({
+        role: ctx.role,
+        documentStatus: docRow.document_status,
+        verificationStatus: docRow.verification_status,
+        isHistory,
+        accessRevokedAt: docRow.access_revoked_at,
+      });
+      if (!decision.allowed) {
+        return NextResponse.json({ error: decision.reason, code: decision.code }, { status: 403 });
+      }
+      return NextResponse.json({
+        url: `/api/vendor/documents/access?documentId=${encodeURIComponent(String(docRow.id))}`,
+        fileName: docRow.file_name || docRow.storage_path.split("/").pop() || "document.pdf",
+        documentType: docRow.document_type,
+      });
     }
 
     const selectCols = "id,vendor_kind,p0_contact_name,p0_contact_phone,p0_business_email,p0_fssai_required,p0_cancelled_at,name,category,description,locality,address,latitude,longitude,service_radius_km,verification_status,operational_status,marketplace_visible,connect_enabled,p0_payment_status,p0_payment_plan_code,p0_payment_link_id,p0_payment_link_url,p0_payment_reference,p0_payment_id,p0_payment_amount_inr,p0_payment_sent_at,p0_paid_at,p0_payment_failure_reason,p0_activated_at,whatsapp_number,logo_url,banner_url,business_image_url,product_image_url,created_at";
@@ -240,15 +300,41 @@ export async function GET(request: Request) {
     }
 
     const ids = (vendors || []).map((vendor) => vendor.id);
-    const [{ data: documents, error: documentsError }, { data: invitations, error: invitationsError }] = await Promise.all([
-      ids.length
-        ? ctx.admin.from("vendor_documents").select("id,vendor_id,document_number,expiry_date,verification_status,storage_path").in("vendor_id", ids).eq("document_type", "food_certificate").order("created_at", { ascending: false })
-        : Promise.resolve({ data: [], error: null }),
+    const loadAllVendorDocs = async () => {
+      if (!ids.length) return { data: [] as Array<Record<string, unknown>>, error: null };
+      const full = await ctx.admin
+        .from("vendor_documents")
+        .select("id,vendor_id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,access_revoked_at,metadata,storage_path,created_at")
+        .in("vendor_id", ids)
+        .order("created_at", { ascending: false });
+      if (!full.error) return full as { data: Array<Record<string, unknown>> | null; error: null };
+      if (/access_revoked_at|document_status|review_remark|reviewed_at|file_name|metadata/i.test(full.error.message || "")) {
+        const fb = await ctx.admin
+          .from("vendor_documents")
+          .select("id,vendor_id,document_type,document_number,expiry_date,verification_status,storage_path,created_at")
+          .in("vendor_id", ids)
+          .order("created_at", { ascending: false });
+        return {
+          data: (fb.data || []).map((row) => ({ ...row, file_name: null, document_status: null, review_remark: null, reviewed_at: null, access_revoked_at: null, metadata: null })),
+          error: fb.error,
+        };
+      }
+      return full as { data: Array<Record<string, unknown>> | null; error: typeof full.error };
+    };
+    const [docsResult, { data: invitations, error: invitationsError }] = await Promise.all([
+      loadAllVendorDocs(),
       ids.length
         ? ctx.admin.from("p0_upgrade_invitations").select("id,vendor_id,invited_email,status,expires_at,created_at,plan_id").in("vendor_id", ids).order("created_at", { ascending: false })
         : Promise.resolve({ data: [], error: null }),
     ]);
-    if (documentsError) throw documentsError;
+    if (docsResult.error) throw docsResult.error;
+    const seenDocKeys = new Set<string>();
+    const documents = (docsResult.data || []).map((doc) => {
+      const k = `${String(doc.vendor_id || "")}::${String(doc.document_type || "")}`;
+      const isHistory = seenDocKeys.has(k);
+      seenDocKeys.add(k);
+      return sanitizeDocumentRowForRole(doc, ctx.role, { isHistory });
+    });
     if (invitationsError) throw invitationsError;
 
     let operationsUsers: Array<{ id: string; full_name: string; permissions: P0Permissions }> = [];
@@ -274,7 +360,7 @@ export async function GET(request: Request) {
     let teamWriteMessage: string | null = null;
     if (deniedWrite) {
       const deniedBody = await deniedWrite.json().catch(() => null) as { error?: string } | null;
-      teamWriteMessage = deniedBody?.error || "Your team can view P0 Connect but cannot create or edit records.";
+      teamWriteMessage = deniedBody?.error || "Your team can view Taster Vendors but cannot create or edit records.";
     }
 
     return NextResponse.json({
@@ -333,7 +419,7 @@ export async function POST(request: Request) {
     const action = String(body.action || "");
 
     if (action === "permissions") {
-      if (ctx.role !== "admin") return NextResponse.json({ error: "Only Super Admin can assign P0 Operations permissions." }, { status: 403 });
+      if (ctx.role !== "admin") return NextResponse.json({ error: "Only Super Admin can assign Taster Operations permissions." }, { status: 403 });
       const { error } = await ctx.admin.rpc("p0_set_operations_permissions", {
         p_actor: ctx.userId,
         p_operations_profile: String(body.profileId || ""),
@@ -351,7 +437,7 @@ export async function POST(request: Request) {
     };
     const permission = actionPermission[action];
     if (permission && !can(ctx, permission)) {
-      return NextResponse.json({ error: `Your account is not authorized to ${action} P0 vendors.` }, { status: 403 });
+      return NextResponse.json({ error: `Your account is not authorized to ${action} Taster vendors.` }, { status: 403 });
     }
 
     if (action === "create") {
@@ -493,7 +579,7 @@ export async function POST(request: Request) {
 
     if (action === "update_images") {
       if (!can(ctx, "create") && !can(ctx, "review")) {
-        return NextResponse.json({ error: "Your account is not authorized to update P0 vendor images." }, { status: 403 });
+        return NextResponse.json({ error: "Your account is not authorized to update Taster vendor images." }, { status: 403 });
       }
       const vendorId = String(body.vendorId || "").trim();
       if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
@@ -525,7 +611,7 @@ export async function POST(request: Request) {
         .maybeSingle();
       if (existingVendor.error) throw existingVendor.error;
       if (!existingVendor.data || existingVendor.data.vendor_kind !== "p0_connect") {
-        return NextResponse.json({ error: "P0 vendor not found." }, { status: 404 });
+        return NextResponse.json({ error: "Taster vendor not found." }, { status: 404 });
       }
 
       const newlyUploadedPaths: string[] = [];
@@ -582,7 +668,7 @@ export async function POST(request: Request) {
 
     if (action === "update_email") {
       if (!can(ctx, "create") && !can(ctx, "review")) {
-        return NextResponse.json({ error: "Your account is not authorized to update P0 vendor email." }, { status: 403 });
+        return NextResponse.json({ error: "Your account is not authorized to update Taster vendor email." }, { status: 403 });
       }
       const vendorId = String(body.vendorId || "").trim();
       const email = String(body.email || "").trim().toLowerCase();
@@ -601,7 +687,7 @@ export async function POST(request: Request) {
 
     if (action === "send_payment_link") {
       if (!can(ctx, "review")) {
-        return NextResponse.json({ error: "Your account is not authorized to send P0 payment links." }, { status: 403 });
+        return NextResponse.json({ error: "Your account is not authorized to send Taster payment links." }, { status: 403 });
       }
       const vendorId = String(body.vendorId || "").trim();
       if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
@@ -613,22 +699,22 @@ export async function POST(request: Request) {
         .maybeSingle();
       if (vErr) throw vErr;
       if (!vendor || vendor.vendor_kind !== "p0_connect") {
-        return NextResponse.json({ error: "P0 vendor not found." }, { status: 404 });
+        return NextResponse.json({ error: "Taster vendor not found." }, { status: 404 });
       }
       if (vendor.p0_cancelled_at) {
-        return NextResponse.json({ error: "Reactivate this P0 vendor before sending a payment link." }, { status: 400 });
+        return NextResponse.json({ error: "Reactivate this Taster vendor before sending a payment link." }, { status: 400 });
       }
       if (vendor.verification_status !== "verified") {
-        return NextResponse.json({ error: "Approve/verify the P0 vendor before sending the payment link." }, { status: 400 });
+        return NextResponse.json({ error: "Approve/verify the Taster vendor before sending the payment link." }, { status: 400 });
       }
       if (vendor.p0_payment_status === "paid") {
-        return NextResponse.json({ error: "Payment has already been confirmed for this P0 vendor." }, { status: 409 });
+        return NextResponse.json({ error: "Payment has already been confirmed for this Taster vendor." }, { status: 409 });
       }
 
       const businessEmail = String(vendor.p0_business_email || "").trim().toLowerCase();
       const emailErr = emailFieldProblem(businessEmail, "business email address", true);
       if (emailErr) {
-        return NextResponse.json({ error: "Save a valid business email address on this P0 vendor before sending a payment link." }, { status: 400 });
+        return NextResponse.json({ error: "Save a valid business email address on this Taster vendor before sending a payment link." }, { status: 400 });
       }
 
       const nowIso = new Date().toISOString();
@@ -732,7 +818,7 @@ export async function POST(request: Request) {
 
     if (action === "sync_payment_status") {
       if (!can(ctx, "review") && !can(ctx, "create")) {
-        return NextResponse.json({ error: "Your account is not authorized to refresh P0 payment status." }, { status: 403 });
+        return NextResponse.json({ error: "Your account is not authorized to refresh Taster payment status." }, { status: 403 });
       }
       const vendorId = String(body.vendorId || "").trim();
       if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
@@ -752,7 +838,7 @@ export async function POST(request: Request) {
 
     if (action === "activate") {
       if (!can(ctx, "review")) {
-        return NextResponse.json({ error: "Your account is not authorized to activate P0 vendors." }, { status: 403 });
+        return NextResponse.json({ error: "Your account is not authorized to activate Taster vendors." }, { status: 403 });
       }
       const vendorId = String(body.vendorId || "").trim();
       if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
@@ -764,11 +850,80 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true });
     }
 
+    if (action === "review_document") {
+      if (!can(ctx, "review")) {
+        return NextResponse.json({ error: "Your account is not authorized to review Taster vendor documents." }, { status: 403 });
+      }
+      const documentId = String(body.documentId || "").trim();
+      const status = String(body.status || "").trim();
+      const remark = body.remark ? String(body.remark).trim() : null;
+      if (!documentId) return NextResponse.json({ error: "Document ID is required." }, { status: 400 });
+      if (!["uploaded", "under_review", "verified", "rejected"].includes(status)) {
+        return NextResponse.json({ error: "Invalid document review status." }, { status: 400 });
+      }
+      if (status === "rejected" && (!remark || remark.length < 3)) {
+        return NextResponse.json({ error: "Enter rejection remarks (minimum 3 characters)." }, { status: 400 });
+      }
+      const { error: docRevErr } = await ctx.admin.rpc("p0_review_vendor_document", {
+        p_actor: ctx.userId,
+        p_document: documentId,
+        p_status: status,
+        p_remark: remark,
+      });
+      if (docRevErr) throw docRevErr;
+      return NextResponse.json({ success: true });
+    }
+
     if (action === "review") {
-      if (!can(ctx, "review")) return NextResponse.json({ error: "Your account is not authorized to review P0 vendors." }, { status: 403 });
+      if (!can(ctx, "review")) return NextResponse.json({ error: "Your account is not authorized to review Taster vendors." }, { status: 403 });
+      const vendorId = String(body.vendorId || "").trim();
+      const decision = String(body.decision || "").trim();
+      if (decision === "verified") {
+        const { data: vInfo, error: vInfoErr } = await ctx.admin
+          .from("vendors")
+          .select("id,vendor_kind,p0_fssai_required")
+          .eq("id", vendorId)
+          .maybeSingle();
+        if (vInfoErr) throw vInfoErr;
+        if (!vInfo || vInfo.vendor_kind !== "p0_connect") {
+          return NextResponse.json({ error: "Taster vendor not found." }, { status: 404 });
+        }
+        const { data: vDocs, error: vDocsErr } = await ctx.admin
+          .from("vendor_documents")
+          .select("id,document_type,document_status,verification_status,storage_path,document_number,expiry_date,created_at")
+          .eq("vendor_id", vendorId)
+          .in("document_type", ["government_id", "bank_details", "address_proof", "food_certificate"])
+          .order("created_at", { ascending: false });
+        if (vDocsErr) throw vDocsErr;
+        const latestByType = new Map<string, NonNullable<typeof vDocs>[number]>();
+        for (const d of vDocs || []) {
+          if (!latestByType.has(d.document_type)) latestByType.set(d.document_type, d);
+        }
+        const mandatoryTypes = [
+          "government_id",
+          "bank_details",
+          "address_proof",
+          ...(vInfo.p0_fssai_required ? ["food_certificate"] : []),
+        ];
+        const today = new Date().toISOString().slice(0, 10);
+        const missingOrUnverified = mandatoryTypes.filter((t) => {
+          const doc = latestByType.get(t);
+          if (!doc || !doc.storage_path) return true;
+          const st = doc.document_status || (doc.verification_status === "verified" ? "verified" : "uploaded");
+          if (st !== "verified") return true;
+          if (t === "food_certificate" && (!doc.document_number || !doc.expiry_date || doc.expiry_date < today)) return true;
+          return false;
+        });
+        if (missingOrUnverified.length > 0) {
+          return NextResponse.json(
+            { error: "All mandatory compliance documents must be verified before approving this Taster vendor." },
+            { status: 400 },
+          );
+        }
+      }
       const { error } = await ctx.caller.rpc("review_vendor_and_notify", {
-        target_vendor: String(body.vendorId || ""),
-        decision: String(body.decision || ""),
+        target_vendor: vendorId,
+        decision,
         review_note: body.note ? String(body.note) : null,
       });
       if (error) throw error;

@@ -27,7 +27,7 @@ async function openAs(page: Page, who: keyof typeof SESSIONS, tweak?: (state: Re
   await page.goto("/");
 }
 
-test("Operations and Super Admin both have a P0 Connect vendors screen in the menu", async ({ page }) => {
+test("Operations and Super Admin both have a Taster Vendors screen in the menu", async ({ page }) => {
   test.slow();
   for (const who of ["operations", "admin"] as const) {
     await page.goto("/");
@@ -35,10 +35,10 @@ test("Operations and Super Admin both have a P0 Connect vendors screen in the me
     await openAs(page, who);
     await dismissTourIfOpen(page);
     await openStaffNavIfCollapsed(page);
-    const entry = page.getByRole("button", { name: "P0 Connect vendors" }).first();
+    const entry = page.getByRole("button", { name: "Taster Vendors" }).first();
     await expect(entry).toBeVisible({ timeout: 60_000 });
     await entry.click();
-    await expect(page.getByText(/P0 Connect|Create P0 vendor|P0 vendor/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Taster Vendors|Create pending Taster vendor|Taster vendor/i).first()).toBeVisible({ timeout: 10_000 });
   }
 });
 
@@ -57,7 +57,7 @@ test("vendors are not offered a P0 menu or a made-up 'Vendor workspace' entry", 
   await openAs(page, "vendor");
   await dismissTourIfOpen(page);
   await expect(page.getByRole("button", { name: "Catalog" }).first()).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("button", { name: "P0 Connect vendors" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Taster Vendors" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Vendor workspace" })).toHaveCount(0);
 });
 
@@ -98,14 +98,14 @@ test("customers have no Cancel button on orders or schedules", async ({ page }) 
   }
 });
 
-test("P0 Connect vendor listing category dropdown contains onboarding categories", async ({ page }) => {
+test("Taster Vendor listing category dropdown contains onboarding categories", async ({ page }) => {
   await openAs(page, "admin");
   await dismissTourIfOpen(page);
   await openStaffNavIfCollapsed(page); // on a phone the menu is behind the toggle
-  const entry = page.getByRole("button", { name: "P0 Connect vendors" }).first();
+  const entry = page.getByRole("button", { name: "Taster Vendors" }).first();
   await expect(entry).toBeVisible({ timeout: 60_000 });
   await entry.click();
-  await expect(page.getByRole("heading", { name: "Add a Connect vendor" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Add a Taster Vendor" })).toBeVisible({ timeout: 15_000 });
 
   const categoryCombobox = page.getByRole("combobox", { name: "Category" });
   await expect(categoryCombobox).toBeVisible();

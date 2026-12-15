@@ -38,6 +38,8 @@ export type VendorComplianceDocument = {
   reviewRemark?: string;
   reviewedBy?: string;
   reviewedAt?: string;
+  accessRevokedAt?: string;
+  accessRestricted?: boolean;
   metadata?: Record<string, unknown>;
   isHistory?: boolean;
   createdAt?: string;

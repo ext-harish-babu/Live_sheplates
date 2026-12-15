@@ -60,20 +60,20 @@ export async function POST(request: Request) {
   if (!vendor) return NextResponse.json({ error: "Vendor record was not found." }, { status: 404 });
 
   if (vendor.vendor_kind === "p0_connect") {
-    if (profile.role === "vendor") return NextResponse.json({ error: "P0 Connect vendors do not have vendor login accounts." }, { status: 403 });
+    if (profile.role === "vendor") return NextResponse.json({ error: "Taster vendors do not have vendor login accounts." }, { status: 403 });
     if (profile.role === "operations") {
       const { data: allowed, error: permissionError } = await admin.rpc("p0_actor_can", {
         p_actor: auth.user.id,
         p_action: "upload",
       });
-      if (permissionError || allowed !== true) return NextResponse.json({ error: "Your Operations account is not authorized to upload P0 certificates." }, { status: 403 });
+      if (permissionError || allowed !== true) return NextResponse.json({ error: "Your Operations account is not authorized to upload Taster vendor certificates." }, { status: 403 });
     }
     if (!isOwnerProof && (!documentNumber || !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate))) {
-      return NextResponse.json({ error: "P0 certificates require a certificate number and expiry date." }, { status: 400 });
+      return NextResponse.json({ error: "Taster vendor certificates require a certificate number and expiry date." }, { status: 400 });
     }
-    if (outletId) return NextResponse.json({ error: "P0 certificates must be attached to the vendor record, not an outlet." }, { status: 400 });
+    if (outletId) return NextResponse.json({ error: "Taster vendor certificates must be attached to the vendor record, not an outlet." }, { status: 400 });
   } else if (profile.role === "operations") {
-    return NextResponse.json({ error: "Operations certificate upload is limited to authorized P0 vendors." }, { status: 403 });
+    return NextResponse.json({ error: "Operations certificate upload is limited to authorized Taster vendors." }, { status: 403 });
   } else if (isOwnerProof) {
     return NextResponse.json({ error: "Owner documents for a subscription vendor are uploaded by the vendor from Verification." }, { status: 403 });
   }

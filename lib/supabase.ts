@@ -744,6 +744,9 @@ export interface ConnectVendor {
   whatsapp_number: string | null;
   operating_hours: Record<string, unknown> | null;
   logo_url: string | null;
+  banner_url?: string | null;
+  business_image_url?: string | null;
+  product_image_url?: string | null;
   distance_km: number;
   service_radius_km: number;
   store_open_today: boolean;
@@ -902,7 +905,7 @@ export async function loadLiveOperationsWorkspace() {
     supabase.from("vendors").select("id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
     supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
-    supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at").order("created_at", { ascending: false }),
+    supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,access_revoked_at,metadata,created_at").order("created_at", { ascending: false }),
     supabase.from("platform_settings").select("config").eq("setting_key", "marketplace_home").maybeSingle(),
     supabase.from("marketing_campaigns").select("*").order("created_at", { ascending: false }).limit(100),
     supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").order("created_at", { ascending: true }),
@@ -947,9 +950,15 @@ export async function loadLiveOperationsWorkspace() {
   let documentsData = (documents.data || []) as Array<Record<string, unknown>>;
   let documentsError = documents.error;
   if (documentsError && (documentsError.code === "42703" || documentsError.code === "PGRST204" || /column .* does not exist/i.test(documentsError.message || ""))) {
-    const fallbackDocs = await supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,expiry_date,verification_status,created_at").order("created_at", { ascending: false });
-    documentsData = (fallbackDocs.data || []).map((row) => ({ ...row, file_name: null, document_status: null, review_remark: null, reviewed_at: null, metadata: null }));
-    documentsError = fallbackDocs.error;
+    const fallbackDocs = await supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at").order("created_at", { ascending: false });
+    if (!fallbackDocs.error) {
+      documentsData = (fallbackDocs.data || []).map((row) => ({ ...row, access_revoked_at: null }));
+      documentsError = null;
+    } else {
+      const legacyDocs = await supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,expiry_date,verification_status,created_at").order("created_at", { ascending: false });
+      documentsData = (legacyDocs.data || []).map((row) => ({ ...row, file_name: null, document_status: null, review_remark: null, reviewed_at: null, access_revoked_at: null, metadata: null }));
+      documentsError = legacyDocs.error;
+    }
   }
   if (documentsError) throw documentsError;
   for (const result of [products, profiles, outlets]) if (result.error) throw result.error;
@@ -1998,11 +2007,21 @@ export async function acceptLiveVendorTerms(vendorId: string) {
   if (!result.data) throw new Error("Your vendor account could not be updated. Sign in again and retry.");
 }
 
-/** A short-lived private link to a document a vendor uploaded. Only the vendor and Operations / Super Admin are allowed to ask for one. */
-export async function signedVendorDocumentUrl(storagePath: string, seconds = 600): Promise<string> {
+/** Role-verified, audited document access URL for vendor compliance documents (never exposes unguarded Supabase signed URLs). */
+export async function signedVendorDocumentUrl(
+  storagePath: string,
+  _seconds = 600,
+  meta?: { documentId?: string; vendorId?: string },
+): Promise<string> {
+  if (meta?.documentId) {
+    return `/api/vendor/documents/access?documentId=${encodeURIComponent(meta.documentId)}`;
+  }
+  if (meta?.vendorId && storagePath) {
+    return `/api/vendor/documents/access?vendorId=${encodeURIComponent(meta.vendorId)}&storagePath=${encodeURIComponent(storagePath)}`;
+  }
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const signed = await supabase.storage.from("vendor-certificates").createSignedUrl(storagePath, seconds);
+  const signed = await supabase.storage.from("vendor-certificates").createSignedUrl(storagePath, _seconds);
   if (signed.error || !signed.data?.signedUrl) throw new Error(signed.error?.message || "The document could not be opened.");
   return signed.data.signedUrl;
 }

@@ -116,7 +116,7 @@ test("the Operations P0 Connect form asks for ID, bank and address proof and kee
   await reset();
   await signIn(page, "team", creds().admin);
   await skipTour(page);
-  await go("P0 Connect vendors");
+  await go("Taster Vendors");
   await expect(page.getByText("Owner documents")).toBeVisible({ timeout: 30_000 });
   for (const label of ["ID proof (PDF)", "Bank proof (PDF)", "Address proof (PDF)"]) await expect(page.getByText(label)).toBeVisible();
   const form = page.locator("form").filter({ hasText: "Owner documents" }).first();
@@ -126,7 +126,7 @@ test("the Operations P0 Connect form asks for ID, bank and address proof and kee
   await expect(row).toBeVisible();
   const box = await row.boundingBox(); const parent = await row.locator("xpath=..").boundingBox();
   expect(box && parent && box.x + box.width <= parent.x + parent.width + 1, "the file row stays inside its column").toBe(true);
-  await expect(form.getByText(/Required for every Connect vendor/)).toBeVisible();
+  await expect(form.getByText(/Required for every Taster vendor/)).toBeVisible();
 });
 
 test("the agreement opens in the tab as a PDF (not a download), and the Users page Team access rows line up", async () => {

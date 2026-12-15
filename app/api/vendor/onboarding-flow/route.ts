@@ -23,6 +23,7 @@ import {
   verifyRazorpayPaymentLinkSignature,
 } from "@/lib/vendor-subscription-server";
 import { staffGuard } from "@/lib/staff-guard";
+import { canRoleInspectAgreement, sanitizeDocumentRowForRole } from "@/lib/document-privacy";
 import { getTransport } from "@/lib/email/transport";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { validateStorageDocumentWithAi } from "@/lib/document-validation-server";
@@ -194,6 +195,38 @@ export async function GET(request: Request) {
     if (!isOwner && !isStaff) {
       return NextResponse.json({ error: "Not authorized to view this agreement." }, { status: 403 });
     }
+    if (ctx.profile.role === "operations" && record.vendor_id) {
+      const [{ data: sigRow }, { data: accUpload }, { data: vRow }] = await Promise.all([
+        ctx.admin.from("vendor_signatures").select("id").eq("vendor_id", record.vendor_id).limit(1).maybeSingle(),
+        ctx.admin.from("vendor_signature_uploads").select("id").eq("vendor_id", record.vendor_id).eq("status", "accepted").limit(1).maybeSingle(),
+        ctx.admin.from("vendors").select("verification_status").eq("id", record.vendor_id).maybeSingle(),
+      ]);
+      const decision = canRoleInspectAgreement({
+        role: "operations",
+        kind: "record",
+        agreementSignedOrAccepted: Boolean(sigRow || accUpload) || vRow?.verification_status === "verified",
+      });
+      if (!decision.allowed) {
+        return NextResponse.json({ error: decision.reason, code: decision.code }, { status: 403 });
+      }
+    }
+    if (isStaff && record.vendor_id) {
+      await ctx.admin.from("audit_logs").insert({
+        actor_id: ctx.user.id,
+        actor_role: ctx.profile.role,
+        action: "vendor_document_accessed",
+        entity_type: "vendor",
+        entity_id: String(record.vendor_id),
+        after_data: {
+          user_id: ctx.user.id,
+          user_name: ctx.profile.full_name || ctx.user.email || "Staff User",
+          role: ctx.profile.role,
+          document_id: String(record.id),
+          document_type: "vendor_agreement_record",
+          accessed_at: new Date().toISOString(),
+        },
+      }).then(() => null, () => null);
+    }
 
     const body = `${record.filled_text}\n\n--- ELECTRONIC ACCEPTANCE RECORD ---\nAgreement Record ID: ${record.id}\nAgreement Version: v${record.agreement_version}\nAgreed At (UTC): ${record.agreed_at}\nIP Address: ${record.ip_address || "Recorded on server"}\nFingerprint (SHA-256): ${record.fingerprint}\n`;
     return new NextResponse(body, {
@@ -201,6 +234,7 @@ export async function GET(request: Request) {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Content-Disposition": `attachment; filename="sheplates-vendor-agreement-v${record.agreement_version}.txt"`,
+        "Cache-Control": "no-store, private",
       },
     });
   }
@@ -285,7 +319,20 @@ export async function GET(request: Request) {
       ? ctx.admin.from("vendor_compliance_profiles").select("*").eq("vendor_id", targetVendorId).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     targetVendorId
-      ? ctx.admin.from("vendor_documents").select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at").eq("vendor_id", targetVendorId).order("created_at", { ascending: false })
+      ? ctx.admin
+        .from("vendor_documents")
+        .select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,access_revoked_at,metadata,created_at")
+        .eq("vendor_id", targetVendorId)
+        .order("created_at", { ascending: false })
+        .then(async (res) => {
+          if (!res.error || !/access_revoked_at/i.test(res.error.message || "")) return res;
+          const fb = await ctx.admin
+            .from("vendor_documents")
+            .select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at")
+            .eq("vendor_id", targetVendorId)
+            .order("created_at", { ascending: false });
+          return { data: (fb.data || []).map((r) => ({ ...r, access_revoked_at: null })), error: fb.error };
+        })
       : Promise.resolve({ data: [], error: null }),
     targetVendorId
       ? ctx.admin.from("vendor_signatures").select("id,document_id,signed_at").eq("vendor_id", targetVendorId)
@@ -346,10 +393,17 @@ export async function GET(request: Request) {
   const paidPayment = sanitizedPayments.find((p) => p.status === "paid") || null;
 
   const docs = (docsRes.data || []) as Array<Record<string, unknown>>;
-  const docsWithMask = docs.map((d) => ({
-    ...d,
-    masked_number: d.document_number ? maskNumber(String(d.document_number)) : undefined,
-  }));
+  const seenDocTypes = new Set<string>();
+  const docsWithMask = docs.map((d) => {
+    const dt = String(d.document_type || "");
+    const isHistory = seenDocTypes.has(dt);
+    seenDocTypes.add(dt);
+    const enriched = {
+      ...d,
+      masked_number: d.document_number ? maskNumber(String(d.document_number)) : undefined,
+    };
+    return sanitizeDocumentRowForRole(enriched, ctx.profile.role, { isHistory });
+  });
 
   const sigDone = (sigsRes.data || []).length > 0 || (manualUploadsRes.data || []).some((u) => (u as { status?: string }).status === "accepted");
   const hasRejectedDoc = docs.some((d) => (d.document_status || d.verification_status) === "rejected");

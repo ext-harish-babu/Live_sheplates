@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import { Download, FileText, PenLine, Upload, X } from "lucide-react";
+import { Download, FileText, Lock, PenLine, Upload, X } from "lucide-react";
+import { RESTRICTED_VERIFIED_DOC_MESSAGE } from "@/lib/document-privacy";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken } from "@/lib/supabase";
@@ -70,7 +71,27 @@ async function call(method: "GET" | "POST", query: string, body?: unknown) {
   return json;
 }
 
-export type DocView = { id: string; title: string; version: string; url: string; state: DocState; note?: string | null; signedPdfUrl?: string; upload?: { id: string; fileName: string; uploadedAt: string; status: string; note?: string | null; url?: string } };
+export type DocView = {
+  id: string;
+  title: string;
+  version: string;
+  url: string;
+  signedAt?: string;
+  state: DocState;
+  note?: string | null;
+  signedPdfUrl?: string;
+  signedAccessRestricted?: boolean;
+  upload?: {
+    id: string;
+    fileName: string;
+    uploadedAt: string;
+    reviewedAt?: string;
+    status: string;
+    note?: string | null;
+    url?: string;
+    accessRestricted?: boolean;
+  };
+};
 export async function loadAgreementStatus(vendorId: string): Promise<{ documents: DocView[]; allDone: boolean; missing?: string[] }> {
   return await call("GET", `?vendorId=${encodeURIComponent(vendorId)}`) as unknown as { documents: DocView[]; allDone: boolean; missing?: string[] };
 }
@@ -308,7 +329,7 @@ useEffect(() => {
 }
 
 /** Operations: the vendor's agreement, any hand-signed upload waiting for review, and accept / reject. Reports whether the vendor is fully signed. */
-export function OpsAgreementPanel({ vendorId, live, onComplete }: { vendorId: string; live: boolean; onComplete: (vendorId: string, complete: boolean | null) => void }) {
+export function OpsAgreementPanel({ vendorId, live, onComplete, viewerRole = "operations" }: { vendorId: string; live: boolean; onComplete: (vendorId: string, complete: boolean | null) => void; viewerRole?: "operations" | "admin" }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [rejecting, setRejecting] = useState<string | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [tick, setTick] = useState(0);
   const [previewDoc, setPreviewDoc] = useState<PreviewDocumentInput>(null);
   const refresh = useCallback(async () => { setTick((t) => t + 1); }, []);
@@ -333,13 +354,28 @@ useEffect(() => {
 }
 
   return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#155F65]">Partnership Agreement</h3>
-    {docs === null ? <p className="mt-2 text-sm text-[#55656A]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => <li key={d.id} className="text-sm">
+    {docs === null ? <p className="mt-2 text-sm text-[#55656A]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => {
+      const isVerifiedAgreement = d.state === "signed_online" || d.state === "upload_accepted";
+      const restrictedForOps = viewerRole === "operations" && (isVerifiedAgreement || d.signedAccessRestricted || d.upload?.accessRestricted);
+      const verifiedAtText = d.signedAt || d.upload?.reviewedAt;
+      return <li key={d.id} className="text-sm">
       <div className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>
-        {d.signedPdfUrl && <button type="button" onClick={() => setPreviewDoc({ title: `${d.title} (Signed Copy)`, fileName: `${d.id}-signed.pdf`, url: d.signedPdfUrl! })} className="text-xs font-bold text-[#155F65] underline cursor-pointer">Open signed copy</button>}
-        {d.upload?.url && <button type="button" onClick={() => setPreviewDoc({ title: d.title, fileName: d.upload!.fileName || "signed-agreement.pdf", url: d.upload!.url! })} className="text-xs font-bold text-[#155F65] underline cursor-pointer">Open uploaded file ({d.upload.fileName})</button>}</div>
+        {!restrictedForOps && d.signedPdfUrl && <button type="button" onClick={() => setPreviewDoc({ title: `${d.title} (Signed Copy)`, fileName: `${d.id}-signed.pdf`, url: d.signedPdfUrl! })} className="text-xs font-bold text-[#155F65] underline cursor-pointer">Open signed copy</button>}
+        {!restrictedForOps && d.upload?.url && <button type="button" onClick={() => setPreviewDoc({ title: d.title, fileName: d.upload!.fileName || "signed-agreement.pdf", url: d.upload!.url! })} className="text-xs font-bold text-[#155F65] underline cursor-pointer">Open uploaded file ({d.upload.fileName})</button>}
+        {restrictedForOps && d.upload?.fileName && <span className="text-xs text-stone-500">({d.upload.fileName})</span>}
+        {restrictedForOps && verifiedAtText && <span className="text-xs font-semibold text-emerald-800">Verified: {new Date(verifiedAtText).toLocaleString("en-IN")}</span>}
+      </div>
+      {restrictedForOps && (
+        <p role="status" className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#F4FAF6] px-3 py-2 text-xs font-semibold text-emerald-950">
+          <Lock className="size-3.5 shrink-0 text-[#155F65]" />
+          <span>{RESTRICTED_VERIFIED_DOC_MESSAGE}</span>
+        </p>
+      )}
+      {d.note && <p className="mt-1 text-xs text-stone-600">Remarks: {d.note}</p>}
       {d.state === "upload_pending" && d.upload && <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" disabled={busy} onClick={() => void review(d.upload!.id, "accepted")} className="rounded-xl bg-[#155F65]">Accept signed copy</Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRejecting(rejecting === d.upload!.id ? null : d.upload!.id)} className="rounded-xl">Reject</Button>
         {rejecting === d.upload.id && <div className="flex w-full flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-xs font-semibold">What should the vendor fix?<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="For example: signature missing on the last page" className={`${input} mt-1`} /></label><Button type="button" size="sm" disabled={busy || note.trim().length < 3} onClick={() => void review(d.upload!.id, "rejected")} className="rounded-xl bg-[#b42332] text-white">Send rejection</Button></div>}</div>}
-      {d.state === "upload_rejected" && <p className="mt-1 text-xs text-[#8a1f1f]">Rejected: {d.note}. Waiting for a new upload.</p>}</li>)}</ul>}<DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} /></section>;
+      {d.state === "upload_rejected" && <p className="mt-1 text-xs text-[#8a1f1f]">Rejected: {d.note}. Waiting for a new upload.</p>}</li>;
+    })}</ul>}<DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} /></section>;
 }

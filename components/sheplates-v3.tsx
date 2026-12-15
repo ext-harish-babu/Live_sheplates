@@ -686,8 +686,8 @@ const roleName: Record<Role, string> = { customer: "Customer", vendor: "Vendor",
 const nav: Record<Role, string[]> = {
   customer: ["Marketplace", "Search", "Maps", "Schedules", "Food Drops", "Stories", "Profile", "Cart", "Wishlist", "My schedule", "Monthly requirement", "My quotations", "Orders", "Profile & food", "Ticket centre", "Notifications"],
   vendor: ["Dashboard", "AI insights", "Campaign request", "Online shop & POS", "Store & radius", "Verification", "Catalog", "Food Drops", "Food Shorts", "Quote opportunities", "Orders", "Delivery team", "People followers", "Settlements", "Ticket centre", "Notifications"],
-  operations: ["Command centre", "Notifications", "AI insights", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Order SLA dashboard", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
-  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
+  operations: ["Command centre", "Notifications", "AI insights", "Taster Vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Order SLA dashboard", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
+  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "Taster Vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
 };
 const navIcons: Record<string, typeof Store> = {
   "Stories monitor": Play,
@@ -696,7 +696,7 @@ const navIcons: Record<string, typeof Store> = {
   Orders: Package, "Profile & food": HeartPulse, Dashboard: LayoutDashboard, "Vendor workspace": LayoutDashboard, "Store & radius": MapPin, "People followers": Users,
   "Weekly menu": CalendarDays, Verification: BadgeCheck, Catalog: ShoppingBag, "Online shop & POS": Building2, "Food Drops": Zap, "Food Shorts": Clapperboard, "Quote opportunities": ClipboardCheck, "Delivery team": Truck,
   "Command centre": LayoutDashboard, "Vendor onboarding": UserPlus, "Vendor verification": FileCheck2,
-  "P0 Connect vendors": MapPinned,
+  "Taster Vendors": MapPinned,
   "Order SLA dashboard": Timer,
   "Item pricing": Percent, "RFQ desk": ClipboardCheck, Cancellations: RefreshCcw, "Executive view": LayoutDashboard,
   Users, "Vendors and Plans": WalletCards, "Pricing policies": Settings, "Audit log": Activity, "Ticket centre": TicketCheck, "AI insights": Sparkles, "Homepage & campaigns": Megaphone,
@@ -930,7 +930,12 @@ function complianceDocumentsFromLive(rows: Array<Record<string, unknown>> | unde
       id: row.id ? String(row.id) : undefined, documentType: docType,
       title: documentTitle(docType, metadata), documentNumber: row.document_number ? String(row.document_number) : undefined,
       fileName: String(row.file_name || path.split("/").pop()?.replace(/^[0-9a-f-]{36}-/, "") || "") || undefined, storagePath: path || undefined,
-      expiryDate: row.expiry_date ? String(row.expiry_date) : undefined, verificationStatus: row.verification_status ? String(row.verification_status) : undefined, metadata,
+      expiryDate: row.expiry_date ? String(row.expiry_date) : undefined, verificationStatus: row.verification_status ? String(row.verification_status) : undefined,
+      documentStatus: row.document_status ? (String(row.document_status) as VendorComplianceDocument["documentStatus"]) : undefined,
+      reviewRemark: row.review_remark ? String(row.review_remark) : undefined,
+      reviewedAt: row.reviewed_at ? String(row.reviewed_at) : undefined,
+      accessRevokedAt: row.access_revoked_at ? String(row.access_revoked_at) : undefined,
+      metadata,
       isHistory,
       createdAt: row.created_at ? String(row.created_at) : undefined,
       updatedAt: row.updated_at ? String(row.updated_at) : undefined,
@@ -13183,7 +13188,7 @@ function StaffModuleGate({ access, active, onGo, children }: { access: StaffAcce
 function OperationsArea({ active, session, state, setState, navigate, openAgent, onOpenVendorProfile, staffAccess }: { staffAccess?: StaffAccess | null; navigate: (page: string) => void; openAgent: () => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) {
   if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session} state={state} setState={setState} people={{ requests: [], resolveRequest: async () => { } } as unknown as PeopleApi} onNavigate={navigate} />;
   if (active === "AI insights") return <AIInsights role="operations" state={state} />;
-  if (active === "P0 Connect vendors") return <P0VendorManagement role="operations" />;
+  if (active === "Taster Vendors") return <P0VendorManagement role="operations" />;
   if (active === "Vendor onboarding") return <OperationsOnboard session={session} state={state} setState={setState} />;
   if (active === "Vendor verification") return <OperationsVerification session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
   if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
@@ -13602,7 +13607,14 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
           vendors: s.vendors.map((x) => x.id === picked.id ? {
             ...x,
             onboardingStatus: status === "rejected" ? "correction_required" : x.onboardingStatus,
-            documents: (x.documents || []).map((d) => d.id === doc.id ? { ...d, documentStatus: status, reviewRemark: remark } : d),
+            documents: (x.documents || []).map((d) => d.id === doc.id ? {
+              ...d,
+              documentStatus: status,
+              verificationStatus: status === "verified" ? "verified" : status === "rejected" ? "rejected" : status === "under_review" ? "under_review" : "submitted",
+              reviewRemark: remark,
+              reviewedAt: new Date().toISOString(),
+              accessRevokedAt: status === "verified" ? new Date().toISOString() : undefined,
+            } : d),
           } : x),
           audit: [audit(session, `Document ${status}`, `${picked.businessName} · ${doc.title}`), ...s.audit],
         }));
@@ -13830,7 +13842,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
             </button>
         )}
       </div>
-            <ComplianceDocumentList vendor={picked} checkedKeys={pickedChecked} onToggleDoc={toggleDoc} selectable={picked.verification !== "Verified"} onReviewDoc={(doc, st) => void handlePerDocReview(doc, st)} maskSensitive={true} />
+            <ComplianceDocumentList vendor={picked} vendorId={picked.id} viewerRole={session.role === "admin" ? "admin" : "operations"} checkedKeys={pickedChecked} onToggleDoc={toggleDoc} selectable={picked.verification !== "Verified"} onReviewDoc={(doc, st) => void handlePerDocReview(doc, st)} maskSensitive={true} />
             {(() => {
               const fd = flowDetail?.vendorId === picked.id ? flowDetail : null;
               const cp = (fd?.complianceProfile || {}) as Record<string, unknown>;
@@ -14030,7 +14042,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                 </div>
               );
             })()}
-            <OpsAgreementPanel key={picked.id} vendorId={picked.id} live={isLiveSupabaseMode()} onComplete={reportAgreement} />
+            <OpsAgreementPanel key={picked.id} vendorId={picked.id} live={isLiveSupabaseMode()} viewerRole={session.role === "admin" ? "admin" : "operations"} onComplete={reportAgreement} />
             <CommercialTermsPanel vendor={picked} live={isLiveSupabaseMode()} onSaved={(terms) => setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === picked.id ? { ...x, ...terms } : x), audit: [audit(session, "Set commercial terms", picked.businessName), ...s.audit] }))} />
       </div>
           <MapPreview lat={picked.latitude} lng={picked.longitude} radius={picked.radiusKm} label={`Radius ${picked.radiusKm} km`} />
@@ -14495,7 +14507,7 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile, onNa
   const [range, setRange] = useState<7 | 30 | 90>(30); // before any early return, so the hooks run in the same order on every page
   if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session} state={state} setState={setState} people={{ requests: [], resolveRequest: async () => { } } as unknown as PeopleApi} onNavigate={onNavigate} />;
   if (active === "AI insights") return <AIInsights role="admin" state={state} />;
-  if (active === "P0 Connect vendors") return <P0VendorManagement role="admin" />;
+  if (active === "Taster Vendors") return <P0VendorManagement role="admin" />;
     if (active === "Vendor onboarding") return <OperationsOnboard session={session} state={state} setState={setState} />;
     if (active === "Vendor verification") return <OperationsVerification session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
     if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
@@ -14537,7 +14549,7 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile, onNa
       <Metric label="Gross sales" value={compactMoney(gross)} icon={IndianRupee} note={`${compactMoney(revenue)} all time`} />
       <Metric label="Orders" value={String(inRange.length)} icon={ReceiptText} note={`${state.orders.filter((x) => x.status === "Completed").length} completed`} />
       <Metric label="Active customers" value={String(state.customers.length)} icon={Users} />
-      <Metric label="Active vendors" value={String(state.vendors.length)} icon={Store} note={`${connectCount} Connect · ${planCounts.reduce((sum, x) => sum + x.count, 0)} on a plan`} />
+      <Metric label="Active vendors" value={String(state.vendors.length)} icon={Store} note={`${connectCount} Taster · ${planCounts.reduce((sum, x) => sum + x.count, 0)} on a plan`} />
       </div>
     <div className="grid gap-5 xl:grid-cols-[1.6fr_1fr]">
       <section className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">Sales by day</h3><span className="text-xs text-[#55656A]">last 14 days</span></div><div className="mt-4"><BarChart data={days} height={200} /></div></section>

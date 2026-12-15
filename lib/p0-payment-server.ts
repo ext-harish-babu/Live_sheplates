@@ -85,10 +85,10 @@ export async function createP0RazorpayPaymentLink(input: {
       currency: "INR",
       accept_partial: false,
       reference_id: input.paymentReference.slice(0, 40),
-      description: `Sheplates P0 Connect (${billing.planName}) — ${input.vendorName}`.slice(0, 200),
+      description: `Sheplates Taster (${billing.planName}) — ${input.vendorName}`.slice(0, 200),
       expire_by: input.expiresAtUnix,
       customer: {
-        name: input.vendorName || "Sheplates P0 Vendor",
+        name: input.vendorName || "Sheplates Taster Vendor",
         email: input.businessEmail || undefined,
         contact: phoneDigits ? `+91${phoneDigits}` : undefined,
       },
@@ -111,7 +111,7 @@ export async function createP0RazorpayPaymentLink(input: {
     error?: { description?: string };
   };
   if (!resp.ok || !json.id || !json.short_url) {
-    throw new Error(json.error?.description || "Could not create Razorpay payment link for P0 vendor.");
+    throw new Error(json.error?.description || "Could not create Razorpay payment link for Taster vendor.");
   }
 
   return {
@@ -149,7 +149,7 @@ export async function sendP0PaymentLinkViaSupabaseAuth(
       email_confirm: true,
       user_metadata: {
         role: "vendor",
-        full_name: input.contactName || "P0 Connect Vendor",
+        full_name: input.contactName || "Taster Vendor",
         p0_payment_vendor_id: input.vendorId,
       },
     });
@@ -255,7 +255,7 @@ export async function confirmP0VendorPayment(
     admin.from("profiles").select("id").in("role", ["operations", "admin"]),
   ]);
 
-  const vendorName = vendorInfo?.name || "A P0 Connect vendor";
+  const vendorName = vendorInfo?.name || "A Taster vendor";
   const amountInr = Number(row.total_amount_inr || 0).toFixed(2);
   if (staffRows?.length) {
     await admin
@@ -264,8 +264,8 @@ export async function confirmP0VendorPayment(
         staffRows.map((staff) => ({
           recipient_id: staff.id,
           kind: "p0_payment_confirmed",
-          title: "P0 Connect payment confirmed — Ready for activation",
-          body: `${vendorName} paid ₹${amountInr} (Ref: ${String(row.payment_reference)}). Open P0 Connect vendors to activate the listing.`,
+          title: "Taster vendor payment confirmed — Ready for activation",
+          body: `${vendorName} paid ₹${amountInr} (Ref: ${String(row.payment_reference)}). Open Taster Vendors to activate the listing.`,
           entity_type: "vendor",
           entity_id: vendorId,
         })),
@@ -339,7 +339,7 @@ export async function markP0VendorPaymentFailed(
     admin.from("vendors").select("name").eq("id", vendorId).maybeSingle(),
     admin.from("profiles").select("id").in("role", ["operations", "admin"]),
   ]);
-  const vendorName = vendorInfo?.name || "A P0 Connect vendor";
+  const vendorName = vendorInfo?.name || "A Taster vendor";
   if (staffRows?.length) {
     await admin
       .from("notifications")
@@ -347,7 +347,7 @@ export async function markP0VendorPaymentFailed(
         staffRows.map((staff) => ({
           recipient_id: staff.id,
           kind: "p0_payment_failed",
-          title: "P0 Connect payment failed",
+          title: "Taster vendor payment failed",
           body: `${vendorName} payment ${nextTableStatus}: ${reason}. Send a fresh payment link after checking with the vendor.`,
           entity_type: "vendor",
           entity_id: vendorId,

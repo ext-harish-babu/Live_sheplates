@@ -4,11 +4,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AGREEMENT_DOCUMENTS } from "@/lib/agreements";
 import { toast } from "sonner";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, FileText, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, FileText, Lock, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { DocumentPreviewModal, type PreviewDocumentInput } from "@/components/document-preview-modal";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
+import {
+  RESTRICTED_VERIFIED_DOC_MESSAGE,
+  canRoleInspectVendorDocument,
+} from "@/lib/document-privacy";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, GOV_ID_TYPES, GSTIN_PATTERN,
@@ -967,17 +971,22 @@ export function ComplianceStep(p: ComplianceStepProps) {
   </div>;
 }
 
-/** Operations / Super Admin: the documents a vendor submitted, each openable as a real PDF (a short-lived private link). */
-export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selectable = false, onReviewDoc, maskSensitive = false }: {
-  vendor: { documents?: VendorComplianceDocument[]; certificateName?: string; fssaiNumber?: string; expiryDate?: string };
+/** Operations / Super Admin: the documents a vendor submitted, each openable as a real PDF (verified docs restricted for Operations). */
+export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selectable = false, onReviewDoc, maskSensitive = false, resolveDocumentUrl, verifiedCountByStatus = false, viewerRole = "operations", vendorId }: {
+  vendor: { id?: string; documents?: VendorComplianceDocument[]; certificateName?: string; fssaiNumber?: string; expiryDate?: string };
   checkedKeys?: Set<string>;
   onToggleDoc?: (key: string) => void;
   selectable?: boolean;
   onReviewDoc?: (doc: VendorComplianceDocument, status: "uploaded" | "under_review" | "verified" | "rejected") => void;
   maskSensitive?: boolean;
+  resolveDocumentUrl?: (doc: VendorComplianceDocument) => Promise<string>;
+  verifiedCountByStatus?: boolean;
+  viewerRole?: "operations" | "admin" | "vendor";
+  vendorId?: string;
 }) {
   const [open, setOpen] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [busyId, setBusyId] = useState("");
+  const effectiveVendorId = vendorId || vendor.id;
   // A vendor saved before documents were listed (or in the demo) still has its certificate details on the vendor row.
   const certificateOnly: VendorComplianceDocument[] = vendor.fssaiNumber || vendor.certificateName
     ? [{ documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: vendor.fssaiNumber && !/^(verified|submitted)$/i.test(vendor.fssaiNumber) ? vendor.fssaiNumber : undefined, fileName: vendor.certificateName && !/^private/i.test(vendor.certificateName) ? vendor.certificateName : "fssai-certificate.pdf", expiryDate: vendor.expiryDate && vendor.expiryDate !== "—" ? vendor.expiryDate : undefined }]
@@ -986,29 +995,63 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
   const activeDocs = docs.filter((d) => !d.isHistory);
   const historyDocs = docs.filter((d) => d.isHistory);
   async function inspect(doc: VendorComplianceDocument, key: string) {
-    if (!doc.storagePath) return void setOpen({ title: doc.title, fileName: doc.fileName || "document.pdf", url: "" });
+    const decision = canRoleInspectVendorDocument({
+      role: viewerRole,
+      documentStatus: doc.documentStatus,
+      verificationStatus: doc.verificationStatus,
+      isHistory: doc.isHistory,
+      accessRevokedAt: doc.accessRevokedAt,
+    });
+    if (!decision.allowed) {
+      toast.error(decision.reason);
+      return;
+    }
+    if (!doc.storagePath && !doc.id) {
+      return void setOpen({ title: doc.title, fileName: doc.fileName || "document.pdf", url: "" });
+    }
     setBusyId(key);
-    try { setOpen({ title: doc.title, fileName: doc.fileName || doc.storagePath.split("/").pop() || "document.pdf", url: await signedVendorDocumentUrl(doc.storagePath) }); }
+    try {
+      const url = resolveDocumentUrl
+        ? await resolveDocumentUrl(doc)
+        : await signedVendorDocumentUrl(doc.storagePath || "", 600, { documentId: doc.id, vendorId: effectiveVendorId });
+      setOpen({ title: doc.title, fileName: doc.fileName || doc.storagePath?.split("/").pop() || "document.pdf", url });
+    }
     catch (error) { toast.error(errorMessage(error, "The document could not be opened")); }
     finally { setBusyId(""); }
-}
+  }
+  const verifiedDocCount = activeDocs.filter((d, idx) => {
+    const key = d.id || `${d.documentType}-${idx}`;
+    if (verifiedCountByStatus) {
+      return (d.documentStatus || (d.verificationStatus === "verified" ? "verified" : "uploaded")) === "verified";
+    }
+    return Boolean(checkedKeys?.has(key));
+  }).length;
   return <section aria-label="Submitted compliance documents" data-testid="compliance-documents" className="rounded-2xl bg-white p-4">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2"><FileText className="size-4 text-[#155F65]" /><span className="text-xs font-black uppercase tracking-wider text-[#202827]">Submitted Compliance Documents (PDF) · {activeDocs.length}</span></div>
-      {selectable && activeDocs.length > 0 && (
+      {(selectable || verifiedCountByStatus) && activeDocs.length > 0 && (
         <span className="text-xs font-bold text-[#155F65]">
-          {activeDocs.filter((_, idx) => checkedKeys?.has(activeDocs[idx].id || `${activeDocs[idx].documentType}-${idx}`)).length} of {activeDocs.length} verified
-          </span>
-                        )}
-        </div>
+          {verifiedDocCount} of {activeDocs.length} verified
+        </span>
+      )}
+    </div>
     {activeDocs.length ? <div className="grid gap-2 sm:grid-cols-2">{activeDocs.map((doc, index) => {
       const key = doc.id || `${doc.documentType}-${index}`;
       const isChecked = checkedKeys?.has(key) ?? false;
       const docStatus = doc.documentStatus || (doc.verificationStatus === "verified" ? "verified" : doc.verificationStatus === "rejected" ? "rejected" : doc.verificationStatus === "under_review" ? "under_review" : "uploaded");
+      const accessDecision = canRoleInspectVendorDocument({
+        role: viewerRole,
+        documentStatus: docStatus,
+        verificationStatus: doc.verificationStatus,
+        isHistory: false,
+        accessRevokedAt: doc.accessRevokedAt,
+      });
+      const isPrivacyRestricted = !accessDecision.allowed;
       const statusPill = docStatus === "verified" ? "bg-emerald-100 text-emerald-800" : docStatus === "rejected" ? "bg-rose-100 text-rose-800" : docStatus === "under_review" ? "bg-sky-100 text-sky-800" : "bg-stone-200 text-stone-700";
       const statusText = docStatus === "under_review" ? "Under Review" : docStatus === "verified" ? "Verified" : docStatus === "rejected" ? "Rejected" : "Uploaded";
-      const shownNum = doc.documentNumber ? (maskSensitive && ["pan", "government_id", "bank_details"].includes(doc.documentType) ? maskNumber(doc.documentNumber) : doc.documentNumber) : undefined;
-      return <div key={key} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[#155F65] bg-[#EAF4F2]/50" : "border-stone-200 bg-[#F7FAFA]"}`}>
+      const shownNum = !isPrivacyRestricted && doc.documentNumber ? (maskSensitive && ["pan", "government_id", "bank_details"].includes(doc.documentType) ? maskNumber(doc.documentNumber) : doc.documentNumber) : undefined;
+      const verifiedDateText = doc.reviewedAt ? new Date(doc.reviewedAt).toLocaleString("en-IN") : undefined;
+      return <div key={key} data-testid={`compliance-doc-card-${doc.documentType}`} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[#155F65] bg-[#EAF4F2]/50" : "border-stone-200 bg-[#F7FAFA]"}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-start gap-2">
             {selectable && (
@@ -1017,30 +1060,52 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
                 id={`check-doc-${key}`}
                 aria-label={`Verify ${doc.title}`}
                 checked={isChecked || docStatus === "verified"}
+                disabled={isPrivacyRestricted}
                 onChange={() => onToggleDoc?.(key)}
-                className="mt-0.5 size-4 rounded border-stone-300 text-[#155F65] accent-[#155F65] cursor-pointer"
+                className="mt-0.5 size-4 rounded border-stone-300 text-[#155F65] accent-[#155F65] cursor-pointer disabled:cursor-not-allowed"
               />
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded bg-red-100 px-1 font-mono text-[10px] font-black text-red-700">PDF</span>
-                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202827] ${selectable ? "cursor-pointer" : ""}`}>{doc.title}</label>
+                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202827] ${selectable && !isPrivacyRestricted ? "cursor-pointer" : ""}`}>{doc.title}</label>
                 <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusPill}`}>{statusText}</span>
               </div>
               {shownNum && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-600">{shownNum}</div>}
-              {doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}
-              {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
-              {Boolean((doc.metadata as { ai_validation?: { statusLabel?: string } } | undefined)?.ai_validation?.statusLabel) && (
+              {!isPrivacyRestricted && doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}
+              {doc.fileName && <div className="truncate text-[10px] text-stone-500">{doc.fileName}</div>}
+              {docStatus === "verified" && verifiedDateText && (
+                <div className="mt-0.5 text-[10px] font-semibold text-emerald-800">Verified: {verifiedDateText}</div>
+              )}
+              {!isPrivacyRestricted && Boolean((doc.metadata as { ai_validation?: { statusLabel?: string } } | undefined)?.ai_validation?.statusLabel) && (
                 <div className="mt-1 text-[10px] font-semibold text-stone-600">
                   AI Screen: {String((doc.metadata as { ai_validation?: { statusLabel?: string; detectedLabel?: string } }).ai_validation?.statusLabel)}
                 </div>
               )}
-              {doc.reviewRemark && <div className="mt-1 rounded bg-rose-100/80 px-2 py-1 text-[10px] font-semibold text-rose-800">Remark: {doc.reviewRemark}</div>}
+              {doc.reviewRemark && (
+                <div className={`mt-1 rounded px-2 py-1 text-[10px] font-semibold ${docStatus === "rejected" ? "bg-rose-100/80 text-rose-800" : "bg-stone-100 text-stone-700"}`}>
+                  Remarks: {doc.reviewRemark}
+                </div>
+              )}
             </div>
           </div>
-          <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold"><Eye className="size-3.5 text-[#155F65]" />{busyId === key ? "Opening…" : "Inspect"}</Button>
+          {isPrivacyRestricted ? (
+            <Button type="button" variant="ghost" size="sm" disabled aria-label={`Inspect ${doc.title} restricted`} className="h-8 shrink-0 cursor-not-allowed rounded-lg px-2 text-xs font-bold text-stone-400 opacity-60">
+              <Lock className="size-3.5" />Inspect
+            </Button>
+          ) : (
+            <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold">
+              <Eye className="size-3.5 text-[#155F65]" />{busyId === key ? "Opening…" : "Inspect"}
+            </Button>
+          )}
         </div>
-        {onReviewDoc && doc.id && (
+        {isPrivacyRestricted && (
+          <div role="status" className="flex items-start gap-1.5 rounded-lg border border-emerald-200 bg-white/90 px-2.5 py-1.5 text-[10px] font-semibold text-emerald-950">
+            <Lock className="mt-0.5 size-3 shrink-0 text-[#155F65]" />
+            <span>{RESTRICTED_VERIFIED_DOC_MESSAGE}</span>
+          </div>
+        )}
+        {onReviewDoc && doc.id && !isPrivacyRestricted && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-stone-200/70 pt-2">
             <button type="button" onClick={() => onReviewDoc(doc, "under_review")} className="rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-50">Under Review</button>
             <button type="button" onClick={() => onReviewDoc(doc, "verified")} className="rounded-lg bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700">Verify</button>
@@ -1058,26 +1123,44 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
             <span className="text-[10px] text-stone-400 group-open:rotate-180 transition-transform">▼</span>
           </summary>
           <div className="mt-2 space-y-1.5">
-            {historyDocs.map((doc, index) => (
-              <div key={doc.id || `hist-${index}`} className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 p-2 text-xs">
-                    <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-stone-200 px-1 font-mono text-[9px] font-bold text-stone-600">PREVIOUS</span>
-                    <span className="truncate font-semibold text-stone-700">{doc.title}</span>
-        </div>
-                  {doc.documentNumber && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-500">No. {doc.documentNumber}</div>}
-                  {doc.expiryDate && <div className="text-[10px] text-stone-400">Expires {doc.expiryDate}</div>}
-                  {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
-        </div>
-                <Button type="button" variant="ghost" size="sm" disabled={busyId === (doc.id || `hist-${index}`)} onClick={() => void inspect(doc, doc.id || `hist-${index}`)} className="h-7 shrink-0 rounded-lg px-2 text-[11px]">
-                  <Eye className="size-3 text-stone-500 mr-1" />Inspect
-                </Button>
-        </div>
-            ))}
-        </div>
+            {historyDocs.map((doc, index) => {
+              const histKey = doc.id || `hist-${index}`;
+              const histDecision = canRoleInspectVendorDocument({
+                role: viewerRole,
+                documentStatus: doc.documentStatus,
+                verificationStatus: doc.verificationStatus,
+                isHistory: true,
+                accessRevokedAt: doc.accessRevokedAt,
+              });
+              return (
+                <div key={histKey} className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 p-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-stone-200 px-1 font-mono text-[9px] font-bold text-stone-600">PREVIOUS</span>
+                      <span className="truncate font-semibold text-stone-700">{doc.title}</span>
+                    </div>
+                    {histDecision.allowed && doc.documentNumber && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-500">No. {doc.documentNumber}</div>}
+                    {histDecision.allowed && doc.expiryDate && <div className="text-[10px] text-stone-400">Expires {doc.expiryDate}</div>}
+                    {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
+                    {doc.reviewedAt && <div className="text-[10px] text-stone-500">Reviewed: {new Date(doc.reviewedAt).toLocaleString("en-IN")}</div>}
+                    {doc.reviewRemark && <div className="text-[10px] text-stone-500">Remarks: {doc.reviewRemark}</div>}
+                  </div>
+                  {histDecision.allowed ? (
+                    <Button type="button" variant="ghost" size="sm" disabled={busyId === histKey} onClick={() => void inspect(doc, histKey)} className="h-7 shrink-0 rounded-lg px-2 text-[11px]">
+                      <Eye className="size-3 text-stone-500 mr-1" />Inspect
+                    </Button>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-stone-100 px-2 py-1 text-[10px] font-semibold text-stone-500">
+                      <Lock className="size-3" />Restricted
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </details>
-        </div>
-                        )}
+      </div>
+    )}
     <PdfPreviewDialog doc={open} onClose={() => setOpen(null)} />
   </section>;
 }

@@ -32,9 +32,9 @@ test("P0 management owns the WhatsApp field and defaults the requested operating
   assert.match(p0Ui, /Operating duration \(hours\/day\)/);
 });
 
-test("Operations and Super Admin share a separate P0 Connect management surface", () => {
-  assert.match(app, /operations: \[[^\]]*"P0 Connect vendors"/);
-  assert.match(app, /admin: \[[^\]]*"P0 Connect vendors"/);
+test("Operations and Super Admin share a separate Taster Vendors management surface", () => {
+  assert.match(app, /operations: \[[^\]]*"Taster Vendors"/);
+  assert.match(app, /admin: \[[^\]]*"Taster Vendors"/);
   assert.equal((app.match(/<P0VendorManagement role=/g) || []).length, 2);
   assert.match(app, /vendorKind !== "p0_connect"/);
 });

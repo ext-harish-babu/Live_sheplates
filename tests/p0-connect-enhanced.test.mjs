@@ -70,7 +70,7 @@ test("P0 payment link reuses Razorpay, dispatches email via Supabase Auth resetP
   assert.match(api, /action === "send_payment_link"/);
   assert.match(api, /sendP0PaymentLinkViaSupabaseAuth/);
   assert.match(paymentStatusApi, /verifyRazorpayPaymentLinkSignature/);
-  assert.match(payPage, /Complete your Sheplates Connect payment/);
+  assert.match(payPage, /Complete your Sheplates Taster payment/);
 });
 
 test("All four optional P0 images (shop, cover, business, product) support independent PNG/JPG/WebP <= 10 MB upload, preview, replace and remove", () => {
@@ -105,4 +105,40 @@ test("Super Admin can approve P0 vendors they created while Operations creator s
   assert.match(reviewBody, /self_approved_by_admin/i);
   assert.match(api, /teamCanWrite:\s*!deniedWrite/);
   assert.match(ui, /teamCanWrite/);
+});
+
+test("Taster Vendors document inspection, per-doc review actions, custom modal preview, and approval gate are wired", async () => {
+  const docMigration = await readFile(
+    new URL("../supabase/migrations/20261214000100_taster_doc_inspection_and_public_images.sql", import.meta.url),
+    "utf8",
+  );
+  const staffAccess = await readFile(new URL("../lib/staff-access.ts", import.meta.url), "utf8");
+  const sheplatesV3 = await readFile(new URL("../components/sheplates-v3.tsx", import.meta.url), "utf8");
+  const complianceUi = await readFile(new URL("../components/vendor-compliance.tsx", import.meta.url), "utf8");
+
+  // Requirement 1: Document inspection, Under Review / Verify / Reject, DocumentPreviewModal, and mandatory gate
+  assert.match(docMigration, /CREATE OR REPLACE FUNCTION public\.p0_review_vendor_document/i);
+  assert.match(docMigration, /All mandatory compliance documents must be inspected and verified before approving this Taster vendor/i);
+  assert.match(api, /inspectDocumentId/);
+  assert.match(api, /if \(action === "review_document"\)/);
+  assert.match(api, /p0_review_vendor_document/);
+  assert.match(api, /All mandatory compliance documents must be verified before approving this Taster vendor/);
+  assert.doesNotMatch(api, /\.eq\("document_type",\s*"food_certificate"\)/);
+  assert.match(ui, /<ComplianceDocumentList/);
+  assert.match(ui, /resolveDocumentUrl=\{resolveTasterDocumentUrl\}/);
+  assert.match(ui, /verifiedCountByStatus/);
+  assert.match(ui, /Mandatory: \{verifiedMandatoryCount\} of \{mandatoryTypes\.length\} verified/);
+  assert.match(ui, /disabled=\{busy \|\| !allMandatoryDocsVerified\}/);
+  assert.match(complianceUi, /<PdfPreviewDialog doc=\{open\}/);
+  assert.match(complianceUi, /Under Review/);
+
+  // Requirement 2: Rename P0 Connect vendors to Taster Vendors in Admin & Operations UI and notifications
+  assert.match(staffAccess, /p0_connect:\s*"Taster Vendors"/);
+  assert.doesNotMatch(sheplatesV3, /"P0 Connect vendors"/);
+  assert.match(sheplatesV3, /if \(active === "Taster Vendors"\) return <P0VendorManagement role="operations"/);
+  assert.match(sheplatesV3, /if \(active === "Taster Vendors"\) return <P0VendorManagement role="admin"/);
+  assert.match(ui, />Taster Vendors</);
+  assert.match(ui, />Add a Taster Vendor</);
+  assert.match(ui, /Create pending Taster vendor/);
+  assert.match(paymentHelper, /Taster vendor payment confirmed — Ready for activation/);
 });

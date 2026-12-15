@@ -29,7 +29,7 @@ async function loadPaymentSummary(admin: NonNullable<ReturnType<typeof getAdminC
     .eq("vendor_kind", "p0_connect")
     .maybeSingle();
 
-  if (!vendor) return { error: "P0 vendor payment record not found.", status: 404 as const };
+  if (!vendor) return { error: "Taster vendor payment record not found.", status: 404 as const };
 
   const { data: paymentRow } = await admin
     .from("p0_vendor_payments")
@@ -39,7 +39,7 @@ async function loadPaymentSummary(admin: NonNullable<ReturnType<typeof getAdminC
     .maybeSingle();
 
   if (!paymentRow) {
-    return { error: "Invalid or expired P0 payment reference.", status: 403 as const };
+    return { error: "Invalid or expired Taster vendor payment reference.", status: 403 as const };
   }
 
   const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
