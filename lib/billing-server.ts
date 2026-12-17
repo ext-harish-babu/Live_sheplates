@@ -10,6 +10,7 @@ export type VendorBillingTerms = {
   radiusKm?: number | null;
   gstMode: GstMode;
   deliveryFeeOverride?: number | null;
+  fixedDeliveryCharge?: number | null;
   commissionPercent?: number | null;
 };
 
@@ -17,11 +18,15 @@ const num = (v: unknown) => (v === null || v === undefined || v === "" || !Numbe
 
 export async function loadVendorBillingTerms(admin: SupabaseClient, vendorId: string): Promise<VendorBillingTerms> {
   let row: Record<string, unknown> | null = null;
-  const full = await admin.from("vendors").select("id,category,latitude,longitude,service_radius_km,plan_id,gst_mode,delivery_fee_override").eq("id", vendorId).maybeSingle();
+  const full = await admin.from("vendors").select("id,category,latitude,longitude,service_radius_km,plan_id,gst_mode,delivery_fee_override,fixed_delivery_charge").eq("id", vendorId).maybeSingle();
   if (!full.error) row = full.data as Record<string, unknown> | null;
   else {
-    const base = await admin.from("vendors").select("id,category,latitude,longitude,service_radius_km,plan_id").eq("id", vendorId).maybeSingle();
-    row = (base.data as Record<string, unknown> | null) ?? null;
+    const mid = await admin.from("vendors").select("id,category,latitude,longitude,service_radius_km,plan_id,gst_mode,delivery_fee_override").eq("id", vendorId).maybeSingle();
+    if (!mid.error) row = mid.data as Record<string, unknown> | null;
+    else {
+      const base = await admin.from("vendors").select("id,category,latitude,longitude,service_radius_km,plan_id").eq("id", vendorId).maybeSingle();
+      row = (base.data as Record<string, unknown> | null) ?? null;
+    }
   }
   let plan: string | undefined;
   if (row?.plan_id) {
@@ -36,7 +41,10 @@ export async function loadVendorBillingTerms(admin: SupabaseClient, vendorId: st
   const category = row?.category ? String(row.category) : undefined;
   return {
     category, plan, latitude: num(row?.latitude), longitude: num(row?.longitude), radiusKm: num(row?.service_radius_km),
-    gstMode: normalizeGstMode(row?.gst_mode, category), deliveryFeeOverride: num(row?.delivery_fee_override), commissionPercent,
+    gstMode: normalizeGstMode(row?.gst_mode, category),
+    deliveryFeeOverride: num(row?.delivery_fee_override),
+    fixedDeliveryCharge: num(row?.fixed_delivery_charge),
+    commissionPercent,
   };
 }
 

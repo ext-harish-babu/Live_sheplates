@@ -17,6 +17,10 @@ import {
   shouldShowAddressProofRef,
   validateGstPanConsistency,
 } from "@/lib/vendor-compliance";
+import {
+  isCityWideBrandsVendor,
+  validateFixedDeliveryCharge,
+} from "@/lib/city-wide-brands";
 
 export const CURRENT_VENDOR_TERMS_VERSION = "1.0";
 export const VENDOR_TERMS_DOCUMENT_REF = "/docs/sheplates-vendor-terms-v1.0.pdf";
@@ -144,6 +148,16 @@ export async function POST(request: Request) {
     const vendorType = body.vendorType ? String(body.vendorType).trim() : null;
     const businessEntity = body.businessEntity ? String(body.businessEntity).trim() : null;
     const category = String(body.category || (vendorType ? vendorTypeToMarketplaceCategory(vendorType) : "")).trim();
+    const isCityWideBrand = isCityWideBrandsVendor(vendorType) || isCityWideBrandsVendor(category);
+    let fixedDeliveryCharge: number | null = null;
+    if (isCityWideBrand) {
+      const chargeCheck = validateFixedDeliveryCharge(body.fixedDeliveryCharge);
+      if (!chargeCheck.ok) {
+        return NextResponse.json({ error: chargeCheck.error }, { status: 400 });
+      }
+      fixedDeliveryCharge = chargeCheck.value;
+    }
+    const serviceArea = isCityWideBrand ? "chennai" : null;
     const address = String(body.principalAddress || body.address || body.locality || "").trim();
     const registeredAddress = String(body.registeredAddress || address).trim();
     const sameAsRegisteredAddress = body.sameAsRegisteredAddress === true;
@@ -348,10 +362,12 @@ export async function POST(request: Request) {
       admin_review_required: adminReviewNeeded,
       admin_review_status: adminReviewNeeded ? "pending" : "not_required",
       onboarding_status: "submitted_for_verification",
+      ...(fixedDeliveryCharge !== null ? { fixed_delivery_charge: fixedDeliveryCharge } : {}),
+      ...(serviceArea ? { service_area: serviceArea } : {}),
     };
 
     let vendorInsert = await c.admin.from("vendors").insert(enhancedVendorPayload).select("id").single();
-    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review/i.test(vendorInsert.error.message || "")) {
+    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review|fixed_delivery_charge|service_area/i.test(vendorInsert.error.message || "")) {
       vendorInsert = await c.admin.from("vendors").insert(baseVendorPayload).select("id").single();
     }
 
@@ -405,11 +421,13 @@ export async function POST(request: Request) {
       gst_supply_type: gstSupplyType,
       address_fssai_confirmed: body.addressFssaiConfirmed === true,
       retention_policy_version: "1.0",
+      ...(fixedDeliveryCharge !== null ? { fixed_delivery_charge: fixedDeliveryCharge } : {}),
+      ...(serviceArea ? { service_area: serviceArea } : {}),
     };
     const cpUpsert = await c.admin
       .from("vendor_compliance_profiles")
       .upsert(extendedComplianceProfile, { onConflict: "vendor_id" });
-    if (cpUpsert.error && /authorised_rep_mobile|gst_supply_type|address_fssai_confirmed|retention_policy_version/i.test(cpUpsert.error.message || "")) {
+    if (cpUpsert.error && /authorised_rep_mobile|gst_supply_type|address_fssai_confirmed|retention_policy_version|fixed_delivery_charge|service_area/i.test(cpUpsert.error.message || "")) {
       await c.admin
         .from("vendor_compliance_profiles")
         .upsert(baseComplianceProfile, { onConflict: "vendor_id" })

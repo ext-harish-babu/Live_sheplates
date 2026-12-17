@@ -6,6 +6,7 @@ import type * as React from "react";
 import Image from "next/image";
 import { useEffect, useState } from "react";
 import { categories } from "@/lib/sheplates-data";
+import { getVendorOrderAcceptanceStatus } from "@/lib/same-day-scheduling";
 import type { Product, Vendor, V3State } from "@/components/sheplates-v3";
 
 export const BRAND = "#155F65";
@@ -124,4 +125,55 @@ export function closesIn(endsAt: string, now = Date.now()) {
 
 export function Stars({ value, size = 13 }: { value: number; size?: number }) {
   return <span className="inline-flex items-center" aria-label={`${value.toFixed(1)} out of 5`}>{[1, 2, 3, 4, 5].map((n) => <svg key={n} width={size} height={size} viewBox="0 0 24 24" className={n <= Math.round(value) ? "fill-[#f5a524] text-[#f5a524]" : "fill-stone-200 text-stone-200"}><path d="M12 2l3 6.9 7.5.6-5.7 4.9 1.8 7.3L12 17.8 5.4 21.7l1.8-7.3L1.5 9.5 9 8.9z" /></svg>)}</span>;
+}
+
+export function ShopStatusBoard({
+  vendorId,
+  openToday,
+  deliverySlots = [],
+  compact = false,
+}: {
+  vendorId: string;
+  openToday: boolean;
+  deliverySlots?: Array<{ vendorId: string; slotName: string; startTime: string; endTime: string; isActive: boolean }>;
+  compact?: boolean;
+}) {
+  const nowMs = useTicker(30_000);
+  const acceptance = getVendorOrderAcceptanceStatus({ id: vendorId, openToday }, deliverySlots, new Date(nowMs));
+  return (
+    <div
+      data-testid="shop-status-board"
+      aria-live="polite"
+      className="inline-flex flex-col items-center select-none"
+    >
+      <span className={`rounded-full border border-amber-300 bg-amber-400 shadow-xs ${compact ? "size-1.5" : "size-2"}`} />
+      <svg
+        width={compact ? 38 : 48}
+        height={compact ? 10 : 14}
+        viewBox="0 0 48 14"
+        className="-mt-0.5 block"
+        aria-hidden="true"
+      >
+        <line x1="24" y1="0" x2="8" y2="14" stroke="#D97706" strokeWidth="1.75" strokeLinecap="round" />
+        <line x1="24" y1="0" x2="40" y2="14" stroke="#D97706" strokeWidth="1.75" strokeLinecap="round" />
+      </svg>
+      <div
+        className={`-mt-0.5 rounded-xl border text-center shadow-sm transition-colors ${
+          compact ? "px-2.5 py-1" : "px-3 py-1.5"
+        } ${
+          openToday
+            ? "border-emerald-200 bg-emerald-600 text-white"
+            : "border-rose-200 bg-rose-600 text-white"
+        }`}
+      >
+        <div className={`flex items-center justify-center gap-1.5 font-black tracking-[.12em] whitespace-nowrap ${compact ? "text-[10px]" : "text-xs"}`}>
+          <span className={`size-1.5 rounded-full ${openToday ? "bg-emerald-200 animate-pulse" : "bg-rose-200"}`} />
+          <span>{openToday ? "SHOP OPEN" : "SHOP CLOSED"}</span>
+        </div>
+        <div className={`mt-0.5 font-semibold tracking-wide text-white/95 whitespace-nowrap ${compact ? "text-[9px] leading-tight" : "text-[10px]"}`}>
+          {acceptance.label}
+        </div>
+      </div>
+    </div>
+  );
 }

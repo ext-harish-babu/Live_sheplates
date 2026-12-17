@@ -18,7 +18,7 @@ import { StoreMenuFilterBar, WeeklyMenuTab, type PlanPreset } from "@/components
 import { filterStoreProducts, getAvailableStoreMenuFilters } from "@/lib/store-menu-filters";
 import { plansOffered } from "@/lib/weekly-menu";
 import type { SocialApi } from "@/lib/social";
-import { Avatar, EmptyState, PhotoTile, SegTabs, Stars, money, priceOf, shortArea, useTicker, vendorPhoto, vendorRating } from "./kit";
+import { Avatar, EmptyState, PhotoTile, SegTabs, ShopStatusBoard, Stars, money, priceOf, shortArea, useTicker, vendorPhoto, vendorRating } from "./kit";
 import { vendorDistanceKm } from "./discover";
 import type { FoodShort } from "@/lib/food-shorts";
 import { ShortThumb } from "./shorts";
@@ -250,32 +250,6 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
     <DialogHeader className="sr-only"><DialogDescription>{vendor.businessName} — public vendor profile</DialogDescription></DialogHeader>
     <div className="relative h-40 sm:h-52">
       <PhotoTile imageUrl={vendor.bannerUrl} category={vendor.category} className="h-full w-full" emojiSize={90} />
-      <div
-        data-testid="shop-status-board"
-        aria-live="polite"
-        className="pointer-events-none absolute right-4 top-2 z-10 flex flex-col items-center select-none sm:right-6 sm:top-3"
-      >
-        <span className="size-2.5 rounded-full border-2 border-amber-200 bg-amber-400 shadow-sm" />
-        <svg width="56" height="18" viewBox="0 0 56 18" className="-mt-0.5 block" aria-hidden="true">
-          <line x1="28" y1="0" x2="8" y2="18" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
-          <line x1="28" y1="0" x2="48" y2="18" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-        <div
-          className={`-mt-0.5 rounded-xl border-2 px-3.5 py-2 text-center shadow-lg backdrop-blur-sm transition-colors ${
-            vendor.openToday
-              ? "border-emerald-200 bg-emerald-600/95 text-white"
-              : "border-rose-200 bg-rose-600/95 text-white"
-          }`}
-        >
-          <div className="flex items-center justify-center gap-1.5 text-xs font-black tracking-[.14em] sm:text-sm">
-            <span className={`size-2 rounded-full ${vendor.openToday ? "bg-emerald-200 animate-pulse" : "bg-rose-200"}`} />
-            <span>{vendor.openToday ? "SHOP OPEN" : "SHOP CLOSED"}</span>
-          </div>
-          <div className="mt-0.5 text-[10px] font-bold tracking-wide text-white/90">
-            {vendor.openToday ? "Same-day & future orders" : "Future-date scheduling open"}
-          </div>
-        </div>
-      </div>
     </div>
     <div className="px-5 pb-5"><div className="-mt-10 flex items-end justify-between gap-3">
       <div className="relative group">
@@ -295,14 +269,20 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
       <div className="mt-3 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><DialogTitle asChild><h2 className="flex items-center gap-1.5 text-xl font-black leading-tight tracking-[-.02em]">{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-5 text-sky-500" aria-label="Verified" />}</h2></DialogTitle>
         <div className="mt-0.5 text-sm font-bold text-stone-500">{vendor.category} · {shortArea(vendor.address)}{distance !== null ? ` · ${distance.toFixed(1)} km` : ""}</div>
         <div className="mt-1 flex items-center gap-1.5 text-sm font-black">{rating ? <><Stars value={rating.average} /><span>{rating.average.toFixed(1)}</span><span className="font-bold text-stone-400">({rating.count} reviews)</span></> : <span className="text-stone-400">No reviews yet</span>}</div></div>
-        <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#155F65] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button></div>
-      <div className="mt-3 flex flex-wrap gap-2">{vendor.verification === "Verified" && <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">FSSAI Verified</span>}{vendor.category === "Home food" && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-black text-amber-700">Home Food</span>}{vendor.delivery && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Delivery</span>}{vendor.pickup && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Pickup</span>}<span className={`rounded-full px-3 py-1 text-xs font-black ${vendor.openToday ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{vendor.openToday ? "Open now" : "Closed today"}</span></div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
+          <ShopStatusBoard vendorId={vendor.id} openToday={vendor.openToday} deliverySlots={state.deliverySlots || []} />
+          <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#155F65] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
+        </div></div>
+      <div className="mt-3 flex flex-wrap gap-2">{vendor.verification === "Verified" && <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">FSSAI Verified</span>}{vendor.category === "Home food" && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-black text-amber-700">Home Food</span>}{vendor.category === "City-wide Brands" && <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-black text-[#155F65]">City-wide Brands · Chennai{vendor.fixedDeliveryCharge != null ? ` (₹${vendor.fixedDeliveryCharge} Fixed Delivery)` : ""}</span>}{vendor.delivery && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Delivery</span>}{vendor.pickup && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Pickup</span>}<span className={`rounded-full px-3 py-1 text-xs font-black ${vendor.openToday ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{vendor.openToday ? "Open now" : "Closed today"}</span></div>
       {vendor.bio && <p className="mt-2.5 text-sm leading-relaxed text-stone-600">{vendor.bio}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl bg-[#F4F9F8] px-4 py-2.5 text-xs text-stone-700">
         <span className="font-bold text-[#155F65]">{vendor.ownerRole || "Proprietor"}: <span className="font-black text-[#202827]">{vendor.ownerName}</span></span>
         {vendor.fssaiNumber && <span className="text-stone-500">FSSAI Lic: <span className="font-semibold text-stone-700">{vendor.fssaiNumber}</span></span>}
         {vendor.phone && <span className="text-stone-500">Phone: <span className="font-semibold text-stone-700">{vendor.phone}</span></span>}
-        <span className="text-stone-500">Radius: <span className="font-semibold text-stone-700">{vendor.radiusKm} km</span></span>
+        <span className="text-stone-500">{vendor.category === "City-wide Brands" ? "Service Area:" : "Radius:"} <span className="font-semibold text-stone-700">{vendor.category === "City-wide Brands" ? "Chennai-wide" : `${vendor.radiusKm} km`}</span></span>
+        {vendor.category === "City-wide Brands" && vendor.fixedDeliveryCharge != null && (
+          <span className="text-stone-500">Fixed Delivery: <span className="font-semibold text-[#155F65]">₹{Number(vendor.fixedDeliveryCharge).toFixed(2)}</span></span>
+        )}
       </div>
       {!vendor.openToday && (
         <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">

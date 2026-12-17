@@ -5,7 +5,8 @@ import type * as React from "react";
 import { BadgeCheck, MapPin, Star, Truck, Store } from "@/components/icons";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
-import { PhotoTile, money, priceOf, vendorPhoto } from "./kit";
+import { PhotoTile, ShopStatusBoard, money, priceOf, vendorPhoto } from "./kit";
+import { isCityWideBrandsVendor } from "@/lib/city-wide-brands";
 import { OTHER_SUB, realVendorRating, type SubCategory } from "@/lib/market-vendors";
 
 /** One line under the category name on the banner. */
@@ -20,6 +21,7 @@ const GROUP_BLURB: Record<string, string> = {
   "Beverages & Dairy": "Fresh, daily milk and dairy essentials from trusted local dairies near you.",
   Snacks: "Savoury and sweet snacks from local makers.",
   "Premium & Artisan": "Small-batch and artisan food from specialist makers.",
+  "City-wide Brands": "Wholesalers, manufacturers and brands delivering across Chennai with a fixed delivery charge.",
 };
 
 export function MarketBanner({ category, vendorCount }: { category: string; vendorCount: number }) {
@@ -69,7 +71,9 @@ export function VendorResultCard({ state, result, onOpen }: { state: V3State; re
       <span className="pill k-vcard-cat"><Store className="size-4" />{vendor.category}</span>
       {vendor.bio?.trim() && <p className="k-vcard-bio">{vendor.bio.trim()}</p>}
       <div className="k-vcard-meta">
-        {distance !== null && <span><MapPin className="size-4" />{distance.toFixed(1)} km</span>}
+        {isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)
+          ? <span><MapPin className="size-4" />{vendor.fixedDeliveryCharge != null ? `Chennai · ₹${vendor.fixedDeliveryCharge} fixed delivery` : "Chennai-wide"}</span>
+          : distance !== null && <span><MapPin className="size-4" />{distance.toFixed(1)} km</span>}
         <span>{products.length} item{products.length === 1 ? "" : "s"} available</span>
       </div>
       <div className="k-vcard-badges">
@@ -85,7 +89,10 @@ export function VendorResultCard({ state, result, onOpen }: { state: V3State; re
       </li>)}
       {more > 0 && <li className="k-vcard-more"><span>+{more} more</span></li>}
     </ul>
-    <button type="button" className="btn sm k-vcard-go" onClick={() => onOpen(vendor.id)}>View store →</button>
+    <div className="k-vcard-go flex flex-col items-center gap-2">
+      <button type="button" className="btn sm w-full justify-center" onClick={() => onOpen(vendor.id)}>View store →</button>
+      <ShopStatusBoard vendorId={vendor.id} openToday={vendor.openToday} deliverySlots={state.deliverySlots || []} compact />
+    </div>
   </article>;
 }
 

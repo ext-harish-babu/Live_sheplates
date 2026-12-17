@@ -10,6 +10,8 @@ import { mergeMarketplaceAndConnectPins, uniqueById } from "@/lib/connect-map";
 import { BadgeCheck, InfoIcon as Info, List, MapPin, Search, Timer, Zap, MessageCircle, Soup, BowlFood, Fish, Carrot, Basket, Croissant, ChefHat, Drop, Cookie, Sparkles, Star } from "@/components/icons";
 import { toast } from "sonner";
 import { MARKET_GROUPS } from "@/lib/market-groups";
+import { isCityWideBrandsVendor } from "@/lib/city-wide-brands";
+import { getMapVendorOrderStatus } from "@/lib/same-day-scheduling";
 import { allVendorPlanTags } from "@/lib/weekly-menu";
 import { calculateBillingSummary } from "@/lib/billing";
 import { claimedPercent, discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
@@ -39,7 +41,7 @@ export function vendorDistanceKm(profile: Coords, vendor: Vendor) {
 
 const GROUP_ICON: Record<string, ComponentType<{ className?: string }>> = {
   "Ready to Cook": Soup, "Home Meals": BowlFood, "Cloud Kitchens": ChefHat, "Meat & Seafood": Fish, "Vegetables & Fruits": Carrot, "Grocery & Staples": Basket,
-  "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles,
+  "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles, "City-wide Brands": Sparkles,
 };
 
 export function CategoryGrid({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
@@ -60,7 +62,7 @@ export function VendorMiniCard({ state, vendor, profile, onOpen }: { state: V3St
     <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="k-kimg" emojiSize={42} />
     <span className="rate k-krate"><Star className="size-4" />{rating ? rating.average.toFixed(1) : "New"}</span>
     <div className="k-kbody"><div className="h4" style={{ fontSize: 16 }}>{vendor.businessName}</div>
-      <div className="s m row g4" style={{ marginTop: 2 }}><MapPin className="size-4" />{distance !== null ? `${distance.toFixed(1)} km` : vendor.category}</div>
+      <div className="s m row g4" style={{ marginTop: 2 }}><MapPin className="size-4" />{isCityWideBrandsVendor(vendor.category) ? (vendor.fixedDeliveryCharge != null ? `Chennai · ₹${vendor.fixedDeliveryCharge} delivery` : "Chennai-wide") : (distance !== null ? `${distance.toFixed(1)} km` : vendor.category)}</div>
       {previewBadges.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1">
           {previewBadges.map((tag) => (
@@ -85,6 +87,13 @@ export function VendorCard({ state, vendor, profile, onOpen, compact = false, co
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor);
   const isTasterOrConnect = !vendor.plan || vendor.plan === "Taster" || vendor.vendorKind === "p0_connect";
   const connectNumber = connectVendor?.whatsapp_number ? normalizeWhatsAppNumber(connectVendor.whatsapp_number) : null;
+  const nowMs = useTicker(30_000);
+  const orderStatus = getMapVendorOrderStatus(vendor, state.deliverySlots || [], new Date(nowMs));
+  const orderStatusClass = orderStatus.tone === "green"
+    ? "text-emerald-700"
+    : orderStatus.tone === "amber"
+      ? "text-amber-700"
+      : "text-rose-700";
   return <div className={`flex items-center gap-3 rounded-[22px] border border-stone-200/70 bg-white p-3 shadow-sm ${compact ? "" : "sm:p-4"}`}>
     <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="size-18 shrink-0 rounded-2xl" emojiSize={30} />
     <div className="min-w-0 flex-1">
@@ -96,7 +105,10 @@ export function VendorCard({ state, vendor, profile, onOpen, compact = false, co
       <div className="flex items-center gap-2">
         {connectVendor && connectNumber && onContact && (isTasterOrConnect ? <button type="button" disabled={contactPending} onClick={() => onContact(connectVendor, contactSource)} className="inline-flex items-center gap-1 rounded-full bg-[#155F65] px-3 py-1.5 text-xs font-black text-white disabled:opacity-60"><MessageCircle className="size-3" />{contactPending ? "Opening…" : "WhatsApp"}</button> : null)}
         <button type="button" onClick={() => onOpen(vendor.id)} className="rounded-full bg-[#155F65] px-4 py-1.5 text-xs font-black text-white transition hover:bg-[#155F65]">View</button>
-      </div></div>
+      </div>
+      <p data-testid="map-vendor-order-status" className={`max-w-[165px] text-right text-[11px] font-medium italic leading-tight ${orderStatusClass}`}>
+        {orderStatus.label}
+      </p></div>
   </div>;
 }
 
@@ -276,7 +288,7 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
     if (tab === "Shorts") vendors = vendors.filter((v) => shortsByVendor.has(v.id));
     if (onPeople) vendors = [];
     const withDistance = vendors.map((vendor) => ({ vendor, distance: vendorDistanceKm(profile, vendor) ?? 0 }));
-    const inRange = withDistance.filter((r) => tab === "Following" || r.distance <= vendorRadius);
+    const inRange = withDistance.filter((r) => tab === "Following" || r.distance <= vendorRadius || isCityWideBrandsVendor(r.vendor.category) || isCityWideBrandsVendor(r.vendor.vendorType));
     const ordered = tab === "Trending"
       ? inRange.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
       : inRange.sort((a, b) => a.distance - b.distance);

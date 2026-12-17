@@ -1,4 +1,5 @@
 import { PLAN_LIMITS, normalizePlanCode, type PlanCode } from "./plans.ts";
+import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "./city-wide-brands.ts";
 
 export type VendorOnboardingStatus =
   | "draft"
@@ -73,6 +74,7 @@ export const VENDOR_TYPES = [
   "Snacks & Sweets",
   "Premium & Artisanal",
   "Spices & Papads",
+  "City-wide Brands",
   "Other",
 ] as const;
 export type VendorTypeOption = typeof VENDOR_TYPES[number];
@@ -144,6 +146,7 @@ export function vendorTypeToMarketplaceCategory(vendorType?: string | null): str
     case "Snacks & Sweets": return "Snacks";
     case "Premium & Artisanal": return "Groceries";
     case "Spices & Papads": return "Groceries";
+    case "City-wide Brands": return "City-wide Brands";
     case "Other": return "Other";
     default: return vendorType || "Home food";
   }
@@ -280,6 +283,8 @@ export type VendorOnboardingDetails = {
   vendorType?: string;
   businessEntity?: string;
   category: string;
+  fixedDeliveryCharge?: number;
+  serviceArea?: string;
   ownerName: string;
   ownerRole?: string;
   phone: string;
@@ -352,6 +357,10 @@ export function validateAgreementDetails(details: Partial<VendorOnboardingDetail
   if (!details.email?.trim()) missing.push("Email address");
   if (!details.fssaiNumber?.trim()) missing.push("FSSAI licence number");
   if (!details.fssaiExpiry?.trim()) missing.push("FSSAI expiry date");
+  if (isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category)) {
+    const fixedCheck = validateFixedDeliveryCharge((details as { fixedDeliveryCharge?: unknown }).fixedDeliveryCharge);
+    if (!fixedCheck.ok) missing.push("Fixed Delivery Charge (₹)");
+  }
   return { ok: missing.length === 0, missingFields: missing };
 }
 

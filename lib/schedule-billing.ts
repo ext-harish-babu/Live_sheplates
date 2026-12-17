@@ -43,7 +43,7 @@ export async function priceSchedule(admin: SupabaseClient, input: {
     billing: calculateBillingSummary({
       items: [{ name: l.label || input.menuItem.name, price: l.customerUnit, quantity }],
       mode: input.fulfilmentMode, customerCoords, vendorCoords: { latitude: terms.latitude, longitude: terms.longitude }, serviceRadiusKm: terms.radiusKm,
-      vendorCustomFee: terms.deliveryFeeOverride, gstMode: terms.gstMode, vendorCategory: terms.category, vendorPlan: terms.plan, commissionPercentOverride: terms.commissionPercent,
+      vendorCustomFee: terms.deliveryFeeOverride, fixedDeliveryCharge: terms.fixedDeliveryCharge, gstMode: terms.gstMode, vendorCategory: terms.category, vendorPlan: terms.plan, commissionPercentOverride: terms.commissionPercent,
     }),
   }));
   const first = deliveries[0]?.billing;

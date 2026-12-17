@@ -25,6 +25,10 @@ import {
   SHOP_CLOSED_SAME_DAY_ERROR,
   isSlotEligibleForDate,
 } from "@/lib/same-day-scheduling";
+import {
+  isCityWideBrandsVendor,
+  validateChennaiDeliveryAddress,
+} from "@/lib/city-wide-brands";
 import { runOrderSlaCheck, configuredSlot, type SlaOrderRow, type SlaSlotRow } from "@/lib/order-sla-check";
 import {
   deriveSlotPeriodName,
@@ -1152,12 +1156,24 @@ export async function POST(request: Request) {
           vendorCoords: { latitude: terms.latitude, longitude: terms.longitude },
           serviceRadiusKm: terms.radiusKm,
           vendorCustomFee: terms.deliveryFeeOverride,
+          fixedDeliveryCharge: terms.fixedDeliveryCharge,
           gstMode: terms.gstMode,
           vendorCategory: terms.category,
           vendorPlan: terms.plan,
           commissionPercentOverride: terms.commissionPercent,
         });
 
+        if (fulfilmentMode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
+          const hasExplicitCoords = body.customerLatitude != null && body.customerLongitude != null;
+          const addrCheck = validateChennaiDeliveryAddress({
+            latitude: hasExplicitCoords ? Number(body.customerLatitude) : undefined,
+            longitude: hasExplicitCoords ? Number(body.customerLongitude) : undefined,
+            deliveryAddress,
+          });
+          if (!addrCheck.ok) {
+            return refuse(addrCheck.error, 400);
+          }
+        }
         if (!billing.isWithinRadius && fulfilmentMode === "vendor_delivery") {
           return refuse(billing.warningMessage || "Delivery address is beyond the vendor's service radius.", 400);
         }
@@ -1304,6 +1320,20 @@ export async function POST(request: Request) {
       const priced = await priceSchedule(admin, { customerId: profile.id, vendorId: product.vendor_id, menuItem: { id: product.id, name: product.name, vendor_base_price: Number(product.vendor_base_price) }, quantity, fulfilmentMode, dates: scheduleDates({ start_date: startDate, end_date: endDate || null, recurrence: requestedRecurrence, weekdays: weekdayNumbers }), overrideUnitPrice });
       if (priced.isPlan && (!priced.deliveries.length || priced.deliveries[0].date !== startDate)) return NextResponse.json({ error: "The kitchen is not cooking on that day. Choose a day shown on its weekly menu." }, { status: 409 });
       if (!priced.deliveries.length) return NextResponse.json({ error: "This schedule has no delivery dates." }, { status: 400 });
+      if (fulfilmentMode === "vendor_delivery") {
+        const vCategory = await admin.from("vendors").select("category").eq("id", product.vendor_id).maybeSingle();
+        if (isCityWideBrandsVendor(vCategory.data?.category)) {
+          const hasExplicitCoords = body.customerLatitude != null && body.customerLongitude != null;
+          const addrCheck = validateChennaiDeliveryAddress({
+            latitude: hasExplicitCoords ? Number(body.customerLatitude) : undefined,
+            longitude: hasExplicitCoords ? Number(body.customerLongitude) : undefined,
+            deliveryAddress: scheduleAddress,
+          });
+          if (!addrCheck.ok) {
+            return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+          }
+        }
+      }
       if (!priced.withinRadius && fulfilmentMode === "vendor_delivery") return NextResponse.json({ error: priced.warning || "Your delivery address is beyond this vendor's delivery radius." }, { status: 400 });
       const firstDelivery = priced.deliveries[0];
       let scheduleInsert = await admin.from("product_schedules").insert({
@@ -1473,6 +1503,15 @@ export async function POST(request: Request) {
       const orderId = String(body.orderId || "");
       const { data: order } = await admin.from("orders").select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      if (order.fulfilment_mode === "vendor_delivery") {
+        const vCategory = await admin.from("vendors").select("category").eq("id", order.vendor_id).maybeSingle();
+        if (isCityWideBrandsVendor(vCategory.data?.category)) {
+          const addrCheck = validateChennaiDeliveryAddress({ deliveryAddress: order.delivery_address });
+          if (!addrCheck.ok) {
+            return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+          }
+        }
+      }
       const rawSchedule = Array.isArray(order.product_schedules) ? order.product_schedules[0] : order.product_schedules;
       if (order.fulfilment_mode === "third_party_delivery" && rawSchedule && String(rawSchedule.recurrence) !== "once") {
         return NextResponse.json({ error: "Third-party delivery is available for one-time plans only." }, { status: 400 });

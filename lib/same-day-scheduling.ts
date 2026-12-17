@@ -120,3 +120,70 @@ export function isSlotEligibleForDate(
   }
   return { eligible: true, minutesRemaining };
 }
+
+export type MapVendorOrderStatus = {
+  tone: "green" | "amber" | "red";
+  label: string;
+  todayAvailable: boolean;
+  futureAvailable: boolean;
+};
+
+const DEFAULT_VENDOR_SLOT_LABELS = [
+  "06:00–07:00 AM",
+  "07:00–08:00 AM",
+  "08:00–09:00 AM",
+  "12:00–01:00 PM",
+  "05:00–06:00 PM",
+  "07:00–08:00 PM",
+];
+
+function addOneDayIso(dateIso: string): string {
+  const d = new Date(`${dateIso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Computes the dynamic order acceptance status based on shop open/closed status,
+ * active delivery slots, and the 4-hour same-day ordering cutoff in IST.
+ */
+export function getVendorOrderAcceptanceStatus(
+  vendor: { id: string; openToday?: boolean },
+  deliverySlots: Array<{ vendorId: string; slotName: string; startTime: string; endTime: string; isActive: boolean }> = [],
+  now: Date = new Date(),
+): MapVendorOrderStatus {
+  const vendorId = String(vendor.id || "").toLowerCase();
+  const allVendorSlots = deliverySlots.filter((s) => String(s.vendorId || "").toLowerCase() === vendorId);
+  const activeSlotLabels = allVendorSlots.length > 0
+    ? allVendorSlots.filter((s) => s.isActive).map((s) => `${s.slotName} (${s.startTime} - ${s.endTime})`)
+    : DEFAULT_VENDOR_SLOT_LABELS;
+
+  const todayIst = getIstNow(now).dateIso;
+  const tomorrowIst = addOneDayIso(todayIst);
+  const todayAvailable = Boolean(vendor.openToday) && activeSlotLabels.some(
+    (label) => isSlotEligibleForDate(label, todayIst, now, true).eligible,
+  );
+  const futureAvailable = activeSlotLabels.some(
+    (label) => isSlotEligibleForDate(label, tomorrowIst, now, true).eligible,
+  );
+
+  if (vendor.openToday) {
+    if (todayAvailable && futureAvailable) {
+      return { tone: "green", label: "Accepting today's & future orders", todayAvailable, futureAvailable };
+    }
+    if (todayAvailable) {
+      return { tone: "green", label: "Accepting orders today", todayAvailable, futureAvailable };
+    }
+    if (futureAvailable) {
+      return { tone: "amber", label: "Accepting future orders only", todayAvailable, futureAvailable };
+    }
+    return { tone: "red", label: "No slots currently available", todayAvailable, futureAvailable };
+  }
+
+  if (futureAvailable) {
+    return { tone: "amber", label: "Accepting pre-orders only", todayAvailable, futureAvailable };
+  }
+  return { tone: "red", label: "Currently not accepting orders", todayAvailable, futureAvailable };
+}
+
+export const getMapVendorOrderStatus = getVendorOrderAcceptanceStatus;
