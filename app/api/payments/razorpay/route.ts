@@ -6,6 +6,12 @@ import crypto from "node:crypto";
 import { calculateBillingSummary } from "@/lib/billing";
 import { loadVendorBillingTerms } from "@/lib/billing-server";
 import { normalizePlanCode } from "@/lib/plans";
+import {
+  extractOrderFoodDropQuantities,
+  finalizeFoodDropOrderPayment,
+  getCustomerPurchasedFoodDropQuantities,
+  validateFoodDropPurchaseBeforePayment,
+} from "@/lib/food-drop-server";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -73,7 +79,12 @@ async function draftCartForCustomer(admin: AdminClient, customerId: string) {
   const cart = await admin.from("commerce_carts").select("id,status,created_by,created_at,updated_at").eq("customer_id", customerId).eq("status", "draft").order("updated_at", { ascending: false }).limit(1).maybeSingle();
   if (cart.error) throw cart.error;
   if (!cart.data) return { cart: null, items: [] as Array<Record<string, unknown>> };
-  const items = await admin.from("commerce_cart_items").select("id,cart_id,menu_item_id,vendor_id,quantity,unit,unit_price,created_at").eq("cart_id", cart.data.id).order("created_at", { ascending: true });
+  const items = await admin.from("commerce_cart_items").select("id,cart_id,menu_item_id,vendor_id,quantity,unit,unit_price,food_drop_id,created_at").eq("cart_id", cart.data.id).order("created_at", { ascending: true });
+  if (items.error && /food_drop_id/i.test(items.error.message || "")) {
+    const fb = await admin.from("commerce_cart_items").select("id,cart_id,menu_item_id,vendor_id,quantity,unit,unit_price,created_at").eq("cart_id", cart.data.id).order("created_at", { ascending: true });
+    if (fb.error) throw fb.error;
+    return { cart: cart.data as Record<string, unknown>, items: (fb.data || []) as Array<Record<string, unknown>> };
+  }
   if (items.error) throw items.error;
   return { cart: cart.data as Record<string, unknown>, items: (items.data || []) as Array<Record<string, unknown>> };
 }
@@ -142,15 +153,37 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
   }
   let cart: Record<string, unknown> | null = null;
   let cartItems: Array<Record<string, unknown>> = [];
+  let foodDrops: Array<Record<string, unknown>> = [];
+  let foodDropPurchased: Record<string, number> = {};
   if (role === "customer") {
     const draft = await draftCartForCustomer(admin, profile.id);
     cart = draft.cart;
     cartItems = draft.items;
+    foodDropPurchased = await getCustomerPurchasedFoodDropQuantities(admin, profile.id);
   }
+  try {
+    let fdRes = await admin
+      .from("food_drops")
+      .select("id,vendor_id,product_id,title,description,image_url,drop_price,original_price,total_quantity,remaining_quantity,max_quantity_per_customer,starts_at,ends_at,status")
+      .eq("status", "active")
+      .gt("ends_at", new Date().toISOString())
+      .order("ends_at", { ascending: true });
+    if (fdRes.error && /max_quantity_per_customer|image_url/i.test(fdRes.error.message || "")) {
+      fdRes = await admin
+        .from("food_drops")
+        .select("id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status")
+        .eq("status", "active")
+        .gt("ends_at", new Date().toISOString())
+        .order("ends_at", { ascending: true }) as typeof fdRes;
+    }
+    if (!fdRes.error) foodDrops = (fdRes.data || []) as Array<Record<string, unknown>>;
+  } catch { /* ignore */ }
   return {
     orders: orders.data || [], schedules: schedules.data || [], staff, assignments, cart, cartItems,
     thirdPartyDeliveries: deliveryRequests.data || [],
     thirdPartyDeliveryAvailable: !deliveryMigrationMissing,
+    foodDrops,
+    foodDropPurchased,
   };
 }
 
@@ -221,6 +254,21 @@ export async function POST(request: Request) {
         }, { status: 409 });
       }
 
+      // Revalidate any Food Drop stock availability and customer's purchase limit BEFORE initiating Razorpay payment
+      const orderFoodDrops = await extractOrderFoodDropQuantities(admin, String(order.id));
+      const isFoodDropOrder = Boolean(orderFoodDrops?.items.length);
+      if (orderFoodDrops?.items.length) {
+        const dropCheck = await validateFoodDropPurchaseBeforePayment(admin, {
+          customerId: profile.id,
+          items: orderFoodDrops.items,
+          excludeOrderId: String(order.id),
+          requireActiveWindow: true,
+        });
+        if (!dropCheck.ok) {
+          return NextResponse.json({ error: dropCheck.message }, { status: dropCheck.status });
+        }
+      }
+
       // Trusted pricing recalculation from DB
       let totalPayableRupees = 0;
 
@@ -243,7 +291,7 @@ export async function POST(request: Request) {
           .eq("id", schedule.menu_item_id)
           .maybeSingle();
 
-        if (menuError || !menuItem || !menuItem.active || Number(menuItem.stock_quantity) <= 0) {
+        if (menuError || !menuItem || !menuItem.active || (!isFoodDropOrder && Number(menuItem.stock_quantity) <= 0)) {
           return NextResponse.json({ error: "This menu item is no longer available." }, { status: 409 });
         }
 
@@ -522,9 +570,17 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "This unpaid order was removed and can no longer be paid." }, { status: 409 });
       }
 
-      // If already paid, return existing snapshot idempotently
+      // If already paid, return existing snapshot idempotently without duplicate stock deduction
       if (payment.status === "paid") {
         return NextResponse.json({ ok: true, orderId: order.id, snapshot: await commerceSnapshot(ctx) });
+      }
+
+      // Atomically deduct Food Drop stock & record customer claim ONLY after confirmed payment signature
+      const foodDropFinalize = await finalizeFoodDropOrderPayment(admin, String(order.id), {
+        razorpayPaymentId,
+      });
+      if (!foodDropFinalize.ok) {
+        return NextResponse.json({ error: foodDropFinalize.message }, { status: 409 });
       }
 
       // Atomically update payment to paid with razorpay_payment_id

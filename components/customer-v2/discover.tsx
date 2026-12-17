@@ -634,7 +634,15 @@ function DiscountDropCard({
                 : "0% GST"}
             </div>
             <div className="mt-0.5 text-xs font-bold text-stone-500">
-              {left} pack{left === 1 ? "" : "s"} left
+              {left <= 0 ? (
+                <span className="text-red-600">Sold Out</span>
+              ) : (
+                <>
+                  {left} pack{left === 1 ? "" : "s"} left
+                </>
+              )}
+              {" · "}
+              Max {Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1)} per customer
             </div>
           </div>
           <button
@@ -643,10 +651,14 @@ function DiscountDropCard({
             disabled={left <= 0 || status !== "live"}
             onClick={() => onPreorder(drop)}
             className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
-              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#5F6F74]"
+              left <= 0
+                ? "bg-stone-400"
+                : status === "live"
+                  ? "bg-[#155F65] hover:bg-[#0F4A4F]"
+                  : "bg-[#5F6F74]"
             }`}
           >
-            {status === "live" ? "Preorder" : "Upcoming"}
+            {left <= 0 ? "Sold Out" : status === "live" ? "Preorder" : "Upcoming"}
           </button>
         </div>
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
@@ -683,7 +695,12 @@ export function FoodDropsTab({
       if (!v || !canCreateFoodDrop(v.plan).allowed) return null;
       return v;
     };
-    const active = state.foodDrops.filter((d) => ["live", "scheduled"].includes(dropDisplayStatus(d)) && Boolean(known(d)));
+    const nowMs = Date.now();
+    const active = state.foodDrops.filter((d) => {
+      const ds = dropDisplayStatus(d, new Date(nowMs));
+      const soldOutStillInWindow = ds === "sold_out" && new Date(d.endsAt).getTime() > nowMs;
+      return (ds === "live" || ds === "scheduled" || soldOutStillInWindow) && Boolean(known(d));
+    });
     const km = (d: FoodDrop) => {
       const v = known(d);
       return v ? vendorDistanceKm(profile, v) ?? 99 : 99;

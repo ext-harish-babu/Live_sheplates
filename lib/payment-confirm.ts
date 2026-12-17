@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { insertOrderWithBilling, priceExistingSchedule } from "@/lib/schedule-billing";
 import { generateOrderVerificationCode, hashOrderVerificationCode, encryptOrderVerificationCode, orderCodeSecret } from "@/lib/order-verification";
+import { finalizeFoodDropOrderPayment } from "@/lib/food-drop-server";
 
 /**
  * Records a paid order and leaves vendor acceptance pending, starts its schedule (creating the remaining delivery orders),
@@ -41,6 +42,14 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
   const order = orderResult.data as Record<string, unknown> | null;
   if (!order) return { ok: false, reason: "order_not_found" };
   if (order.status === "cancelled") return { ok: false, reason: "cancelled" };
+
+  // Atomically finalize any Food Drop stock deductions & purchase-limit claims BEFORE confirming payment.
+  const foodDropFinalize = await finalizeFoodDropOrderPayment(admin, payment.order_id, {
+    razorpayPaymentId: input.razorpayPaymentId,
+  });
+  if (!foodDropFinalize.ok) {
+    return { ok: false, reason: "cancelled", detail: foodDropFinalize.message };
+  }
 
   // Only one caller wins: the update only matches a payment that is not yet paid.
   const marked = await admin.from("payments").update({ status: "paid", provider: "razorpay", provider_reference: input.razorpayPaymentId, updated_at: new Date().toISOString() }).eq("id", payment.id).neq("status", "paid").select("id");

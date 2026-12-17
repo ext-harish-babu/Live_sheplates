@@ -128,7 +128,8 @@ import {
 } from "@/lib/taste-match";
 import {
   dropDisplayStatus, discountPercent, claimedPercent, formatCountdown, foodDropSchedule, nextFoodDropWindow,
-  validateFoodDropUnits, validateFoodDropEditUnits,
+  validateFoodDropUnits, validateFoodDropEditUnits, validateFoodDropMaxPerCustomer,
+  customerFoodDropLimitCheck, effectiveFoodDropPurchasedCount, maxFoodDropPurchaseLimitMessage,
   isFoodDropPickupOrder, isOrderPaidOrFoodDropPickup, isServerFoodDropPickup,
   type FoodDrop, type FoodDropClaim,
 } from "@/lib/food-drops";
@@ -429,7 +430,7 @@ export type V3State = {
   campaigns: Campaign[]; campaignRequests?: CampaignRequest[]; merchandising: MerchandisingConfig; merchandisingError?: string | null;
   wishlist: WishlistItem[]; reviews: Review[];
   tasteProfiles: TasteProfileRow[]; productAttributes: Record<string, TasteWeights>;
-  foodDrops: FoodDrop[]; foodDropClaims: FoodDropClaim[];
+  foodDrops: FoodDrop[]; foodDropClaims: FoodDropClaim[]; foodDropPurchased?: Record<string, number>;
   deliverySlots?: VendorDeliverySlot[];
   /** Home-food weekly menu: dishes per weekday, meal and diet. The plan price lives on the plan product. */
   weeklyMenus?: MenuCell[];
@@ -514,7 +515,7 @@ const EMPTY_STATE: V3State = {
   customers: [], vendors: [], products: [], schedules: [], orders: [], thirdPartyDeliveries: [], thirdPartyDeliveryAvailable: false, staff: [], assignments: [], requirements: [], quotes: [], markups: {}, notifications: [], cancellations: [], audit: [], cart: [], tickets: [],
   transactions: [], staffAccounts: [], campaigns: [], merchandising: { featuredProductIds: [], recommendationPopupEnabled: true, maxFeatured: 6 },
   wishlist: [], reviews: [], tasteProfiles: [], productAttributes: {},
-  foodDrops: [], foodDropClaims: [], deliverySlots: [],
+  foodDrops: [], foodDropClaims: [], foodDropPurchased: {}, deliverySlots: [],
 };
 
 /**
@@ -1092,7 +1093,7 @@ export function getOrderTimestamp(o: Order) {
 }
   return 0;
 }
-type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; schedules?: Array<Record<string, unknown>>; staff?: Array<Record<string, unknown>>; assignments?: Array<Record<string, unknown>>; thirdPartyDeliveries?: Array<Record<string, unknown>>; thirdPartyDeliveryAvailable?: boolean; cart?: Record<string, unknown> | null; cartItems?: Array<Record<string, unknown>>; deliverySlots?: Array<Record<string, unknown>>; cancellations?: Array<Record<string, unknown>> }; function mergeLiveCommerce(current: V3State, snapshot: LiveCommerceStateSnapshot, session: DemoSession): V3State {
+type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; schedules?: Array<Record<string, unknown>>; staff?: Array<Record<string, unknown>>; assignments?: Array<Record<string, unknown>>; thirdPartyDeliveries?: Array<Record<string, unknown>>; thirdPartyDeliveryAvailable?: boolean; cart?: Record<string, unknown> | null; cartItems?: Array<Record<string, unknown>>; deliverySlots?: Array<Record<string, unknown>>; cancellations?: Array<Record<string, unknown>>; foodDrops?: Array<Record<string, unknown>>; foodDropPurchased?: Record<string, number> }; function mergeLiveCommerce(current: V3State, snapshot: LiveCommerceStateSnapshot, session: DemoSession): V3State {
   const orderRows = snapshot.orders || [];
   const rawOrders: Order[] = orderRows.map((row) => {
     const items = Array.isArray(row.order_items) ? row.order_items as Array<Record<string, unknown>> : [];
@@ -1142,7 +1143,7 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
     })),
       verificationCode: parsedCode || existing?.verificationCode,
       verificationStatus: existing?.verificationStatus || (parsedCode && liveOrderStatus(row.status) === "Delivered" ? "verified" : "pending"),
-      foodDropId: existing?.foodDropId,
+      foodDropId: row.food_drop_id ? String(row.food_drop_id) : (items.find((it) => it.food_drop_id)?.food_drop_id ? String(items.find((it) => it.food_drop_id)?.food_drop_id) : existing?.foodDropId),
       subtotal: row.subtotal != null ? Number(row.subtotal) : (existing?.subtotal ?? (Number(row.customer_total || 0) - Number(row.tax_amount || 0) - Number(row.delivery_fee || 0))),
       gstRate: row.gst_rate != null ? Number(row.gst_rate) : existing?.gstRate,
       gstAmount: row.gst_amount != null ? Number(row.gst_amount) : (row.tax_amount != null ? Number(row.tax_amount) : existing?.gstAmount),
@@ -1227,8 +1228,29 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
       kind: "cancellation" as const, recommendedRefundAmount: row.recommended_refund == null ? undefined : Number(row.recommended_refund),
     };
   }) : undefined;
+  const nextFoodDrops: FoodDrop[] = Array.isArray(snapshot.foodDrops) && snapshot.foodDrops.length
+    ? snapshot.foodDrops.map((d) => ({
+        id: String(d.id),
+        vendorId: String(d.vendor_id),
+        productId: String(d.product_id),
+        title: String(d.title || ""),
+        description: d.description ? String(d.description) : undefined,
+        imageUrl: d.image_url ? String(d.image_url) : undefined,
+        dropPrice: Number(d.drop_price || 0),
+        originalPrice: Number(d.original_price || 0),
+        totalQuantity: Number(d.total_quantity || 0),
+        remainingQuantity: Number(d.remaining_quantity || 0),
+        maxQuantityPerCustomer: Math.max(1, Number(d.max_quantity_per_customer ?? d.total_quantity ?? 1)),
+        startsAt: String(d.starts_at),
+        endsAt: String(d.ends_at),
+        status: (d.status === "cancelled" ? "cancelled" : "active") as "active" | "cancelled",
+      }))
+    : current.foodDrops;
   return {
-    ...current, orders, schedules: mergedSchedules, staff, assignments, thirdPartyDeliveries, cart, deliverySlots, ...(cancellations ? { cancellations } : {}),
+    ...current, orders, schedules: mergedSchedules, staff, assignments, thirdPartyDeliveries, cart, deliverySlots,
+    foodDrops: nextFoodDrops,
+    ...(snapshot.foodDropPurchased ? { foodDropPurchased: snapshot.foodDropPurchased } : {}),
+    ...(cancellations ? { cancellations } : {}),
     thirdPartyDeliveryAvailable: snapshot.thirdPartyDeliveryAvailable === true,
 };
 }
@@ -2239,8 +2261,30 @@ export function SheplatesV3() {
       toast.error("This discounted product is no longer available.");
       return;
     }
-    if (dropDisplayStatus(drop) !== "live" || drop.remainingQuantity <= 0) {
+    if (drop.remainingQuantity <= 0) {
+      toast.error("This Food Drop is Sold Out.");
+      return;
+    }
+    if (dropDisplayStatus(drop) !== "live") {
       toast.error("This discounted offer is not active right now.");
+      return;
+    }
+    const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+      serverCounts: state.foodDropPurchased,
+      orders: state.orders,
+      customerEmail: session?.email,
+    });
+    const inCartQty = state.cart
+      .filter((c) => c.customerEmail === session?.email && c.foodDropId === drop.id)
+      .reduce((sum, c) => sum + c.quantity, 0);
+    const limitCheck = customerFoodDropLimitCheck({
+      drop,
+      priorPurchasedQty: priorPurchased,
+      inCartQty,
+      requestedQty: 1,
+    });
+    if (!limitCheck.allowed) {
+      toast.error(limitCheck.error || "This discounted offer cannot be preordered.");
       return;
     }
     setPlanDrop(drop);
@@ -4321,6 +4365,30 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const firstDishes = isMenuPlan && deliveryDates[0] ? planCell(deliveryDates[0])?.dishes || [] : [];
   const hasNutrition = scheduledProduct.nutritionStatus !== "Pending review" && scheduledProduct.calories > 0;
   const calories = hasNutrition ? Math.round(scheduledProduct.calories * quantity * occurrences) : 0;
+  const dropPriorPurchased = foodDrop
+    ? effectiveFoodDropPurchasedCount(foodDrop.id, {
+        serverCounts: state.foodDropPurchased,
+        orders: state.orders,
+        customerEmail: session.email,
+      })
+    : 0;
+  const dropInCartQty = foodDrop
+    ? state.cart
+        .filter((c) => c.customerEmail === session.email && c.foodDropId === foodDrop.id)
+        .reduce((sum, c) => sum + c.quantity, 0)
+    : 0;
+  const dropMaxPerCustomer = foodDrop ? Math.max(1, foodDrop.maxQuantityPerCustomer ?? foodDrop.totalQuantity ?? 1) : 99;
+  const dropMaxAllowed = foodDrop
+    ? Math.max(0, Math.min(foodDrop.remainingQuantity, dropMaxPerCustomer - dropPriorPurchased - dropInCartQty))
+    : 99;
+  const dropLimitCheck = foodDrop
+    ? customerFoodDropLimitCheck({
+        drop: foodDrop,
+        priorPurchasedQty: dropPriorPurchased,
+        inCartQty: dropInCartQty,
+        requestedQty: quantity,
+      })
+    : null;
 
   async function save() {
     if (!startDate || startDate < tomorrow()) return toast.error("Choose tomorrow or a future date");
@@ -4342,7 +4410,9 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
         : `[Partner: ${effectivePartner}] Customer will arrange pickup via ${effectivePartner}. Handover upon verification code.`)
       : deliveryInstructions.trim();
     if (finalInstructions.length > 1000) return toast.error("Delivery instructions must be 1,000 characters or fewer.");
-    if (foodDrop && quantity > foodDrop.remainingQuantity) return toast.error(`Only ${foodDrop.remainingQuantity} discounted unit(s) remaining.`);
+    if (foodDrop && dropLimitCheck && !dropLimitCheck.allowed) {
+      return toast.error(dropLimitCheck.error || maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer));
+    }
     try {
       let scheduleId = id("SCH"); let orderId = id("ORD");
       if (isLiveSupabaseMode()) {
@@ -4385,7 +4455,6 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
         ...s,
         schedules: [schedule, ...s.schedules.filter((x) => x.id !== schedule.id)],
         orders: [order, ...s.orders.filter((x) => x.id !== order.id)],
-        foodDrops: foodDrop ? s.foodDrops.map((d) => d.id === foodDrop.id ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - quantity) } : d) : s.foodDrops,
         notifications: [notice(session.email, "customer", "Schedule ready for payment", `${scheduledProduct.name} has ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}. Complete payment to activate it.`), ...s.notifications],
         audit: [audit(session, foodDrop ? "Created discounted preorder" : "Created product schedule", `${scheduledProduct.name} · ${recurrence} · ${occurrences} deliveries`), ...s.audit],
       }));
@@ -4394,7 +4463,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} /></Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || tomorrow()} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" onClick={() => setQuantity(quantity + 1)} className="size-11 rounded-xl">+</Button></div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} /></Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || tomorrow()} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} className="size-11 rounded-xl">+</Button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[#155F65]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -4559,7 +4628,31 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 }
 
   async function changeQuantity(item: CartItem, delta: number) {
-    const nextOwn = items.map((row) => row.id === item.id ? { ...row, quantity: Math.max(1, row.quantity + delta) } : row);
+    const nextQty = Math.max(1, item.quantity + delta);
+    if (item.foodDropId && delta > 0) {
+      const drop = state.foodDrops.find((d) => d.id === item.foodDropId);
+      if (drop) {
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders,
+          customerEmail: session.email,
+        });
+        const otherCartQty = items
+          .filter((row) => row.id !== item.id && row.foodDropId === item.foodDropId)
+          .reduce((sum, row) => sum + row.quantity, 0);
+        const check = customerFoodDropLimitCheck({
+          drop,
+          priorPurchasedQty: priorPurchased,
+          inCartQty: otherCartQty,
+          requestedQty: nextQty,
+        });
+        if (!check.allowed) {
+          toast.error(check.error || maxFoodDropPurchaseLimitMessage(check.maxPerCustomer));
+          return;
+        }
+      }
+    }
+    const nextOwn = items.map((row) => row.id === item.id ? { ...row, quantity: nextQty } : row);
     try { await persistOwnCart(nextOwn); } catch { /* toast handled above */ }
 }
 
@@ -4602,14 +4695,34 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 
   async function confirm(deliveryAddress: string) {
     if (!items.length || savingCart) return;
-    if (!isLiveSupabaseMode() && items.some((item) => {
-      if (!item.foodDropId) return false;
-      const drop = state.foodDrops.find((entry) => entry.id === item.foodDropId);
-      return !drop || dropDisplayStatus(drop) !== "live" || item.quantity > drop.remainingQuantity;
-    })) {
-      toast.error("A Food Drop in your cart is no longer available.");
-        return;
-}
+    if (containsFoodDrop) {
+      const qtyByDrop = new Map<string, number>();
+      for (const item of items) {
+        if (!item.foodDropId) continue;
+        qtyByDrop.set(item.foodDropId, (qtyByDrop.get(item.foodDropId) || 0) + item.quantity);
+      }
+      for (const [dropId, totalReq] of qtyByDrop.entries()) {
+        const drop = state.foodDrops.find((entry) => entry.id === dropId);
+        if (!drop || dropDisplayStatus(drop) !== "live") {
+          toast.error("A Food Drop in your cart is no longer available.");
+          return;
+        }
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders,
+          customerEmail: session.email,
+        });
+        const check = customerFoodDropLimitCheck({
+          drop,
+          priorPurchasedQty: priorPurchased,
+          requestedQty: totalReq,
+        });
+        if (!check.allowed) {
+          toast.error(check.error || "A Food Drop in your cart is no longer available.");
+          return;
+        }
+      }
+    }
     const minDeliveryDate = containsFoodDrop ? todayISO() : tomorrow();
     if (!deliveryDate || deliveryDate < minDeliveryDate) {
       toast.error(containsFoodDrop ? "Choose today or a future delivery date." : "Choose a delivery date from tomorrow onward.");
@@ -4671,9 +4784,9 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         setState(next);
         if (items.some((item) => item.foodDropId)) void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
         const ids = Array.isArray(result.orderIds) ? result.orderIds.map(String) : [];
-        const createdOrders = containsFoodDrop ? [] : next.orders.filter((order) => ids.includes(order.id) && order.payment === "Pending");
+        const createdOrders = next.orders.filter((order) => ids.includes(order.id) && order.payment === "Pending");
         if (createdOrders.length === 1) setPaying(createdOrders[0]);
-        toast.success(containsFoodDrop ? "Food Drop order confirmed for pickup! Check Orders for your pickup code." : (createdOrders.length > 1 ? `${createdOrders.length} vendor checkouts are ready for payment.` : "Checkout is ready for payment."));
+        toast.success(createdOrders.length > 1 ? `${createdOrders.length} vendor checkouts are ready for payment.` : "Checkout is ready for payment.");
         setAddressDialogOpen(false);
     } catch (error) {
         if (items.some((item) => item.foodDropId)) void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
@@ -4710,9 +4823,9 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       slot: (checkoutMode === "Self pickup" || containsFoodDrop) ? "Store pickup" : effectiveSelectedSlot,
       deliveryAddress: containsFoodDrop ? "Store Self-Pickup" : address,
       mode: containsFoodDrop ? "Self pickup" : checkoutMode === "Vendor delivery" && !vendor?.delivery ? "Self pickup" : checkoutMode,
-      status: containsFoodDrop ? "Confirmed" : "Awaiting payment",
-      payment: containsFoodDrop ? "Paid" : "Pending",
-      paymentProvider: containsFoodDrop ? "food_drop_pickup" : undefined,
+      status: "Awaiting payment",
+      payment: "Pending",
+      paymentProvider: "checkout",
       cancellationFee: 0,
       createdAt: new Date().toISOString(),
       items: items.map((item) => {
@@ -4726,12 +4839,10 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 };
     }),
       verificationCode,
-      verificationStatus: containsFoodDrop ? "pending" : undefined,
+      verificationStatus: undefined,
       foodDropId: items.find((it) => it.foodDropId)?.foodDropId,
 };
-    const orderNotice = containsFoodDrop
-      ? notice(session.email, "customer", "Food Drop Confirmed 🎉", `Your Food Drop order is confirmed for pickup. Pickup Verification Code: ${verificationCode}. No online payment required.`)
-      : notice(session.email, "customer", "Checkout ready", `${order.description} is ready for payment.`);
+    const orderNotice = notice(session.email, "customer", "Checkout ready", `${order.description} is ready for payment.`);
             setState((current) => ({
             ...current,
           orders: [order, ...current.orders],
@@ -4739,12 +4850,8 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       notifications: [orderNotice, ...current.notifications],
   }));
         setAddressDialogOpen(false);
-    if (!containsFoodDrop) {
-      setPaying(order);
-      toast.success("Checkout is ready for payment.");
-    } else {
-      toast.success(`Food Drop order confirmed for pickup! Pickup Code: #${verificationCode}`);
-}
+    setPaying(order);
+    toast.success("Checkout is ready for payment.");
 }
   function continueWithAddress() {
     const chosen = useNewAddress ? newAddress.trim() : savedAddresses.find((address) => address.id === selectedAddressId)?.address || "";
@@ -4808,8 +4915,23 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
                 <b className="text-[15px]">{product ? <FoodTypeMark type={product.foodType} className="mr-1.5" /> : null}{displayName}</b>
                 {product?.description?.trim() ? <div className="text-xs text-stone-600 my-0.5 line-clamp-2">{product.description.trim()}</div> : null}
                 <div className="text-xs text-[#55656A]">{displayUnit} · {money(price)} each</div>
+                {drop && (() => {
+                  const limit = Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1);
+                  const prior = effectiveFoodDropPurchasedCount(drop.id, {
+                    serverCounts: state.foodDropPurchased,
+                    orders: state.orders,
+                    customerEmail: session.email,
+                  });
+                  const rem = Math.max(0, drop.remainingQuantity);
+                  return (
+                    <div className="mt-0.5 text-[11px] font-semibold text-[#155F65]">
+                      {rem <= 0 ? <span className="text-red-600">Sold Out</span> : `${rem} left`} · Max {limit} unit(s) per customer{prior > 0 ? ` (${prior} already purchased)` : ""}
+                      {prior + item.quantity >= limit && <span className="block text-amber-800">{maxFoodDropPurchaseLimitMessage(limit)}</span>}
+                    </div>
+                  );
+                })()}
       </div>
-              <div className="flex items-center gap-1 rounded-full bg-white p-1"><button type="button" aria-label={`Decrease ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, -1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">−</button><b className="min-w-8 text-center tabular-nums">{item.quantity}</b><button type="button" aria-label={`Increase ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, 1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">+</button></div>
+              <div className="flex items-center gap-1 rounded-full bg-white p-1"><button type="button" aria-label={`Decrease ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, -1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">−</button><b className="min-w-8 text-center tabular-nums">{item.quantity}</b><button type="button" aria-label={`Increase ${displayName}`} disabled={savingCart || Boolean(drop && !customerFoodDropLimitCheck({ drop, priorPurchasedQty: effectiveFoodDropPurchasedCount(drop.id, { serverCounts: state.foodDropPurchased, orders: state.orders, customerEmail: session.email }), inCartQty: items.filter((r) => r.id !== item.id && r.foodDropId === drop.id).reduce((s, r) => s + r.quantity, 0), requestedQty: item.quantity + 1 }).allowed)} onClick={() => void changeQuantity(item, 1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">+</button></div>
               <b className="w-20 text-right tabular-nums">{money(price * item.quantity)}</b>
   </div>;
           })}</div>
@@ -4871,7 +4993,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           <Field label="Delivery method">
             {containsFoodDrop ? (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs font-bold text-emerald-900">
-                Self-pickup only — Food Drop items do not require online payment and are collected directly from the vendor.
+                Self-pickup — Food Drop items are collected directly from the vendor after payment confirmation.
       </div>
             ) : (
               <Select value={checkoutMode} onValueChange={(value) => setCheckoutMode(value as DeliveryMode)}>
@@ -6136,10 +6258,12 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
   const [title, setTitle] = useState("");
   const [dropPrice, setDropPrice] = useState(0);
   const [quantityInput, setQuantityInput] = useState("10");
+  const [maxPerCustomerInput, setMaxPerCustomerInput] = useState("1");
   const [imageUrl, setImageUrl] = useState("");
   const [startsAtInput, setStartsAtInput] = useState(() => isoToLocalInput(new Date().toISOString()));
   const [endsAtInput, setEndsAtInput] = useState(() => isoToLocalInput(new Date(Date.now() + 7 * 86_400_000).toISOString()));
   const [stockError, setStockError] = useState("");
+  const [maxLimitError, setMaxLimitError] = useState("");
   const [busy, setBusy] = useState(false);
   const product = products.find((p) => p.id === productId);
   const originalPrice = product ? finalPrice(product, state) : 0;
@@ -6151,10 +6275,12 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     setTitle("");
     setDropPrice(0);
     setQuantityInput("10");
+    setMaxPerCustomerInput("1");
     setImageUrl("");
     setStartsAtInput(isoToLocalInput(new Date().toISOString()));
     setEndsAtInput(isoToLocalInput(new Date(Date.now() + 7 * 86_400_000).toISOString()));
     setStockError("");
+    setMaxLimitError("");
     close();
 }
 
@@ -6177,7 +6303,19 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     if (product) {
       const check = validateFoodDropUnits(value, product.stock ?? 0, product.name);
       setStockError(check.error || "");
+      const parsedQty = Number(value.trim());
+      if (Number.isInteger(parsedQty) && parsedQty >= 1 && maxPerCustomerInput.trim()) {
+        const limitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, parsedQty);
+        setMaxLimitError(limitCheck.error || "");
+      }
+    }
 }
+
+  function handleMaxPerCustomerChange(value: string) {
+    setMaxPerCustomerInput(value);
+    const parsedQty = Number(quantityInput.trim());
+    const limitCheck = validateFoodDropMaxPerCustomer(value, Number.isInteger(parsedQty) && parsedQty >= 1 ? parsedQty : (product?.stock ?? 1));
+    setMaxLimitError(limitCheck.error || "");
 }
 
   function handleImageSelect(file?: File) {
@@ -6207,6 +6345,12 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
       return toast.error(unitCheck.error);
 }
     const quantity = unitCheck.quantity!;
+    const maxLimitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, quantity);
+    if (!maxLimitCheck.valid) {
+      setMaxLimitError(maxLimitCheck.error || "");
+      return toast.error(maxLimitCheck.error);
+}
+    const maxQuantityPerCustomer = maxLimitCheck.maxPerCustomer!;
 
     setBusy(true);
     try {
@@ -6223,6 +6367,7 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
             dropPrice,
             originalPrice,
             totalQuantity: quantity,
+            maxQuantityPerCustomer,
             startsAt: startsIso,
             endsAt: endsIso,
           })
@@ -6236,6 +6381,7 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
             originalPrice,
             totalQuantity: quantity,
             remainingQuantity: quantity,
+            maxQuantityPerCustomer,
             startsAt: startsIso,
             endsAt: endsIso,
             status: "active",
@@ -6284,6 +6430,21 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
               </Field>
               {stockError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{stockError}</p>}
             </div>
+          </div>
+          <div>
+            <Field label="Maximum Quantity per Customer *" hint="Positive whole number up to available Food Drop stock">
+              <input
+                id="food-drop-max-per-customer-input"
+                type="text"
+                inputMode="numeric"
+                value={maxPerCustomerInput}
+                onChange={(e) => handleMaxPerCustomerChange(e.target.value)}
+                placeholder="e.g. 2"
+                aria-invalid={Boolean(maxLimitError)}
+                className={`${inputClass} ${maxLimitError ? "border-red-500 ring-2 ring-red-100" : ""}`}
+              />
+            </Field>
+            {maxLimitError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{maxLimitError}</p>}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Starts">
@@ -6340,10 +6501,12 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
   const [title, setTitle] = useState(drop.title);
   const [dropPrice, setDropPrice] = useState(drop.dropPrice);
   const [quantityInput, setQuantityInput] = useState(String(drop.totalQuantity));
+  const [maxPerCustomerInput, setMaxPerCustomerInput] = useState(String(drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1));
   const [imageUrl, setImageUrl] = useState(drop.imageUrl || "");
   const [startsAtInput, setStartsAtInput] = useState(() => isoToLocalInput(drop.startsAt));
   const [endsAtInput, setEndsAtInput] = useState(() => isoToLocalInput(drop.endsAt));
   const [stockError, setStockError] = useState("");
+  const [maxLimitError, setMaxLimitError] = useState("");
   const [busy, setBusy] = useState(false);
   const originalPrice = product ? finalPrice(product, state) : drop.originalPrice;
   const claimed = drop.totalQuantity - drop.remainingQuantity;
@@ -6351,7 +6514,19 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
   function handleQuantityChange(value: string) {
     setQuantityInput(value);
     const check = validateFoodDropEditUnits(value, drop.totalQuantity, claimed, product?.stock ?? 0, product?.name ?? "Product");
-      setStockError(check.error || "");
+    setStockError(check.error || "");
+    const parsedQty = Number(value.trim());
+    if (Number.isInteger(parsedQty) && parsedQty >= 1 && maxPerCustomerInput.trim()) {
+      const limitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, parsedQty);
+      setMaxLimitError(limitCheck.error || "");
+    }
+}
+
+  function handleMaxPerCustomerChange(value: string) {
+    setMaxPerCustomerInput(value);
+    const parsedQty = Number(quantityInput.trim());
+    const limitCheck = validateFoodDropMaxPerCustomer(value, Number.isInteger(parsedQty) && parsedQty >= 1 ? parsedQty : drop.totalQuantity);
+    setMaxLimitError(limitCheck.error || "");
 }
 
   function handleImageSelect(file?: File) {
@@ -6379,6 +6554,12 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
       return toast.error(check.error);
 }
     const newQty = check.quantity!;
+    const maxLimitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, newQty);
+    if (!maxLimitCheck.valid) {
+      setMaxLimitError(maxLimitCheck.error || "");
+      return toast.error(maxLimitCheck.error);
+}
+    const maxQuantityPerCustomer = maxLimitCheck.maxPerCustomer!;
     const diff = check.additionalUnits ?? 0;
 
     setBusy(true);
@@ -6394,6 +6575,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
           imageUrl: publishedImage ?? null,
           dropPrice,
           totalQuantity: newQty,
+          maxQuantityPerCustomer,
           startsAt: startsIso,
           endsAt: endsIso,
         });
@@ -6408,6 +6590,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
           dropPrice,
           totalQuantity: newQty,
           remainingQuantity: d.remainingQuantity + diff,
+          maxQuantityPerCustomer,
           startsAt: startsIso,
           endsAt: endsIso,
         } : d),
@@ -6446,9 +6629,24 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
                   className={`${inputClass} ${stockError ? "border-red-500 ring-2 ring-red-100" : ""}`}
                 />
               </Field>
-              {claimed > 0 && <p className="mt-0.5 text-[11px] text-stone-500">{claimed} unit(s) already preordered</p>}
+              {claimed > 0 && <p className="mt-0.5 text-[11px] text-stone-500">{claimed} unit(s) already purchased</p>}
               {stockError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{stockError}</p>}
             </div>
+          </div>
+          <div>
+            <Field label="Maximum Quantity per Customer *" hint="Positive whole number up to available Food Drop stock">
+              <input
+                id="edit-food-drop-max-per-customer-input"
+                type="text"
+                inputMode="numeric"
+                value={maxPerCustomerInput}
+                onChange={(e) => handleMaxPerCustomerChange(e.target.value)}
+                placeholder="e.g. 2"
+                aria-invalid={Boolean(maxLimitError)}
+                className={`${inputClass} ${maxLimitError ? "border-red-500 ring-2 ring-red-100" : ""}`}
+              />
+            </Field>
+            {maxLimitError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{maxLimitError}</p>}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Starts">
@@ -6520,8 +6718,9 @@ const VendorFoodDropCard = memo(function VendorFoodDropCard({
         <Review label="Discount" value={`${discountPercent(drop)}% off`} />
         <Review label="Starts" value={fmt(drop.startsAt)} />
         <Review label="Ends" value={fmt(drop.endsAt)} />
-        <Review label="Preordered" value={`${claimedUnits} / ${drop.totalQuantity}`} />
+        <Review label="Sold" value={`${claimedUnits} / ${drop.totalQuantity}`} />
         <Review label="Remaining" value={String(drop.remainingQuantity)} />
+        <Review label="Max per customer" value={String(drop.maxQuantityPerCustomer)} />
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-stone-100">
         <div className="h-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} />
@@ -9204,25 +9403,29 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
     if (isLive) {
       try {
         let liveRzpOrder: Awaited<ReturnType<typeof createLiveRazorpayOrder>> | null = null;
-      try {
+        try {
           const loaded = await loadRazorpayScript();
           if (loaded && (window as unknown as { Razorpay?: unknown }).Razorpay) {
             const rzpOrder = await createLiveRazorpayOrder(order.id);
             liveRzpOrder = rzpOrder;
-}
-  } catch {
+          }
+        } catch (prepError) {
+          const msg = errorMessage(prepError, "").toLowerCase();
+          if (msg.includes("maximum") || msg.includes("sold out") || msg.includes("units left") || msg.includes("no longer active")) {
+            throw prepError;
+          }
           liveRzpOrder = null;
-}
+        }
         const rzpOrder = liveRzpOrder;
 
         if (!rzpOrder || !rzpOrder.keyId) {
           const saved = await markLiveOrderPaid({ orderId: order.id, method: method, reference: `SIM-${Date.now()}` });
           const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
-      setState((s) => {
+          setState((s) => {
             const base = saved.snapshot
               ? mergeLiveCommerce(s, saved.snapshot as LiveCommerceStateSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" })
               : { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
-  return {
+            return {
               ...base,
               transactions: [transaction, ...base.transactions],
               notifications: [
@@ -9233,13 +9436,16 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
                 audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer confirmed payment", `${order.id} · ${money(order.total)} via ${method}`),
                 ...base.audit,
               ],
-};
-      });
+            };
+          });
+          if (order.foodDropId) {
+            void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
+          }
           toast.success("Payment confirmed! Your order has been sent to the vendor.");
-    close();
+          close();
           onPaid?.();
-        return;
-}
+          return;
+        }
 
         const RazorpayConstructor = (window as unknown as { Razorpay: new (options: Record<string, unknown>) => { open: () => void; on: (event: string, handler: (resp: unknown) => void) => void } }).Razorpay;
 
@@ -9289,6 +9495,9 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
       });
 
               toast.success("Payment confirmed! Your delivery schedule is active.");
+              if (order.foodDropId) {
+                void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
+              }
               setPlaced(true);
         } catch (err) {
               toast.error(errorMessage(err, "Payment verification failed."));
@@ -9320,18 +9529,53 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
 
     // Demo Mode Simulated Payment
     await new Promise((resolve) => setTimeout(resolve, 350));
-      try {
-          const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
+    try {
+      if (order.foodDropId) {
+        const drop = state.foodDrops.find((d) => d.id === order.foodDropId);
+        if (!drop) {
+          toast.error("This Food Drop is no longer available.");
+          return;
+        }
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders.filter((x) => x.id !== order.id),
+          customerEmail: order.customerEmail,
+        });
+        const check = customerFoodDropLimitCheck({
+          drop,
+          priorPurchasedQty: priorPurchased,
+          inCartQty: 0,
+          requestedQty: order.quantity,
+        });
+        if (!check.allowed) {
+          toast.error(check.error || "Unable to complete Food Drop purchase.");
+          return;
+        }
+      }
+      const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
       setState((s) => {
-        const base = { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
+        const targetOrder = s.orders.find((x) => x.id === order.id);
+        const alreadyPaid = targetOrder?.payment === "Paid";
+        const updatedDrops = !alreadyPaid && order.foodDropId
+          ? s.foodDrops.map((d) => d.id === order.foodDropId ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - order.quantity) } : d)
+          : s.foodDrops;
+        const nextDropPurchased = !alreadyPaid && order.foodDropId
+          ? { ...(s.foodDropPurchased || {}), [order.foodDropId]: ((s.foodDropPurchased || {})[order.foodDropId] || 0) + order.quantity }
+          : s.foodDropPurchased;
+        const base = {
+          ...s,
+          foodDrops: updatedDrops,
+          foodDropPurchased: nextDropPurchased,
+          orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x),
+        };
         const vendorOwner = state.vendors.find((v) => v.id === order.vendorId)?.ownerEmail;
         const vendorNotices = vendorOwner ? [notice(vendorOwner, "vendor", "New paid order", `${order.description} is paid and confirmed for ${order.date}.`)] : [];
-  return {
-              ...base,
-              transactions: [transaction, ...base.transactions],
+        return {
+          ...base,
+          transactions: [transaction, ...base.transactions],
           notifications: [notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} collected. Your scheduled deliveries are now confirmed.`), ...vendorNotices, ...base.notifications],
           audit: [audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer paid for schedule", `${order.id} · ${money(order.total)} via ${method}`), ...base.audit],
-};
+        };
       });
       toast.success("Payment confirmed. Your delivery schedule is active.");
               setPlaced(true);

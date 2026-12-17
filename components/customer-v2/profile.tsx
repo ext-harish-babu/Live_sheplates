@@ -156,7 +156,7 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-black">{drop.title}</div>
         <div className="mt-0.5 text-xs font-bold text-stone-500">
-          {status === "live" ? <>Ends in {formatCountdown(drop.endsAt, currentTime)}</> : <>Upcoming</>} · {drop.remainingQuantity} left · {discountPercent(drop)}% off
+          {status === "live" ? <>Ends in {formatCountdown(drop.endsAt, currentTime)}</> : drop.remainingQuantity <= 0 ? <span className="text-red-600">Sold Out</span> : <>Upcoming</>} · {drop.remainingQuantity <= 0 ? "0 left" : `${drop.remainingQuantity} left`} · Max {Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1)}/customer · {discountPercent(drop)}% off
         </div>
         <div className="mt-0.5 text-[11px] font-semibold text-[#155F65]">
           {gst.gstAmount > 0 ? `+ ${money(gst.gstAmount)} GST (${gst.gstRate}%)` : "0% GST"}
@@ -170,9 +170,9 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
           aria-label={`Preorder ${drop.title}`}
           disabled={status !== "live" || drop.remainingQuantity <= 0}
           onClick={() => onPreorder(drop)}
-          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
+          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${drop.remainingQuantity <= 0 ? "bg-stone-400" : status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
         >
-          {status === "live" ? "Preorder" : "Upcoming"}
+          {drop.remainingQuantity <= 0 ? "Sold Out" : status === "live" ? "Preorder" : "Upcoming"}
         </button>
       </div>
     </div>
@@ -231,7 +231,11 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   const selectMealFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: value, pref: activePrefFilter });
   const selectPrefFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: activeMealFilter, pref: value });
   const resetMenuFilters = () => setMenuFilterState({ vendorId: vendor.id, meal: "all", pref: "all" });
-  const drops = state.foodDrops.filter((d) => d.vendorId === vendor.id && ["live", "scheduled"].includes(dropDisplayStatus(d)));
+  const drops = state.foodDrops.filter((d) => {
+    if (d.vendorId !== vendor.id) return false;
+    const ds = dropDisplayStatus(d);
+    return ds === "live" || ds === "scheduled" || (ds === "sold_out" && new Date(d.endsAt).getTime() > Date.now());
+  });
   const handlePreorderDrop = (d: FoodDrop) => {
     if (isGuest || !customerEmail) {
       onRequireAuth?.({ type: "claim_drop", drop: d });

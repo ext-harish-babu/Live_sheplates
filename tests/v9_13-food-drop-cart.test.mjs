@@ -14,9 +14,16 @@ test("Food Drop cart items retain their drop identity in the commerce cart", () 
   assert.match(customer, /foodDropId: row\.food_drop_id/);
 });
 
-test("Food Drop checkout reserves stock at checkout and creates discounted vendor orders", () => {
+test("Food Drop checkout validates stock without deducting until backend payment confirmation", () => {
+  const newMigration = fs.readFileSync(new URL("../supabase/migrations/20261217000100_food_drop_limits_and_payment_stock.sql", import.meta.url), "utf8");
+  const razorpay = fs.readFileSync(new URL("../app/api/payments/razorpay/route.ts", import.meta.url), "utf8");
+  const webhookConfirm = fs.readFileSync(new URL("../lib/payment-confirm.ts", import.meta.url), "utf8");
   assert.match(migration, /function public\.claim_food_drops\(p_drop_ids uuid\[\], p_quantities int\[\]\)/i);
-  assert.match(commerce, /rpc\("claim_food_drops"/);
+  assert.match(newMigration, /function public\.finalize_food_drop_order_payment\(p_order_id uuid\)/i);
+  assert.match(commerce, /validateFoodDropPurchaseBeforePayment/);
+  assert.match(commerce, /finalizeFoodDropOrderPayment/);
+  assert.match(razorpay, /finalizeFoodDropOrderPayment/);
+  assert.match(webhookConfirm, /finalizeFoodDropOrderPayment/);
   assert.match(commerce, /drop\.drop_price/);
   assert.match(commerce, /grouped\.get\(String\(product\.vendor_id\)\)/);
   assert.match(commerce, /food_drop_id/);

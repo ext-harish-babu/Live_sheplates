@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { uniqueById } from "./connect-map";
 import type { Role } from "./sheplates-data";
-import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validateFoodDropEditUnits } from "./food-drops";
+import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validateFoodDropEditUnits, validateFoodDropMaxPerCustomer } from "./food-drops";
 import { canAddProduct, canCreateFoodDrop, getPlanLimits, extractPlanCode, getIstMidnightDate, canAccessWhatsAppLeads } from "./plans";
 import { REQUIRED_COMPLIANCE_KEYS, documentTitle } from "./vendor-compliance";
 import { passwordProblem } from "./password-rules";
@@ -2068,6 +2068,8 @@ export type LiveCommerceSnapshot = {
   cart?: Record<string, unknown> | null;
   cartItems?: Array<Record<string, unknown>>;
   deliverySlots?: Array<Record<string, unknown>>;
+  foodDrops?: Array<Record<string, unknown>>;
+  foodDropPurchased?: Record<string, number>;
 };
 
 async function parseJsonSafe<T extends Record<string, unknown>>(response: Response, fallbackError: string): Promise<T> {
@@ -2628,6 +2630,7 @@ type FoodDropRow = {
   id: string; vendor_id: string; product_id: string; title: string; description: string | null;
   image_url?: string | null;
   drop_price: number; original_price: number; total_quantity: number; remaining_quantity: number;
+  max_quantity_per_customer?: number | null;
   starts_at: string; ends_at: string; status: "active" | "cancelled";
 };
 function mapFoodDropRow(row: FoodDropRow): import("@/lib/food-drops").FoodDrop {
@@ -2637,6 +2640,7 @@ function mapFoodDropRow(row: FoodDropRow): import("@/lib/food-drops").FoodDrop {
     imageUrl: row.image_url || undefined,
     dropPrice: Number(row.drop_price), originalPrice: Number(row.original_price),
     totalQuantity: row.total_quantity, remainingQuantity: row.remaining_quantity,
+    maxQuantityPerCustomer: Math.max(1, Number(row.max_quantity_per_customer ?? row.total_quantity ?? 1)),
     startsAt: row.starts_at, endsAt: row.ends_at, status: row.status,
   };
   const normalized = normalizeDropWindow(raw);
@@ -2647,8 +2651,8 @@ function mapFoodDropRow(row: FoodDropRow): import("@/lib/food-drops").FoodDrop {
   };
 }
 const FOOD_DROP_COLUMNS_BASE = "id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
-const FOOD_DROP_COLUMNS = `${FOOD_DROP_COLUMNS_BASE},image_url`;
-const isMissingImageCol = (err: { message?: string } | null | undefined) => Boolean(err && /image_url/i.test(err.message || ""));
+const FOOD_DROP_COLUMNS = `${FOOD_DROP_COLUMNS_BASE},image_url,max_quantity_per_customer`;
+const isMissingImageCol = (err: { message?: string } | null | undefined) => Boolean(err && /image_url|max_quantity_per_customer/i.test(err.message || ""));
 
 /** Marketplace-facing: active discounted products for Food Drops.
  * Returns null (not []) when the list couldn't be fetched, so callers keep
@@ -2662,9 +2666,14 @@ export async function loadLiveFoodDrops(): Promise<import("@/lib/food-drops").Fo
   let rows = primary.data as FoodDropRow[] | null;
   let error = primary.error;
   if (isMissingImageCol(error)) {
-    const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
-    rows = fallback.data as FoodDropRow[] | null;
-    error = fallback.error;
+    const withImageOnly = await supabase.from("food_drops").select(`${FOOD_DROP_COLUMNS_BASE},image_url`).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
+    rows = withImageOnly.data as FoodDropRow[] | null;
+    error = withImageOnly.error;
+    if (isMissingImageCol(error)) {
+      const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
+      rows = fallback.data as FoodDropRow[] | null;
+      error = fallback.error;
+    }
   }
   if (error || !rows) return null;
   return rows.map(mapFoodDropRow);
@@ -2679,9 +2688,14 @@ export async function loadLiveVendorFoodDrops(vendorId: string): Promise<import(
   let rows = primary.data as FoodDropRow[] | null;
   let error = primary.error;
   if (isMissingImageCol(error)) {
-    const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("vendor_id", vendorId).order("created_at", { ascending: false });
-    rows = fallback.data as FoodDropRow[] | null;
-    error = fallback.error;
+    const withImageOnly = await supabase.from("food_drops").select(`${FOOD_DROP_COLUMNS_BASE},image_url`).eq("vendor_id", vendorId).order("created_at", { ascending: false });
+    rows = withImageOnly.data as FoodDropRow[] | null;
+    error = withImageOnly.error;
+    if (isMissingImageCol(error)) {
+      const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("vendor_id", vendorId).order("created_at", { ascending: false });
+      rows = fallback.data as FoodDropRow[] | null;
+      error = fallback.error;
+    }
   }
   if (error || !rows) return [];
   return rows.map(mapFoodDropRow);
@@ -2689,7 +2703,7 @@ export async function loadLiveVendorFoodDrops(vendorId: string): Promise<import(
 
 export async function createLiveFoodDrop(input: {
   vendorId: string; productId: string; title: string; description?: string; imageUrl?: string;
-  dropPrice: number; originalPrice: number; totalQuantity: number; startsAt?: string; endsAt?: string;
+  dropPrice: number; originalPrice: number; totalQuantity: number; maxQuantityPerCustomer: number; startsAt?: string; endsAt?: string;
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
@@ -2714,6 +2728,11 @@ export async function createLiveFoodDrop(input: {
     throw new Error(validation.error);
   }
   const validQty = validation.quantity!;
+  const limitValidation = validateFoodDropMaxPerCustomer(input.maxQuantityPerCustomer, validQty);
+  if (!limitValidation.valid) {
+    throw new Error(limitValidation.error);
+  }
+  const validMaxPerCustomer = limitValidation.maxPerCustomer!;
 
   const fallbackWindow = nextFoodDropWindow();
   const startsAt = input.startsAt ? new Date(input.startsAt) : fallbackWindow.startsAt;
@@ -2748,11 +2767,18 @@ export async function createLiveFoodDrop(input: {
   };
   let result = await supabase
     .from("food_drops")
-    .insert({ ...basePayload, ...(input.imageUrl ? { image_url: input.imageUrl } : {}) })
+    .insert({ ...basePayload, max_quantity_per_customer: validMaxPerCustomer, ...(input.imageUrl ? { image_url: input.imageUrl } : {}) })
     .select(FOOD_DROP_COLUMNS)
     .single();
   if (isMissingImageCol(result.error)) {
-    result = await supabase.from("food_drops").insert(basePayload).select(FOOD_DROP_COLUMNS_BASE).single();
+    result = await supabase
+      .from("food_drops")
+      .insert({ ...basePayload, ...(input.imageUrl ? { image_url: input.imageUrl } : {}) })
+      .select(`${FOOD_DROP_COLUMNS_BASE},image_url`)
+      .single();
+    if (isMissingImageCol(result.error)) {
+      result = await supabase.from("food_drops").insert(basePayload).select(FOOD_DROP_COLUMNS_BASE).single();
+    }
   }
   if (result.error || !result.data) {
     await supabase.from("vendor_menu_items").update({ stock_quantity: prodRow.stock_quantity }).eq("id", input.productId);
@@ -2776,6 +2802,7 @@ export async function updateLiveFoodDrop(input: {
   imageUrl?: string | null;
   dropPrice?: number;
   totalQuantity: number;
+  maxQuantityPerCustomer?: number;
   startsAt?: string;
   endsAt?: string;
 }): Promise<import("@/lib/food-drops").FoodDrop> {
@@ -2784,7 +2811,10 @@ export async function updateLiveFoodDrop(input: {
 
   let dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("id", input.dropId).maybeSingle();
   if (isMissingImageCol(dropFetch.error)) {
-    dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("id", input.dropId).maybeSingle();
+    dropFetch = await supabase.from("food_drops").select(`${FOOD_DROP_COLUMNS_BASE},image_url`).eq("id", input.dropId).maybeSingle();
+    if (isMissingImageCol(dropFetch.error)) {
+      dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("id", input.dropId).maybeSingle();
+    }
   }
   const { data: dropRow, error: dropErr } = dropFetch;
   if (dropErr || !dropRow) throw new Error("Discounted offer not found");
@@ -2796,6 +2826,14 @@ export async function updateLiveFoodDrop(input: {
   const validation = validateFoodDropEditUnits(input.totalQuantity, dropRow.total_quantity, claimed, prodRow.stock_quantity ?? 0, prodRow.name);
   if (!validation.valid) {
     throw new Error(validation.error);
+  }
+  const effectiveNewTotal = validation.quantity ?? input.totalQuantity;
+  const effectiveLimitInput = input.maxQuantityPerCustomer !== undefined
+    ? input.maxQuantityPerCustomer
+    : ((dropRow as FoodDropRow).max_quantity_per_customer ?? effectiveNewTotal);
+  const limitValidation = validateFoodDropMaxPerCustomer(effectiveLimitInput, effectiveNewTotal);
+  if (!limitValidation.valid) {
+    throw new Error(limitValidation.error);
   }
 
   const diff = validation.additionalUnits ?? 0;
@@ -2816,8 +2854,9 @@ export async function updateLiveFoodDrop(input: {
 
   const newRemaining = dropRow.remaining_quantity + diff;
   const updates: Record<string, unknown> = {
-    total_quantity: validation.quantity ?? input.totalQuantity,
+    total_quantity: effectiveNewTotal,
     remaining_quantity: newRemaining,
+    max_quantity_per_customer: limitValidation.maxPerCustomer!,
     updated_at: new Date().toISOString(),
   };
   if (input.title) updates.title = input.title;
@@ -2829,7 +2868,8 @@ export async function updateLiveFoodDrop(input: {
   let updateRes = await supabase.from("food_drops").update(updates).eq("id", input.dropId).select(FOOD_DROP_COLUMNS).single();
   if (isMissingImageCol(updateRes.error)) {
     const rest = { ...updates };
-    delete rest.image_url;
+    if (/max_quantity_per_customer/i.test(updateRes.error?.message || "")) delete rest.max_quantity_per_customer;
+    if (/image_url/i.test(updateRes.error?.message || "")) delete rest.image_url;
     updateRes = await supabase.from("food_drops").update(rest).eq("id", input.dropId).select(FOOD_DROP_COLUMNS_BASE).single();
   }
   if (updateRes.error || !updateRes.data) throw updateRes.error || new Error("Failed to update discounted offer");

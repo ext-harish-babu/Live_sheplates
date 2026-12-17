@@ -16,6 +16,7 @@ export type FoodDrop = {
   originalPrice: number;
   totalQuantity: number;
   remainingQuantity: number;
+  maxQuantityPerCustomer: number;
   startsAt: string;
   endsAt: string;
   status: "active" | "cancelled";
@@ -182,6 +183,134 @@ export function validateFoodDropEditUnits(
     };
   }
   return { valid: true, quantity: num, additionalUnits: diff };
+}
+
+export function validateFoodDropMaxPerCustomer(
+  rawLimit: unknown,
+  totalDropQuantity: number
+): { valid: boolean; maxPerCustomer?: number; error?: string } {
+  if (rawLimit === undefined || rawLimit === null || String(rawLimit).trim() === "") {
+    return { valid: false, error: "Please enter the maximum quantity per customer." };
+  }
+  const num = Number(String(rawLimit).trim());
+  if (Number.isNaN(num)) {
+    return { valid: false, error: "Please enter a valid maximum quantity per customer." };
+  }
+  if (!Number.isInteger(num)) {
+    return { valid: false, error: "Maximum quantity per customer must be a whole number." };
+  }
+  if (num <= 0) {
+    return { valid: false, error: "Maximum quantity per customer must be at least 1." };
+  }
+  if (totalDropQuantity > 0 && num > totalDropQuantity) {
+    return {
+      valid: false,
+      error: `Maximum quantity per customer (${num}) cannot exceed the total Food Drop stock (${totalDropQuantity}).`,
+    };
+  }
+  return { valid: true, maxPerCustomer: num };
+}
+
+export function maxFoodDropPurchaseLimitMessage(limit: number): string {
+  return `You can purchase a maximum of ${limit} unit(s) per Food Drop.`;
+}
+
+export function customerFoodDropLimitCheck(input: {
+  drop: Pick<FoodDrop, "remainingQuantity" | "totalQuantity" | "maxQuantityPerCustomer">;
+  priorPurchasedQty?: number;
+  inCartQty?: number;
+  requestedQty: number;
+}): {
+  allowed: boolean;
+  maxPerCustomer: number;
+  priorPurchasedQty: number;
+  remainingForCustomer: number;
+  maxSelectable: number;
+  reason?: "sold_out" | "limit_exceeded" | "insufficient_stock";
+  error?: string;
+} {
+  const maxPerCustomer = Math.max(1, Number(input.drop.maxQuantityPerCustomer || input.drop.totalQuantity || 1));
+  const priorPurchasedQty = Math.max(0, Number(input.priorPurchasedQty || 0));
+  const inCartQty = Math.max(0, Number(input.inCartQty || 0));
+  const remainingStock = Math.max(0, Number(input.drop.remainingQuantity || 0));
+  const remainingForCustomer = Math.max(0, maxPerCustomer - priorPurchasedQty - inCartQty);
+  const maxSelectable = Math.min(remainingStock, Math.max(0, maxPerCustomer - priorPurchasedQty));
+
+  if (remainingStock <= 0) {
+    return {
+      allowed: false,
+      maxPerCustomer,
+      priorPurchasedQty,
+      remainingForCustomer,
+      maxSelectable: 0,
+      reason: "sold_out",
+      error: "This Food Drop is Sold Out.",
+    };
+  }
+  if (!Number.isInteger(input.requestedQty) || input.requestedQty <= 0) {
+    return {
+      allowed: false,
+      maxPerCustomer,
+      priorPurchasedQty,
+      remainingForCustomer,
+      maxSelectable,
+      reason: "insufficient_stock",
+      error: "Quantity must be a positive whole number.",
+    };
+  }
+  if (priorPurchasedQty + inCartQty + input.requestedQty > maxPerCustomer) {
+    return {
+      allowed: false,
+      maxPerCustomer,
+      priorPurchasedQty,
+      remainingForCustomer,
+      maxSelectable,
+      reason: "limit_exceeded",
+      error: maxFoodDropPurchaseLimitMessage(maxPerCustomer),
+    };
+  }
+  if (input.requestedQty > remainingStock) {
+    return {
+      allowed: false,
+      maxPerCustomer,
+      priorPurchasedQty,
+      remainingForCustomer,
+      maxSelectable,
+      reason: "insufficient_stock",
+      error: `Only ${remainingStock} unit(s) remaining in this Food Drop.`,
+    };
+  }
+  return {
+    allowed: true,
+    maxPerCustomer,
+    priorPurchasedQty,
+    remainingForCustomer,
+    maxSelectable,
+  };
+}
+
+export function effectiveFoodDropPurchasedCount(
+  dropId: string,
+  options: {
+    serverCounts?: Record<string, number>;
+    orders?: Array<{ foodDropId?: string; customerEmail?: string; payment?: string; status?: string; quantity?: number }>;
+    customerEmail?: string;
+  }
+): number {
+  if (!dropId) return 0;
+  if (options.serverCounts && Object.prototype.hasOwnProperty.call(options.serverCounts, dropId)) {
+    return Math.max(0, Number(options.serverCounts[dropId] || 0));
+  }
+  if (!options.orders?.length || !options.customerEmail) return 0;
+  return options.orders
+    .filter(
+      (o) =>
+        o.foodDropId === dropId &&
+        o.customerEmail === options.customerEmail &&
+        o.payment === "Paid" &&
+        o.status !== "Cancelled"
+    )
+    .reduce((sum, o) => sum + Math.max(0, Number(o.quantity || 0)), 0);
 }
 
 export type FoodDropOrderLike = {

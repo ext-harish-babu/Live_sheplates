@@ -52,8 +52,8 @@ export function buildDemoState(now: number = Date.now()) {
     return { id, customerEmail: DEMO_CUSTOMER.email, productId: p.id, vendorId, startDate: day(-14), endDate: "", recurrence, weekdays, timeSlot, quantity, unit: p.baseUnit, mode: "Vendor delivery", estimatedOccurrences: 20, status: "Active", nextDeliveryAt: day(1) };
   };
   const schedules = [schedule("SCH-1", "v-meena", "Mini Meals", "Custom", ["Mon", "Tue", "Wed", "Thu", "Fri"], "12:30–01:30 PM", 1), schedule("SCH-2", "v-kumar", "Cow Milk", "Daily", [], "06:00–07:00 AM", 2)];
-  const drop = (id: string, vendorId: string, productName: string, title: string, dropPrice: number, totalQuantity: number, remainingQuantity: number, endsInMinutes: number, description: string) =>
-    ({ id, vendorId, productId: named(productName).id, title, description, dropPrice, originalPrice: named(productName).vendorPrice, totalQuantity, remainingQuantity, startsAt: iso(-60), endsAt: iso(endsInMinutes), status: "active" });
+  const drop = (id: string, vendorId: string, productName: string, title: string, dropPrice: number, totalQuantity: number, remainingQuantity: number, endsInMinutes: number, description: string, maxQuantityPerCustomer = 2) =>
+    ({ id, vendorId, productId: named(productName).id, title, description, dropPrice, originalPrice: named(productName).vendorPrice, totalQuantity, remainingQuantity, maxQuantityPerCustomer, startsAt: iso(-60), endsAt: iso(endsInMinutes), status: "active" });
   const foodDrops = [
     drop("d1", "v-abc", "Fresh Croissants", "Fresh Croissants (Surplus)", 99, 12, 5, 42, "Surplus from this morning's bake"),
     drop("d2", "v-meena", "Chicken Biryani", "Chicken Biryani (Today's Surplus)", 129, 10, 3, 75, "Surplus lunch batch"),
