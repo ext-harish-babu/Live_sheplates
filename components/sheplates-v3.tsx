@@ -152,6 +152,12 @@ import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
 import { formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
 import {
+  SAME_DAY_LEAD_ERROR,
+  SHOP_CLOSED_SAME_DAY_ERROR,
+  getIstNow,
+  isSlotEligibleForDate,
+} from "@/lib/same-day-scheduling";
+import {
   loadLiveTickets, createLiveTicket, resolveLiveTicket, markLiveTicketSensitive,
   submitLiveTicketForApproval, approveLiveSensitiveTicket, rejectLiveSensitiveTicket, ticketAttachmentProblem, ticketAttachmentUrl,
   requestLiveTicketChat, enableLiveTicketChat, sendLiveTicketChatMessage, markLiveTicketChatRead, subscribeLiveTicketChat,
@@ -749,8 +755,8 @@ function householdProblem(value: unknown): string | null {
 }
 function sixDigitCode() { return String(100000 + randomBelow(900000)); }
 function now() { return new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); }
-function localDateISO(date = new Date()) { const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000); return shifted.toISOString().slice(0, 10); }
-function tomorrow() { const date = new Date(); date.setDate(date.getDate() + 1); return localDateISO(date); }
+function localDateISO(date = new Date()) { return getIstNow(date).dateIso; }
+function tomorrow() { return addDaysISO(todayISO(), 1); }
 /** Orders and schedules can be planned from tomorrow up to 15 days ahead (the database enforces the same window). */
 const ORDER_WINDOW_DAYS = 15;
 function latestOrderDate() { return addDaysISO(todayISO(), ORDER_WINDOW_DAYS); }
@@ -853,7 +859,7 @@ function addDaysISO(dateISO: string, days: number) {
   date.setDate(date.getDate() + days);
   return date.toISOString().slice(0, 10);
 }
-function todayISO() { return localDateISO(new Date()); }
+function todayISO() { return getIstNow().dateIso; }
 function payoutDateFor(collectedDateISO: string) { return addDaysISO(collectedDateISO, PAYOUT_CYCLE_DAYS); }
 function weekdayLabel(dateISO: string) { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${dateISO}T12:00:00`).getDay()]; }
 /** Every date within `rangeDates` on which this schedule actually delivers — used so the
@@ -2356,7 +2362,7 @@ export function SheplatesV3() {
       {!notificationsOpen && <CustomerBottomNav active={active} onNavigate={(key) => { if (key === "Maps") setMapsStart(undefined); setActive(key); setCustomerMenuOpen(false); }} onAgent={() => setActive("She Agent")} />}
       {customerMenuOpen && <button className="fixed inset-0 z-30 hidden md:block" onClick={() => setCustomerMenuOpen(false)} aria-label="Close account menu" />}
       {shortsViewer.state && <ShortsViewer shorts={shortsViewer.state.shorts} startIndex={shortsViewer.state.start} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch((e) => toast.error(errorMessage(e, "Could not save your like")))} onView={(id) => { void shorts.recordView(id).catch((e) => { toast.error(errorMessage(e, "Could not record this view")); }); }} onOpenVendor={handleOpenVendor} onClose={shortsViewer.close} />}
-      <ScheduleDialog product={planProduct} preset={planPreset} foodDrop={planDrop} close={() => { setPlanProduct(null); setPlanPreset(undefined); setPlanDrop(null); }} session={session} state={state} setState={setState} initialStartDate={tomorrow()} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
+      <ScheduleDialog product={planProduct} preset={planPreset} foodDrop={planDrop} close={() => { setPlanProduct(null); setPlanPreset(undefined); setPlanDrop(null); }} session={session} state={state} setState={setState} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
     </main><CustomerFooter /></> : <StaffShell role={role} roleLabel={roleName[role]} items={staffNavItems} disabledItems={vendorDisabledNavItems} icons={navIcons} active={active} onNavigate={setActive} unread={unread} name={session.name} email={session.email} menuOpen={menuOpen} onMenu={setMenuOpen} onNotifications={() => setActive("Notifications")} onSignOut={signOut} onReplayTour={role === "vendor" ? replayTour : undefined} counts={staffCounts}
       onOpenVendorProfile={() => { if (vendor) handleOpenVendor(vendor.id); else setActive("Vendor profile"); }}
       vendor={vendor}
@@ -4098,7 +4104,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
 }
 
 function ScheduleDialog({ product, preset, foodDrop, close, session, state, setState, initialStartDate, onCreated }: { product: Product | null; preset?: PlanPreset; foodDrop?: FoodDrop | null; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialStartDate?: string; onCreated?: () => void }) {
-  const [startDate, setStartDate] = useState(tomorrow());
+  const [startDate, setStartDate] = useState(todayISO());
   const [endDate, setEndDate] = useState("");
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
   const [days, setDays] = useState<string[]>([]);
@@ -4119,14 +4125,24 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
   const supportsVendorDelivery = product ? state.vendors.find((item) => item.id === product.vendorId)?.delivery === true : false;
   const supportsPickup = product ? state.vendors.find((item) => item.id === product.vendorId)?.pickup === true : false;
-  useEffect(() => { if (product) queueMicrotask(() => { setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= tomorrow() ? preset.startDate : initialStartDate && initialStartDate >= tomorrow() ? initialStartDate : tomorrow()); setEndDate(preset?.endDate && preset.endDate >= tomorrow() ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup]); if (!product) return null;
+  useEffect(() => { if (product) queueMicrotask(() => { const vendorOpenToday = Boolean(state.vendors.find((v) => v.id === product.vendorId)?.openToday); const minAllowed = vendorOpenToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors]); if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
+  const shopOpenToday = Boolean(vendor?.openToday);
+  const minScheduleDate = shopOpenToday ? todayISO() : tomorrow();
   const activeProductVendorSlots = (state.deliverySlots || []).filter((s) => String(s.vendorId).toLowerCase() === String(scheduledProduct.vendorId).toLowerCase() && s.isActive);
   const scheduleSlotOptions: string[] = activeProductVendorSlots.length > 0
     ? activeProductVendorSlots.map((s) => formatSlotLabel(s))
     : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
-  const effectiveSlot = (slot && scheduleSlotOptions.includes(slot)) ? slot : (scheduleSlotOptions[0] || "");
+  const scheduleSlotStates = scheduleSlotOptions.map((s) => ({
+    label: s,
+    ...isSlotEligibleForDate(s, startDate || tomorrow(), new Date(), shopOpenToday),
+  }));
+  const firstEligibleScheduleSlot = scheduleSlotStates.find((s) => s.eligible)?.label || "";
+  const effectiveSlot = scheduleSlotStates.some((s) => s.label === slot && s.eligible)
+    ? slot
+    : (firstEligibleScheduleSlot || (slot && scheduleSlotOptions.includes(slot) ? slot : scheduleSlotOptions[0] || ""));
+  const selectedSlotCheck = isSlotEligibleForDate(effectiveSlot, startDate || tomorrow(), new Date(), shopOpenToday);
   const modes: DeliveryMode[] = ["Vendor delivery", "Self pickup", "Third-party delivery"]; // With no end date a schedule runs 30 days if daily and 4 weeks otherwise: the same default the server uses when it prices and creates the deliveries.
   const effectiveEnd = endDate || (recurrence === "Once" ? startDate : addDaysISO(startDate || tomorrow(), recurrence === "Daily" ? 29 : 27));
   const startMs = new Date(`${startDate || tomorrow()}T12:00:00`).getTime();
@@ -4163,7 +4179,9 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const calories = hasNutrition ? Math.round(scheduledProduct.calories * quantity * occurrences) : 0;
 
   async function save() {
-    if (!startDate || startDate < tomorrow()) return toast.error("Choose tomorrow or a future date");
+    if (!startDate || startDate < todayISO()) return toast.error("Choose today or a future date");
+    if (startDate === todayISO() && !shopOpenToday) return toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
+    if (startDate === todayISO() && !selectedSlotCheck.eligible) return toast.error(selectedSlotCheck.message || SAME_DAY_LEAD_ERROR);
     if (startDate > latestOrderDate()) return toast.error(`The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today`);
     if (endDate && endDate < startDate) return toast.error("End date must be after the start date");
     if (recurrence === "Custom" && !days.length) return toast.error("Choose at least one weekday");
@@ -4234,7 +4252,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} /></Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || tomorrow()} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" onClick={() => setQuantity(quantity + 1)} className="size-11 rounded-xl">+</Button></div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday && <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p>}</Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 4 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && shopOpenToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" onClick={() => setQuantity(quantity + 1)} className="size-11 rounded-xl">+</Button></div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -4333,7 +4351,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 
   const [savingCart, setSavingCart] = useState(false);
   const [addressDialogOpen, setAddressDialogOpen] = useState(false);
-  const [deliveryDate, setDeliveryDate] = useState(tomorrow());
+  const [deliveryDate, setDeliveryDate] = useState(todayISO());
   const [selectedAddressId, setSelectedAddressId] = useState(savedAddresses.find((address) => address.isDefault)?.id || savedAddresses[0]?.id || "");
   const [newAddress, setNewAddress] = useState("");
   const [useNewAddress, setUseNewAddress] = useState(false);
@@ -4347,11 +4365,26 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     ? activeCartVendorSlots.map((s) => formatSlotLabel(s))
     : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
   const [selectedSlot, setSelectedSlot] = useState(cartSlotOptions[0] || "07:00–08:00 AM");
-  const effectiveSelectedSlot = (selectedSlot && cartSlotOptions.includes(selectedSlot)) ? selectedSlot : (cartSlotOptions[0] || "");
-  const total = items.reduce((sum, item) => { const product = state.products.find((x) => x.id === item.productId); return sum + (product ? finalPrice(product, state) * item.quantity : 0); }, 0);
-
   const firstProduct = state.products.find((p) => p.id === items[0]?.productId);
   const cartVendor = state.vendors.find((v) => v.id === firstProduct?.vendorId);
+  const canOrderToday = containsFoodDrop || Boolean(cartVendor?.openToday);
+  const minCartDeliveryDate = canOrderToday ? todayISO() : tomorrow();
+  useEffect(() => {
+    if (!canOrderToday && deliveryDate < tomorrow()) {
+      setDeliveryDate(tomorrow());
+    }
+  }, [canOrderToday, deliveryDate]);
+  const cartSlotStates = cartSlotOptions.map((s) => ({
+    label: s,
+    ...isSlotEligibleForDate(s, deliveryDate, new Date(), canOrderToday),
+  }));
+  const firstEligibleCartSlot = cartSlotStates.find((s) => s.eligible)?.label || "";
+  const effectiveSelectedSlot = cartSlotStates.some((s) => s.label === selectedSlot && s.eligible)
+    ? selectedSlot
+    : (firstEligibleCartSlot || (selectedSlot && cartSlotOptions.includes(selectedSlot) ? selectedSlot : cartSlotOptions[0] || ""));
+  const cartSlotCheck = checkoutMode === "Self pickup"
+    ? { eligible: true as const }
+    : isSlotEligibleForDate(effectiveSelectedSlot, deliveryDate, new Date(), canOrderToday);
   const activeSelectedAddress = useNewAddress
     ? null
     : savedAddresses.find((address) => address.id === selectedAddressId) || savedAddresses[0];
@@ -4450,11 +4483,19 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       toast.error("A Food Drop in your cart is no longer available.");
         return;
 }
-    const minDeliveryDate = containsFoodDrop ? todayISO() : tomorrow();
-    if (!deliveryDate || deliveryDate < minDeliveryDate) {
-      toast.error(containsFoodDrop ? "Choose today or a future delivery date." : "Choose a delivery date from tomorrow onward.");
-        return;
-}
+    const minDeliveryDate = containsFoodDrop ? todayISO() : (cartVendor?.openToday ? todayISO() : tomorrow());
+    if (!deliveryDate || deliveryDate < todayISO()) {
+      toast.error("Choose today or a future delivery date.");
+      return;
+    }
+    if (deliveryDate === todayISO() && !canOrderToday) {
+      toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
+      return;
+    }
+    if (deliveryDate === todayISO() && checkoutMode !== "Self pickup" && !cartSlotCheck.eligible) {
+      toast.error(("message" in cartSlotCheck && cartSlotCheck.message) || SAME_DAY_LEAD_ERROR);
+      return;
+    }
     if (deliveryDate > latestOrderDate()) {
       toast.error(`Choose a delivery date within the next ${ORDER_WINDOW_DAYS} days.`);
         return;
@@ -4491,7 +4532,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       try {
         // Sync first so carts created on another device / older build are reconciled before checkout.
         await syncLiveCart({ items: items.map((item) => ({ productId: item.productId, quantity: item.quantity, foodDropId: item.foodDropId })) });
-        const effectiveSlot = checkoutMode === "Self pickup" ? "Store pickup" : (selectedSlot || cartSlotOptions[0]);
+        const effectiveSlot = checkoutMode === "Self pickup" ? "Store pickup" : effectiveSelectedSlot;
         if (checkoutMode !== "Self pickup" && !effectiveSlot) {
           toast.error("Please select a delivery time slot.");
         return;
@@ -4654,8 +4695,11 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   </div>;
           })}</div>
         </section>
-        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">Plan ahead: pick any day from tomorrow, up to 15 days away</p>
-          <label className="mt-3 block max-w-sm text-sm font-semibold text-[#2F3C3F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label></section>
+        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">{canOrderToday ? "Order for today (at least 4 hours before slot) or plan up to 15 days ahead" : "Shop is closed today — pick any day from tomorrow, up to 15 days away"}</p>
+          <label className="mt-3 block max-w-sm text-sm font-semibold text-[#2F3C3F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={minCartDeliveryDate} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label>
+          {deliveryDate === todayISO() && canOrderToday && checkoutMode !== "Self pickup" && !cartSlotStates.some((s) => s.eligible) && (
+            <p role="alert" className="mt-2 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>
+          )}</section>
       </div>
       <aside className="surface-card h-fit rounded-3xl p-5 lg:sticky lg:top-40"><h3 className="text-lg font-semibold">Order summary</h3>
         <div className="mt-3 space-y-2 text-sm">
@@ -4771,11 +4815,14 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
               <Select value={effectiveSelectedSlot} onValueChange={setSelectedSlot}>
                 <SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
           <SelectContent>
-                  {cartSlotOptions.map((s) => (
-                    <SelectItem key={s} value={s}>{s}</SelectItem>
+                  {cartSlotStates.map(({ label, eligible }) => (
+                    <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 4 hrs left)`}</SelectItem>
                   ))}
           </SelectContent>
         </Select>
+              {deliveryDate === todayISO() && !cartSlotCheck.eligible && (
+                <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>
+              )}
     </Field>
         )}
           {checkoutMode === "Third-party delivery" && <Field label="Instructions for the delivery handler">
@@ -5262,7 +5309,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   </div>;
 }
 function RescheduleDialog({ schedule, close, session, setState }: { schedule: Schedule | null; close: () => void; session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
-  const [startDate, setStartDate] = useState(tomorrow());
+  const [startDate, setStartDate] = useState(todayISO());
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
   const [days, setDays] = useState<string[]>([]);
   const [slot, setSlot] = useState("06:00–07:00 AM");

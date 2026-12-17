@@ -20,6 +20,11 @@ import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
 import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
 import { staffGuard } from "@/lib/staff-guard";
 import { outletCertificationProblem } from "@/lib/vendor-compliance";
+import {
+  SAME_DAY_LEAD_ERROR,
+  SHOP_CLOSED_SAME_DAY_ERROR,
+  isSlotEligibleForDate,
+} from "@/lib/same-day-scheduling";
 import { runOrderSlaCheck, configuredSlot, type SlaOrderRow, type SlaSlotRow } from "@/lib/order-sla-check";
 import {
   deriveSlotPeriodName,
@@ -140,14 +145,17 @@ function slotsOverlap(startA: string, endA: string, startB: string, endB: string
 }
 
 function addDays(dateISO: string, days: number) { const date = new Date(`${dateISO}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
-function isFutureDate(dateISO: string) {
+function isValidIsoDate(dateISO: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) return false;
   const parsed = new Date(`${dateISO}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dateISO && dateISO > new Date().toISOString().slice(0, 10);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dateISO;
 }
-/** Customers can plan from tomorrow up to 15 days ahead. */
+function isFutureDate(dateISO: string) {
+  return isValidIsoDate(dateISO) && dateISO > todayInIndia();
+}
+/** Customers can plan from today (4+ hrs before slot) or tomorrow up to 15 days ahead in IST. */
 const ORDER_WINDOW_DAYS = 15;
-function withinOrderWindow(dateISO: string) { return dateISO <= addDays(new Date().toISOString().slice(0, 10), ORDER_WINDOW_DAYS); }
+function withinOrderWindow(dateISO: string) { return dateISO <= addDays(todayInIndia(), ORDER_WINDOW_DAYS); }
 function scheduleDates(schedule: { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null }) {
   const start = String(schedule.start_date);
   const mode = String(schedule.recurrence || "once");
@@ -1057,19 +1065,27 @@ export async function POST(request: Request) {
       }
       if (!grouped.size) return NextResponse.json({ error: "The items in your cart are no longer available." }, { status: 409 });
       const containsFoodDrop = draft.items.some((item) => Boolean(item.food_drop_id));
-      const scheduledDate = String(body.scheduledDate || (containsFoodDrop ? new Date().toISOString().slice(0, 10) : addDays(new Date().toISOString().slice(0, 10), 1)));
-      const isAllowedDate = containsFoodDrop
-        ? (/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate) && scheduledDate >= new Date().toISOString().slice(0, 10))
-        : isFutureDate(scheduledDate);
-      if (!isAllowedDate) return NextResponse.json({ error: containsFoodDrop ? "Choose today or a future delivery date." : "Choose a delivery date after today." }, { status: 400 });
+      const todayIst = todayInIndia();
+      const scheduledDate = String(body.scheduledDate || (containsFoodDrop ? todayIst : addDays(todayIst, 1)));
+      const isAllowedDate = isValidIsoDate(scheduledDate) && scheduledDate >= todayIst;
+      if (!isAllowedDate) return NextResponse.json({ error: "Choose today or a future delivery date." }, { status: 400 });
       if (!withinOrderWindow(scheduledDate)) return NextResponse.json({ error: `Choose a delivery date within the next ${ORDER_WINDOW_DAYS} days.` }, { status: 400 });
       const scheduledSlot = String(body.slot || "07:00–08:00 AM");
       const vendorFulfilments = new Map<string, string>();
       for (const vendorId of grouped.keys()) {
-        const vendor = await admin.from("vendors").select("delivery_enabled,pickup_enabled").eq("id", vendorId).maybeSingle();
+        const vendor = await admin.from("vendors").select("delivery_enabled,pickup_enabled,store_open_today").eq("id", vendorId).maybeSingle();
+        if (scheduledDate === todayIst && !containsFoodDrop && vendor.data?.store_open_today !== true) {
+          return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        }
         const mode = resolveFulfilmentMode(vendor.data, requestedMode);
         if (!mode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
         vendorFulfilments.set(vendorId, mode);
+      }
+      if (scheduledDate === todayIst && !containsFoodDrop) {
+        const slotCheck = isSlotEligibleForDate(scheduledSlot, scheduledDate, new Date(), true);
+        if (!slotCheck.eligible) {
+          return NextResponse.json({ error: slotCheck.message || SAME_DAY_LEAD_ERROR }, { status: 400 });
+        }
       }
       // Take the basket: only one request can turn it into orders. A double click, or the same basket open in two tabs, would
       // otherwise create every order twice. If anything below fails, the basket is handed back and nothing is left half done.
@@ -1222,7 +1238,7 @@ export async function POST(request: Request) {
       const productId = String(body.productId || "");
       const { data: product, error: productError } = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").eq("id", productId).maybeSingle();
       if (productError || !product || !product.active || Number(product.stock_quantity) <= 0) return NextResponse.json({ error: "This product is no longer available." }, { status: 409 });
-      const vendorRow = await admin.from("vendors").select("delivery_enabled,pickup_enabled").eq("id", product.vendor_id).maybeSingle();
+      const vendorRow = await admin.from("vendors").select("delivery_enabled,pickup_enabled,store_open_today").eq("id", product.vendor_id).maybeSingle();
       const fulfilmentMode = resolveFulfilmentMode(vendorRow.data, String(body.mode || "Vendor delivery"));
       if (!fulfilmentMode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
       const requestedRecurrence = recurrence(String(body.recurrence || "once"));
@@ -1262,11 +1278,21 @@ export async function POST(request: Request) {
         overrideUnitPrice = Number(dropRow.drop_price);
         activeDrop = { id: String(dropRow.id), remaining_quantity: Number(dropRow.remaining_quantity), drop_price: Number(dropRow.drop_price) };
       }
+      const todayIst = todayInIndia();
       const startDate = String(body.startDate || "");
       const endDate = body.endDate ? String(body.endDate) : "";
-      if (!isFutureDate(startDate)) return NextResponse.json({ error: "Choose a first delivery date after today." }, { status: 400 });
+      if (!isValidIsoDate(startDate) || startDate < todayIst) return NextResponse.json({ error: "Choose today or a future delivery date." }, { status: 400 });
       if (!withinOrderWindow(startDate)) return NextResponse.json({ error: `The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today.` }, { status: 400 });
-      if (endDate && (!isFutureDate(endDate) || endDate < startDate)) return NextResponse.json({ error: "Choose an end date on or after the first delivery date." }, { status: 400 });
+      if (endDate && (!isValidIsoDate(endDate) || endDate < startDate)) return NextResponse.json({ error: "Choose an end date on or after the first delivery date." }, { status: 400 });
+      if (startDate === todayIst) {
+        if (vendorRow.data?.store_open_today !== true) {
+          return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        }
+        const slotCheck = isSlotEligibleForDate(String(body.slot || ""), startDate, new Date(), true);
+        if (!slotCheck.eligible) {
+          return NextResponse.json({ error: slotCheck.message || SAME_DAY_LEAD_ERROR }, { status: 400 });
+        }
+      }
       // The subscription is priced on the server, delivery by delivery, exactly like a cart order: product price (a home-food plan has
       // its own price per weekday), plus GST, plus the delivery fee. The browser's prices are never used.
       const weekdayNumbers: number[] = Array.isArray(body.weekdays) ? body.weekdays.map((d) => weekdayMap[String(d)]).filter((n) => Number.isInteger(n)) : [];

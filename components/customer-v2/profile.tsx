@@ -248,7 +248,35 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   const photo = vendorPhoto(state, vendor);
   return <Dialog open onOpenChange={(v) => !v && onClose()}><DialogContent className="max-h-[94vh] gap-0 overflow-y-auto overflow-x-hidden rounded-[28px] p-0 sm:max-w-5xl [&>*]:min-w-0">
     <DialogHeader className="sr-only"><DialogDescription>{vendor.businessName} — public vendor profile</DialogDescription></DialogHeader>
-    <div className="relative h-40 sm:h-52"><PhotoTile imageUrl={vendor.bannerUrl} category={vendor.category} className="h-full w-full" emojiSize={90} /></div>
+    <div className="relative h-40 sm:h-52">
+      <PhotoTile imageUrl={vendor.bannerUrl} category={vendor.category} className="h-full w-full" emojiSize={90} />
+      <div
+        data-testid="shop-status-board"
+        aria-live="polite"
+        className="pointer-events-none absolute right-4 top-2 z-10 flex flex-col items-center select-none sm:right-6 sm:top-3"
+      >
+        <span className="size-2.5 rounded-full border-2 border-amber-200 bg-amber-400 shadow-sm" />
+        <svg width="56" height="18" viewBox="0 0 56 18" className="-mt-0.5 block" aria-hidden="true">
+          <line x1="28" y1="0" x2="8" y2="18" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
+          <line x1="28" y1="0" x2="48" y2="18" stroke="#FDE68A" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+        <div
+          className={`-mt-0.5 rounded-xl border-2 px-3.5 py-2 text-center shadow-lg backdrop-blur-sm transition-colors ${
+            vendor.openToday
+              ? "border-emerald-200 bg-emerald-600/95 text-white"
+              : "border-rose-200 bg-rose-600/95 text-white"
+          }`}
+        >
+          <div className="flex items-center justify-center gap-1.5 text-xs font-black tracking-[.14em] sm:text-sm">
+            <span className={`size-2 rounded-full ${vendor.openToday ? "bg-emerald-200 animate-pulse" : "bg-rose-200"}`} />
+            <span>{vendor.openToday ? "SHOP OPEN" : "SHOP CLOSED"}</span>
+          </div>
+          <div className="mt-0.5 text-[10px] font-bold tracking-wide text-white/90">
+            {vendor.openToday ? "Same-day & future orders" : "Future-date scheduling open"}
+          </div>
+        </div>
+      </div>
+    </div>
     <div className="px-5 pb-5"><div className="-mt-10 flex items-end justify-between gap-3">
       <div className="relative group">
         <PhotoTile imageUrl={vendor.logoUrl || photo} category={vendor.category} initial={vendor.businessName?.[0]} className="size-20 shrink-0 rounded-2xl border-4 border-white shadow-lg bg-[#EAF4F2]" emojiSize={34} />
@@ -276,6 +304,11 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
         {vendor.phone && <span className="text-stone-500">Phone: <span className="font-semibold text-stone-700">{vendor.phone}</span></span>}
         <span className="text-stone-500">Radius: <span className="font-semibold text-stone-700">{vendor.radiusKm} km</span></span>
       </div>
+      {!vendor.openToday && (
+        <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          This shop is currently closed for same-day orders. You can still schedule orders for tomorrow or eligible future dates.
+        </div>
+      )}
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"><div className="min-w-0">
         <SegTabs tabs={VENDOR_TABS.filter((t) => (t !== "Shorts" || shorts.length > 0) && (t !== "Weekly menu" || plansOffered(state.weeklyMenus || [], vendor.id).length > 0)) as readonly VendorTabKey[]} value={tab} onChange={setTab} className="mt-4" />
         <div className="mt-4 space-y-2.5">
