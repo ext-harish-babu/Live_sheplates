@@ -25,6 +25,15 @@ import {
   getCustomerPurchasedFoodDropQuantities,
   validateFoodDropPurchaseBeforePayment,
 } from "@/lib/food-drop-server";
+import {
+  SAME_DAY_LEAD_ERROR,
+  SHOP_CLOSED_SAME_DAY_ERROR,
+  isSlotEligibleForDate,
+} from "@/lib/same-day-scheduling";
+import {
+  isCityWideBrandsVendor,
+  validateChennaiDeliveryAddress,
+} from "@/lib/city-wide-brands";
 import { runOrderSlaCheck, configuredSlot, type SlaOrderRow, type SlaSlotRow } from "@/lib/order-sla-check";
 import {
   deriveSlotPeriodName,
@@ -145,14 +154,17 @@ function slotsOverlap(startA: string, endA: string, startB: string, endB: string
 }
 
 function addDays(dateISO: string, days: number) { const date = new Date(`${dateISO}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
-function isFutureDate(dateISO: string) {
+function isValidIsoDate(dateISO: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) return false;
   const parsed = new Date(`${dateISO}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dateISO && dateISO > new Date().toISOString().slice(0, 10);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dateISO;
 }
-/** Customers can plan from tomorrow up to 15 days ahead. */
+function isFutureDate(dateISO: string) {
+  return isValidIsoDate(dateISO) && dateISO > todayInIndia();
+}
+/** Customers can plan from today (4+ hrs before slot) or tomorrow up to 15 days ahead in IST. */
 const ORDER_WINDOW_DAYS = 15;
-function withinOrderWindow(dateISO: string) { return dateISO <= addDays(new Date().toISOString().slice(0, 10), ORDER_WINDOW_DAYS); }
+function withinOrderWindow(dateISO: string) { return dateISO <= addDays(todayInIndia(), ORDER_WINDOW_DAYS); }
 function scheduleDates(schedule: { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null }) {
   const start = String(schedule.start_date);
   const mode = String(schedule.recurrence || "once");
@@ -1103,19 +1115,27 @@ export async function POST(request: Request) {
       }
       if (!grouped.size) return NextResponse.json({ error: "The items in your cart are no longer available." }, { status: 409 });
       const containsFoodDrop = draft.items.some((item) => Boolean(item.food_drop_id));
-      const scheduledDate = String(body.scheduledDate || (containsFoodDrop ? new Date().toISOString().slice(0, 10) : addDays(new Date().toISOString().slice(0, 10), 1)));
-      const isAllowedDate = containsFoodDrop
-        ? (/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate) && scheduledDate >= new Date().toISOString().slice(0, 10))
-        : isFutureDate(scheduledDate);
-      if (!isAllowedDate) return NextResponse.json({ error: containsFoodDrop ? "Choose today or a future delivery date." : "Choose a delivery date after today." }, { status: 400 });
+      const todayIst = todayInIndia();
+      const scheduledDate = String(body.scheduledDate || (containsFoodDrop ? todayIst : addDays(todayIst, 1)));
+      const isAllowedDate = isValidIsoDate(scheduledDate) && scheduledDate >= todayIst;
+      if (!isAllowedDate) return NextResponse.json({ error: "Choose today or a future delivery date." }, { status: 400 });
       if (!withinOrderWindow(scheduledDate)) return NextResponse.json({ error: `Choose a delivery date within the next ${ORDER_WINDOW_DAYS} days.` }, { status: 400 });
       const scheduledSlot = String(body.slot || "07:00–08:00 AM");
       const vendorFulfilments = new Map<string, string>();
       for (const vendorId of grouped.keys()) {
-        const vendor = await admin.from("vendors").select("delivery_enabled,pickup_enabled").eq("id", vendorId).maybeSingle();
+        const vendor = await admin.from("vendors").select("delivery_enabled,pickup_enabled,store_open_today").eq("id", vendorId).maybeSingle();
+        if (scheduledDate === todayIst && !containsFoodDrop && vendor.data?.store_open_today !== true) {
+          return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        }
         const mode = resolveFulfilmentMode(vendor.data, requestedMode);
         if (!mode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
         vendorFulfilments.set(vendorId, mode);
+      }
+      if (scheduledDate === todayIst && !containsFoodDrop) {
+        const slotCheck = isSlotEligibleForDate(scheduledSlot, scheduledDate, new Date(), true);
+        if (!slotCheck.eligible) {
+          return NextResponse.json({ error: slotCheck.message || SAME_DAY_LEAD_ERROR }, { status: 400 });
+        }
       }
       // Take the basket: only one request can turn it into orders. A double click, or the same basket open in two tabs, would
       // otherwise create every order twice. If anything below fails, the basket is handed back and nothing is left half done.
@@ -1184,12 +1204,24 @@ export async function POST(request: Request) {
           vendorCoords: { latitude: terms.latitude, longitude: terms.longitude },
           serviceRadiusKm: terms.radiusKm,
           vendorCustomFee: terms.deliveryFeeOverride,
+          fixedDeliveryCharge: terms.fixedDeliveryCharge,
           gstMode: terms.gstMode,
           vendorCategory: terms.category,
           vendorPlan: terms.plan,
           commissionPercentOverride: terms.commissionPercent,
         });
 
+        if (fulfilmentMode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
+          const hasExplicitCoords = body.customerLatitude != null && body.customerLongitude != null;
+          const addrCheck = validateChennaiDeliveryAddress({
+            latitude: hasExplicitCoords ? Number(body.customerLatitude) : undefined,
+            longitude: hasExplicitCoords ? Number(body.customerLongitude) : undefined,
+            deliveryAddress,
+          });
+          if (!addrCheck.ok) {
+            return refuse(addrCheck.error, 400);
+          }
+        }
         if (!billing.isWithinRadius && fulfilmentMode === "vendor_delivery") {
           return refuse(billing.warningMessage || "Delivery address is beyond the vendor's service radius.", 400);
         }
@@ -1276,7 +1308,7 @@ export async function POST(request: Request) {
       const foodDropId = body.foodDropId ? String(body.foodDropId) : "";
       const { data: product, error: productError } = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").eq("id", productId).maybeSingle();
       if (productError || !product || !product.active || (!foodDropId && Number(product.stock_quantity) <= 0)) return NextResponse.json({ error: "This product is no longer available." }, { status: 409 });
-      const vendorRow = await admin.from("vendors").select("delivery_enabled,pickup_enabled").eq("id", product.vendor_id).maybeSingle();
+      const vendorRow = await admin.from("vendors").select("delivery_enabled,pickup_enabled,store_open_today").eq("id", product.vendor_id).maybeSingle();
       const fulfilmentMode = resolveFulfilmentMode(vendorRow.data, String(body.mode || "Vendor delivery"));
       if (!fulfilmentMode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
       const requestedRecurrence = recurrence(String(body.recurrence || "once"));
@@ -1315,11 +1347,21 @@ export async function POST(request: Request) {
         overrideUnitPrice = Number(dropRow.drop_price);
         activeDrop = { id: String(dropRow.id), remaining_quantity: Number(dropRow.remaining_quantity), drop_price: Number(dropRow.drop_price) };
       }
+      const todayIst = todayInIndia();
       const startDate = String(body.startDate || "");
       const endDate = body.endDate ? String(body.endDate) : "";
-      if (!isFutureDate(startDate)) return NextResponse.json({ error: "Choose a first delivery date after today." }, { status: 400 });
+      if (!isValidIsoDate(startDate) || startDate < todayIst) return NextResponse.json({ error: "Choose today or a future delivery date." }, { status: 400 });
       if (!withinOrderWindow(startDate)) return NextResponse.json({ error: `The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today.` }, { status: 400 });
-      if (endDate && (!isFutureDate(endDate) || endDate < startDate)) return NextResponse.json({ error: "Choose an end date on or after the first delivery date." }, { status: 400 });
+      if (endDate && (!isValidIsoDate(endDate) || endDate < startDate)) return NextResponse.json({ error: "Choose an end date on or after the first delivery date." }, { status: 400 });
+      if (startDate === todayIst) {
+        if (vendorRow.data?.store_open_today !== true) {
+          return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        }
+        const slotCheck = isSlotEligibleForDate(String(body.slot || ""), startDate, new Date(), true);
+        if (!slotCheck.eligible) {
+          return NextResponse.json({ error: slotCheck.message || SAME_DAY_LEAD_ERROR }, { status: 400 });
+        }
+      }
       // The subscription is priced on the server, delivery by delivery, exactly like a cart order: product price (a home-food plan has
       // its own price per weekday), plus GST, plus the delivery fee. The browser's prices are never used.
       const weekdayNumbers: number[] = Array.isArray(body.weekdays) ? body.weekdays.map((d) => weekdayMap[String(d)]).filter((n) => Number.isInteger(n)) : [];
@@ -1331,6 +1373,20 @@ export async function POST(request: Request) {
       const priced = await priceSchedule(admin, { customerId: profile.id, vendorId: product.vendor_id, menuItem: { id: product.id, name: product.name, vendor_base_price: Number(product.vendor_base_price) }, quantity, fulfilmentMode, dates: scheduleDates({ start_date: startDate, end_date: endDate || null, recurrence: requestedRecurrence, weekdays: weekdayNumbers }), overrideUnitPrice });
       if (priced.isPlan && (!priced.deliveries.length || priced.deliveries[0].date !== startDate)) return NextResponse.json({ error: "The kitchen is not cooking on that day. Choose a day shown on its weekly menu." }, { status: 409 });
       if (!priced.deliveries.length) return NextResponse.json({ error: "This schedule has no delivery dates." }, { status: 400 });
+      if (fulfilmentMode === "vendor_delivery") {
+        const vCategory = await admin.from("vendors").select("category").eq("id", product.vendor_id).maybeSingle();
+        if (isCityWideBrandsVendor(vCategory.data?.category)) {
+          const hasExplicitCoords = body.customerLatitude != null && body.customerLongitude != null;
+          const addrCheck = validateChennaiDeliveryAddress({
+            latitude: hasExplicitCoords ? Number(body.customerLatitude) : undefined,
+            longitude: hasExplicitCoords ? Number(body.customerLongitude) : undefined,
+            deliveryAddress: scheduleAddress,
+          });
+          if (!addrCheck.ok) {
+            return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+          }
+        }
+      }
       if (!priced.withinRadius && fulfilmentMode === "vendor_delivery") return NextResponse.json({ error: priced.warning || "Your delivery address is beyond this vendor's delivery radius." }, { status: 400 });
       const firstDelivery = priced.deliveries[0];
       const scheduleBasePayload = {
@@ -1519,6 +1575,15 @@ export async function POST(request: Request) {
       const orderId = String(body.orderId || "");
       const { data: order } = await admin.from("orders").select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      if (order.fulfilment_mode === "vendor_delivery") {
+        const vCategory = await admin.from("vendors").select("category").eq("id", order.vendor_id).maybeSingle();
+        if (isCityWideBrandsVendor(vCategory.data?.category)) {
+          const addrCheck = validateChennaiDeliveryAddress({ deliveryAddress: order.delivery_address });
+          if (!addrCheck.ok) {
+            return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+          }
+        }
+      }
       const rawSchedule = Array.isArray(order.product_schedules) ? order.product_schedules[0] : order.product_schedules;
       if (order.fulfilment_mode === "third_party_delivery" && rawSchedule && String(rawSchedule.recurrence) !== "once") {
         return NextResponse.json({ error: "Third-party delivery is available for one-time plans only." }, { status: 400 });

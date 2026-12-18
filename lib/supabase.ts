@@ -582,9 +582,12 @@ export async function loadLiveMarketplace(latitude: number, longitude: number) {
   await attachFoodTypes(supabase, marketplaceRows, (row) => row.item_id);
 
   // GST mode and the flat delivery fee Operations set for a vendor (V9_22). Missing columns just mean the defaults apply.
-  let vendorCommercial: Array<{ id: string; gst_mode: string | null; delivery_fee_override: number | null }> = [];
+  let vendorCommercial: Array<{ id: string; category?: string | null; vendor_type?: string | null; gst_mode: string | null; delivery_fee_override: number | null; fixed_delivery_charge?: number | null; service_area?: string | null }> = [];
   try {
-    const commercial = await supabase.from("vendors").select("id,gst_mode,delivery_fee_override");
+    let commercial = await supabase.from("vendors").select("id,category,vendor_type,gst_mode,delivery_fee_override,fixed_delivery_charge,service_area");
+    if (commercial.error && /fixed_delivery_charge|service_area|vendor_type/i.test(commercial.error.message || "")) {
+      commercial = await supabase.from("vendors").select("id,category,gst_mode,delivery_fee_override") as typeof commercial;
+    }
     if (!commercial.error && Array.isArray(commercial.data)) vendorCommercial = commercial.data as typeof vendorCommercial;
   } catch { /* columns not created yet */ }
 
@@ -981,14 +984,24 @@ export async function loadLiveOperationsWorkspace() {
     }
   } catch { /* ignore if table missing */ }
   // The commission, GST mode and flat delivery fee Operations saved for each vendor, so they are still there after a refresh.
-  const commercial: Record<string, { commissionPercent?: number; gstMode?: string; deliveryFeeOverride?: number }> = {};
+  const commercial: Record<string, { commissionPercent?: number; gstMode?: string; deliveryFeeOverride?: number; fixedDeliveryCharge?: number; serviceArea?: string }> = {};
   try {
-    const [vendorTerms, commissionTerms] = await Promise.all([
-      supabase.from("vendors").select("id,gst_mode,delivery_fee_override"),
+    const [vendorTermsBase, commissionTerms] = await Promise.all([
+      supabase.from("vendors").select("id,gst_mode,delivery_fee_override,fixed_delivery_charge,service_area"),
       supabase.from("vendor_commercial_terms").select("vendor_id,commission_percent"),
     ]);
-    if (!vendorTerms.error) for (const row of (vendorTerms.data || []) as Array<{ id: string; gst_mode: string | null; delivery_fee_override: number | null }>) {
-      commercial[row.id] = { ...commercial[row.id], ...(row.gst_mode ? { gstMode: row.gst_mode } : {}), ...(row.delivery_fee_override != null ? { deliveryFeeOverride: Number(row.delivery_fee_override) } : {}) };
+    let vendorTerms = vendorTermsBase;
+    if (vendorTerms.error && /fixed_delivery_charge|service_area/i.test(vendorTerms.error.message || "")) {
+      vendorTerms = await supabase.from("vendors").select("id,gst_mode,delivery_fee_override") as typeof vendorTerms;
+    }
+    if (!vendorTerms.error) for (const row of (vendorTerms.data || []) as Array<{ id: string; gst_mode: string | null; delivery_fee_override: number | null; fixed_delivery_charge?: number | null; service_area?: string | null }>) {
+      commercial[row.id] = {
+        ...commercial[row.id],
+        ...(row.gst_mode ? { gstMode: row.gst_mode } : {}),
+        ...(row.delivery_fee_override != null ? { deliveryFeeOverride: Number(row.delivery_fee_override) } : {}),
+        ...(row.fixed_delivery_charge != null ? { fixedDeliveryCharge: Number(row.fixed_delivery_charge) } : {}),
+        ...(row.service_area ? { serviceArea: String(row.service_area) } : {}),
+      };
     }
     if (!commissionTerms.error) for (const row of (commissionTerms.data || []) as Array<{ vendor_id: string; commission_percent: number | null }>) {
       if (row.commission_percent != null) commercial[row.vendor_id] = { ...commercial[row.vendor_id], commissionPercent: Number(row.commission_percent) };
@@ -1808,6 +1821,7 @@ async function submitLiveVendorApplicationOnce(input: {
   repKycType?: string; selectedPlanCode?: string; requiredKeys?: string[];
   fssaiNumber: string; expiryDate: string; certificate: File; address?: string;
   latitude?: number; longitude?: number; radiusKm?: number; delivery?: boolean; pickup?: boolean;
+  fixedDeliveryCharge?: number; serviceArea?: string;
   operatingHours?: Record<string, unknown>;
   /** Must be true: the database refuses a submitted vendor that has not accepted the Vendor Terms. */
   termsAccepted?: boolean;
@@ -1913,6 +1927,8 @@ async function submitLiveVendorApplicationOnce(input: {
           fssaiFoodActivity: input.fssaiFoodActivity,
           repKycType: input.repKycType,
           selectedPlanCode: input.selectedPlanCode,
+          fixedDeliveryCharge: input.fixedDeliveryCharge,
+          serviceArea: input.serviceArea,
           certificateStoragePath: objectPath,
           latitude: input.latitude ?? 13.0827,
           longitude: input.longitude ?? 80.2707,
@@ -2273,7 +2289,7 @@ export async function resolveLiveOrderSlaEscalation(input: { escalationId: strin
 
 export async function createLiveScheduledCheckout(input: {
   productId: string; foodDropId?: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
-  quantity: number; unit: string; mode: string; deliveryInstructions?: string; deliveryAddress?: string; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;
+  quantity: number; unit: string; mode: string; deliveryInstructions?: string; deliveryAddress?: string; customerLatitude?: number; customerLongitude?: number; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;
 }) {
   return commerceRequest({ action: "create_schedule", ...input });
 }

@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import crypto from "node:crypto";
 import { calculateBillingSummary } from "@/lib/billing";
 import { loadVendorBillingTerms } from "@/lib/billing-server";
+import { isCityWideBrandsVendor, validateChennaiDeliveryAddress } from "@/lib/city-wide-brands";
 import { normalizePlanCode } from "@/lib/plans";
 import {
   extractOrderFoodDropQuantities,
@@ -269,6 +270,18 @@ export async function POST(request: Request) {
         }
       }
 
+      const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
+      if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
+        const addrCheck = validateChennaiDeliveryAddress({
+          latitude: order.tracking_latitude != null ? Number(order.tracking_latitude) : undefined,
+          longitude: order.tracking_longitude != null ? Number(order.tracking_longitude) : undefined,
+          deliveryAddress: order.delivery_address,
+        });
+        if (!addrCheck.ok) {
+          return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+        }
+      }
+
       // Trusted pricing recalculation from DB
       let totalPayableRupees = 0;
 
@@ -360,7 +373,6 @@ export async function POST(request: Request) {
         // Fetch vendor details for dynamic delivery fee & radius calculation
         // The delivery fee was measured and fixed when the order was created. Payment only re-prices the items and GST, so the
         // amount cannot drift between checkout and payment, and the browser can never change what is charged.
-        const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
         const billing = calculateBillingSummary({
           items: billingItems,
           mode: order.fulfilment_mode || "vendor_delivery",
@@ -573,6 +585,14 @@ export async function POST(request: Request) {
       // If already paid, return existing snapshot idempotently without duplicate stock deduction
       if (payment.status === "paid") {
         return NextResponse.json({ ok: true, orderId: order.id, snapshot: await commerceSnapshot(ctx) });
+      }
+
+      const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
+      if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
+        const addrCheck = validateChennaiDeliveryAddress({ deliveryAddress: order.delivery_address });
+        if (!addrCheck.ok) {
+          return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+        }
       }
 
       // Atomically deduct Food Drop stock & record customer claim ONLY after confirmed payment signature

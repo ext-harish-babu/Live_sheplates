@@ -45,9 +45,9 @@ test("CartView renders Food Drop items with their drop title and discounted pric
 
 test("CartView allows same-day delivery for Food Drops and routes checkout to specific vendors", () => {
   assert.match(customer, /const containsFoodDrop = items\.some/);
-  assert.match(customer, /containsFoodDrop \? todayISO\(\) : tomorrow\(\)/);
-  assert.match(commerce, /containsFoodDrop \? new Date\(\)\.toISOString\(\)\.slice\(0, 10\)/);
-  assert.match(commerce, /scheduledDate >= new Date\(\)\.toISOString\(\)\.slice\(0, 10\)/);
+  assert.match(customer, /const canOrderToday = containsFoodDrop \|\| Boolean\(cartVendor\?\.openToday\)/);
+  assert.match(commerce, /containsFoodDrop \? todayIst : addDays\(todayIst, 1\)/);
+  assert.match(commerce, /scheduledDate >= todayIst/);
 });
 
 test("Payment fallback allows live mode order confirmation when Razorpay gateway is not configured", () => {

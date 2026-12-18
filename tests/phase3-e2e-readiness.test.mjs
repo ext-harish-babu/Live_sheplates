@@ -147,8 +147,8 @@ function createMockSupabase(initialState) {
   };
 }
 
-test("Phase 3: All 11 Vendor Types x 6 Business Entities matrix & Admin special review triggers", () => {
-  assert.equal(VENDOR_TYPES.length, 11);
+test("Phase 3: All 12 Vendor Types x 6 Business Entities matrix & Admin special review triggers", () => {
+  assert.equal(VENDOR_TYPES.length, 12);
   assert.equal(BUSINESS_ENTITIES.length, 6);
   assert.equal(PREMISES_OWNERSHIP_OPTIONS.length, 3);
   assert.equal(FSSAI_LICENCE_TYPES.length, 4);

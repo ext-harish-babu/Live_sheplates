@@ -2,6 +2,7 @@
 // Used by both the top search bar (dropdown) and the full results page (/ ?view=Search).
 
 import type { Product, Vendor } from "@/components/sheplates-v3";
+import { isCityWideBrandsVendor, isWithinChennaiServiceArea } from "@/lib/city-wide-brands";
 
 export interface CustomerLocationProfile {
   latitude?: number;
@@ -87,9 +88,15 @@ export function isServiceableProduct(
     return false;
   }
 
-  const distance = product.liveDistanceKm ?? distanceKm(profile!.latitude, profile!.longitude, vendor.latitude, vendor.longitude);
-  if (distance === null || distance > vendor.radiusKm) {
-    return false;
+  if (isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)) {
+    if (!isWithinChennaiServiceArea(profile!.latitude, profile!.longitude)) {
+      return false;
+    }
+  } else {
+    const distance = product.liveDistanceKm ?? distanceKm(profile!.latitude, profile!.longitude, vendor.latitude, vendor.longitude);
+    if (distance === null || distance > vendor.radiusKm) {
+      return false;
+    }
   }
 
   if (profile?.allergies && profile.allergies.length > 0) {
@@ -107,13 +114,17 @@ export function isServiceableVendor(
   profile?: CustomerLocationProfile | null
 ): boolean {
   if (!isLocationConfirmed(profile)) return false;
-  const distance = distanceKm(profile!.latitude, profile!.longitude, vendor.latitude, vendor.longitude);
+  const serviceableLocation = isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)
+    ? isWithinChennaiServiceArea(profile!.latitude, profile!.longitude)
+    : (() => {
+        const distance = distanceKm(profile!.latitude, profile!.longitude, vendor.latitude, vendor.longitude);
+        return distance !== null && distance <= vendor.radiusKm;
+      })();
   return (
     vendor.verification === "Verified" &&
     vendor.operational === "Active" &&
     vendor.openToday &&
-    distance !== null &&
-    distance <= vendor.radiusKm
+    serviceableLocation
   );
 }
 

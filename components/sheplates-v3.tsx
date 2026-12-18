@@ -160,6 +160,18 @@ import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
 import { formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
 import {
+  SAME_DAY_LEAD_ERROR,
+  SHOP_CLOSED_SAME_DAY_ERROR,
+  getIstNow,
+  isSlotEligibleForDate,
+} from "@/lib/same-day-scheduling";
+import {
+  isCityWideBrandsVendor,
+  isWithinChennaiServiceArea,
+  validateChennaiDeliveryAddress,
+  validateFixedDeliveryCharge,
+} from "@/lib/city-wide-brands";
+import {
   loadLiveTickets, createLiveTicket, resolveLiveTicket, markLiveTicketSensitive,
   submitLiveTicketForApproval, approveLiveSensitiveTicket, rejectLiveSensitiveTicket, ticketAttachmentProblem, ticketAttachmentUrl,
   requestLiveTicketChat, enableLiveTicketChat, sendLiveTicketChatMessage, markLiveTicketChatRead, subscribeLiveTicketChat,
@@ -295,6 +307,8 @@ export type Vendor = {
   /** Commercial terms set by Operations (never by the vendor). */
   gstMode?: "none" | "vendor" | "platform";
   deliveryFeeOverride?: number;
+  fixedDeliveryCharge?: number;
+  serviceArea?: string;
   commissionPercent?: number;
   termsAccepted?: boolean;
   termsVersion?: string;
@@ -758,8 +772,8 @@ function householdProblem(value: unknown): string | null {
 }
 function sixDigitCode() { return String(100000 + randomBelow(900000)); }
 function now() { return new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); }
-function localDateISO(date = new Date()) { const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000); return shifted.toISOString().slice(0, 10); }
-function tomorrow() { const date = new Date(); date.setDate(date.getDate() + 1); return localDateISO(date); }
+function localDateISO(date = new Date()) { return getIstNow(date).dateIso; }
+function tomorrow() { return addDaysISO(todayISO(), 1); }
 /** Orders and schedules can be planned from tomorrow up to 15 days ahead (the database enforces the same window). */
 const ORDER_WINDOW_DAYS = 15;
 function latestOrderDate() { return addDaysISO(todayISO(), ORDER_WINDOW_DAYS); }
@@ -862,7 +876,7 @@ function addDaysISO(dateISO: string, days: number) {
   date.setDate(date.getDate() + days);
   return date.toISOString().slice(0, 10);
 }
-function todayISO() { return localDateISO(new Date()); }
+function todayISO() { return getIstNow().dateIso; }
 function payoutDateFor(collectedDateISO: string) { return addDaysISO(collectedDateISO, PAYOUT_CYCLE_DAYS); }
 function weekdayLabel(dateISO: string) { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(`${dateISO}T12:00:00`).getDay()]; }
 /** Every date within `rangeDates` on which this schedule actually delivers — used so the
@@ -977,6 +991,8 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     openToday: row.store_open_today, verification: verificationFromLive(row.verification_status),
     operational: operationalFromLive(row.operational_status), plan: planFromCode(planCodeFromEmbed(row.vendor_plans)),
     vendorKind: row.vendor_kind || "subscription",
+    fixedDeliveryCharge: (row as { fixed_delivery_charge?: number | null }).fixed_delivery_charge != null ? Number((row as { fixed_delivery_charge?: number | null }).fixed_delivery_charge) : undefined,
+    serviceArea: (row as { service_area?: string | null }).service_area || undefined,
     logoUrl: row.logo_url || undefined,
     bannerUrl: row.banner_url || undefined,
     bio: row.description || undefined,
@@ -2022,17 +2038,23 @@ export function SheplatesV3() {
           const commercialMap = new Map((marketplace.vendorCommercial || []).map((c) => [c.id, c]));
           marketplace.items.forEach((row) => {
             const brand = brandMap.get(row.vendor_id);
+            const commercial = commercialMap.get(row.vendor_id);
+            const vendorCategory = commercial?.category || row.category;
             unique.set(row.vendor_id, {
               id: row.vendor_id, ownerEmail: "vendor@sheplates.local", ownerName: "Verified vendor", businessName: row.vendor_name,
-              category: row.category, address: "Serviceable near your delivery pin", radiusKm: Math.max(1, Number(row.distance_km)),
+              category: vendorCategory,
+              vendorType: commercial?.vendor_type || undefined,
+              address: isCityWideBrandsVendor(vendorCategory) ? "Chennai-wide delivery hub" : "Serviceable near your delivery pin", radiusKm: Math.max(1, Number(row.distance_km)),
               latitude: Number.isFinite(row.vendor_lat) ? row.vendor_lat : undefined, longitude: Number.isFinite(row.vendor_lng) ? row.vendor_lng : undefined,
               delivery: row.delivery_enabled, pickup: row.pickup_enabled, openToday: true, fssaiNumber: "Verified",
               certificateName: "Private", expiryDate: "—", verification: "Verified", operational: "Active", plan: planFromCode(row.vendor_plan_code),
               logoUrl: brand?.logo_url || undefined,
               bannerUrl: brand?.banner_url || undefined,
               bio: brand?.description || undefined,
-              gstMode: commercialMap.get(row.vendor_id)?.gst_mode ? normalizeGstMode(commercialMap.get(row.vendor_id)?.gst_mode, row.category) : undefined,
-              deliveryFeeOverride: commercialMap.get(row.vendor_id)?.delivery_fee_override != null ? Number(commercialMap.get(row.vendor_id)?.delivery_fee_override) : undefined,
+              gstMode: commercial?.gst_mode ? normalizeGstMode(commercial.gst_mode, vendorCategory) : undefined,
+              deliveryFeeOverride: commercial?.delivery_fee_override != null ? Number(commercial.delivery_fee_override) : undefined,
+              fixedDeliveryCharge: commercial?.fixed_delivery_charge != null ? Number(commercial.fixed_delivery_charge) : undefined,
+              serviceArea: commercial?.service_area || undefined,
       });
       });
           vendors = [...unique.values()];
@@ -2104,7 +2126,14 @@ export function SheplatesV3() {
             const own = workspace.documents.filter((item) => item.vendor_id === row.id);
             const terms = workspace.commercial?.[row.id];
             const built = vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>, workspace.outlets);
-            return terms ? { ...built, ...(terms.commissionPercent != null ? { commissionPercent: terms.commissionPercent } : {}), ...(terms.gstMode ? { gstMode: normalizeGstMode(terms.gstMode, row.category) } : {}), ...(terms.deliveryFeeOverride != null ? { deliveryFeeOverride: terms.deliveryFeeOverride } : {}) } : built;
+            return terms ? {
+              ...built,
+              ...(terms.commissionPercent != null ? { commissionPercent: terms.commissionPercent } : {}),
+              ...(terms.gstMode ? { gstMode: normalizeGstMode(terms.gstMode, row.category) } : {}),
+              ...(terms.deliveryFeeOverride != null ? { deliveryFeeOverride: terms.deliveryFeeOverride } : {}),
+              ...(terms.fixedDeliveryCharge != null ? { fixedDeliveryCharge: terms.fixedDeliveryCharge } : {}),
+              ...(terms.serviceArea ? { serviceArea: terms.serviceArea } : {}),
+            } : built;
     }),
             products: workspace.products.map(productFromLive),
           markups: { ...current.markups, ...(workspace.markups || {}) },
@@ -2428,7 +2457,7 @@ export function SheplatesV3() {
       {!notificationsOpen && <CustomerBottomNav active={active} onNavigate={(key) => { if (key === "Maps") setMapsStart(undefined); setActive(key); setCustomerMenuOpen(false); }} onAgent={() => setActive("She Agent")} />}
       {customerMenuOpen && <button className="fixed inset-0 z-30 hidden md:block" onClick={() => setCustomerMenuOpen(false)} aria-label="Close account menu" />}
       {shortsViewer.state && <ShortsViewer shorts={shortsViewer.state.shorts} startIndex={shortsViewer.state.start} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch((e) => toast.error(errorMessage(e, "Could not save your like")))} onView={(id) => { void shorts.recordView(id).catch((e) => { toast.error(errorMessage(e, "Could not record this view")); }); }} onOpenVendor={handleOpenVendor} onClose={shortsViewer.close} />}
-      <ScheduleDialog product={planProduct} preset={planPreset} foodDrop={planDrop} close={() => { setPlanProduct(null); setPlanPreset(undefined); setPlanDrop(null); }} session={session} state={state} setState={setState} initialStartDate={tomorrow()} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
+      <ScheduleDialog product={planProduct} preset={planPreset} foodDrop={planDrop} close={() => { setPlanProduct(null); setPlanPreset(undefined); setPlanDrop(null); }} session={session} state={state} setState={setState} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
     </main><CustomerFooter /></> : <StaffShell role={role} roleLabel={roleName[role]} items={staffNavItems} disabledItems={vendorDisabledNavItems} icons={navIcons} active={active} onNavigate={setActive} unread={unread} name={session.name} email={session.email} menuOpen={menuOpen} onMenu={setMenuOpen} onNotifications={() => setActive("Notifications")} onSignOut={signOut} onReplayTour={role === "vendor" ? replayTour : undefined} counts={staffCounts}
       onOpenVendorProfile={() => { if (vendor) handleOpenVendor(vendor.id); else setActive("Vendor profile"); }}
       vendor={vendor}
@@ -2789,6 +2818,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     lat: undefined as number | undefined,
     lng: undefined as number | undefined,
     radius: 5,
+    fixedDeliveryCharge: "",
     delivery: true,
     pickup: true,
     fssai: "",
@@ -2839,9 +2869,13 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const extraDocuments = extraDocKeys.filter((key) => docFiles[key]).map((key) => ({ documentType: key, file: docFiles[key]!, ...documentEntry(key, docFields, complianceContext) }));
       const resolvedPlanCode = selectedPlanCode || savedDraftPlan || "crave";
       const requiredKeys = activeDocSpecs.filter((s) => s.required !== false).map((s) => s.key);
+      const isCityWide = isCityWideBrandsVendor(form.vendorType);
+      const fixedChargeCheck = isCityWide ? validateFixedDeliveryCharge(form.fixedDeliveryCharge) : null;
+      const fixedDeliveryCharge = fixedChargeCheck && fixedChargeCheck.ok ? fixedChargeCheck.value : undefined;
+      const serviceArea = isCityWide ? "chennai" : undefined;
       if (!operationsCreated && session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) {
         vendorId = await submitLiveVendorApplication({
-          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, additionalDocuments: extraDocuments,
+          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, fixedDeliveryCharge, serviceArea, additionalDocuments: extraDocuments,
         });
       }
       let createdForOwner = "";
@@ -2862,6 +2896,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         gstRegistered, onboardingStatus: "submitted_for_verification",
         adminReviewRequired: adminReviewReq, adminReviewStatus: adminReviewReq ? "pending" : "not_required",
         category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius,
+        fixedDeliveryCharge, serviceArea,
         delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry,
         verification: "Submitted", operational: "Inactive", plan: resolvedPlanName, documents,
       };
@@ -2895,6 +2930,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     if (!form.legalBusinessName.trim()) { setStep(1); toast.error("Please enter your Legal Business Name in Step 1."); return null; }
     { const problem = businessStepProblem(); if (problem) { setStep(1); if (problem.field === "business") { setBusinessNameError(problem.message); focus(businessNameRef, "vendor-business-name-input"); } toast.error(problem.message); return null; } }
     if (form.category === "Other" && !otherCategory.trim() && form.vendorType !== "Other") { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); toast.error("Enter your business category"); return null; }
+    if (isCityWideBrandsVendor(form.vendorType)) {
+      const fixedCheck = validateFixedDeliveryCharge(form.fixedDeliveryCharge);
+      if (!fixedCheck.ok) { setStep(1); focus(null, "vendor-fixed-delivery-charge-input"); toast.error(fixedCheck.error); return null; }
+    }
     const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
     if (phoneErr) { setStep(1); setPhoneError(phoneErr); focus(phoneRef, "vendor-phone-input"); toast.error(phoneErr); return null; }
     if (!operationsCreated && !phoneVerified) { setStep(1); focus(phoneRef, "vendor-phone-input"); toast.error("Verify your contact phone number with OTP before submitting."); return null; }
@@ -3087,6 +3126,8 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           latitude: pin?.lat ?? form.lat,
           longitude: pin?.lng ?? form.lng,
           radiusKm: form.radius,
+          fixedDeliveryCharge: isCityWideBrandsVendor(form.vendorType) && form.fixedDeliveryCharge ? Number(form.fixedDeliveryCharge) : undefined,
+          serviceArea: isCityWideBrandsVendor(form.vendorType) ? "chennai" : undefined,
           delivery: form.delivery,
           pickup: form.pickup,
           gstRegistered,
@@ -3111,6 +3152,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     if (!termsOk) { setStep(4); return toast.error("Accept the Vendor Partnership Agreement to continue."); }
     if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your Trade / Display name."); return toast.error("Please enter your Trade / Display name in Step 1."); }
     if (!form.legalBusinessName.trim()) { setStep(1); return toast.error("Please enter your Legal Business Name in Step 1."); }
+    if (isCityWideBrandsVendor(form.vendorType)) {
+      const fixedCheck = validateFixedDeliveryCharge(form.fixedDeliveryCharge);
+      if (!fixedCheck.ok) { setStep(1); return toast.error(fixedCheck.error); }
+    }
     const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
     if (phoneErr) { setStep(1); return toast.error(phoneErr); }
     if (!phoneVerified) { setStep(1); return toast.error("Please verify your contact phone number using OTP in Step 1."); }
@@ -3196,6 +3241,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       }
     }
     if (step === 1 && form.category === "Other" && !otherCategory.trim() && form.vendorType !== "Other") { otherCategoryRef.current?.focus(); return toast.error("Enter your business category"); }
+    if (step === 1 && isCityWideBrandsVendor(form.vendorType)) {
+      const fixedCheck = validateFixedDeliveryCharge(form.fixedDeliveryCharge);
+      if (!fixedCheck.ok) { document.getElementById("vendor-fixed-delivery-charge-input")?.focus(); return toast.error(fixedCheck.error); }
+    }
     if (step === 2 && !form.registeredAddress.trim()) {
       const label = ["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address" : "Registered Office Address";
       setRegisteredAddressError(`Please enter your ${label}.`);
@@ -3322,7 +3371,23 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         <SelectContent>{VENDOR_TYPES.map((vt) => <SelectItem key={vt} value={vt}>{vt}</SelectItem>)}</SelectContent>
       </Select>
       {form.vendorType === "Other" && <p className="mt-1 text-xs font-semibold text-amber-700">Selected &ldquo;Other&rdquo;: subject to Super Admin review of permitted activity.</p>}
+      {isCityWideBrandsVendor(form.vendorType) && <p className="mt-1 text-xs font-semibold text-[#155F65]">City-wide Brands serve all of Chennai from your office hub using a fixed delivery charge.</p>}
     </Field>
+    {isCityWideBrandsVendor(form.vendorType) && (
+      <Field label="Fixed Delivery Charge (₹) *" hint="Flat delivery fee applied across Chennai regardless of distance">
+        <input
+          id="vendor-fixed-delivery-charge-input"
+          type="number"
+          min={1}
+          max={5000}
+          step="1"
+          value={form.fixedDeliveryCharge}
+          onChange={(e) => set("fixedDeliveryCharge", e.target.value)}
+          className={inputClass}
+          placeholder="e.g. 60"
+        />
+      </Field>
+    )}
     <Field label="Business Entity *" hint={form.vendorType === "Home Chef" || form.vendorType === "Home Baker" ? "Filtered to Individual & Sole Proprietorship for home kitchens" : "Legal constitution of the supplier"}>
       <Select value={form.businessEntity} onValueChange={(v) => set("businessEntity", v)}>
         <SelectTrigger id="vendor-entity-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
@@ -3401,7 +3466,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       <input type="checkbox" checked={form.sameAsRegisteredAddress} onChange={(e) => set("sameAsRegisteredAddress", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
       Same as Registered / Business Address
     </label>
-    <Field label="Principal Operating Address *" hint="Actual premises where food is prepared, stored or dispatched">
+    <Field
+      label={isCityWideBrandsVendor(form.vendorType) ? "Office / Delivery Hub Address *" : "Principal Operating Address *"}
+      hint={isCityWideBrandsVendor(form.vendorType) ? "Your office address serves as your delivery hub across the Chennai service area" : "Actual premises where food is prepared, stored or dispatched"}
+    >
       <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} disabled={form.sameAsRegisteredAddress} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-24 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
       {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
     </Field>
@@ -3442,6 +3510,8 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
             vendorType: form.vendorType,
             businessEntity: form.businessEntity,
             category: form.category === "Other" && otherCategory.trim() ? otherCategory.trim() : vendorTypeToMarketplaceCategory(form.vendorType),
+            fixedDeliveryCharge: isCityWideBrandsVendor(form.vendorType) && form.fixedDeliveryCharge !== "" ? Number(form.fixedDeliveryCharge) : undefined,
+            serviceArea: isCityWideBrandsVendor(form.vendorType) ? "chennai" : undefined,
             ownerName: form.ownerName,
             ownerRole: form.ownerRole || "Proprietor",
             phone: form.phone,
@@ -3838,6 +3908,8 @@ function Marketplace({
               bio: brand?.description || undefined,
           gstMode: commercial?.gst_mode ? normalizeGstMode(commercial.gst_mode, row.category) : undefined,
           deliveryFeeOverride: commercial?.delivery_fee_override != null ? Number(commercial.delivery_fee_override) : undefined,
+          fixedDeliveryCharge: (commercial as { fixed_delivery_charge?: number | null } | undefined)?.fixed_delivery_charge != null ? Number((commercial as { fixed_delivery_charge?: number | null }).fixed_delivery_charge) : undefined,
+          serviceArea: (commercial as { service_area?: string | null } | undefined)?.service_area || undefined,
       });
       });
       setDiagnostics(live.diagnostics);
@@ -3899,10 +3971,14 @@ function Marketplace({
 
   const serviceable = useMemo(() => locationConfirmed ? state.products.filter((product) => {
     const vendor = state.vendors.find((v) => v.id === product.vendorId);
+    const isCityWide = isCityWideBrandsVendor(vendor?.category) || isCityWideBrandsVendor(vendor?.vendorType);
     const distance = product.liveDistanceKm ?? distanceKm(profile.latitude, profile.longitude, vendor?.latitude, vendor?.longitude);
+    const locationEligible = isCityWide
+      ? isWithinChennaiServiceArea(profile.latitude, profile.longitude)
+      : (distance !== null && distance <= (vendor?.radiusKm ?? 0));
     const allergyText = `${product.name} ${product.dietaryTags.join(" ")}`.toLowerCase();
     const obviousAllergyConflict = profile.allergies.some((allergy) => allergy && allergyText.includes(allergy.toLowerCase()));
-    return product.active && product.stock > 0 && vendor?.verification === "Verified" && vendor.operational === "Active" && vendor.openToday && distance !== null && distance <= vendor.radiusKm && !obviousAllergyConflict;
+    return product.active && product.stock > 0 && vendor?.verification === "Verified" && vendor.operational === "Active" && vendor.openToday && locationEligible && !obviousAllergyConflict;
   }) : [], [locationConfirmed, state.products, state.vendors, profile.latitude, profile.longitude, profile.allergies]);
 
   const serviceableSignature = serviceable.map((product) => `${product.id}:${product.stock}:${finalPrice(product, state)}`).sort().join("|");
@@ -3949,9 +4025,15 @@ function Marketplace({
   // The Vegetarian / Non-vegetarian / Contains egg choices come from the mark each vendor set on the product (never guessed), so a product with
   // no mark is never listed as vegetarian. Other dietary tags (for example "High protein") still filter by tag.
   // Available filter options update dynamically according to the selected category (draftCategory).
+  const matchesMarketplaceCategory = useCallback((selectedCategory: string, product: Product, vendor?: Vendor) => {
+    if (groupMatches(selectedCategory, product.category)) return true;
+    const targetVendor = vendor ?? state.vendors.find((v) => v.id === product.vendorId);
+    return isCityWideBrandsVendor(selectedCategory) && (isCityWideBrandsVendor(targetVendor?.category) || isCityWideBrandsVendor(targetVendor?.vendorType));
+  }, [state.vendors]);
+
   const categoryScopedProducts = useMemo(
-    () => serviceable.filter((product) => groupMatches(draftCategory, product.category)),
-    [serviceable, draftCategory],
+    () => serviceable.filter((product) => matchesMarketplaceCategory(draftCategory, product)),
+    [serviceable, draftCategory, matchesMarketplaceCategory],
   );
   const foodTypeOptions = FOOD_TYPES.filter((type) => categoryScopedProducts.some((product) => product.foodType === type.value));
   const tagOptions = Array.from(new Set(categoryScopedProducts.flatMap((product) => product.dietaryTags))).filter((tag) => tag && tag !== "ai-estimate" && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
@@ -3977,7 +4059,7 @@ function Marketplace({
 
   function handleDraftCategoryChange(nextCategory: string) {
     setDraftCategory(nextCategory);
-    const nextScoped = serviceable.filter((p) => groupMatches(nextCategory, p.category));
+    const nextScoped = serviceable.filter((p) => matchesMarketplaceCategory(nextCategory, p));
     const nextFoodTypes = FOOD_TYPES.filter((type) => nextScoped.some((p) => p.foodType === type.value)).map((t) => t.label);
     const nextTags = Array.from(new Set(nextScoped.flatMap((p) => p.dietaryTags))).filter((tag) => tag && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
     const nextDietaryOpts = [...nextFoodTypes, ...nextTags];
@@ -4002,9 +4084,9 @@ function Marketplace({
     const text = `${product.name} ${product.category} ${product.description || ""} ${vendor.businessName} ${product.dietaryTags.join(" ")}`.normalize("NFC").toLowerCase();
     const productKm = product.liveDistanceKm ?? distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude);
     const vendorStars = minRating > 0 ? realVendorRating(state, vendor.id) : null;
-    return groupMatches(category, product.category)
+    return matchesMarketplaceCategory(category, product, vendor)
       && matchesSub(product, sub)
-      && (!(radiusKm > 0) || (productKm !== null && productKm <= radiusKm))
+      && (!(radiusKm > 0) || isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType) || (productKm !== null && productKm <= radiusKm))
       && (!wantDelivery || vendor.delivery)
       && (!wantPickup || vendor.pickup)
       && (!(minRating > 0) || (vendorStars !== null && vendorStars.average >= minRating))
@@ -4061,7 +4143,7 @@ function Marketplace({
       return b.score - a.score || (a.distance ?? 999) - (b.distance ?? 999);
       });
   })();
-  const subOptions = subCategoriesOf(serviceable.filter((product) => groupMatches(category, product.category)));
+  const subOptions = subCategoriesOf(serviceable.filter((product) => matchesMarketplaceCategory(category, product)));
   const subTotal = subOptions.reduce((sum, item) => sum + item.count, 0);
   const groundedAiPicks = aiPickIds.map((productId) => serviceable.find((product) => product.id === productId)).filter(Boolean) as Product[];
   const aiPicks = groundedAiPicks.length ? groundedAiPicks : [...serviceable].sort((a, b) => preferenceScore(b) - preferenceScore(a) || finalPrice(a, state) - finalPrice(b, state)).slice(0, 3);
@@ -4233,6 +4315,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={null} />
     <VendorRow title="Nearby Businesses" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
+    <VendorRow title="City-wide Brands" vendors={popularVendors.filter((v) => isCityWideBrandsVendor(v.category) || isCityWideBrandsVendor(v.vendorType))} state={state} profile={profile} onOpen={openVendor} />
     {(() => {
       const homeChefs = popularVendors.filter((v) => v.category === "Home food");
       const allMenuCells = state.weeklyMenus || [];
@@ -4302,7 +4385,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
 }
 
 function ScheduleDialog({ product, preset, foodDrop, close, session, state, setState, initialStartDate, onCreated }: { product: Product | null; preset?: PlanPreset; foodDrop?: FoodDrop | null; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialStartDate?: string; onCreated?: () => void }) {
-  const [startDate, setStartDate] = useState(tomorrow());
+  const [startDate, setStartDate] = useState(todayISO());
   const [endDate, setEndDate] = useState("");
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
   const [days, setDays] = useState<string[]>([]);
@@ -4323,14 +4406,24 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
   const supportsVendorDelivery = product ? state.vendors.find((item) => item.id === product.vendorId)?.delivery === true : false;
   const supportsPickup = product ? state.vendors.find((item) => item.id === product.vendorId)?.pickup === true : false;
-  useEffect(() => { if (product) queueMicrotask(() => { setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= tomorrow() ? preset.startDate : initialStartDate && initialStartDate >= tomorrow() ? initialStartDate : tomorrow()); setEndDate(preset?.endDate && preset.endDate >= tomorrow() ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup]); if (!product) return null;
+  useEffect(() => { if (product) queueMicrotask(() => { const vendorOpenToday = Boolean(state.vendors.find((v) => v.id === product.vendorId)?.openToday); const minAllowed = vendorOpenToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors]); if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
+  const shopOpenToday = Boolean(vendor?.openToday);
+  const minScheduleDate = shopOpenToday ? todayISO() : tomorrow();
   const activeProductVendorSlots = (state.deliverySlots || []).filter((s) => String(s.vendorId).toLowerCase() === String(scheduledProduct.vendorId).toLowerCase() && s.isActive);
   const scheduleSlotOptions: string[] = activeProductVendorSlots.length > 0
     ? activeProductVendorSlots.map((s) => formatSlotLabel(s))
     : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
-  const effectiveSlot = (slot && scheduleSlotOptions.includes(slot)) ? slot : (scheduleSlotOptions[0] || "");
+  const scheduleSlotStates = scheduleSlotOptions.map((s) => ({
+    label: s,
+    ...isSlotEligibleForDate(s, startDate || tomorrow(), new Date(), shopOpenToday),
+  }));
+  const firstEligibleScheduleSlot = scheduleSlotStates.find((s) => s.eligible)?.label || "";
+  const effectiveSlot = scheduleSlotStates.some((s) => s.label === slot && s.eligible)
+    ? slot
+    : (firstEligibleScheduleSlot || (slot && scheduleSlotOptions.includes(slot) ? slot : scheduleSlotOptions[0] || ""));
+  const selectedSlotCheck = isSlotEligibleForDate(effectiveSlot, startDate || tomorrow(), new Date(), shopOpenToday);
   const modes: DeliveryMode[] = ["Vendor delivery", "Self pickup", "Third-party delivery"]; // With no end date a schedule runs 30 days if daily and 4 weeks otherwise: the same default the server uses when it prices and creates the deliveries.
   const effectiveEnd = endDate || (recurrence === "Once" ? startDate : addDaysISO(startDate || tomorrow(), recurrence === "Daily" ? 29 : 27));
   const startMs = new Date(`${startDate || tomorrow()}T12:00:00`).getTime();
@@ -4353,7 +4446,8 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const billFor = (date: string) => calculateBillingSummary({
     items: [{ name: product.name, price: unitOn(date), quantity }], mode,
     customerCoords: scheduleUseNew ? {} : { latitude: scheduleCoords?.latitude ?? scheduleCustomer?.latitude, longitude: scheduleCoords?.longitude ?? scheduleCustomer?.longitude },
-    vendorCoords: { latitude: vendor.latitude, longitude: vendor.longitude }, serviceRadiusKm: vendor.radiusKm, vendorCustomFee: vendor.deliveryFeeOverride,
+    customerAddress: mode === "Vendor delivery" ? chosenScheduleAddress : undefined,
+    vendorCoords: { latitude: vendor.latitude, longitude: vendor.longitude }, serviceRadiusKm: vendor.radiusKm, vendorCustomFee: vendor.deliveryFeeOverride, fixedDeliveryCharge: vendor.fixedDeliveryCharge,
     gstMode: vendor.gstMode, vendorCategory: vendor.category, vendorPlan: vendor.plan, commissionPercentOverride: vendor.commissionPercent,
       });
   const bills = deliveryDates.map(billFor);
@@ -4391,7 +4485,9 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     : null;
 
   async function save() {
-    if (!startDate || startDate < tomorrow()) return toast.error("Choose tomorrow or a future date");
+    if (!startDate || startDate < todayISO()) return toast.error("Choose today or a future date");
+    if (startDate === todayISO() && !shopOpenToday) return toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
+    if (startDate === todayISO() && !selectedSlotCheck.eligible) return toast.error(selectedSlotCheck.message || SAME_DAY_LEAD_ERROR);
     if (startDate > latestOrderDate()) return toast.error(`The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today`);
     if (endDate && endDate < startDate) return toast.error("End date must be after the start date");
     if (recurrence === "Custom" && !days.length) return toast.error("Choose at least one weekday");
@@ -4416,7 +4512,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     try {
       let scheduleId = id("SCH"); let orderId = id("ORD");
       if (isLiveSupabaseMode()) {
-        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, deliveryAddress: mode === "Self pickup" ? undefined : chosenScheduleAddress, customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
+        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, deliveryAddress: mode === "Self pickup" ? undefined : chosenScheduleAddress, customerLatitude: scheduleUseNew ? undefined : (scheduleCoords?.latitude ?? scheduleCustomer?.latitude), customerLongitude: scheduleUseNew ? undefined : (scheduleCoords?.longitude ?? scheduleCustomer?.longitude), customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
       }
       const frozenUnitPrice = deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state));
       const schedule: Schedule = { id: scheduleId, customerEmail: session.email, productId: scheduledProduct.id, vendorId: scheduledProduct.vendorId, startDate, endDate, recurrence, weekdays: days, timeSlot: slot, quantity, unit: scheduledProduct.baseUnit, mode, estimatedOccurrences: occurrences, status: "Active", nextDeliveryAt: deliveryDates[0], whatsappReminder: true };
@@ -4463,7 +4559,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} /></Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || tomorrow()} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} className="size-11 rounded-xl">+</Button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[#155F65]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday && <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p>}</Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 4 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && shopOpenToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} className="size-11 rounded-xl">+</Button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[#155F65]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -4508,7 +4604,8 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
       <span className="mt-1 block text-sm text-stone-600">{address.address}</span>
     </button>))}
     <button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)} className={`w-full rounded-2xl border p-3 text-left font-black ${scheduleUseNew ? "border-[#155F65] bg-[#EEF2F2]" : "border-stone-200 bg-white"}`}><span className="flex items-center gap-2"><Plus className="size-4" /> Use a new address</span></button>
-    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#EEF2F2] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#EEF2F2] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p>{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}<div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
+    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}
+    {outsideRadius && firstBill.warningMessage && <p role="alert" className="text-xs font-semibold text-[#b42332]">{firstBill.warningMessage}</p>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#EEF2F2] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#EEF2F2] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p>{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}<div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [selected, setSelected] = useState<Product | null>(null);
@@ -4562,7 +4659,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 
   const [savingCart, setSavingCart] = useState(false);
   const [addressDialogOpen, setAddressDialogOpen] = useState(false);
-  const [deliveryDate, setDeliveryDate] = useState(tomorrow());
+  const [deliveryDate, setDeliveryDate] = useState(todayISO());
   const [selectedAddressId, setSelectedAddressId] = useState(savedAddresses.find((address) => address.isDefault)?.id || savedAddresses[0]?.id || "");
   const [newAddress, setNewAddress] = useState("");
   const [useNewAddress, setUseNewAddress] = useState(false);
@@ -4576,17 +4673,33 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     ? activeCartVendorSlots.map((s) => formatSlotLabel(s))
     : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
   const [selectedSlot, setSelectedSlot] = useState(cartSlotOptions[0] || "07:00–08:00 AM");
-  const effectiveSelectedSlot = (selectedSlot && cartSlotOptions.includes(selectedSlot)) ? selectedSlot : (cartSlotOptions[0] || "");
-  const total = items.reduce((sum, item) => { const product = state.products.find((x) => x.id === item.productId); return sum + (product ? finalPrice(product, state) * item.quantity : 0); }, 0);
-
   const firstProduct = state.products.find((p) => p.id === items[0]?.productId);
   const cartVendor = state.vendors.find((v) => v.id === firstProduct?.vendorId);
+  const canOrderToday = containsFoodDrop || Boolean(cartVendor?.openToday);
+  const minCartDeliveryDate = canOrderToday ? todayISO() : tomorrow();
+  useEffect(() => {
+    if (!canOrderToday && deliveryDate < tomorrow()) {
+      setDeliveryDate(tomorrow());
+    }
+  }, [canOrderToday, deliveryDate]);
+  const cartSlotStates = cartSlotOptions.map((s) => ({
+    label: s,
+    ...isSlotEligibleForDate(s, deliveryDate, new Date(), canOrderToday),
+  }));
+  const firstEligibleCartSlot = cartSlotStates.find((s) => s.eligible)?.label || "";
+  const effectiveSelectedSlot = cartSlotStates.some((s) => s.label === selectedSlot && s.eligible)
+    ? selectedSlot
+    : (firstEligibleCartSlot || (selectedSlot && cartSlotOptions.includes(selectedSlot) ? selectedSlot : cartSlotOptions[0] || ""));
+  const cartSlotCheck = checkoutMode === "Self pickup"
+    ? { eligible: true as const }
+    : isSlotEligibleForDate(effectiveSelectedSlot, deliveryDate, new Date(), canOrderToday);
   const activeSelectedAddress = useNewAddress
     ? null
     : savedAddresses.find((address) => address.id === selectedAddressId) || savedAddresses[0];
 
-  const custLat = activeSelectedAddress?.latitude ?? customer?.latitude;
-  const custLng = activeSelectedAddress?.longitude ?? customer?.longitude;
+  const custLat = useNewAddress ? undefined : (activeSelectedAddress?.latitude ?? customer?.latitude);
+  const custLng = useNewAddress ? undefined : (activeSelectedAddress?.longitude ?? customer?.longitude);
+  const activeDeliveryAddressText = useNewAddress ? newAddress.trim() : (activeSelectedAddress?.address || customer?.address || "");
 
   const billingSummary = useMemo(() => {
     return calculateBillingSummary({
@@ -4603,15 +4716,17 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     }),
       mode: containsFoodDrop ? "Self pickup" : checkoutMode,
       customerCoords: { latitude: custLat, longitude: custLng },
+      customerAddress: checkoutMode === "Vendor delivery" ? activeDeliveryAddressText : undefined,
       vendorCoords: { latitude: cartVendor?.latitude, longitude: cartVendor?.longitude },
       serviceRadiusKm: cartVendor?.radiusKm,
       vendorCustomFee: cartVendor?.deliveryFeeOverride,
+      fixedDeliveryCharge: cartVendor?.fixedDeliveryCharge,
       gstMode: cartVendor?.gstMode,
       vendorCategory: cartVendor?.category,
       vendorPlan: cartVendor?.plan,
       commissionPercentOverride: cartVendor?.commissionPercent,
       });
-  }, [items, state.products, state.foodDrops, containsFoodDrop, checkoutMode, custLat, custLng, cartVendor?.latitude, cartVendor?.longitude, cartVendor?.radiusKm, cartVendor?.deliveryFeeOverride, cartVendor?.gstMode, cartVendor?.category, cartVendor?.plan, cartVendor?.commissionPercent, state]);
+  }, [items, state.products, state.foodDrops, containsFoodDrop, checkoutMode, custLat, custLng, activeDeliveryAddressText, cartVendor?.latitude, cartVendor?.longitude, cartVendor?.radiusKm, cartVendor?.deliveryFeeOverride, cartVendor?.fixedDeliveryCharge, cartVendor?.gstMode, cartVendor?.category, cartVendor?.plan, cartVendor?.commissionPercent, state]);
 
   async function persistOwnCart(nextOwn: CartItem[], createdBy: "customer" | "she_agent" = "customer") {
   setState((current) => ({ ...current, cart: [...current.cart.filter((item) => item.customerEmail !== session.email), ...nextOwn] }));
@@ -4723,11 +4838,18 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         }
       }
     }
-    const minDeliveryDate = containsFoodDrop ? todayISO() : tomorrow();
-    if (!deliveryDate || deliveryDate < minDeliveryDate) {
-      toast.error(containsFoodDrop ? "Choose today or a future delivery date." : "Choose a delivery date from tomorrow onward.");
-        return;
-}
+    if (!deliveryDate || deliveryDate < todayISO()) {
+      toast.error("Choose today or a future delivery date.");
+      return;
+    }
+    if (deliveryDate === todayISO() && !canOrderToday) {
+      toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
+      return;
+    }
+    if (deliveryDate === todayISO() && checkoutMode !== "Self pickup" && !cartSlotCheck.eligible) {
+      toast.error(("message" in cartSlotCheck && cartSlotCheck.message) || SAME_DAY_LEAD_ERROR);
+      return;
+    }
     if (deliveryDate > latestOrderDate()) {
       toast.error(`Choose a delivery date within the next ${ORDER_WINDOW_DAYS} days.`);
         return;
@@ -4764,7 +4886,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       try {
         // Sync first so carts created on another device / older build are reconciled before checkout.
         await syncLiveCart({ items: items.map((item) => ({ productId: item.productId, quantity: item.quantity, foodDropId: item.foodDropId })) });
-        const effectiveSlot = checkoutMode === "Self pickup" ? "Store pickup" : (selectedSlot || cartSlotOptions[0]);
+        const effectiveSlot = checkoutMode === "Self pickup" ? "Store pickup" : effectiveSelectedSlot;
         if (checkoutMode !== "Self pickup" && !effectiveSlot) {
           toast.error("Please select a delivery time slot.");
         return;
@@ -4936,8 +5058,11 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   </div>;
           })}</div>
         </section>
-        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">Plan ahead: pick any day from tomorrow, up to 15 days away</p>
-          <label className="mt-3 block max-w-sm text-sm font-semibold text-[#2F3C3F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label></section>
+        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">{canOrderToday ? "Order for today (at least 4 hours before slot) or plan up to 15 days ahead" : "Shop is closed today — pick any day from tomorrow, up to 15 days away"}</p>
+          <label className="mt-3 block max-w-sm text-sm font-semibold text-[#2F3C3F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={minCartDeliveryDate} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label>
+          {deliveryDate === todayISO() && canOrderToday && checkoutMode !== "Self pickup" && !cartSlotStates.some((s) => s.eligible) && (
+            <p role="alert" className="mt-2 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>
+          )}</section>
       </div>
       <aside className="surface-card h-fit rounded-3xl p-5 lg:sticky lg:top-40"><h3 className="text-lg font-semibold">Order summary</h3>
         <div className="mt-3 space-y-2 text-sm">
@@ -4946,7 +5071,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           <div className="flex justify-between"><span className="text-[#2F3C3F]">Item subtotal</span><b className="tabular-nums">{money(billingSummary.subtotal)}</b></div>
           <div className="flex justify-between">
             <span className="text-[#2F3C3F]">
-              Delivery fee {billingSummary.deliveryDistanceKm != null ? `(${billingSummary.deliveryDistanceKm} km)` : ""}
+              Delivery fee {isCityWideBrandsVendor(cartVendor?.category) ? "(Fixed Chennai-wide)" : billingSummary.deliveryDistanceKm != null ? `(${billingSummary.deliveryDistanceKm} km)` : ""}
               </span>
             <b className="tabular-nums">
               {billingSummary.isPickup ? `${money(0)} (Store Pickup)` : billingSummary.isThirdParty ? `${money(0)} (3rd Party)` : money(billingSummary.deliveryFee)}
@@ -5053,11 +5178,14 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
               <Select value={effectiveSelectedSlot} onValueChange={setSelectedSlot}>
                 <SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
           <SelectContent>
-                  {cartSlotOptions.map((s) => (
-                    <SelectItem key={s} value={s}>{s}</SelectItem>
+                  {cartSlotStates.map(({ label, eligible }) => (
+                    <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 4 hrs left)`}</SelectItem>
                   ))}
           </SelectContent>
         </Select>
+              {deliveryDate === todayISO() && !cartSlotCheck.eligible && (
+                <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>
+              )}
     </Field>
         )}
           {checkoutMode === "Third-party delivery" && <Field label="Instructions for the delivery handler">
@@ -5085,7 +5213,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
                   const trimmed = newAddress.trim();
                   if (!trimmed) return toast.error("Enter a delivery address first");
                   const savedId = id("ADR");
-                  const newEntry = { id: savedId, label: "Saved address", address: trimmed, latitude: customer?.latitude, longitude: customer?.longitude, isDefault: false };
+                  const newEntry = { id: savedId, label: "Saved address", address: trimmed, latitude: undefined, longitude: undefined, isDefault: false };
       setState((s) => ({
         ...s,
       customers: s.customers.map((x) =>
@@ -5131,8 +5259,8 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
               <span className="font-mono">{money(billingSummary.totalAmount)}</span>
       </div>
         {!billingSummary.isWithinRadius && checkoutMode === "Vendor delivery" && (
-              <p className="mt-1 font-bold text-red-600">
-                Delivery address is {billingSummary.deliveryDistanceKm} km away, exceeding vendor&apos;s {billingSummary.serviceRadiusKm} km service limit.
+              <p role="alert" className="mt-1 font-bold text-red-600">
+                {billingSummary.warningMessage || `Delivery address is ${billingSummary.deliveryDistanceKm} km away, exceeding vendor's ${billingSummary.serviceRadiusKm} km service limit.`}
       </p>
         )}
       </div>
@@ -5544,7 +5672,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   </div>;
 }
 function RescheduleDialog({ schedule, close, session, setState }: { schedule: Schedule | null; close: () => void; session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
-  const [startDate, setStartDate] = useState(tomorrow());
+  const [startDate, setStartDate] = useState(todayISO());
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
   const [days, setDays] = useState<string[]>([]);
   const [slot, setSlot] = useState("06:00–07:00 AM");
@@ -9395,9 +9523,17 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
   if (!order) return null;
   const vendor = state.vendors.find((x) => x.id === order.vendorId);
   const isLive = isLiveSupabaseMode();
+  const cityWideAddressCheck =
+    order.mode === "Vendor delivery" && isCityWideBrandsVendor(vendor?.category)
+      ? validateChennaiDeliveryAddress({ deliveryAddress: order.deliveryAddress })
+      : { ok: true as const };
 
   async function pay() {
     if (!order) return;
+    if (!cityWideAddressCheck.ok) {
+      toast.error(cityWideAddressCheck.error);
+      return;
+    }
     setBusy(true);
 
     if (isLive) {
@@ -9406,12 +9542,11 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         try {
           const loaded = await loadRazorpayScript();
           if (loaded && (window as unknown as { Razorpay?: unknown }).Razorpay) {
-            const rzpOrder = await createLiveRazorpayOrder(order.id);
-            liveRzpOrder = rzpOrder;
+            liveRzpOrder = await createLiveRazorpayOrder(order.id);
           }
         } catch (prepError) {
           const msg = errorMessage(prepError, "").toLowerCase();
-          if (msg.includes("maximum") || msg.includes("sold out") || msg.includes("units left") || msg.includes("no longer active")) {
+          if (!msg.includes("not configured")) {
             throw prepError;
           }
           liveRzpOrder = null;
@@ -9621,8 +9756,9 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         <div className="my-1.5 h-px bg-stone-300" />
         <Review label="Amount payable" value={money(order.totalAmount ?? order.total)} />
       </div>
+      {!cityWideAddressCheck.ok && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-700">{cityWideAddressCheck.error}</p>}
       {!isLive && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Demo Mode Simulated Payment</div><div className="grid grid-cols-3 gap-2">{(["UPI", "Card", "Net banking"] as const).map((item) => <button type="button" key={item} onClick={() => setMethod(item)} className={`h-11 rounded-full text-sm font-semibold ${method === item ? "bg-[#155F65] text-white" : "bg-[#EEF2F2] text-[#2F3C3F]"}`}>{item}</button>)}</div></div>}
-      <Button onClick={() => void pay()} disabled={busy} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(order.total)} with Razorpay` : `Pay ${money(order.total)}`)}</Button>
+      <Button onClick={() => void pay()} disabled={busy || !cityWideAddressCheck.ok} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(order.total)} with Razorpay` : `Pay ${money(order.total)}`)}</Button>
       <p className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Payments are processed securely. Sheplates never stores your card or UPI details.</p><p className="text-[11px] leading-5 text-stone-400">A {PLATFORM_COMMISSION_PERCENT}% platform commission is retained; the rest is scheduled to reach the vendor {PAYOUT_CYCLE_DAYS} days after collection.</p>
       </div>
   </DialogContent></Dialog>;
@@ -14213,7 +14349,13 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                 </div>
               </div>
             )}
-          <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[#55656A]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[#55656A]">Expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[#55656A]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[#55656A]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {picked.radiusKm} km radius</div></div></div>
+          <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[#55656A]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[#55656A]">Expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[#55656A]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[#55656A]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {isCityWideBrandsVendor(picked.category) ? "Chennai-wide" : `${picked.radiusKm} km radius`}</div></div></div>
+            {isCityWideBrandsVendor(picked.category) && (
+              <div className="rounded-2xl border border-[#C5E3E4] bg-[#F4F9F8] p-4 text-xs text-stone-700 grid gap-2 sm:grid-cols-2">
+                <div><span className="font-bold text-[#155F65]">City-wide Brands Hub:</span> <b>{picked.address}</b></div>
+                <div><span className="font-bold text-[#155F65]">Fixed Delivery Charge (Chennai):</span> <b>{picked.fixedDeliveryCharge != null ? `₹${Number(picked.fixedDeliveryCharge).toFixed(2)}` : "Not set"}</b></div>
+              </div>
+            )}
             {(picked.outlets || []).length > 0 && (
               <div className="space-y-2 rounded-2xl bg-white p-4">
                 <div className="flex items-center justify-between">

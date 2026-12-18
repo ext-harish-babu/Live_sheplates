@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fssaiFieldProblem, maskNumber, normalizeIndianMobile, phoneFieldProblem } from "@/lib/vendor-compliance";
+import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "@/lib/city-wide-brands";
 import { normalizePlanCode, getPlanLimits, type PlanCode } from "@/lib/plans";
 import {
   buildFilledAgreement,
@@ -990,6 +991,15 @@ export async function POST(request: Request) {
     if (mergedDetails.fssaiNumber) {
       const fssaiErr = fssaiFieldProblem(mergedDetails.fssaiNumber, true);
       if (fssaiErr) return NextResponse.json({ error: fssaiErr, field: "fssaiNumber" }, { status: 400 });
+    }
+    if (isCityWideBrandsVendor(mergedDetails.vendorType) || isCityWideBrandsVendor(mergedDetails.category)) {
+      const chargeRaw = (mergedDetails as { fixedDeliveryCharge?: unknown }).fixedDeliveryCharge;
+      if (finalizeDetails || chargeRaw !== undefined) {
+        const chargeCheck = validateFixedDeliveryCharge(chargeRaw);
+        if (!chargeCheck.ok) {
+          return NextResponse.json({ error: chargeCheck.error, field: "fixedDeliveryCharge" }, { status: 400 });
+        }
+      }
     }
 
     let nextStatus: VendorOnboardingStatus = currentStatus;

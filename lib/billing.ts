@@ -12,6 +12,11 @@
  * per vendor, and the accountant must confirm the GST defaults before launch.
  */
 
+import {
+  isCityWideBrandsVendor,
+  validateChennaiDeliveryAddress,
+} from "./city-wide-brands.ts";
+
 // ---------------------------------------------------------------------------------------------------------------- delivery
 export type DeliverySlab = { upToKm: number; fee: number };
 
@@ -73,10 +78,13 @@ export type DeliveryFeeResult = {
 export function calculateDeliveryFee(input: {
   mode: string;
   customerCoords?: { latitude?: number | null; longitude?: number | null };
+  customerAddress?: string | null;
   vendorCoords?: { latitude?: number | null; longitude?: number | null };
   serviceRadiusKm?: number | null;
   /** A flat fee set by Operations for this vendor. It replaces the distance slabs but never goes below the minimum. */
   vendorCustomFee?: number | null;
+  vendorCategory?: string | null;
+  fixedDeliveryCharge?: number | null;
 }): DeliveryFeeResult {
   const kind = fulfilmentKind(input.mode);
   const radius = input.serviceRadiusKm && input.serviceRadiusKm > 0 ? Number(input.serviceRadiusKm) : null;
@@ -84,12 +92,49 @@ export function calculateDeliveryFee(input: {
     return { fee: 0, distanceKm: null, distanceKnown: false, isWithinRadius: true, isPickup: kind === "self_pickup", isThirdParty: kind !== "self_pickup", serviceRadiusKm: radius };
   }
   const distance = haversineDistanceKm(input.customerCoords?.latitude, input.customerCoords?.longitude, input.vendorCoords?.latitude, input.vendorCoords?.longitude);
+  const shown = distance !== null ? Math.round(distance * 100) / 100 : null;
+  if (isCityWideBrandsVendor(input.vendorCategory)) {
+    const hasCustomerCoords = input.customerCoords?.latitude != null && input.customerCoords?.longitude != null;
+    const hasCustomerAddress = input.customerAddress !== undefined;
+    const addrCheck = hasCustomerCoords || hasCustomerAddress
+      ? validateChennaiDeliveryAddress({
+          latitude: input.customerCoords?.latitude,
+          longitude: input.customerCoords?.longitude,
+          deliveryAddress: input.customerAddress,
+        })
+      : { ok: true as const };
+    if (!addrCheck.ok) {
+      return {
+        fee: 0,
+        distanceKm: shown,
+        distanceKnown: distance !== null,
+        isWithinRadius: false,
+        isPickup: false,
+        isThirdParty: false,
+        serviceRadiusKm: null,
+        message: addrCheck.error,
+      };
+    }
+    const fixedFee = input.fixedDeliveryCharge != null && Number.isFinite(Number(input.fixedDeliveryCharge)) && Number(input.fixedDeliveryCharge) > 0
+      ? Math.round(Number(input.fixedDeliveryCharge) * 100) / 100
+      : input.vendorCustomFee != null && Number(input.vendorCustomFee) > 0
+        ? Math.round(Number(input.vendorCustomFee) * 100) / 100
+        : MIN_DELIVERY_FEE;
+    return {
+      fee: fixedFee,
+      distanceKm: shown,
+      distanceKnown: distance !== null,
+      isWithinRadius: true,
+      isPickup: false,
+      isThirdParty: false,
+      serviceRadiusKm: null,
+    };
+  }
   const override = input.vendorCustomFee != null && Number(input.vendorCustomFee) >= 0 ? Math.max(MIN_DELIVERY_FEE, Math.round(Number(input.vendorCustomFee) * 100) / 100) : null;
   if (distance === null) {
     // Distance cannot be measured (no pin yet): charge the minimum and say so, rather than guess a higher fee.
     return { fee: override ?? MIN_DELIVERY_FEE, distanceKm: null, distanceKnown: false, isWithinRadius: true, isPickup: false, isThirdParty: false, serviceRadiusKm: radius, message: "Delivery distance could not be measured, so the minimum delivery fee applies." };
   }
-  const shown = Math.round(distance * 100) / 100;
   if (radius !== null && distance > radius + EPS) {
     return { fee: 0, distanceKm: shown, distanceKnown: true, isWithinRadius: false, isPickup: false, isThirdParty: false, serviceRadiusKm: radius, message: `This address is ${shown} km away, beyond the vendor's ${radius} km delivery radius.` };
   }
@@ -102,6 +147,7 @@ export const COMMISSION_BY_CATEGORY: Record<string, number> = {
   "Home food": 10, "Caterer": 10, "Bakery": 10, "Snacks": 10, "Ready to cook": 10, "Beverages": 10,
   "Vegetables": 5, "Fruits": 5, "Meat & fish": 5, "Milk & dairy": 5, "Eggs": 5,
   "Groceries": 3, "Rice & staples": 3,
+  "City-wide Brands": 10,
   "Other": 10,
 };
 /** Categories the feedback document did not give a rate for. These use the value above until the client confirms. */
@@ -119,11 +165,11 @@ export function commissionPercentFor(category: string | undefined, override?: nu
 export const CATEGORY_GST_RATES: Record<string, number> = {
   "Home food": 5, "Caterer": 5, "Bakery": 5, "Snacks": 5, "Ready to cook": 5, "Beverages": 5,
   "Vegetables": 0, "Fruits": 0, "Eggs": 0, "Meat & fish": 0, "Milk & dairy": 0, "Rice & staples": 0,
-  "Groceries": 5, "Other": 5,
+  "Groceries": 5, "City-wide Brands": 5, "Other": 5,
 };
 export const DEFAULT_GST_RATE = 5;
 /** Categories whose products differ in GST rate (dairy, meat, groceries, bakery, snacks): the default is only a starting point. */
-export const GST_MIXED_CATEGORIES = ["Milk & dairy", "Meat & fish", "Groceries", "Bakery", "Snacks", "Ready to cook", "Beverages", "Rice & staples", "Other"];
+export const GST_MIXED_CATEGORIES = ["Milk & dairy", "Meat & fish", "Groceries", "Bakery", "Snacks", "Ready to cook", "Beverages", "Rice & staples", "City-wide Brands", "Other"];
 
 /**
  * none     = the vendor does not charge GST (not registered, or exempt goods): the customer gets a Bill of Supply.
@@ -189,9 +235,11 @@ export function calculateBillingSummary(input: {
   items: OrderItemBillingInput[];
   mode?: string;
   customerCoords?: { latitude?: number | null; longitude?: number | null };
+  customerAddress?: string | null;
   vendorCoords?: { latitude?: number | null; longitude?: number | null };
   serviceRadiusKm?: number | null;
   vendorCustomFee?: number | null;
+  fixedDeliveryCharge?: number | null;
   /** A delivery fee already fixed at checkout (with the distance it was measured at). Payment uses it so the fee cannot change between checkout and payment. */
   fixedDelivery?: { fee: number; distanceKm?: number | null } | null;
   /** Vendor-wide GST rate set by Operations. A product's own rate still wins. */
@@ -223,7 +271,16 @@ export function calculateBillingSummary(input: {
   const kind = fulfilmentKind(input.mode || "vendor_delivery");
   const delivery: DeliveryFeeResult = input.fixedDelivery && kind === "vendor_delivery"
     ? { fee: Math.max(0, Number(input.fixedDelivery.fee) || 0), distanceKm: input.fixedDelivery.distanceKm ?? null, distanceKnown: input.fixedDelivery.distanceKm != null, isWithinRadius: true, isPickup: false, isThirdParty: false, serviceRadiusKm: input.serviceRadiusKm ?? null }
-    : calculateDeliveryFee({ mode: input.mode || "vendor_delivery", customerCoords: input.customerCoords, vendorCoords: input.vendorCoords, serviceRadiusKm: input.serviceRadiusKm, vendorCustomFee: input.vendorCustomFee });
+    : calculateDeliveryFee({
+        mode: input.mode || "vendor_delivery",
+        customerCoords: input.customerCoords,
+        customerAddress: input.customerAddress,
+        vendorCoords: input.vendorCoords,
+        serviceRadiusKm: input.serviceRadiusKm,
+        vendorCustomFee: input.vendorCustomFee,
+        vendorCategory: category,
+        fixedDeliveryCharge: input.fixedDeliveryCharge,
+      });
   const discount = Math.max(0, Math.min(subtotal + gst + delivery.fee, Number(input.discountAmount || 0)));
   const total = money2(Math.max(0, subtotal + gst + delivery.fee - discount));
   const commissionPercent = commissionPercentFor(category, input.commissionPercentOverride, input.vendorPlan);
