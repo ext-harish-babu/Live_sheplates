@@ -1,7 +1,7 @@
 "use client";
 // Home page sections from the design (web app "Sheplates Home"): She Agent picks, category rows, Grocery & Kitchen tiles and Popular Today.
 // They only draw things. Data, wishlist, scheduling and navigation all stay in the page that renders them.
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Heart, MapPin, Play } from "@/components/icons";
 import type { MapVendor } from "@/components/nearby-vendors-map";
 import type { FoodShort } from "@/lib/food-shorts";
@@ -147,6 +147,8 @@ export function HomeMap({ state, profile, vendors, onOpenVendor, onOpenMap }: { 
   const [selected, setSelected] = useState("");
   const [radius, setRadius] = useState(10);
   const hasPin = Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude);
+  // the map is created before the page has finished laying out; ask it to measure itself again
+  useEffect(() => { const timers = [250, 900, 2000].map((ms) => window.setTimeout(() => window.dispatchEvent(new Event("resize")), ms)); return () => timers.forEach(window.clearTimeout); }, []);
   const rows = useMemo(() => vendors
     .filter((v) => Number.isFinite(v.latitude) && Number.isFinite(v.longitude))
     .map((vendor) => ({ vendor, distance: vendorDistanceKm(profile, vendor) }))
@@ -178,7 +180,7 @@ export function HomeMap({ state, profile, vendors, onOpenVendor, onOpenMap }: { 
           </div>;
         }) : <p className="hm-map-empty"><MapPin className="size-4" />No business within {radius} km.</p>}</div>
       </aside>
-      <div className="hm-map-canvas"><LazyMap customerLat={profile.latitude!} customerLng={profile.longitude!} vendors={mapVendors} radiusKm={radius} onRadiusChange={setRadius} height={620} photoPins selectedId={selected || mapVendors[0]?.id} onPinClick={setSelected} /></div>
+      <div className="hm-map-canvas"><LazyMap customerLat={profile.latitude!} customerLng={profile.longitude!} vendors={mapVendors} radiusKm={radius} onRadiusChange={setRadius} height={736} photoPins selectedId={selected || mapVendors[0]?.id} onPinClick={setSelected} /></div>
     </div>
   </div></section>;
 }
