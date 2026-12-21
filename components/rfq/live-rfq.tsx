@@ -6,6 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/lib/error-message";
 import { BadgeCheck, Check, ClipboardCheck, RefreshCcw, Upload, WalletCards } from "@/components/icons";
 import { toast } from "sonner";
+import type * as React from "react";
+import { DesignIcon } from "@/components/customer-v2/design-icon";
 import { Button } from "@/components/ui/button";
 import { acceptQuote, loadCustomerRfqs, loadOpsRfqs, loadVendorRfqs, rfqIsOpen, rfqStatusLabel, submitQuote, uploadCustomerRfqDocument, type CustomerRfq, type VendorRfq } from "@/lib/rfq";
 
@@ -37,7 +39,7 @@ function useLoader<T>(load: () => Promise<T>, pollMs = 15_000) {
 
 /* ---------------------------------------------------------------- customer */
 
-export function LiveCustomerRfqs({ onCreateNew }: { onCreateNew?: () => void } = {}) {
+export function LiveCustomerRfqs({ onCreateNew, toggle }: { onCreateNew?: () => void; toggle?: React.ReactNode } = {}) {
   const { data, error, busy, reload } = useLoader(loadCustomerRfqs);
   const [confirm, setConfirm] = useState(""); const [accepting, setAccepting] = useState("");
   const [uploading, setUploading] = useState("");
@@ -70,48 +72,71 @@ export function LiveCustomerRfqs({ onCreateNew }: { onCreateNew?: () => void } =
     catch (e) { toast.error(errorMessage(e, "The quotation could not be accepted")); await reload(); }
     finally { setAccepting(""); }
   }
-  return <div className="space-y-6">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">RFP / RFQ TRACKING</p><h1 className="mt-1.5 text-xl font-black tracking-[-.03em]">Vendor participation &amp; quotations</h1>
-      <p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Crown vendors whose service radius covers your address are invited. Compare their sealed offers and choose the winner yourself.</p></div>
-      <div className="flex flex-wrap items-center gap-2">
-        {onCreateNew && (
-          <Button type="button" onClick={onCreateNew} className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">
-            + New monthly requirement
-          </Button>
-        )}
-        <Button variant="outline" onClick={() => void reload()} disabled={busy} className="rounded-xl"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div></div>
-    {error && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
-    {data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#155F65]" /><h3 className="mt-3 font-black">No monthly requirements yet</h3><p className="mx-auto mt-2 max-w-md text-sm text-stone-500">Create and publish a monthly requirement here to invite eligible local Crown vendors.</p>{onCreateNew && <Button type="button" onClick={onCreateNew} className="mt-4 rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">Create monthly requirement</Button>}</div>}
-    {(data || []).map((r: CustomerRfq) => <section key={r.id} data-testid="rfq-card" aria-label={r.title} className="surface-card rounded-[28px] p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-black">{r.title}</h3><p className="mt-0.5 text-xs text-stone-500">{r.items.length} item{r.items.length === 1 ? "" : "s"} · quotes close {day(r.quoteDeadline)} · delivery {day(r.deliveryDate)} · {r.locality}</p></div><Chip status={r.status} /></div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl bg-stone-50 p-3"><b data-testid="rfq-invited">{r.invited}</b><div className="text-xs text-stone-500">Invited vendors</div></div>
-        <div className="rounded-2xl bg-emerald-50 p-3"><b data-testid="rfq-quoted">{r.quotes.length}</b><div className="text-xs text-stone-500">Quoted</div></div>
-        <div className="rounded-2xl bg-stone-50 p-3"><b>{Math.max(0, r.invited - r.quotes.length)}</b><div className="text-xs text-stone-500">Awaiting response</div></div>
+  const list = data || [];
+  const [filter, setFilter] = useState<"all" | "quoted" | "waiting">("all");
+  const [term, setTerm] = useState("");
+  const [openId, setOpenId] = useState<string | null | undefined>(undefined);
+  const defaultOpen = list.find((r) => r.quotes.length > 0)?.id ?? null;
+  const expanded = openId === undefined ? defaultOpen : openId;
+  const activeCount = list.filter((r) => !["awarded", "closed"].includes(r.status)).length;
+  const invitedTotal = list.reduce((n, r) => n + r.invited, 0);
+  const quotedTotal = list.reduce((n, r) => n + r.quotes.length, 0);
+  const waitingTotal = list.reduce((n, r) => n + Math.max(0, r.invited - r.quotes.length), 0);
+  const shown = list.filter((r) => (filter === "all" || (filter === "quoted" ? r.quotes.length > 0 : r.quotes.length === 0)) && (!term.trim() || `${r.title} ${r.id}`.toLowerCase().includes(term.trim().toLowerCase())));
+  const statusText = (r: CustomerRfq) => r.status === "awarded" ? "Awarded" : r.status === "closed" ? "Closed" : r.quotes.length > 0 ? "Quotes received" : "Waiting for Quotes";
+  return <div className="rq">
+    <header className="rq-head"><p className="rq-eyebrow">RFP / RFQ TRACKING</p><h1>Vendor participation &amp; quotations</h1>
+      <p>Track invited vendors, compare sealed offers, and choose the best partner for each grocery requirement.</p></header>
+    <div className="rq-stats">
+      {[["active-request", activeCount, "Active Requests"], ["invited-vendors", invitedTotal, "Vendors Invited"], ["quotes-received", quotedTotal, "Quotes Received"], ["waiting-responses", waitingTotal, "Awaiting Response"]].map(([icon, n, label]) => <div key={String(label)} className="rq-stat"><DesignIcon name={String(icon)} className="rq-stat-ico" /><div><b>{n}</b><span>{label}</span></div></div>)}
+    </div>
+    <div className="rq-bar">
+      <div className="rq-filters" role="tablist" aria-label="Filter requests">{([["all", "All requests"], ["quoted", "Quotes received"], ["waiting", "Awaiting"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
+      <label className="rq-search"><DesignIcon name="search" className="rq-search-ico" /><input type="search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Search" aria-label="Search requests" /></label>
+      <div className="rq-bar-end">{toggle}<Button variant="outline" onClick={() => void reload()} disabled={busy} className="rq-refresh"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div>
+    </div>
+    {error && <p role="alert" className="rq-error">{error}</p>}
+    {data && !data.length && <div className="rq-empty"><ClipboardCheck className="mx-auto size-8 text-[#174C3C]" /><h3>No monthly requirements yet</h3><p>Create and publish a monthly requirement here to invite eligible local Crown vendors.</p>{onCreateNew && <Button type="button" onClick={onCreateNew} className="rq-cta">Create monthly requirement</Button>}</div>}
+    {data && data.length > 0 && !shown.length && <div className="rq-empty"><h3>No requests match</h3><p>Try a different filter or search.</p></div>}
+    {shown.map((r: CustomerRfq) => { const isOpen = expanded === r.id; return <section key={r.id} data-testid="rfq-card" aria-label={r.title} className="rq-card">
+      <div className="rq-card-head">
+        <span className="rq-avatar"><DesignIcon name="user1" className="rq-avatar-ico" /></span>
+        <div className="rq-title"><h3>{r.title}<span className="rq-id">RFQ-{r.id.slice(0, 4).toUpperCase()}</span></h3>
+          <p><span><DesignIcon name="schedule-calendar" className="rq-ico" />Closes {day(r.quoteDeadline)}</span><span><DesignIcon name="clock" className="rq-ico" />Delivery {day(r.deliveryDate)}</span><span>{r.locality}</span></p></div>
+        <span className={`rq-pill${r.quotes.length > 0 ? " on" : ""}`}>{statusText(r)}</span>
+        <button type="button" className="rq-toggle-btn" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${r.title}`} onClick={() => setOpenId(isOpen ? null : r.id)}><DesignIcon name={isOpen ? "collaps-quote" : "expand-quote"} className="rq-chev" /></button>
       </div>
-      {r.invited === 0 && r.status === "quoting" && <p className="mt-3 text-sm font-bold text-amber-800">No Crown vendor covers your address yet. Your RFQ stays open in case one joins before it closes.</p>}
-      <ul className="mt-3 flex flex-wrap gap-2 text-xs text-stone-600">{r.items.map((i) => <li key={i.id} className="rounded-full bg-stone-100 px-3 py-1 font-bold">{i.name} · {i.quantity} {i.unit}</li>)}</ul>
-      <div className="mt-4 rounded-2xl border border-dashed border-stone-300 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h4 className="text-sm font-black">Supporting documents</h4><p className="mt-1 text-xs text-stone-500">Attach documents to this requirement. Maximum 20 MB per file.</p></div>
-          <label className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-bold hover:bg-stone-50 ${uploading === r.id ? "pointer-events-none opacity-60" : ""}`}>
-            <input aria-label={`Upload documents for ${r.title}`} type="file" multiple disabled={uploading === r.id} className="sr-only" onChange={(event) => { void uploadDocuments(r.id, event.target.files); event.currentTarget.value = ""; }} />
-            <Upload className="size-4" />{uploading === r.id ? "Uploading…" : "Upload documents"}
-          </label>
+      {isOpen && <>
+        <div className="rq-detail">
+          <div className="rq-counts"><div><b data-testid="rfq-invited">{r.invited}</b><span>Invited</span></div><div><b data-testid="rfq-quoted">{r.quotes.length}</b><span>Quoted</span></div><div><b>{Math.max(0, r.invited - r.quotes.length)}</b><span>Awaiting</span></div></div>
+          <ul className="rq-items">{r.items.map((i) => <li key={i.id}>{i.name} <i>· {i.quantity} {i.unit}</i></li>)}</ul>
         </div>
-        {r.documents.length > 0 && <ul className="mt-3 space-y-2">{r.documents.map((document) => <li key={document.id}><a href={document.url} target="_blank" rel="noopener noreferrer" className="break-all text-sm font-bold text-[#202827] underline underline-offset-2">{document.fileName}</a></li>)}</ul>}
-      </div>
-      {r.order && <p className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800" data-testid="rfq-order"><BadgeCheck className="mr-1.5 inline size-4" />Order {r.order.number} · {money(r.order.total)} · payment pending. Find it under Orders.</p>}
-      {r.quotes.length > 0 && <div className="mt-4 grid gap-3 lg:grid-cols-3">{r.quotes.map((q) => <div key={q.id} data-testid="quote-card" className={`rounded-3xl border p-4 ${q.id === r.awardedQuoteId ? "border-emerald-300 bg-emerald-50/60" : "border-stone-200 bg-white"}`}>
-        <div className="flex items-center justify-between gap-2"><BadgeCheck className="size-5 text-[#155F65]" />{q.status !== "submitted" && <Chip status={q.status} label={q.status === "selected" ? "Selected" : "Not selected"} />}</div>
-        <h4 className="mt-2 font-black">{q.vendorName}</h4>
-        <div className="mt-1 text-lg font-black" data-testid="quote-total">{money(q.total)}</div>
-        <p className="mt-1 text-xs text-stone-500">Covers {q.coveragePercent}% of your list · delivery {q.deliveryFee ? money(q.deliveryFee) : "free"} · valid to {q.validUntil ? day(q.validUntil) : "closing"}</p>
-        {r.status !== "awarded" && q.status === "submitted" && (confirm === q.id
-          ? <div className="mt-3 flex gap-2"><Button disabled={accepting === q.id} onClick={() => void accept(q.id)} className="flex-1 rounded-xl bg-[#155F65] hover:bg-[#155F65]"><Check />Yes, create the order</Button><Button variant="outline" onClick={() => setConfirm("")} className="rounded-xl">Cancel</Button></div>
-          : <Button onClick={() => setConfirm(q.id)} className="mt-3 w-full rounded-xl bg-[#155F65] hover:bg-[#155F65]">Accept quotation</Button>)}
-      </div>)}</div>}
-    </section>)}
+        {r.invited === 0 && r.status === "quoting" && <p className="rq-note">No Crown vendor covers your address yet. Your RFQ stays open in case one joins before it closes.</p>}
+        <div className="rq-lower">
+          <div className="rq-docs">
+            <h4><DesignIcon name="attachment" className="rq-ico" />Supporting documents</h4><p>Attach specifications or brand preferences. Max 20 MB per file.</p>
+            <label className={`rq-upload${uploading === r.id ? " busy" : ""}`}>
+              <input aria-label={`Upload documents for ${r.title}`} type="file" multiple disabled={uploading === r.id} className="sr-only" onChange={(event) => { void uploadDocuments(r.id, event.target.files); event.currentTarget.value = ""; }} />
+              <DesignIcon name="upload" className="rq-ico" />{uploading === r.id ? "Uploading…" : "Upload documents"}
+            </label>
+            {r.documents.length > 0 && <ul>{r.documents.map((document) => <li key={document.id}><a href={document.url} target="_blank" rel="noopener noreferrer">{document.fileName}</a></li>)}</ul>}
+          </div>
+          <div className="rq-quotes">
+            {r.order && <p className="rq-order" data-testid="rfq-order"><BadgeCheck className="mr-1.5 inline size-4" />Order {r.order.number} · {money(r.order.total)} · payment pending. Find it under Orders.</p>}
+            {r.quotes.length === 0 && !r.order && <p className="rq-wait">No vendor has quoted yet. Responses stay open until {day(r.quoteDeadline)}.</p>}
+            {r.quotes.map((q) => <div key={q.id} data-testid="quote-card" className={`rq-quote${q.id === r.awardedQuoteId ? " won" : ""}`}>
+              <span className="rq-avatar sm">{q.vendorName.slice(0, 2)}</span>
+              <div className="rq-quote-main"><h4>{q.vendorName}</h4><p>Covers {q.coveragePercent}% of your list · Delivery {q.deliveryFee ? money(q.deliveryFee) : "free"} · Valid until {q.validUntil ? day(q.validUntil) : "closing"}</p></div>
+              {q.status !== "submitted" ? <Chip status={q.status} label={q.status === "selected" ? "Selected" : "Not selected"} /> : <span className="rq-verified"><DesignIcon name="tick" className="rq-ico" />Verified vendor</span>}
+              <div className="rq-quote-total"><span>Total quote</span><b data-testid="quote-total">{money(q.total)}</b></div>
+              {r.status !== "awarded" && q.status === "submitted" && (confirm === q.id
+                ? <div className="rq-confirm"><Button disabled={accepting === q.id} onClick={() => void accept(q.id)} className="rq-cta"><Check />Yes, create the order</Button><Button variant="outline" onClick={() => setConfirm("")} className="rq-refresh">Cancel</Button></div>
+                : <Button onClick={() => setConfirm(q.id)} className="rq-cta">Review &amp; Accept</Button>)}
+            </div>)}
+          </div>
+        </div>
+      </>}
+    </section>; })}
   </div>;
 }
 

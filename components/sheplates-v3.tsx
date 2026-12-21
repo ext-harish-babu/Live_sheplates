@@ -5323,24 +5323,10 @@ const REQUIREMENT_UNITS = ["kg", "g", "litre", "ml", "piece", "pack", "dozen"];
 function CustomerQuotationsHub({ session, state, setState, initialTab = "quotes" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialTab?: "quotes" | "new" }) {
   const [tab, setTab] = useState<"quotes" | "new">(initialTab);
   const [refreshKey, setRefreshKey] = useState(0);
+  const toggleNode = <div className="rq-toggle" role="tablist" aria-label="Quotations view"><button type="button" role="tab" aria-selected={tab === "quotes"} onClick={() => setTab("quotes")}>My quotations</button><button type="button" role="tab" aria-selected={tab === "new"} onClick={() => setTab("new")}>Monthly requirement</button></div>;
   return (
     <div className="space-y-5">
-      <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1">
-        <button
-          type="button"
-          onClick={() => setTab("quotes")}
-          className={`rounded-xl px-4 py-2 text-sm font-bold transition ${tab === "quotes" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
-        >
-          My quotations
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("new")}
-          className={`rounded-xl px-4 py-2 text-sm font-bold transition ${tab === "new" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
-        >
-          Monthly requirement
-        </button>
-      </div>
+      {tab !== "quotes" || !isLiveSupabaseMode() ? toggleNode : null}
       {tab === "new" ? (
         <RequirementsV4
           session={session}
@@ -5352,7 +5338,7 @@ function CustomerQuotationsHub({ session, state, setState, initialTab = "quotes"
           }}
         />
       ) : isLiveSupabaseMode() ? (
-        <LiveCustomerRfqs key={refreshKey} onCreateNew={() => setTab("new")} />
+        <LiveCustomerRfqs key={refreshKey} onCreateNew={() => setTab("new")} toggle={toggleNode} />
       ) : (
         <CustomerQuotesV4 session={session} state={state} setState={setState} onCreateNew={() => setTab("new")} />
       )}
