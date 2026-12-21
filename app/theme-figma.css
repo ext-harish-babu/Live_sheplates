@@ -124,5 +124,7 @@ html.theme-customer .k-logo img { border-radius: 0; object-fit: contain; }
 /* phone: the divider between She Agent and the icons is not shown, the icon buttons keep the old sizes */
 @media (max-width: 767px) {
   html.theme-customer .k-div { display: none; }
+  html.theme-customer .k-logo img { width: auto; height: 30px; }
+  html.theme-customer .k-head .k-loc { max-width: 150px; }
   html.theme-customer .k-ib { width: 38px; height: 38px; }
 }
