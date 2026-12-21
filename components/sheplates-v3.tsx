@@ -137,6 +137,7 @@ import {
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
 import { CategoryGrid, CategoryTiles, FoodDropsTab, MapsTab, SchedulesTab, VendorMiniCard, VendorRow } from "@/components/customer-v2/discover";
+import { DesignIcon } from "@/components/customer-v2/design-icon";
 import { AgentPicks, GroceryTiles, HomeMap, PopularToday, ProductRow, ProductTile, PromoBand, TrendingStories, type TileData } from "@/components/customer-v2/home-sections";
 import { MarketBanner, ResultsToggle, SubCategoryChips, VendorResultList, type VendorResult } from "@/components/customer-v2/market-vendors";
 import { matchesSub, realVendorRating, subCategoriesOf } from "@/lib/market-vendors";
@@ -4612,9 +4613,9 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     void confirm(chosen);
 }
   return <div className="space-y-6"><Heading eyebrow="CHECKOUT" title="My cart" body="Your basket is saved with your account. She Agent, Marketplace and Cart all use the same basket, including when you switch devices." />
-    {pendingOrders.length > 0 && <div className="space-y-3"><h3 className="text-lg font-black">Awaiting payment</h3>{pendingOrders.map((order) => {
+    {pendingOrders.length > 0 && <div className="ct-await"><h3 className="ct-await-title">Awaiting payment</h3><div className="ct-await-card">{pendingOrders.map((order) => {
       const scheduledDatePassed = order.date < todayISO();
-      return <div key={order.id} className="surface-card relative flex flex-col gap-4 rounded-3xl border-l-4 border-l-amber-400 p-5 pr-12 transition hover:-translate-y-0.5 hover:shadow-md sm:flex-row sm:items-center">
+      return <div key={order.id} className="ct-row relative flex flex-col gap-4 sm:flex-row sm:items-center">
         <button
           type="button"
           onClick={() => void handleCancelPendingOrder(order)}
@@ -4637,10 +4638,10 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           title={scheduledDatePassed ? "Payment is unavailable because the scheduled date has passed" : undefined}
           className="rounded-xl bg-[#155F65] transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-600 disabled:hover:transform-none disabled:hover:shadow-none"
         >
-          {scheduledDatePassed ? "Scheduled date passed" : <><CreditCard className="mr-1 size-4" />Pay & place order</>}
+          {scheduledDatePassed ? "Scheduled Date Passed" : <><CreditCard className="mr-1 size-4" />Pay & Place Order</>}
             </Button>
   </div>;
-    })}</div>}
+    })}</div></div>}
     {items.length ? <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
       <div className="space-y-4">
         <section className="surface-card rounded-3xl p-5">
@@ -8966,7 +8967,7 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
     <p className="rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">Need a change before the kitchen accepts? Contact Support with your order number: 9600037836 (9:30 AM to 7 PM).</p>
     <div className="flex flex-wrap justify-center gap-2"><Button onClick={() => { close(); onPaid?.(); }}>Track my order</Button><Button variant="secondary" onClick={() => close()}>Back to home</Button></div></DialogContent></Dialog>;
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="pay-dialog rounded-[28px] sm:max-w-md"><div className="pay-bar"><span className="pay-lock"><DesignIcon name="secure-checkout" /></span><b>Secure Checkout</b></div><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
       <div className="space-y-4">
       <div className="rounded-2xl bg-[#EEF2F2] p-4 text-sm space-y-1">
         <Review label="Order" value={order.description} />
