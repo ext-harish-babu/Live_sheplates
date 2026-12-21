@@ -840,3 +840,22 @@ html.theme-customer .rq-wait { background: #F3F3F3; color: #828181; font-weight:
   html.theme-customer .rq-title h3 { font-size: 20px; line-height: 26px; }
   html.theme-customer .rq-head h1 { font-size: 26px; line-height: 32px; }
 }
+
+/* ---- Monthly requirement (Build your grocery list) ---- */
+html.theme-customer .rb .sp-page-heading { padding-bottom: 24px; border-bottom: 1px solid #D5D5D5; }
+html.theme-customer .rb-card { padding: 0 !important; border-radius: 16px !important; overflow: hidden; }
+html.theme-customer .rb-import, html.theme-customer .rb-list { padding: 28px 24px; }
+html.theme-customer .rb-import { border-bottom: 1px solid #E4E4E4; }
+html.theme-customer .rb-import > h3, html.theme-customer .rb-listhead h3, html.theme-customer .rb-aside > h3 { font: 500 22px/28px var(--font-app); color: #202923; }
+html.theme-customer .rb-import > p, html.theme-customer .rb-listhead p, html.theme-customer .rb-asub { margin: 4px 0 20px; font: 400 13px var(--font-sub); color: #828181; }
+html.theme-customer .rb-import > div:first-of-type { display: flex; gap: 16px; }
+html.theme-customer .rb-import label { min-height: 84px !important; border-radius: 10px !important; border: 1px solid #E0E0E0 !important; background: #fff !important; color: #202923 !important; box-shadow: none !important; }
+html.theme-customer .rb-import label:first-child { flex: 1; }
+html.theme-customer .rb-import label svg { color: #5B5F5C !important; }
+html.theme-customer .rb-import label span { color: #828181 !important; }
+html.theme-customer .rb-listhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+html.theme-customer .rb-list .mt-4 > div { background: #E8E8E8 !important; border-radius: 8px !important; padding: 10px 14px !important; }
+html.theme-customer .rb-list input, html.theme-customer .rb-list [data-slot="select-trigger"], html.theme-customer .rb-aside input { border-radius: 8px !important; border: 1px solid #D8D8D8 !important; background: #fff !important; box-shadow: none !important; font: 400 13px var(--font-sub); }
+html.theme-customer .rb-aside { padding: 28px 24px !important; border-radius: 16px !important; }
+html.theme-customer .rb-aside > button, html.theme-customer .rb-aside button[class*="h-12"] { height: 52px; border-radius: 26px; background: var(--brand-primary) !important; color: #fff; font: 500 15px var(--font-sub); }
+html.theme-customer .rb-aside .sp-field > span { font: 400 12px var(--font-sub); letter-spacing: 0; text-transform: none; color: #828181; }
