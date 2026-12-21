@@ -116,7 +116,7 @@ function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, i
       <button type="button" onClick={() => onToggleWishlist(product)} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"} className={`sv-heart${isWishlisted ? " on" : ""}`}><Heart className="size-5" /></button>
     </div>
     <div className="sv-body">
-      <div className="sv-name"><h4><FoodTypeMark type={product.foodType} hideLabel />{product.name}</h4></div>
+      <div className="sv-name"><h4><span>{product.name}</span><FoodTypeMark type={product.foodType} hideLabel /></h4></div>
       <p className="sv-unit">{product.baseUnit}{product.calories > 0 ? ` · ${product.calories} kcal` : ""}</p>
       {hasDesc && <div className="sv-desc">
         <p className={descExpanded ? "whitespace-pre-wrap break-words" : "line-clamp-2 break-words"}>{product.description!.trim()}</p>
