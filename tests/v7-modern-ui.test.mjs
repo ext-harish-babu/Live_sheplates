@@ -19,8 +19,8 @@ test('customer marketplace has modern semantic styling hooks', () => {
     assert.match(app, new RegExp(hook));
     assert.match(css, new RegExp(hook));
   }
-  // The category strip and floating bottom bar were replaced by the redesigned grid and tab bar.
-  assert.match(app, /<CategoryGrid/);
+  // The category strip was replaced by the design's Popular Categories picture tiles.
+  assert.match(app, /<CategoryTiles/);
   assert.match(css, /sp-mobile-bottom-nav/);
 });
 
