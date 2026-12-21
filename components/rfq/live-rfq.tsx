@@ -104,7 +104,7 @@ export function LiveCustomerRfqs({ onCreateNew, toggle }: { onCreateNew?: () => 
         <div className="rq-title"><h3>{r.title}<span className="rq-id">RFQ-{r.id.slice(0, 4).toUpperCase()}</span></h3>
           <p><span><DesignIcon name="schedule-calendar" className="rq-ico" />Closes {day(r.quoteDeadline)}</span><span><DesignIcon name="clock" className="rq-ico" />Delivery {day(r.deliveryDate)}</span><span>{r.locality}</span></p></div>
         <span className={`rq-pill${r.quotes.length > 0 ? " on" : ""}`}>{statusText(r)}</span>
-        <button type="button" className="rq-toggle-btn" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${r.title}`} onClick={() => setOpenId(isOpen ? null : r.id)}><DesignIcon name={isOpen ? "collaps-quote" : "expand-quote"} className="rq-chev" /></button>
+        <button type="button" className="rq-toggle-btn" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${r.title}`} onClick={() => setOpenId(isOpen ? null : r.id)}><img src={isOpen ? "/design/icons/collaps-quote.svg" : "/design/icons/expand-quote.svg"} alt="" className="rq-chev" /></button>
       </div>
       {isOpen && <>
         <div className="rq-detail">

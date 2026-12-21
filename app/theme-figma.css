@@ -795,8 +795,8 @@ html.theme-customer .rq-title p span { display: inline-flex; align-items: center
 html.theme-customer .rq-ico { width: 14px; height: 14px; }
 html.theme-customer .rq-pill { padding: 14px 26px; border-radius: 8px; background: #E5E9E6; color: #6F7A73; font: 500 12px var(--font-sub); white-space: nowrap; }
 html.theme-customer .rq-pill.on { background: #E3EEE9; color: #2F8F5B; }
-html.theme-customer .rq-toggle-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #E4E4E4; }
-html.theme-customer .rq-chev { width: 14px; height: 14px; }
+html.theme-customer .rq-toggle-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; }
+html.theme-customer .rq-chev { width: 40px; height: 40px; }
 html.theme-customer .rq-detail { display: flex; gap: 32px; align-items: center; padding: 24px; border-top: 1px solid #E8E8E8; }
 html.theme-customer .rq-counts { display: flex; flex: none; border-radius: 10px; background: #E8E8E8; }
 html.theme-customer .rq-counts > div { display: grid; justify-items: center; gap: 4px; min-width: 100px; padding: 20px 24px; }
@@ -859,3 +859,9 @@ html.theme-customer .rb-list input, html.theme-customer .rb-list [data-slot="sel
 html.theme-customer .rb-aside { padding: 28px 24px !important; border-radius: 16px !important; }
 html.theme-customer .rb-aside > button, html.theme-customer .rb-aside button[class*="h-12"] { height: 52px; border-radius: 26px; background: var(--brand-primary) !important; color: #fff; font: 500 15px var(--font-sub); }
 html.theme-customer .rb-aside .sp-field > span { font: 400 12px var(--font-sub); letter-spacing: 0; text-transform: none; color: #828181; }
+/* the design shows the small green eyebrow above the title on Cart and the grocery builder */
+html.theme-customer .rb .sp-page-heading p.sr-only, html.theme-customer .sp-customer-main[data-page="Cart"] .sp-page-heading p.sr-only {
+  position: static; width: auto; height: auto; margin: 0 0 10px; overflow: visible; clip: auto; white-space: nowrap; display: flex; align-items: center; gap: 10px;
+  font: 600 11px var(--font-sub); letter-spacing: .16em; text-transform: uppercase; color: var(--brand-primary);
+}
+html.theme-customer .rb .sp-page-heading p.sr-only::after, html.theme-customer .sp-customer-main[data-page="Cart"] .sp-page-heading p.sr-only::after { content: ""; width: 28px; height: 1px; background: var(--brand-primary); }
