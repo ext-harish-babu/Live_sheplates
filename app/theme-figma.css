@@ -925,6 +925,21 @@ html.theme-customer .oc-main .uppercase { color: #174C3C !important; font-weight
 html.theme-customer .oc-track { padding: 28px 32px; border-radius: 12px; background: #fff; }
 html.theme-customer .oc > div:not(.oc-meta):not(.oc-main):not(.oc-track):not(.oc-actions) { margin: 0 !important; padding: 20px 24px !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; box-shadow: none !important; }
 html.theme-customer .oc-actions { border: 0 !important; padding: 0 !important; margin: 0 !important; }
-html.theme-customer .oc-actions button, html.theme-customer .oc-actions a { height: 40px; padding: 0 20px; border-radius: 20px !important; border: 1px solid #202923 !important; background: #fff !important; color: #202923 !important; font: 500 13px var(--font-sub) !important; }
+html.theme-customer .oc-actions button, html.theme-customer .oc-actions a { height: 40px; padding: 0 20px; border-radius: 20px !important; border-width: 1px !important; border-style: solid !important; border-color: #202923 !important; background: #fff !important; color: #202923 !important; font: 500 13px var(--font-sub) !important; }
 html.theme-customer .oc-actions button:disabled { opacity: .4; }
 html.theme-customer .oc-actions button.bg-\[\#155F65\] { background: var(--brand-primary) !important; border-color: var(--brand-primary) !important; color: #fff !important; }
+html.theme-customer .oc { margin-bottom: 40px; }
+html.theme-customer .oc-actions button, html.theme-customer .oc-actions a { box-shadow: none !important; outline: 0; }
+
+/* ---- Green dialog headers: Order Details, Live Order Tracking, Reschedule ---- */
+html.theme-customer .gd[data-slot="dialog-content"] { padding: 0 !important; gap: 0; overflow-x: hidden; border-radius: 20px !important; background: #F7FAF8; }
+html.theme-customer .gd-bar, html.theme-customer .gd > [data-slot="dialog-header"] { padding: 22px 28px !important; background: #3C9664 !important; color: #fff; border: 0 !important; text-align: left; }
+html.theme-customer .gd-bar [data-slot="dialog-title"], html.theme-customer .gd > [data-slot="dialog-header"] [data-slot="dialog-title"] { font: 600 26px/32px var(--font-app) !important; color: #fff !important; }
+html.theme-customer .gd-bar [data-slot="dialog-title"] svg { color: #fff !important; width: 26px; height: 26px; padding: 6px; box-sizing: content-box; border-radius: 10px; background: rgba(255, 255, 255, .18); }
+html.theme-customer .gd-bar [data-slot="dialog-description"], html.theme-customer .gd > [data-slot="dialog-header"] [data-slot="dialog-description"] { color: rgba(255, 255, 255, .92) !important; font: 400 14px var(--font-sub); }
+html.theme-customer .gd-bar .sp-status { background: rgba(255, 255, 255, .92) !important; color: #1F6B47 !important; border-color: transparent !important; }
+html.theme-customer .gd-bar .font-mono { font-family: var(--font-sub); color: #fff !important; background: rgba(255, 255, 255, .18) !important; }
+html.theme-customer .gd > [data-slot="dialog-header"] ~ div { margin-inline: 28px; }
+html.theme-customer .gd > [data-slot="dialog-header"] + div { margin-top: 24px; }
+html.theme-customer .gd > [data-slot="dialog-close"] { color: #fff; top: 22px; right: 22px; }
+html.theme-customer .gd button.h-12, html.theme-customer .gd .rounded-xl.bg-\[\#155F65\] { border-radius: 24px !important; }
