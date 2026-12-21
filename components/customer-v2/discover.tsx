@@ -19,6 +19,7 @@ import type { Vendor, V3State } from "@/components/sheplates-v3";
 import type { SocialApi } from "@/lib/social";
 import type { FoodShort, ShortsApi } from "@/lib/food-shorts";
 import type { PeopleApi } from "@/lib/people";
+import { DesignIcon } from "./design-icon";
 import { PeopleDistanceChips, PersonRow, usePeopleQuery } from "./people";
 import { EmptyState, PhotoTile, SectionHeader, SegTabs, Stars, categoryEmoji, haversineKm, money, shortArea, useIsMobile, useTicker, vendorPhoto, vendorRating } from "./kit";
 
@@ -42,6 +43,35 @@ const GROUP_ICON: Record<string, ComponentType<{ className?: string }>> = {
   "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles,
 };
 
+/** Popular Categories from the design: eight picture tiles. Keys are the app's own category groups, so filtering is unchanged. */
+const HOME_TILES: { key: string; label: string; image: string }[] = [
+  { key: "Ready to Cook", label: "Ready to Cook", image: "cat1" },
+  { key: "Home Meals", label: "Meals", image: "cat2" },
+  { key: "Meat & Seafood", label: "Meat & Seafood", image: "cat3" },
+  { key: "Vegetables & Fruits", label: "Vegetables & Fruits", image: "cat4" },
+  { key: "Grocery & Staples", label: "Grocery & Staples", image: "cat5" },
+  { key: "Home Bakery", label: "Bakery & Desserts", image: "cat6" },
+  { key: "Beverages & Dairy", label: "Beverages & Dairy", image: "cat7" },
+  { key: "Snacks", label: "Snacks", image: "cat8" },
+];
+
+export function CategoryTiles({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
+  return <section data-tour="categories" aria-label="Browse categories" className="sh hm-cats">
+    <div className="hm-in">
+      <h2 className="hm-title">Popular Categories</h2>
+      <div className="hm-cat-row">
+        {HOME_TILES.map((tile) => {
+          const active = selected === tile.key;
+          return <button key={tile.key} type="button" aria-label={tile.key} aria-pressed={active} onClick={() => onSelect(active ? "All" : tile.key)} className={`hm-cat${active ? " on" : ""}`}>
+            <img src={`/design/home/${tile.image}.webp`} alt="" loading="lazy" width={240} height={265} />
+            <span>{tile.label}</span>
+          </button>;
+        })}
+      </div>
+    </div>
+  </section>;
+}
+
 export function CategoryGrid({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
   return <section data-tour="categories" aria-label="Browse categories" className="sh k-chips">
     {MARKET_GROUPS.map((group) => {
@@ -52,31 +82,36 @@ export function CategoryGrid({ selected, onSelect }: { selected: string; onSelec
   </section>;
 }
 
+const MENU_KINDS = ["Home food", "Caterer", "Cloud kitchen", "Ready to cook", "Bakery", "Snacks"];
+const compactCount = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+
 export function VendorMiniCard({ state, vendor, profile, onOpen }: { state: V3State; vendor: Vendor; profile: Coords; onOpen: (id: string) => void }) {
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor);
   const planTags = vendor.category === "Home food" ? allVendorPlanTags(state.weeklyMenus || [], vendor.id) : { cuisineTags: [], healthTags: [] };
   const previewBadges = [...planTags.cuisineTags.slice(0, 2), ...planTags.healthTags.slice(0, 1)];
-  return <button type="button" onClick={() => onOpen(vendor.id)} aria-label={`Open ${vendor.businessName}`} className="sh k-kcard snap-start text-left">
-    <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="k-kimg" emojiSize={42} />
-    <span className="rate k-krate"><Star className="size-4" />{rating ? rating.average.toFixed(1) : "New"}</span>
-    <div className="k-kbody"><div className="h4" style={{ fontSize: 16 }}>{vendor.businessName}</div>
-      <div className="s m row g4" style={{ marginTop: 2 }}><MapPin className="size-4" />{distance !== null ? `${distance.toFixed(1)} km` : vendor.category}</div>
-      {previewBadges.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {previewBadges.map((tag) => (
-            <span key={tag} className="rounded-full bg-[#EAF4F2] px-2 py-0.5 text-[10px] font-bold text-[#155F65]">{tag}</span>
-          ))}
-        </div>
-      )}
+  const area = shortArea(vendor.address);
+  return <article className="sh hm-nb snap-start" onClick={() => onOpen(vendor.id)}>
+    <div className="hm-nb-img">
+      <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="hm-nb-photo" emojiSize={42} />
+      <span className="hm-nb-rate"><b aria-hidden="true">★</b>{rating ? rating.average.toFixed(1) : "New"}{rating ? <i>({compactCount(rating.count)})</i> : null}</span>
     </div>
-  </button>;
+    <div className="hm-nb-body">
+      <h3>{vendor.businessName}</h3>
+      <div className="hm-nb-meta">{distance !== null && <span><DesignIcon name="clock" className="hm-ico" />{distance.toFixed(1)} km</span>}</div>
+      {vendor.bio && <p className="hm-nb-tag">{vendor.bio}</p>}
+      {area && <p className="hm-nb-loc"><MapPin className="size-3.5" />{area}</p>}
+      {previewBadges.length > 0 && <div className="hm-nb-chips">{previewBadges.map((tag) => <span key={tag}>{tag}</span>)}</div>}
+      <button type="button" aria-label={`Open ${vendor.businessName}`} onClick={(event) => { event.stopPropagation(); onOpen(vendor.id); }} className="hm-nb-btn">{MENU_KINDS.includes(vendor.category) ? "View Menu" : "View Store"}</button>
+    </div>
+  </article>;
 }
 
 export function VendorRow({ title, vendors, state, profile, onOpen, onSeeAll }: { title: string; vendors: Vendor[]; state: V3State; profile: Coords; onOpen: (id: string) => void; onSeeAll?: () => void }) {
   if (!vendors.length) return null;
-  return <section><SectionHeader title={title} action={onSeeAll ? "See all" : undefined} onAction={onSeeAll} />
-    <div className="-mx-1 mt-3 flex snap-x gap-3 overflow-x-auto px-1 pb-2 hide-scrollbar">{vendors.map((vendor) => <VendorMiniCard key={vendor.id} state={state} vendor={vendor} profile={profile} onOpen={onOpen} />)}</div>
-  </section>;
+  return <section className="sh hm-row"><div className="hm-in">
+    <div className="hm-title-row"><h2 className="hm-title">{title}</h2>{onSeeAll && <button type="button" className="hm-see" onClick={onSeeAll}>See all</button>}</div>
+    <div className="hm-nb-row hide-scrollbar">{vendors.map((vendor) => <VendorMiniCard key={vendor.id} state={state} vendor={vendor} profile={profile} onOpen={onOpen} />)}</div>
+  </div></section>;
 }
 
 /* ---------- Vendor list card (Maps tab) ---------- */

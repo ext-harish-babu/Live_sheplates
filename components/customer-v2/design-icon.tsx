@@ -2,7 +2,7 @@
 // and painted with the current text colour: the active tab, hover and disabled states recolour them with plain CSS.
 import type { CSSProperties, ComponentType } from "react";
 
-export type DesignIconName = "home" | "marketplace" | "fooddrops" | "stories" | "map" | "quotation" | "schedules" | "orders" | "sheagent" | "wishlists" | "notification" | "viewcart" | "userprofile" | "search" | "search-filters" | "dropdownarrow";
+export type DesignIconName = "home" | "marketplace" | "fooddrops" | "stories" | "map" | "quotation" | "schedules" | "orders" | "sheagent" | "wishlists" | "notification" | "viewcart" | "userprofile" | "search" | "search-filters" | "dropdownarrow" | "clock";
 
 export function DesignIcon({ name, className = "" }: { name: DesignIconName; className?: string }) {
   return <span aria-hidden="true" className={`di ${className}`} style={{ "--di": `url(/design/icons/${name}.svg)` } as CSSProperties} />;
