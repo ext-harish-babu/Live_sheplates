@@ -1083,3 +1083,11 @@ html.theme-customer .gd-addr > .space-y-3 { padding: 16px 28px 24px; margin-inli
 html.theme-customer .gd-addr [data-slot="select-trigger"] { height: 48px; border-radius: 10px !important; background: #fff !important; border: 1px solid #E0E0E0 !important; }
 html.theme-customer .gd-addr label > span:first-child, html.theme-customer .gd-addr .sp-field > span { text-transform: uppercase; font: 500 12px var(--font-sub); letter-spacing: 0; color: #202923; }
 html.theme-customer .gd-addr button.rounded-2xl, html.theme-customer .gd-addr [role="radio"] { border-radius: 10px !important; }
+html.theme-customer .gd [data-slot="dialog-close"] { top: 18px; right: 22px; width: 40px; height: 40px; border-radius: 10px; background: rgba(255,255,255,.16) !important; border: 1px solid rgba(255,255,255,.35); color: #fff !important; opacity: 1; display: grid; place-items: center; }
+html.theme-customer .gd [data-slot="dialog-close"] svg { color: #fff; }
+@media (min-width: 1024px) {
+  html.theme-customer .ag-title { display: none; }
+  html.theme-customer .sp-customer-main[data-page="She Agent"] > div { max-width: 720px; }
+  html.theme-customer .k-agent-page .sp-agent-panel { height: min(860px, calc(100dvh - 200px)) !important; border-radius: 28px !important; box-shadow: 0 8px 40px rgba(0,0,0,.12) !important; }
+  html.theme-customer .k-agent-page .sp-agent-panel > div:first-child { display: block !important; flex: none; }
+}
