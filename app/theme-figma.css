@@ -736,3 +736,18 @@ html.theme-customer .st-cart > div:has(> span:first-child.mt-0\.5) { display: no
   html.theme-customer .st-follow { height: 46px !important; margin-top: 0; padding: 0 36px !important; font-size: 16px !important; }
   html.theme-customer .sv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
+
+/* ---- Marketplace filters: titled groups with a chevron and checkbox lists, as in the design ---- */
+html.theme-customer .fg { border-bottom: 1px solid #E4E4E4; padding: 14px 0; }
+html.theme-customer .fg > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; font: 500 16px/22px var(--font-app); color: #202923; }
+html.theme-customer .fg > summary::-webkit-details-marker { display: none; }
+html.theme-customer .fg-chev { width: 14px; height: 14px; transition: transform .15s; }
+html.theme-customer .fg:not([open]) .fg-chev { transform: rotate(-90deg); }
+html.theme-customer .fg-body { display: grid; gap: 10px; margin-top: 14px; }
+html.theme-customer .fg-list { display: grid; gap: 12px; }
+html.theme-customer .fg-opt { display: flex; align-items: center; gap: 12px; font: 400 14px/20px var(--font-sub); color: #3C4540; cursor: pointer; }
+html.theme-customer .fg-opt input { appearance: none; width: 18px; height: 18px; flex: none; border: 1px solid #9AA09C; border-radius: 3px; background: #fff; display: grid; place-content: center; }
+html.theme-customer .fg-opt input:checked { background: var(--brand-primary); border-color: var(--brand-primary); }
+html.theme-customer .fg-opt input:checked::after { content: ""; width: 9px; height: 5px; border: solid #fff; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
+html.theme-customer .fg-star { color: #F2B01E; font-weight: 400; margin: 0 2px; }
+html.theme-customer .fg-body .sp-field > span { display: none; }

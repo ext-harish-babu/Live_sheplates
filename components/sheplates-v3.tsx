@@ -2547,6 +2547,8 @@ export const STANDARD_GOALS = [
   "Heart friendly",
 ] as const;
 
+function FilterGroup({ title, children, open = true }: { title: string; children: React.ReactNode; open?: boolean }) { return <details className="fg" open={open}><summary><span>{title}</span><DesignIcon name="dropdownarrow" className="fg-chev" /></summary><div className="fg-body">{children}</div></details>; }
+function FilterChoices<T extends string | number>({ name, options, value, onChange }: { name: string; options: { value: T; label: React.ReactNode }[]; value: T; onChange: (next: T) => void }) { return <div className="fg-list" role="group" aria-label={name}>{options.map((o) => <label key={String(o.value)} className="fg-opt"><input type="checkbox" checked={o.value === value} onChange={() => onChange(o.value)} aria-label={typeof o.label === "string" ? o.label : String(o.value)} /><span>{o.label}</span></label>)}</div>; }
 function Field({ label, children, hint }: { label: React.ReactNode; children: React.ReactNode; hint?: string }) { return <label className="sp-field block"><span className="mb-2 block text-xs font-black uppercase tracking-[.14em] text-stone-500">{label}</span>{children}{hint && <span className="mt-1 block text-xs text-stone-400">{hint}</span>}</label>; }
 const inputClass = "h-11 w-full rounded-2xl border border-stone-200/80 bg-white/90 px-3.5 outline-none shadow-[inset_0_1px_0_rgba(255,255,255,.6)] focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
@@ -3952,7 +3954,7 @@ function Marketplace({
       <div className="k-search-layout">
       <aside className={`k-filters sh${filtersOpen ? " open" : ""}`} aria-label="Filters"><div className="k-filters-head"><h2>Filters</h2><button type="button" className="k-filters-x" onClick={() => setFiltersOpen(false)} aria-label="Close filters"><X className="size-5" /></button></div>
       <div className="grid gap-3">
-        <Field label="Category">
+        <FilterGroup title="Category">
             <Select value={draftCategory} onValueChange={handleDraftCategoryChange}>
               <SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -3961,14 +3963,14 @@ function Marketplace({
                 {draftCategory !== "All" && !MARKET_GROUPS.some((g) => g.key === draftCategory) && <SelectItem value={draftCategory}>{draftCategory}</SelectItem>}
               </SelectContent>
             </Select>
-          </Field>
-          <Field label="Radius"><Select value={String(radiusKm)} onValueChange={(value) => setRadiusKm(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">Any distance</SelectItem>{[1, 2, 5, 10].map((km) => <SelectItem key={km} value={String(km)}>Within {km} km</SelectItem>)}</SelectContent></Select></Field>
-        <fieldset className="grid gap-2"><legend className="mb-1 text-xs font-black uppercase tracking-wider text-stone-500">Delivery / fulfilment</legend>
-          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={wantDelivery} onChange={(e) => setWantDelivery(e.target.checked)} className="size-4 accent-[#155F65]" />Home delivery</label>
-          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={wantPickup} onChange={(e) => setWantPickup(e.target.checked)} className="size-4 accent-[#155F65]" />Self pickup</label>
-        </fieldset>
-        <Field label="Rating"><Select value={String(minRating)} onValueChange={(value) => setMinRating(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="0">Any rating</SelectItem>{[3.5, 4, 4.5].map((stars) => <SelectItem key={stars} value={String(stars)}>{stars} &amp; above</SelectItem>)}</SelectContent></Select></Field>
-        <Field label="Planning from">
+          </FilterGroup>
+          <FilterGroup title="Distance"><FilterChoices name="Distance" value={radiusKm} onChange={(km) => setRadiusKm(km)} options={[{ value: 0, label: "Any distance" }, ...[1, 2, 5, 10].map((km) => ({ value: km, label: `Within ${km} km` }))]} /></FilterGroup>
+        <FilterGroup title="Delivery / Fulfilment"><div className="fg-list">
+          <label className="fg-opt"><input type="checkbox" checked={wantDelivery} onChange={(e) => setWantDelivery(e.target.checked)} /><span>Home delivery</span></label>
+          <label className="fg-opt"><input type="checkbox" checked={wantPickup} onChange={(e) => setWantPickup(e.target.checked)} /><span>Self pickup</span></label>
+        </div></FilterGroup>
+        <FilterGroup title="Customer Review"><FilterChoices name="Customer review" value={minRating} onChange={(r) => setMinRating(r)} options={[{ value: 0, label: "Any rating" }, ...[3.5, 4, 4.5].map((stars) => ({ value: stars, label: <>{stars} <b className="fg-star">★</b> &amp; above</> }))]} /></FilterGroup>
+        <FilterGroup title="Planning from">
             <input
               type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={draftDeliveryDate}
               onChange={(e) => {
@@ -3984,25 +3986,25 @@ function Marketplace({
             {dateFilterError && (
               <p className="mt-1 text-xs font-bold text-red-600" role="alert">{dateFilterError}</p>
         )}
-    </Field>
-          <Field label="Planning period"><Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">This date</SelectItem><SelectItem value="7">Next 7 days</SelectItem><SelectItem value="14">Next 14 days</SelectItem><SelectItem value="30">Next 30 days</SelectItem></SelectContent></Select></Field>
-        <Field label="Max budget"><input type="number" inputMode="numeric" min="0" 
+    </FilterGroup>
+          <FilterGroup title="Planning period"><Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">This date</SelectItem><SelectItem value="7">Next 7 days</SelectItem><SelectItem value="14">Next 14 days</SelectItem><SelectItem value="30">Next 30 days</SelectItem></SelectContent></Select></FilterGroup>
+        <FilterGroup title="Max budget"><input type="number" inputMode="numeric" min="0" 
 max="10000" step="1" value={draftMaxPrice
 || ""} onChange={(e) => 
 setDraftMaxPrice(clampFilter(e.target.value, 10000))}
-placeholder="Any ₹ (up to 10,000)" className={inputClass} /></Field>
-          {hasCalorieData && <Field label="Max calories / pack"><input type="number" inputMode="numeric" min="0" 
+placeholder="Any ₹ (up to 10,000)" className={inputClass} /></FilterGroup>
+          {hasCalorieData && <FilterGroup title="Max calories / pack"><input type="number" inputMode="numeric" min="0" 
 max="3000" step="1" value={draftMaxCalories
 || ""} onChange={(e) => 
 setDraftMaxCalories(clampFilter(e.target.value, 3000))}
-placeholder="Any kcal (up to 3,000)" className={inputClass} /></Field>}
-          {hasProteinData && <Field label="Min protein"><input type="number" inputMode="numeric" min="0" 
+placeholder="Any kcal (up to 3,000)" className={inputClass} /></FilterGroup>}
+          {hasProteinData && <FilterGroup title="Min protein"><input type="number" inputMode="numeric" min="0" 
 max="150" step="1" value={draftMinProtein
 || ""} onChange={(e) => 
 setDraftMinProtein(clampFilter(e.target.value, 150))}
-placeholder="Any grams (up to 150)" className={inputClass} /></Field>}
-          {dietaryOptions.length > 0 && <Field label="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></Field>}
-          <Field label="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
+placeholder="Any grams (up to 150)" className={inputClass} /></FilterGroup>}
+          {dietaryOptions.length > 0 && <FilterGroup title="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></FilterGroup>}
+          <FilterGroup title="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></FilterGroup>
         <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-black text-stone-500">Quick:</span>
             {quickBudgetOptions.map((budget) => {
