@@ -170,8 +170,8 @@ export function StatusComposer({ open, onClose, onPost, vendors }: {
     try { await onPost({ kind: isVideo ? "video" : "photo", file, thumbDataUrl: info?.thumbDataUrl, durationS: info?.durationS, caption, vendorId: vendorId || null }); toast.success("Status posted. It disappears in 24 hours"); onClose(); }
     catch (e) { setError(errorMessage(e, "The status could not be posted")); } finally { setBusy(false); }
   }
-  return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-md">
-    <DialogHeader><DialogTitle className="text-lg font-black">Add to your status</DialogTitle><DialogDescription>A photo, or a video of up to 30 seconds. It disappears after 24 hours and each person can watch it once.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="gd gd-status max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-md">
+    <DialogHeader><DialogTitle>Add to your status</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>A photo, or a video of up to 30 seconds. It disappears after 24 hours and each person can watch it once.</DialogDescription></div>
     {!file ? <div className="grid grid-cols-2 gap-3">
       <input id="status-photo" type="file" accept="image/*" className="sr-only" aria-label="Choose a photo" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
       <input id="status-video" type="file" accept="video/mp4,video/quicktime,video/webm,video/*" className="sr-only" aria-label="Choose a video" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />

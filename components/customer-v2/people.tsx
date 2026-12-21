@@ -142,8 +142,8 @@ export function DiscoverCard({ people, onSetLocation }: { people: PeopleApi; onS
 export function FollowListDialog({ open, kind, onClose, people }: { open: boolean; kind: "followers" | "following"; onClose: () => void; people: PeopleApi }) {
   const list = usePeopleQuery(() => people.list(kind), [kind, open, people.mode, people.followCounts.followers, people.followCounts.following], open, 0);
   const rows = list.rows.map((p) => ({ ...p, requested: people.requestedIds.has(p.id) }));
-  return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="max-h-[85vh] overflow-y-auto rounded-[28px] sm:max-w-md">
-    <DialogHeader><DialogTitle className="text-lg font-black">{kind === "followers" ? "Followers" : "Following"}</DialogTitle><DialogDescription>{kind === "followers" ? "Customers who follow you." : "Customers you follow. Vendors you follow are in Marketplace."}</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="gd gd-people max-h-[85vh] overflow-y-auto rounded-[28px] sm:max-w-md">
+    <DialogHeader><DialogTitle>{kind === "followers" ? "Followers" : "Following"}</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>{kind === "followers" ? "Customers who follow you." : "Customers you follow. Vendors you follow are in Marketplace."}</DialogDescription></div>
     {list.loading && !rows.length ? <p className="text-sm font-bold text-stone-500" role="status">Loading…</p>
       : rows.length ? <div className="space-y-2" data-testid="follow-list">{rows.map((p) => <PersonRow key={p.id} person={p} hideDistance onFollow={people.follow} onUnfollow={people.unfollow} />)}</div>
       : <EmptyState emoji={kind === "followers" ? "🫶" : "🔎"} title={kind === "followers" ? "No followers yet" : "You are not following anyone yet"} body={kind === "followers" ? "When another customer follows you, they appear here." : "Search a handle or look at people nearby to follow someone."} />}

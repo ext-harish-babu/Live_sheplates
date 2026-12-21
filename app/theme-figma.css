@@ -1091,3 +1091,8 @@ html.theme-customer .gd [data-slot="dialog-close"] svg { color: #fff; }
   html.theme-customer .k-agent-page .sp-agent-panel { height: min(860px, calc(100dvh - 200px)) !important; border-radius: 28px !important; box-shadow: 0 8px 40px rgba(0,0,0,.12) !important; }
   html.theme-customer .k-agent-page .sp-agent-panel > div:first-child { display: block !important; flex: none; }
 }
+html.theme-customer .gd-people > :not([data-slot="dialog-header"]):not(.gd-intro):not([data-slot="dialog-close"]), html.theme-customer .gd-status > :not([data-slot="dialog-header"]):not(.gd-intro):not([data-slot="dialog-close"]) { margin-inline: 28px !important; }
+html.theme-customer .gd-people > :last-child, html.theme-customer .gd-status > :last-child { margin-bottom: 28px; }
+html.theme-customer .gd-people .gd-intro, html.theme-customer .gd-status .gd-intro { padding-bottom: 16px; }
+html.theme-customer .gd-people .gd-intro [data-slot="dialog-description"], html.theme-customer .gd-status .gd-intro [data-slot="dialog-description"] { font-size: 15px; color: #5B5F5C; }
+html.theme-customer .gd-status label[for="status-photo"], html.theme-customer .gd-status .border-dashed { border: 1px dashed #6FA58B !important; border-radius: 16px; background: #F1F7F3 !important; }
