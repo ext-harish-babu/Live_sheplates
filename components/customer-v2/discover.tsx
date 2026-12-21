@@ -482,76 +482,26 @@ function DiscountDropCard({
 
   const priceWithGst = Math.round((drop.dropPrice + gstSummary.gstAmount) * 100) / 100;
 
+  const calories = product && product.calories > 0 ? `${product.calories} kcal . ${product.protein} g protein` : "";
   return (
-    <article className="overflow-hidden rounded-[26px] border border-stone-200/70 bg-white shadow-sm">
-      <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="h-48 sm:h-52" emojiSize={64}>
-        <span
-          className={`absolute left-3 top-3 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black text-white shadow-lg ${
-            status === "live" ? "bg-[#155F65]" : "bg-[#202827]/85"
-          }`}
-        >
-          <Timer className="size-3.5" />
-          <span>
-            {status === "live" ? (
-              <>
-                <span className="block text-[9px] font-bold uppercase leading-none opacity-80">Ends in</span>
-                {formatCountdown(drop.endsAt, new Date(now))}
-              </>
-            ) : (
-              <>
-                <span className="block text-[9px] font-bold uppercase leading-none opacity-80">Starts</span>
-                {formatDateShort(drop.startsAt)}
-              </>
-            )}
-          </span>
-        </span>
-        {pct > 0 && (
-          <span className="absolute bottom-3 right-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-black text-[#155F65] shadow">
-            {pct}% off
-          </span>
-        )}
-      </PhotoTile>
-      <div className="p-4">
-        <h3 className="font-black leading-snug">{drop.title}</h3>
-        <p className="mt-0.5 text-xs font-bold text-stone-500">
-          {vendor?.businessName || "Local vendor"}
-          {distance !== null ? ` · ${distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}` : ""}
-        </p>
-        <p className="mt-1 text-[11px] font-medium text-stone-500">
-          Valid: {formatDateShort(drop.startsAt)} – {formatDateShort(drop.endsAt)}
-        </p>
-        <div className="mt-3 flex items-end justify-between gap-3">
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-xl font-black">{money(drop.dropPrice)}</span>
-              {drop.originalPrice > drop.dropPrice && (
-                <span className="text-xs font-bold text-stone-400 line-through">{money(drop.originalPrice)}</span>
-              )}
-            </div>
-            <div className="mt-0.5 text-[11px] font-bold text-[#155F65]">
-              {gstSummary.gstAmount > 0
-                ? `+ ${money(gstSummary.gstAmount)} GST (${gstSummary.gstRate}%) · ${money(priceWithGst)} incl. GST`
-                : "0% GST"}
-            </div>
-            <div className="mt-0.5 text-xs font-bold text-stone-500">
-              {left} pack{left === 1 ? "" : "s"} left
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label={`Preorder ${drop.title}`}
-            disabled={left <= 0 || status !== "live"}
-            onClick={() => onPreorder(drop)}
-            className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
-              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#5F6F74]"
-            }`}
-          >
-            {status === "live" ? "Preorder" : "Upcoming"}
-          </button>
-        </div>
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
-          <div className="h-full rounded-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} />
-        </div>
+    <article className="fd-item">
+      <div className="fd-img">
+        <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="fd-photo" emojiSize={48} />
+        {status !== "live" && <span className="fd-badge">Starts {formatDateShort(drop.startsAt)}</span>}
+      </div>
+      <div className="fd-main">
+        <h3>{drop.title}</h3>
+        {calories && <p>{calories}</p>}
+        <p>{product?.baseUnit || "Regular"}{distance !== null ? ` · ${distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}` : ""}</p>
+        <p className={left > 0 ? "ok" : "out"}>{left > 0 ? "In Stock" : "Sold out"}{left > 0 && left <= 5 ? ` · ${left} left` : ""}</p>
+        {status === "live" && <p className="fd-ends"><Timer className="size-3.5" />Ends in {formatCountdown(drop.endsAt, new Date(now))}</p>}
+        <button type="button" aria-label={`Preorder ${drop.title}`} disabled={left <= 0 || status !== "live"} onClick={() => onPreorder(drop)} className={`fd-btn${status === "live" ? "" : " bg-[#5F6F74] text-white"}`}><DesignIcon name="schedules" className="hm-ico" />{status === "live" ? "Preorder" : "Upcoming"}</button>
+      </div>
+      <div className="fd-price">
+        <b>{money(drop.dropPrice)}</b>
+        {drop.originalPrice > drop.dropPrice && <s>{money(drop.originalPrice)}</s>}
+        {pct > 0 && <span>{pct}% off</span>}
+        <small>{gstSummary.gstAmount > 0 ? `+ ${money(gstSummary.gstAmount)} GST (${gstSummary.gstRate}%) · ${money(priceWithGst)} incl. GST` : "0% GST"}</small>
       </div>
     </article>
   );
@@ -593,25 +543,30 @@ export function FoodDropsTab({
     if (scope === "Trending") return [...active].sort((a, b) => claimedPercent(b) - claimedPercent(a) || discountPercent(b) - discountPercent(a));
     return [...active].sort((a, b) => new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime());
   }, [state.foodDrops, state.vendors, scope, social.followed, profile]);
+  const groups = useMemo(() => {
+    const byVendor = new Map<string, { vendorId: string; name: string; drops: FoodDrop[] }>();
+    for (const drop of drops) {
+      const entry = byVendor.get(drop.vendorId) ?? { vendorId: drop.vendorId, name: state.vendors.find((v) => v.id === drop.vendorId)?.businessName || "Local vendor", drops: [] };
+      entry.drops.push(drop);
+      byVendor.set(drop.vendorId, entry);
+    }
+    return [...byVendor.values()];
+  }, [drops, state.vendors]);
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-[28px] font-bold leading-tight">Food Drops</h1>
-          <p className="mt-1 text-sm text-[#55656A]">
-            Discounted products from nearby kitchens with applicable GST. Tap Preorder to schedule your order.
-          </p>
-        </div>
-        <span className="inline-flex w-max items-center gap-2 rounded-full bg-[#EAF4F2] px-3 py-1.5 text-xs font-semibold text-[#155F65]">
-          <Zap className="size-3.5" />
-          Discounted Preorders
-        </span>
+    <div className="fd-page">
+      <div className="fd-head">
+        <h1>Food Drops</h1>
+        <p>Discounted products from nearby kitchens with applicable GST. Tap Preorder to schedule your order.</p>
+        <span className="fd-tag"><Zap className="size-3.5" />Discounted Preorders</span>
       </div>
       <SegTabs tabs={DROP_SCOPES} value={scope} onChange={setScope} />
-      {drops.length ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {drops.map((drop) => (
-            <DiscountDropCard key={drop.id} drop={drop} state={state} profile={profile} onPreorder={onPreorder} />
+      {groups.length ? (
+        <div className="fd-groups">
+          {groups.map((group) => (
+            <section key={group.vendorId} className="fd-group" aria-label={group.name}>
+              <header><span className="fd-av">{group.name.slice(0, 2)}</span><h2>{group.name}</h2><span className="fd-count">{group.drops.length} Item{group.drops.length === 1 ? "" : "s"}</span></header>
+              <div className="fd-items">{group.drops.map((drop) => <DiscountDropCard key={drop.id} drop={drop} state={state} profile={profile} onPreorder={onPreorder} />)}</div>
+            </section>
           ))}
         </div>
       ) : (

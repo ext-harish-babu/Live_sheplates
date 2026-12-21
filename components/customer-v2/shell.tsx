@@ -180,14 +180,19 @@ export function CustomerBottomNav({ active, onNavigate, onAgent }: { active: str
 }
 
 export function CustomerFooter(): ReactNode {
+  // Company / Life at Sheplates columns join this footer when their pages exist; only working links are shown.
   return <footer className="sh k-foot">
-    <div className="row g8"><div><Wordmark height={34} /><div className="s" style={{ color: "#D9F5E7", marginTop: 4 }}>Home meals, made simple</div></div></div>
-    <div className="fl">
-      <a href="/terms" target="_blank" rel="noopener noreferrer">Terms and Conditions</a>
-      <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-      <a href="tel:+919600037836">Support: 9600037836</a>
-      <a href="mailto:support@sheplates.com">support@sheplates.com</a>
-      <span>Every day, 9:30 AM to 7 PM</span>
+    <div className="kf-in">
+      <div className="kf-brand"><Wordmark height={64} /><p>Home meals, made simple</p></div>
+      <div className="kf-col"><h4>Contact us</h4>
+        <a href="mailto:support@sheplates.com">Help &amp; Support</a>
+        <a href="tel:+919600037836">9600037836</a>
+        <span>Every day, 9:30 AM to 7 PM</span>
+      </div>
+      <div className="kf-col"><h4>Legal</h4>
+        <a href="/terms" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+      </div>
     </div>
   </footer>;
 }
