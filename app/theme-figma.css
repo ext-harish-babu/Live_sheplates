@@ -35,7 +35,7 @@ html.theme-customer {
   --brand-mint: #E3EEE9;                 /* derived: tint of primary dark */
   --label-green: #174C3C;
 
-  --background: #E5E5E5;                 /* page: the style guide says #E8E8E8, the exported screens use #E5E5E5 */
+  --background: #E8E8E8;                 /* page: the style guide says #E8E8E8, the exported screens use #E5E5E5 */
   --card: #FFFFFF;                       /* surface */
   --surface-soft: #EAEAEA;
   --surface-soft-2: #DEDEDE;             /* derived */
@@ -418,3 +418,19 @@ html.theme-customer .hm-chip { padding-top: 16px; }
   html.theme-customer .mk-vrow > :nth-child(n+2) { display: none; }
   html.theme-customer .k-toggle button { height: 40px; padding: 0 20px; }
 }
+
+/* ---- page ground, per page, as in the design ---- */
+html.theme-customer { --background: #E8E8E8; }
+html.theme-customer body, html.theme-customer .app-shell-bg { background: #E8E8E8; }
+html.theme-customer .app-shell-bg:has(main[data-page="Search"]),
+html.theme-customer .app-shell-bg:has(main[data-page="Maps"]),
+html.theme-customer .app-shell-bg:has(main[data-page="Stories"]),
+html.theme-customer .app-shell-bg:has(main[data-page="Wishlist"]) { background: #fff; }
+html.theme-customer .app-shell-bg:has(main[data-page="Profile"]) { background: #FFF9F1; }
+
+/* filters: labels read as section titles, controls are the design's small square inputs */
+html.theme-customer .k-filters .sp-field > span:first-child { margin-bottom: 8px; font: 500 18px/24px var(--font-app) !important; letter-spacing: 0 !important; text-transform: none !important; color: var(--foreground) !important; }
+html.theme-customer .k-filters [data-slot="select-trigger"], html.theme-customer .k-filters button[role="combobox"] { height: 36px !important; border-radius: 6px !important; border: 1px solid #CFCFCF !important; background: #fff !important; box-shadow: none !important; padding: 0 10px !important; font: 400 13px var(--font-sub) !important; color: #4A4A4A; }
+html.theme-customer .k-filters input[type="date"], html.theme-customer .k-filters input[type="number"] { height: 36px !important; border-radius: 6px !important; box-shadow: none !important; font: 400 13px var(--font-sub) !important; }
+html.theme-customer .k-filters fieldset { display: grid; gap: 10px; }
+html.theme-customer .k-filters fieldset label { font: 400 13px var(--font-sub); }

@@ -2349,7 +2349,7 @@ export function SheplatesV3() {
       markups={state.markups}
     />}
 
-    {role === "customer" ? <><main className="sp-customer-main mx-auto min-w-0 max-w-385 p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-28">
+    {role === "customer" ? <><main data-page={active} className="sp-customer-main mx-auto min-w-0 max-w-385 p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-28">
       {isLiveSupabaseMode() && liveSync === "loading" && <div className="surface-card mb-4 flex items-center gap-3 rounded-2xl border border-sky-200/70 bg-sky-50/90 p-3 text-sm text-sky-900"><RefreshCcw className="size-4 animate-spin" /><span className="flex-1 font-bold">Refreshing your latest data…</span></div>}
       {isLiveSupabaseMode() && liveSync === "error" && <div className="surface-card mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200/70 bg-amber-50/90 p-3 text-sm text-amber-900"><AlertTriangle className="size-4" /><span className="min-w-0 flex-1"><b>Account sync paused.</b> {liveSyncError}</span><Button size="sm" variant="outline" onClick={() => setSyncVersion((value) => value + 1)} className="rounded-lg"><RefreshCcw />Retry</Button></div>}
       {content}
