@@ -1,0 +1,85 @@
+/*
+ * Customer app + landing page: the look from the design team's Figma (mobile style guide and web app screens).
+ * Loaded after theme-2.css. Everything here is scoped to `html.theme-customer` (set by SheplatesV3 when a customer
+ * is signed in) or `html.theme-landing` (signed-out entry page), so the vendor, admin and staff screens keep the
+ * existing teal theme until they get a design of their own.
+ *
+ * Values copied from the style guide:  page #E8E8E8, header #FFF9F1, primary dark (CTA) #174C3C, primary light #EAEAEA,
+ * surface #FFFFFF, text primary #202923, text secondary #828181; Manrope (primary text) and Inter (secondary text);
+ * radius: element 8px, inputs 6-8px, buttons 20-25px, cards 12-14px.
+ * Values marked "derived" are not in the style guide and are for the design team to confirm.
+ */
+
+/* ---- fonts, self-hosted (OFL, see public/fonts/licenses) ---- */
+@font-face { font-family: "Manrope"; src: url("/fonts/Manrope-Variable.ttf") format("truetype"); font-weight: 200 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-Variable.ttf") format("truetype"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Archivo Black"; src: url("/fonts/ArchivoBlack-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url("/fonts/DMSans-Variable.ttf") format("truetype"); font-weight: 100 1000; font-style: normal; font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url("/fonts/DMSans-Italic-Variable.ttf") format("truetype"); font-weight: 100 1000; font-style: italic; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-Medium.ttf") format("truetype"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-SemiBold.ttf") format("truetype"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-LightItalic.ttf") format("truetype"); font-weight: 300; font-style: italic; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-MediumItalic.ttf") format("truetype"); font-weight: 500; font-style: italic; font-display: swap; }
+@font-face { font-family: "Poppins"; src: url("/fonts/Poppins-SemiBoldItalic.ttf") format("truetype"); font-weight: 600; font-style: italic; font-display: swap; }
+
+/* ---- customer app tokens ---- */
+html.theme-customer {
+  --brand-primary: #174C3C;
+  --brand-primary-hover: #123C2F;        /* derived: primary dark, one step darker */
+  --brand-secondary: #EAEAEA;            /* primary light: secondary buttons */
+  --brand-secondary-hover: #DEDEDE;      /* derived */
+  --brand-accent: #174C3C;
+  --brand-mint: #E3EEE9;                 /* derived: tint of primary dark */
+  --label-green: #174C3C;
+
+  --background: #E8E8E8;                 /* page */
+  --card: #FFFFFF;                       /* surface */
+  --surface-soft: #EAEAEA;
+  --surface-soft-2: #DEDEDE;             /* derived */
+  --border: #DCDCDC;                     /* derived: hairline on the grey page */
+  --header-bg: #FFF9F1;
+
+  --foreground: #202923;
+  --text-body: #202923;
+  --text-secondary: #828181;
+  --text-muted: #828181;
+
+  --selected-soft: #E3EEE9;              /* derived */
+  --selected-soft-strong: #C9DDD4;       /* derived */
+
+  --font-app: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sub: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--font-app);
+  --radius-card: 14px;
+  --radius-card-sm: 12px;
+  --radius-element: 8px;
+  --radius-input: 8px;
+  --radius-control: 24px;                /* buttons 20-25px */
+  --radius: 0.875rem;
+}
+
+/* The older kit CSS writes "Outfit" into many rules: point every customer element at the design's font instead. */
+html.theme-customer body,
+html.theme-customer button,
+html.theme-customer input,
+html.theme-customer select,
+html.theme-customer textarea,
+html.theme-customer .sh,
+html.theme-customer .sh *,
+html.theme-customer .k-head,
+html.theme-customer .k-head *,
+html.theme-customer .k-menurow *,
+html.theme-customer .k-foot,
+html.theme-customer .k-foot * {
+  font-family: var(--font-app);
+}
+html.theme-customer .s,
+html.theme-customer .m,
+html.theme-customer small {
+  font-family: var(--font-sub);
+}
+
+html.theme-customer .k-head { background: var(--header-bg); }
