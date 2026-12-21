@@ -1103,3 +1103,19 @@ html.theme-customer .gd-status label[for="status-photo"], html.theme-customer .g
   html.theme-customer .fixed.inset-0.z-70 > button[aria-label="Close She Agent"] { display: block !important; background: transparent !important; backdrop-filter: none !important; }
   html.theme-customer .fixed.inset-0.z-70 > .sp-agent-panel { position: relative !important; inset: auto !important; width: min(874px, calc(100vw - 48px)) !important; height: min(1000px, calc(100dvh - 48px)) !important; border-radius: 28px !important; box-shadow: 0 24px 80px rgba(0, 0, 0, .3) !important; }
 }
+html.theme-customer .st-page .st-banner { height: clamp(180px, 24vw, 378px); }
+
+/* ---- fluid header: fits any width from tablet to very large screens ---- */
+@media (min-width: 768px) {
+  html.theme-customer .k-top { gap: clamp(8px, 1.3vw, 24px); padding-inline: clamp(12px, 1.5vw, 24px); }
+  html.theme-customer .k-logo img { width: clamp(110px, 8.3vw, 159px); height: auto; }
+  html.theme-customer .k-loc { flex: 0 1 280px; min-width: 0; }
+  html.theme-customer .k-search-wrap { flex: 1 1 200px; width: auto; max-width: 444px; min-width: 140px; }
+  html.theme-customer .k-actions { flex: none; margin-left: clamp(4px, 1vw, 16px); }
+  html.theme-customer .k-menurow { overflow-x: auto; scrollbar-width: none; justify-content: center; }
+  html.theme-customer .k-menurow button { padding-inline: clamp(12px, 1.5vw, 28px); flex: none; }
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  html.theme-customer .k-agent { padding: 0 4px; }
+  html.theme-customer .k-div { margin: 0 4px; }
+}
