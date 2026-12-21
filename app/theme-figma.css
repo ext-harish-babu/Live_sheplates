@@ -103,7 +103,7 @@ html.theme-customer .k-logo img { border-radius: 0; object-fit: contain; }
 
 /* tablet and desktop only: the phone header and bottom bar keep their own layout until the phone design is built */
 @media (min-width: 768px) {
-  html.theme-customer .k-top { max-width: 1584px; gap: 24px; padding: 20px 24px; }
+  html.theme-customer .k-top { max-width: 1632px; gap: 24px; padding: 20px 24px; }
   html.theme-customer .k-logo { margin-right: 8px; }
   html.theme-customer .k-logo img { width: 159px; height: 35px; }
   html.theme-customer .k-loc { height: 50px; max-width: 280px; padding: 0 14px; border-radius: 25px; font-size: 14px; gap: 10px; }
@@ -134,10 +134,8 @@ html.theme-customer .k-logo img { border-radius: 0; object-fit: contain; }
    Band colours sampled from the exported screen: white #FFFFFF, cream #F6EEE3, grey #E5E5E5.
    ===================================================================================================== */
 html.theme-customer { --band-cream: #F6EEE3; --band-grey: #E5E5E5; }
-html.theme-customer .hm { margin-inline: calc(50% - 50vw); margin-top: -1rem; }
-@media (min-width: 640px) { html.theme-customer .hm { margin-top: -1.5rem; } }
-@media (min-width: 1024px) { html.theme-customer .hm { margin-top: -2rem; } }
-html.theme-customer .hm-in { width: 100%; max-width: 1584px; margin-inline: auto; padding-inline: 24px; }
+html.theme-customer .hm { margin-inline: calc(50% - 50vw); margin-top: -20px; }
+html.theme-customer .hm-in { width: 100%; max-width: 1632px; margin-inline: auto; padding-inline: 24px; }
 html.theme-customer .hm-title { font: 500 32px/40px var(--font-app); color: var(--foreground); }
 html.theme-customer .hm-title-row { display: flex; align-items: center; justify-content: space-between; }
 html.theme-customer .hm-see { border: 0; background: transparent; color: var(--brand-primary); font: 600 14px var(--font-sub); cursor: pointer; }
@@ -146,7 +144,7 @@ html.theme-customer .hm-btn:hover { background: var(--brand-primary-hover); }
 
 /* hero */
 html.theme-customer .hm-hero { position: relative; display: flex; align-items: center; height: 700px; background-color: var(--band-cream); background-size: cover; background-position: center; }
-html.theme-customer .hm-hero-in { width: 100%; max-width: 1584px; margin-inline: auto; padding: 0 24px; }
+html.theme-customer .hm-hero-in { width: 100%; max-width: 1632px; margin-inline: auto; padding: 0 24px; }
 html.theme-customer .hm-hero-in > * { max-width: 760px; }
 html.theme-customer .hm-hero-offer { display: inline-block; margin-bottom: 18px; padding: 6px 16px; border-radius: 20px; background: rgba(23, 76, 60, 0.1); color: var(--brand-primary); font: 600 13px var(--font-sub); letter-spacing: .08em; text-transform: uppercase; }
 html.theme-customer .hm-hero-h { font: 700 82px/100px var(--font-app); letter-spacing: -0.01em; color: var(--foreground); text-wrap: balance; }
@@ -156,12 +154,12 @@ html.theme-customer .hm-hero-ends { display: inline-flex; align-items: center; g
 html.theme-customer .hm-hero-dots { position: absolute; left: 50%; bottom: 28px; display: flex; gap: 8px; transform: translateX(-50%); }
 html.theme-customer .hm-hero-dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 4px; background: rgba(23, 76, 60, .25); cursor: pointer; transition: width .2s; }
 html.theme-customer .hm-hero-dots button.on { width: 28px; background: var(--brand-primary); }
-html.theme-customer .hm-hero-arrows { position: absolute; right: max(24px, calc(50% - 768px)); bottom: 24px; display: flex; gap: 10px; }
+html.theme-customer .hm-hero-arrows { position: absolute; right: max(24px, calc(50% - 792px)); bottom: 24px; display: flex; gap: 10px; }
 html.theme-customer .hm-hero-arrows button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .8); color: var(--foreground); cursor: pointer; }
 
 /* Nearby Business */
-html.theme-customer .hm-row { background: #fff; padding: 76px 0 82px; }
-html.theme-customer .hm-nb-row { display: flex; gap: 42px; margin-top: 50px; margin-inline: -24px; padding: 0 24px 4px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+html.theme-customer .hm-row { background: #fff; padding: 91px 0 82px; }
+html.theme-customer .hm-nb-row { display: flex; gap: 42px; margin-top: 30px; margin-inline: -24px; padding: 0 24px 4px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
 html.theme-customer .hm-nb-row::-webkit-scrollbar { display: none; }
 html.theme-customer .hm-nb { flex: none; width: 330px; overflow: hidden; border: 1px solid #ECECEC; border-radius: 20px; background: #fff; cursor: pointer; }
 html.theme-customer .hm-nb-img { position: relative; height: 219px; }
@@ -213,4 +211,85 @@ html.theme-customer .hm-cat.on img { box-shadow: 0 0 0 3px var(--brand-primary);
   html.theme-customer .hm-cat, html.theme-customer .hm-cat img { width: 150px; }
   html.theme-customer .hm-cat img { height: 166px; }
   html.theme-customer .hm-hero-arrows { display: none; }
+}
+
+/* ---- product cards (She Agent picks, Fresh Fruits & Vegetables, Popular Today) ---- */
+html.theme-customer .hm-pt { display: flex; flex-direction: column; width: 250px; flex: none; overflow: hidden; border: 1px solid #ECECEC; border-radius: 16px; background: #fff; }
+html.theme-customer .hm-pt-img { position: relative; height: 151px; background: #F1ECE4; }
+html.theme-customer .hm-pt-img > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+html.theme-customer .hm-pt-glyph { display: grid; place-items: center; width: 100%; height: 100%; }
+html.theme-customer .hm-pt-heart { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); cursor: pointer; }
+html.theme-customer .hm-pt-heart.on { color: #E5484D; }
+html.theme-customer .hm-pt-heart.on svg { fill: currentColor; }
+html.theme-customer .hm-pt-body { display: flex; flex: 1; flex-direction: column; padding: 14px 18px 22px; }
+html.theme-customer .hm-pt-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+html.theme-customer .hm-pt-name h3 { font: 500 16px/20px var(--font-app); color: var(--foreground); overflow-wrap: anywhere; }
+html.theme-customer .hm-pt-meta { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; color: #828181; font: 400 13px/18px var(--font-sub); }
+html.theme-customer .hm-pt-meta span { display: inline-flex; align-items: center; gap: 6px; }
+html.theme-customer .hm-pt-desc { margin-top: 6px; font: 400 11px/14px var(--font-sub); color: #828181; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+html.theme-customer .hm-pt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; align-self: center; height: 36px; margin-top: auto; padding: 0 24px; border: 0; border-radius: 18px; background: var(--brand-primary); color: #fff; font: 500 13px var(--font-sub); cursor: pointer; }
+html.theme-customer .hm-pt-btn:hover { background: var(--brand-primary-hover); }
+html.theme-customer .hm-pt-btn .hm-ico { color: #fff; }
+html.theme-customer .hm-pt-desc + .hm-pt-btn, html.theme-customer .hm-pt-meta + .hm-pt-btn { margin-top: 16px; }
+
+/* She Agent picks */
+html.theme-customer .hm-picks { background: #fff; padding: 80px 0 80px; }
+html.theme-customer .hm-picks-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 30px; }
+html.theme-customer .hm-eyebrow { margin-bottom: 12px; font: 500 16px/20px var(--font-app); color: var(--foreground); }
+html.theme-customer .hm-picks-title { max-width: 1100px; }
+html.theme-customer .hm-sub { margin-top: 8px; font: 400 14px/20px var(--font-sub); color: #5F5F5F; }
+html.theme-customer .hm-picks-act { display: flex; align-items: center; gap: 14px; flex: none; }
+html.theme-customer .hm-agent { display: inline-flex; align-items: center; gap: 8px; height: 37px; padding: 0 22px; border: 0; border-radius: 19px; background: #2F8F5B; color: #fff; font: 500 13px var(--font-sub); cursor: pointer; }
+html.theme-customer .hm-agent .hm-ico { color: #fff; }
+html.theme-customer .hm-hide { border: 0; background: transparent; color: #828181; font: 500 13px var(--font-sub); cursor: pointer; }
+html.theme-customer .hm-pt-grid { display: grid; grid-template-columns: repeat(5, 250px); justify-content: space-between; row-gap: 32px; }
+
+/* Fresh Fruits & Vegetables */
+html.theme-customer .hm-prow { background: var(--band-grey); padding: 78px 0 79px; }
+html.theme-customer .hm-pt-scroll { display: flex; gap: 58px; margin-top: 30px; margin-inline: -24px; padding: 0 24px 4px; overflow-x: auto; scrollbar-width: none; }
+html.theme-customer .hm-pt-scroll::-webkit-scrollbar { display: none; }
+
+/* Grocery & Kitchen */
+html.theme-customer .hm-gro { background: #fff; padding: 78px 0 80px; }
+html.theme-customer .hm-gro-grid { display: grid; grid-template-columns: repeat(4, 300px); justify-content: space-between; gap: 57px 24px; margin-top: 30px; }
+html.theme-customer .hm-gro-tile { display: flex; flex-direction: column; align-items: center; gap: 20px; width: 300px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+html.theme-customer .hm-gro-tile img { width: 300px; height: 320px; border-radius: 16px; object-fit: cover; }
+html.theme-customer .hm-gro-tile span { font: 600 16px/20px var(--font-app); color: var(--foreground); text-align: center; }
+
+/* Popular Today */
+html.theme-customer .hm-pop { background: var(--band-cream); padding: 63px 0 80px; }
+html.theme-customer .hm-pop-grid { display: grid; grid-template-columns: repeat(4, 346px); justify-content: space-between; gap: 36px 24px; margin-top: 30px; }
+html.theme-customer .hm-pt-popular { width: 346px; }
+html.theme-customer .hm-pt-popular .hm-pt-img { height: 182px; }
+html.theme-customer .hm-pt-popular .hm-pt-body { padding: 16px 20px 20px; }
+html.theme-customer .hm-pt-popular .hm-pt-name h3 { font-size: 18px; line-height: 24px; }
+html.theme-customer .hm-pt-nut { font-weight: 600; }
+html.theme-customer .hm-pt-line { margin-top: 8px; font: 400 11px/14px var(--font-sub); color: #828181; }
+html.theme-customer .hm-pt-rate { display: flex; align-items: center; gap: 4px; margin-top: 8px; font: 500 11px var(--font-sub); color: #5F5F5F; }
+html.theme-customer .hm-pt-rate b { color: #F5B63F; }
+html.theme-customer .hm-pt-rate i { color: #828181; font-style: normal; }
+html.theme-customer .hm-pt-price { margin-top: 14px; font: 500 22px/28px var(--font-app); color: var(--foreground); }
+html.theme-customer .hm-pt-popular .hm-pt-btn { align-self: flex-start; margin-top: 16px; }
+
+html.theme-customer .hm-extra { padding-block: 40px; }
+
+@media (max-width: 1100px) {
+  html.theme-customer .hm-pt-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px; }
+  html.theme-customer .hm-pt-grid .hm-pt { width: auto; }
+  html.theme-customer .hm-gro-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 32px 20px; }
+  html.theme-customer .hm-gro-tile, html.theme-customer .hm-gro-tile img { width: 100%; }
+  html.theme-customer .hm-gro-tile img { height: auto; aspect-ratio: 15 / 16; }
+  html.theme-customer .hm-pop-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 24px; }
+  html.theme-customer .hm-pt-popular { width: auto; }
+  html.theme-customer .hm-picks-head { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 767px) {
+  html.theme-customer .hm-picks, html.theme-customer .hm-prow, html.theme-customer .hm-gro, html.theme-customer .hm-pop { padding: 40px 0 44px; }
+  html.theme-customer .hm-pt-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  html.theme-customer .hm-pt-scroll { gap: 14px; margin-inline: -16px; padding-inline: 16px; }
+  html.theme-customer .hm-pt-scroll .hm-pt { width: 200px; }
+  html.theme-customer .hm-pt-img { height: 120px; }
+  html.theme-customer .hm-gro-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
+  html.theme-customer .hm-pop-grid { grid-template-columns: 1fr; }
+  html.theme-customer .hm-eyebrow { font-size: 14px; }
 }

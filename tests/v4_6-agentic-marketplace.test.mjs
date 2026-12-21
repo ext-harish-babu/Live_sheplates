@@ -14,7 +14,7 @@ test("customer marketplace is clean, searchable and recommendation-first", () =>
   assert.match(app, /Max calories \/ pack/);
   assert.match(app, /Min protein/);
   assert.match(app, /My quotations/);
-  assert.match(app, /Ask She Agent to refine/);
+  assert.match(fs.readFileSync("components/customer-v2/home-sections.tsx", "utf8"), /Ask to She Agent/); // the design's wording for the picks button
   assert.match(app, /recommendationPopupEnabled/);
 });
 

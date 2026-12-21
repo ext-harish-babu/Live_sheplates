@@ -137,6 +137,7 @@ import {
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
 import { CategoryGrid, CategoryTiles, FoodDropsTab, MapsTab, SchedulesTab, VendorRow } from "@/components/customer-v2/discover";
+import { AgentPicks, GroceryTiles, PopularToday, ProductRow, type TileData } from "@/components/customer-v2/home-sections";
 import { MarketBanner, ResultsToggle, SubCategoryChips, VendorResultList, type VendorResult } from "@/components/customer-v2/market-vendors";
 import { matchesSub, realVendorRating, subCategoriesOf } from "@/lib/market-vendors";
 import { StoriesTab } from "@/components/customer-v2/stories";
@@ -3873,6 +3874,31 @@ function Marketplace({
           : diagnostics.vendors_in_radius === 0 ? "The vendor pin is outside its saved service radius from your delivery pin."
             : "A product exists but did not pass every marketplace eligibility rule. Refresh after the vendor updates it.";
 
+  const compactCount = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+  /** Everything a Home card needs, from the same data the marketplace rows use. */
+  const tileOf = (product: Product): TileData => {
+    const vendor = state.vendors.find((v) => v.id === product.vendorId);
+    const distance = product.liveDistanceKm ?? (vendor ? distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude) : null);
+    const fulfilmentLabel = vendor ? (vendor.delivery && vendor.pickup ? "Delivery & pickup" : vendor.pickup ? "Pickup only" : "Delivery only") : "";
+    const isWishlisted = state.wishlist.some((w) => w.customerEmail === session.email && w.productId === product.id);
+    const rating = productRating(product.id, state.reviews);
+    const pending = product.nutritionStatus === "Pending review" || product.calories <= 0;
+    return {
+      id: product.id,
+      name: product.name,
+      media: product.imageUrl ? <img src={product.imageUrl} alt={product.name} loading="lazy" /> : <div className="hm-pt-glyph" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-9" /></div>,
+      mark: <FoodTypeMark type={product.foodType} hideLabel />,
+      price: `₹ ${finalPrice(product, state).toFixed(2)}`,
+      nutrition: pending ? "Nutrition pending" : `${product.calories} kcal . ${product.protein} g protein`,
+      description: product.description?.trim() || undefined,
+      distance: distance != null ? `${distance.toFixed(1)} km` : undefined,
+      vendorLine: vendor ? `${vendor.businessName} · ${product.baseUnit} · ${fulfilmentLabel}` : undefined,
+      rating: rating ? { average: rating.average.toFixed(1), count: compactCount(rating.count) } : null,
+      wishlisted: isWishlisted,
+      onWish: () => setState((st) => ({ ...st, wishlist: isWishlisted ? st.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...st.wishlist] })),
+      onSchedule: () => openProduct(product),
+    };
+  };
   const renderRow = (product: Product) => {
     const vendor = state.vendors.find((v) => v.id === product.vendorId)!;
     const distance = product.liveDistanceKm ?? distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude);
@@ -4028,6 +4054,10 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<HomeHeroDefault onCta={() => navigate("Search")} />} />
     <VendorRow title="Nearby Business" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <CategoryTiles selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
+    {showAiPicks && state.merchandising.recommendationPopupEnabled && aiPicks.length > 0 && <AgentPicks tiles={aiPicks.slice(0, 5).map(tileOf)} intro="These are grounded in currently serviceable products. She Agent can refine by budget, calories, protein, diet, schedule or anything you ask naturally." onAsk={openAgent} onHide={() => setShowAiPicks(false)} />}
+    <ProductRow title="Fresh Fruits & Vegetables" tiles={serviceable.filter((product) => groupMatches("Vegetables & Fruits", product.category)).slice(0, 10).map(tileOf)} onSeeAll={() => { setCategory("Vegetables & Fruits"); setSubPick({ category: "Vegetables & Fruits", sub: "All" }); navigate("Search"); }} />
+    <GroceryTiles onOpen={(q) => { setQuery(q); navigate("Search"); }} />
+    <PopularToday tiles={visible.slice(0, 6).map(tileOf)} onSeeAll={() => navigate("Search")} />
     {(() => {
       const homeChefs = popularVendors.filter((v) => v.category === "Home food");
       const allMenuCells = state.weeklyMenus || [];
@@ -4076,20 +4106,15 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
       );
     })()}
 
+    <div className="hm-in hm-extra">
       <TasteOnboardingBanner state={state} setState={setState} session={session} />
 
-      {showAiPicks && state.merchandising.recommendationPopupEnabled && aiPicks.length > 0 && <section className="sp-ai-card relative overflow-hidden rounded-[30px] p-5 sm:p-6">
-        <button onClick={() => setShowAiPicks(false)} className="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-stone-100" aria-label="Close recommendations"><X className="size-4" /></button>
-        <div className="pr-12"><div className="flex items-center gap-2 text-xs font-black uppercase tracking-[.16em] text-[#155F65]"><Sparkles className="size-4" />She Agent · for you {aiPicksLoading && <RefreshCcw className="size-3 animate-spin" />}</div><h2 className="mt-2 text-lg font-black tracking-[-.02em]">A few useful picks, based on your marketplace and preferences.</h2><p className="mt-1 max-w-3xl text-sm text-stone-500">{aiPickMessage || "These are grounded in currently serviceable products. She Agent can refine by budget, calories, protein, diet, schedule or anything you ask naturally."}</p></div>
-        <div className="mt-5 flex snap-x gap-3 overflow-x-auto pb-2 hide-scrollbar md:grid md:grid-cols-3">{aiPicks.map((product) => <button key={product.id} onClick={() => openProduct(product)} className="surface-card-muted min-w-[82%] snap-start flex items-center gap-3 rounded-[22px] p-3 text-left transition hover:-translate-y-0.5 hover:bg-white hover:shadow-md md:min-w-0"><div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-2xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="truncate font-black"><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</div><div className="mt-1 text-xs text-stone-500">{money(finalPrice(product, state))} · {product.nutritionStatus === "Pending review" || product.calories <= 0 ? "nutrition pending" : `${product.calories} kcal · ${product.protein}g protein`}</div></div><ArrowRight className="size-4 text-stone-400" /></button>)}</div>
-        <div className="mt-4 flex flex-wrap gap-2"><Button onClick={openAgent} className="rounded-xl bg-[#155F65]"><Sparkles />Ask She Agent to refine</Button><Button onClick={() => { const b = profile.agentMemory?.lastBudget || 300; setDraftMaxPrice(b); setMaxPrice(b); setFiltersOpen(true); }} variant="outline" className="rounded-xl">Use my usual budget</Button></div>
-      </section>}
       {!showAiPicks && <div className="flex justify-end"><button onClick={() => setShowAiPicks(true)} className="soft-chip"><Sparkles className="size-3.5" />Show AI picks</button></div>}
 
       {featured.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[#155F65]">Featured today</p><h2 className="mt-1 text-lg font-black">Picked by Sheplates</h2></div></div><div className="mt-4 flex gap-3 overflow-x-auto pb-2 hide-scrollbar">{featured.map((product) => <button key={product.id} onClick={() => openProduct(product)} className="surface-card min-w-60 rounded-3xl p-3 text-left"><div className="flex items-center gap-3"><div className="grid size-14 place-items-center overflow-hidden rounded-2xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div><div className="font-black">{product.name}</div><div className="text-xs text-stone-500">{money(finalPrice(product, state))}</div></div></div></button>)}</div></section>}
 
 
-      {visible.length > 0 && <section><div className="flex items-end justify-between"><h2 className="text-lg font-semibold">Popular today</h2><button type="button" onClick={() => navigate("Search")} className="text-sm font-semibold text-[#155F65]">See all</button></div><div className="k-plist mt-3">{visible.slice(0, 6).map(renderRow)}</div></section>}
+    </div>
     </div>}
 
     <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} initialStartDate={deliveryDate} onCreated={() => navigate("Cart")} />
