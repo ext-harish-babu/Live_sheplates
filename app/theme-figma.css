@@ -260,8 +260,8 @@ html.theme-customer .hm-gro-tile span { font: 600 16px/20px var(--font-app); col
 
 /* Popular Today */
 html.theme-customer .hm-pop { background: var(--band-cream); padding: 63px 0 80px; }
-html.theme-customer .hm-pop-grid { display: grid; grid-template-columns: repeat(4, 346px); justify-content: space-between; gap: 36px 24px; margin-top: 30px; }
-html.theme-customer .hm-pt-popular { width: 346px; }
+html.theme-customer .hm-pop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 346px)); justify-content: space-between; gap: 36px 24px; margin-top: 30px; }
+html.theme-customer .hm-pt-popular { width: 100%; }
 html.theme-customer .hm-pt-popular .hm-pt-img { height: 182px; }
 html.theme-customer .hm-pt-popular .hm-pt-body { padding: 16px 20px 20px; }
 html.theme-customer .hm-pt-popular .hm-pt-name h3 { font-size: 18px; line-height: 24px; }
