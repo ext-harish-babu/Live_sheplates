@@ -985,7 +985,8 @@ html.theme-customer .ct-secure-ico { width: 14px; height: 14px; }
   html.theme-customer .pf-head { position: relative; flex-direction: row !important; align-items: flex-start !important; text-align: left !important; gap: 36px !important; padding-top: 0; }
   html.theme-customer .pf-av { flex: none; margin-top: -76px; padding: 8px; border-radius: 50%; background: #FFF9F1; }
   html.theme-customer .pf-av > span { width: 200px !important; height: 200px !important; font-size: 64px !important; box-shadow: none !important; }
-  html.theme-customer .pf-head h1 { font: 500 44px/52px var(--font-app); color: #202923; }
+  html.theme-customer .sp-customer-main[data-page="Wishlist"] h1 { color: #202923; }
+html.theme-customer .pf-head h1 { font: 500 44px/52px var(--font-app); color: #202923; }
   html.theme-customer .pf-contact { display: flex; gap: 24px; margin-top: 6px; font: 400 18px var(--font-sub) !important; color: #3C4540 !important; }
   html.theme-customer .pf-head .text-xs { display: none; }
   html.theme-customer .pf-stats { display: flex !important; gap: 14px !important; margin-top: 8px !important; padding-left: 280px !important; }
@@ -1018,4 +1019,23 @@ html.theme-customer .pf2-head h3 { font: 500 22px/28px var(--font-app); color: #
 html.theme-customer .pf2-head p { margin: 4px 0 12px; font: 400 12px var(--font-sub); color: #828181; }
 html.theme-customer .pf2 .sp-field > span { font: 500 12px var(--font-sub); letter-spacing: 0; text-transform: none; color: #202923; }
 html.theme-customer .pf2 input, html.theme-customer .pf2 textarea, html.theme-customer .pf2 [data-slot="select-trigger"] { border-radius: 10px !important; border: 1px solid #D8D8D8 !important; background: #fff !important; box-shadow: none !important; font: 400 13px var(--font-sub); }
-html.theme-customer .pf2 button[aria-pressed="true"], html.theme-customer .pf2 button.bg-\[\#155F65\] { background: #3C9664 !important; color: #fff !important; border-color: #3C9664 !important; }
+html.theme-customer .pf2 button.bg-\[\#EAF4F2\] { background: #3C9664 !important; color: #fff !important; border-color: #3C9664 !important; border-radius: 6px !important; }
+html.theme-customer .pf2 button.bg-white, html.theme-customer .pf2 button.bg-stone-100 { border-radius: 6px !important; background: #E8E8E8 !important; border-color: transparent !important; }
+html.theme-customer .pf2 button.bg-\[\#155F65\] { background: var(--brand-primary) !important; }
+
+/* ---- Ticket center ---- */
+html.theme-customer .tk-page { display: block; }
+html.theme-customer .tk-page > * + * { margin-top: 24px; }
+html.theme-customer .tk-new { height: 52px; padding: 0 40px; border-radius: 26px; background: var(--brand-primary); color: #fff; font: 500 16px var(--font-sub); }
+html.theme-customer .tk-main, html.theme-customer .tk-form { border-radius: 16px !important; background: #fff; padding: 28px !important; box-shadow: none; }
+html.theme-customer .tk-fhead h3 { font: 500 22px/28px var(--font-app); color: #202923; }
+html.theme-customer .tk-fhead p { margin: 4px 0 8px; font: 400 12px var(--font-sub); color: #828181; }
+html.theme-customer .tk-main .surface-card:has(.lucide-ticket-check), html.theme-customer .tk-main > div:has(> .grid) { border: 0; box-shadow: none; background: transparent; }
+html.theme-customer .tk-talk { margin-top: 28px; padding-top: 24px; border-top: 1px solid #E8E8E8; }
+html.theme-customer .tk-talk h3 { font: 500 20px var(--font-app); color: #202923; }
+html.theme-customer .tk-talk p { margin: 4px 0 16px; font: 400 12px var(--font-sub); color: #828181; }
+html.theme-customer .tk-ways { display: flex; flex-wrap: wrap; gap: 14px; }
+html.theme-customer .tk-ways a { display: flex; align-items: center; gap: 12px; min-width: 230px; padding: 12px 18px; border: 1px solid #202923; border-radius: 8px; background: #F1F1F1; }
+html.theme-customer .tk-ways i { display: block; font: 600 11px var(--font-sub); font-style: normal; color: #202923; }
+html.theme-customer .tk-ways b { display: block; font: 500 15px var(--font-sub); color: #202923; }
+html.theme-customer .tk-form button[type="button"], html.theme-customer .tk-form > button { border-radius: 26px !important; height: 48px; background: var(--brand-primary) !important; }

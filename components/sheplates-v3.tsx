@@ -9016,6 +9016,7 @@ function unreadCountForTicket(ticket: Ticket, session: DemoSession): number {
 }
 
 function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; vendor?: Vendor; mode?: "manage" | "oversight" }) {
+  const isCustomerView = session.role === "customer";
   const visible = session.role === "operations" || session.role === "admin" ? state.tickets : state.tickets.filter((x) => x.creatorEmail === session.email || (vendor && x.vendorId === vendor.id));
   const [subject, setSubject] = useState(""), [description, setDescription] = useState(""), [category, setCategory] = useState("Order"), [communicationMethod, setCommunicationMethod] = useState<CommunicationMethod>("standard"), [file, setFile] = useState<File | null>(null), [fileDataUrl, setFileDataUrl] = useState(""), [readingFile, setReadingFile] = useState(false), [savingTicket, setSavingTicket] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -9391,16 +9392,18 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
   );
 
   return (
-    <div className="space-y-6">
+    <div className={`space-y-6 ${isCustomerView ? "tk-page" : ""}`}>
       <Heading
-        eyebrow="SUPPORT"
-        title="Ticket centre"
+        eyebrow={isCustomerView ? "SHEPLATES SUPPORT" : "SUPPORT"}
+        title={isCustomerView ? "Ticket center" : "Ticket centre"}
         body={
+          isCustomerView ? "Get help with an order, payment, or delivery. Create a support ticket and keep track of it here." :
           mode === "oversight"
             ? "Operations owns day-to-day ticket triage and resolution for customers and vendors. Admin and Operations can open any ticket, inspect attached PDFs, and record resolution remarks visible to the creator."
             : "Raise and track account, order, catalogue, payment or delivery issues raised by customers and vendors. She Agent can create a ticket in the same role scope."
         }
       />
+      {isCustomerView && <button type="button" className="tk-new" onClick={() => document.getElementById("tk-form")?.scrollIntoView({ behavior: "smooth", block: "center" })}>New Ticket</button>}
       {mode === "oversight" && (
         <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
           <b>{open}</b> ticket(s) currently open across the platform. Click any ticket to open its full details, view attached PDF documents, and resolve with remarks.
@@ -9445,7 +9448,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
       <div className={mode === "oversight" ? "" : "grid gap-5 xl:grid-cols-[1fr_380px]"}>
         {mode !== "oversight" && (
           <aside className="space-y-4 xl:order-2">
-            <div className="rounded-3xl bg-[#155F65] p-5 text-white">
+            {!isCustomerView && <div className="rounded-3xl bg-[#155F65] p-5 text-white">
               <h3 className="text-xl font-bold">We are here every day</h3>
               <p className="mt-1 text-xs font-medium">Monday to Sunday, 9:30 AM to 7:00 PM</p>
               <div className="mt-3 space-y-2 text-sm font-semibold">
@@ -9453,8 +9456,9 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 <div className="flex items-center gap-2"><MessageCircle className="size-5" />WhatsApp 9600037836</div>
                 <div className="flex items-center gap-2"><Send className="size-5" />support@sheplates.com</div>
               </div>
-            </div>
-            <div className="surface-card space-y-3 rounded-[28px] p-5">
+            </div>}
+            <div id="tk-form" className="surface-card tk-form space-y-3 rounded-[28px] p-5">
+              {isCustomerView && <div className="tk-fhead"><h3>Create a ticket</h3><p>Tell us what you need help with.</p></div>}
               <Field label="Category">
                 <Select value={category} onValueChange={setCategory}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -9504,7 +9508,8 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
             </div>
           </aside>
         )}
-        <div className="space-y-3">
+        <div className={isCustomerView ? "tk-main surface-card space-y-3" : "space-y-3"}>
+          {isCustomerView && <div className="tk-fhead"><h3>Your tickets</h3><p>View the support requests you&apos;ve created here.</p></div>}
           {filteredTickets.length ? (
             filteredTickets.map((ticket) => {
               const isChatEnabled = ticket.communicationMethod === "chat";
@@ -9642,6 +9647,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 : ticketFilter === "all" ? "New support requests will appear here." : "Choose another dashboard card or view all tickets."}
             />
           )}
+          {isCustomerView && <div className="tk-talk"><h3>Talk to our team</h3><p>Every day, 9:30 AM-7:00 PM</p><div className="tk-ways"><a href="tel:+919600037836"><PhoneCall className="size-5" /><span><i>Call us</i><b>96000 37836</b></span></a><a href="https://wa.me/919600037836" target="_blank" rel="noreferrer"><MessageCircle className="size-5" /><span><i>Whatsapp</i><b>96000 37836</b></span></a><a href="mailto:support@sheplates.com"><Send className="size-5" /><span><i>Email Us</i><b>support@sheplates.com</b></span></a></div></div>}
         </div>
       </div>
 
