@@ -220,6 +220,7 @@ html.theme-customer .hm-pt-img > img { width: 100%; height: 100%; object-fit: co
 html.theme-customer .hm-pt-glyph { display: grid; place-items: center; width: 100%; height: 100%; }
 html.theme-customer .hm-pt-heart { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); cursor: pointer; }
 html.theme-customer .hm-pt-heart.on { color: #E5484D; }
+html.theme-customer .hm-pt-heart svg { fill: none; stroke: currentColor; }
 html.theme-customer .hm-pt-heart.on svg { fill: currentColor; }
 html.theme-customer .hm-pt-body { display: flex; flex: 1; flex-direction: column; padding: 14px 18px 22px; }
 html.theme-customer .hm-pt-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
