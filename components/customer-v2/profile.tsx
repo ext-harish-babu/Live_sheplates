@@ -11,10 +11,11 @@ import { VendorQrCode } from "@/components/vendor-qr-code";
 import { toast } from "sonner";
 import { FoodTypeMark } from "@/components/food-type-mark";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { canCreateFoodDrop } from "@/lib/plans";
-import { claimedPercent, discountPercent, dropDisplayStatus, foodDropSchedule, formatCountdown, type FoodDrop } from "@/lib/food-drops";
+import { calculateBillingSummary } from "@/lib/billing";
+import { discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
 import type { Product, V3State } from "@/components/sheplates-v3";
-import { WeeklyMenuTab, type PlanPreset } from "@/components/weekly-menu";
+import { StoreMenuFilterBar, WeeklyMenuTab, type PlanPreset } from "@/components/weekly-menu";
+import { filterStoreProducts, getAvailableStoreMenuFilters } from "@/lib/store-menu-filters";
 import { plansOffered } from "@/lib/weekly-menu";
 import type { SocialApi } from "@/lib/social";
 import { Avatar, EmptyState, PhotoTile, SegTabs, Stars, money, priceOf, shortArea, useTicker, vendorPhoto, vendorRating } from "./kit";
@@ -137,25 +138,58 @@ function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, i
   </div>;
 }
 
-function VendorDropRow({ drop, onClaim }: { drop: FoodDrop; onClaim: (d: FoodDrop, q: number) => Promise<void> }) {
-  const now = useTicker(); const [busy, setBusy] = useState(false);
+function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; product?: Product; vendor: V3State["vendors"][number]; onPreorder: (d: FoodDrop) => void }) {
+  const now = useTicker();
   const currentTime = new Date(now);
   const status = dropDisplayStatus(drop, currentTime);
-  const schedule = foodDropSchedule(drop);
-  return <div className="flex items-center gap-3 rounded-2xl border border-stone-200/70 bg-white p-3"><div className="min-w-0 flex-1"><div className="truncate text-sm font-black">{drop.title}</div><div className="mt-0.5 text-xs font-bold text-stone-500">{status === "live" ? <>LIVE · Closes in {formatCountdown(schedule.endsAt.toISOString(), currentTime)}</> : <>Scheduled — Starts at 6:00 PM</>} · {drop.remainingQuantity} left · {discountPercent(drop)}% off</div><div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-stone-100"><div className="h-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} /></div></div>
-    <div className="text-right"><div className="font-black">{money(drop.dropPrice)}</div><button type="button" aria-label="Claim Food Drop" disabled={busy || status !== "live" || drop.remainingQuantity <= 0} onClick={async () => { setBusy(true); try { await onClaim(drop, 1); } finally { setBusy(false); } }} className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#8FA9AB]"}`}>{busy ? "Claiming…" : status === "live" ? "Claim now" : "Opens at 6 PM"}</button></div></div>;
+  const gst = calculateBillingSummary({
+    items: [{ name: drop.title, price: drop.dropPrice, quantity: 1, category: product?.category }],
+    mode: "self_pickup",
+    gstMode: vendor.gstMode,
+    vendorCategory: vendor.category,
+    vendorPlan: vendor.plan,
+    commissionPercentOverride: vendor.commissionPercent,
+  });
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border border-stone-200/70 bg-white p-3">
+      <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="size-14 shrink-0 rounded-xl" emojiSize={24} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-black">{drop.title}</div>
+        <div className="mt-0.5 text-xs font-bold text-stone-500">
+          {status === "live" ? <>Ends in {formatCountdown(drop.endsAt, currentTime)}</> : <>Upcoming</>} · {drop.remainingQuantity} left · {discountPercent(drop)}% off
+        </div>
+        <div className="mt-0.5 text-[11px] font-semibold text-[#155F65]">
+          {gst.gstAmount > 0 ? `+ ${money(gst.gstAmount)} GST (${gst.gstRate}%)` : "0% GST"}
+        </div>
+      </div>
+      <div className="text-right">
+        <div className="font-black">{money(drop.dropPrice)}</div>
+        {drop.originalPrice > drop.dropPrice && <div className="text-[11px] text-stone-400 line-through">{money(drop.originalPrice)}</div>}
+        <button
+          type="button"
+          aria-label={`Preorder ${drop.title}`}
+          disabled={status !== "live" || drop.remainingQuantity <= 0}
+          onClick={() => onPreorder(drop)}
+          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
+        >
+          {status === "live" ? "Preorder" : "Upcoming"}
+        </button>
+      </div>
+    </div>
+  );
 }
 
-export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, social, profile, onAdd, onPlan, onToggleWishlist, onClaimDrop, onFollowed, shorts = [], onOpenShorts, cartLines = [], onViewCart, tomorrow = "", isGuest = false, onRequireAuth }: {
+export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, social, profile, onAdd, onPlan, onToggleWishlist, onClaimDrop, onPreorderDrop, onFollowed, shorts = [], onOpenShorts, cartLines = [], onViewCart, tomorrow = "", isGuest = false, onRequireAuth }: {
   tomorrow?: string;
   cartLines?: { id: string; name: string; quantity: number; total: number }[]; onViewCart?: () => void; shorts?: FoodShort[]; onOpenShorts?: (list: FoodShort[], index: number) => void;
   vendorId: string | null; onClose: () => void; state: V3State; customerEmail: string; social: SocialApi; profile: Coords;
-  onAdd: (p: Product) => void; onPlan: (p: Product, preset?: PlanPreset) => void; onToggleWishlist: (p: Product) => void; onClaimDrop: (d: FoodDrop, q: number) => Promise<void>; onFollowed?: (vendor: V3State["vendors"][number]) => void;
+  onAdd: (p: Product) => void; onPlan: (p: Product, preset?: PlanPreset) => void; onToggleWishlist: (p: Product) => void; onClaimDrop?: (d: FoodDrop, q: number) => Promise<void>; onPreorderDrop?: (d: FoodDrop) => void; onFollowed?: (vendor: V3State["vendors"][number]) => void;
   isGuest?: boolean;
   onRequireAuth?: (action: { type: string; product?: Product; preset?: PlanPreset; drop?: FoodDrop }) => void;
 }) {
   const [tab, setTab] = useState<VendorTabKey>("Menu");
   const [qrOpen, setQrOpen] = useState(false);
+  const [menuFilterState, setMenuFilterState] = useState<{ vendorId: string; meal: string; pref: string }>({ vendorId: "", meal: "all", pref: "all" });
   const vendor = vendorId ? state.vendors.find((v) => v.id === vendorId) : undefined;
   if (!vendor) return null;
 
@@ -180,13 +214,6 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
     }
     onToggleWishlist(p);
   };
-  const handleClaimDrop = async (d: FoodDrop, q: number) => {
-    if (isGuest || !customerEmail) {
-      onRequireAuth?.({ type: "claim_drop", drop: d });
-      return;
-    }
-    await onClaimDrop(d, q);
-  };
   const handleViewCart = () => {
     if (isGuest || !customerEmail) {
       onRequireAuth?.({ type: "checkout" });
@@ -196,9 +223,26 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   };
 
   const products = state.products.filter((p) => p.vendorId === vendor.id && p.active);
-  const drops = canCreateFoodDrop(vendor.plan).allowed
-    ? state.foodDrops.filter((d) => d.vendorId === vendor.id && ["live", "scheduled"].includes(dropDisplayStatus(d)))
-    : [];
+  const availableFilters = getAvailableStoreMenuFilters(products);
+  const activeMealFilter = menuFilterState.vendorId === vendor.id && availableFilters.mealCategories.includes(menuFilterState.meal) ? menuFilterState.meal : "all";
+  const activePrefFilter = menuFilterState.vendorId === vendor.id && availableFilters.foodPreferences.some((p) => p.value === menuFilterState.pref) ? menuFilterState.pref : "all";
+  const filteredProducts = filterStoreProducts(products, { mealCategory: activeMealFilter, foodPreference: activePrefFilter });
+  const hasActiveMenuFilter = activeMealFilter !== "all" || activePrefFilter !== "all";
+  const selectMealFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: value, pref: activePrefFilter });
+  const selectPrefFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: activeMealFilter, pref: value });
+  const resetMenuFilters = () => setMenuFilterState({ vendorId: vendor.id, meal: "all", pref: "all" });
+  const drops = state.foodDrops.filter((d) => d.vendorId === vendor.id && ["live", "scheduled"].includes(dropDisplayStatus(d)));
+  const handlePreorderDrop = (d: FoodDrop) => {
+    if (isGuest || !customerEmail) {
+      onRequireAuth?.({ type: "claim_drop", drop: d });
+      return;
+    }
+    if (onPreorderDrop) {
+      onPreorderDrop(d);
+    } else if (onClaimDrop) {
+      void onClaimDrop(d, 1);
+    }
+  };
   const productIds = new Set(products.map((p) => p.id)); const reviews = state.reviews.filter((r) => productIds.has(r.productId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor); const following = social.followed.includes(vendor.id);
   const photo = vendorPhoto(state, vendor);
@@ -214,7 +258,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           title="Kitchen QR code"
           aria-label="Scan kitchen QR code"
           data-testid="kitchen-profile-qr-button"
-          className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow hover:bg-[#0e4449] transition cursor-pointer"
+          className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow hover:bg-[#0F4A4F] transition cursor-pointer"
         >
           <QrCode className="size-3.5" />
         </button>
@@ -235,11 +279,55 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"><div className="min-w-0">
         <SegTabs tabs={VENDOR_TABS.filter((t) => (t !== "Shorts" || shorts.length > 0) && (t !== "Weekly menu" || plansOffered(state.weeklyMenus || [], vendor.id).length > 0)) as readonly VendorTabKey[]} value={tab} onChange={setTab} className="mt-4" />
         <div className="mt-4 space-y-2.5">
-          {tab === "Menu" && (products.length ? <><h3 className="text-sm font-black">Today&apos;s Menu ({products.length})</h3>{products.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}</> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
+          {tab === "Menu" && (products.length ? <div className="space-y-3">
+            <StoreMenuFilterBar
+              mealCategories={availableFilters.mealCategories}
+              foodPreferences={availableFilters.foodPreferences}
+              selectedMeal={activeMealFilter}
+              selectedPref={activePrefFilter}
+              onSelectMeal={selectMealFilter}
+              onSelectPref={selectPrefFilter}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-black">Today&apos;s Menu ({filteredProducts.length}{hasActiveMenuFilter ? ` of ${products.length}` : ""})</h3>
+              {hasActiveMenuFilter && <button type="button" onClick={resetMenuFilters} className="text-xs font-bold text-[#155F65] hover:underline">Reset filters</button>}
+            </div>
+            {filteredProducts.length ? (
+              <div className="space-y-2.5">
+                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
+                <p className="text-sm font-bold text-stone-700">No items match the selected filters</p>
+                <p className="text-xs text-stone-500">Try a different meal category or food preference.</p>
+                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset filters</button>
+              </div>
+            )}
+          </div> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
           {tab === "Weekly menu" && <WeeklyMenuTab vendor={vendor} state={state} tomorrow={tomorrow} onPlan={handlePlan} />}
           {tab === "New Products" && (products.length ? products.slice(0, 4).map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} isNew />) : <EmptyState emoji="✨" title="No new products" body="Newly added items appear here first." />)}
-          {tab === "Schedule" && (products.length ? <><p className="text-xs font-bold text-stone-500">Pick any item and set how often you want it — daily, weekly or on custom days.</p>{products.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}</> : <EmptyState emoji="🔁" title="No scheduled items" body="Items you can schedule appear here." />)}
-          {tab === "Food Drops" && (drops.length ? drops.map((d) => <VendorDropRow key={d.id} drop={d} onClaim={handleClaimDrop} />) : <EmptyState emoji="⚡" title="No drops scheduled" body="Follow this vendor to hear first when they post surplus or a limited batch." />)}
+          {tab === "Schedule" && (products.length ? <div className="space-y-3">
+            <p className="text-xs font-bold text-stone-500">Pick any item and set how often you want it — daily, weekly or on custom days.</p>
+            <StoreMenuFilterBar
+              mealCategories={availableFilters.mealCategories}
+              foodPreferences={availableFilters.foodPreferences}
+              selectedMeal={activeMealFilter}
+              selectedPref={activePrefFilter}
+              onSelectMeal={selectMealFilter}
+              onSelectPref={selectPrefFilter}
+            />
+            {filteredProducts.length ? (
+              <div className="space-y-2.5">
+                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
+                <p className="text-sm font-bold text-stone-700">No items match the selected filters</p>
+                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset filters</button>
+              </div>
+            )}
+          </div> : <EmptyState emoji="🔁" title="No scheduled items" body="Items you can schedule appear here." />)}
+          {tab === "Food Drops" && (drops.length ? drops.map((d) => <VendorDropRow key={d.id} drop={d} product={products.find((p) => p.id === d.productId)} vendor={vendor} onPreorder={handlePreorderDrop} />) : <EmptyState emoji="⚡" title="No discounted offers" body="Follow this vendor to see their discounted Food Drop offers here." />)}
           {tab === "About" && (
             <div className="space-y-4 rounded-3xl border border-stone-200/70 bg-[#FBFDFD] p-5 sm:p-6 text-sm">
               <h3 className="text-base font-black text-[#202827]">About {vendor.businessName}</h3>

@@ -17,18 +17,22 @@ const money2 = (n: number) => Math.round(n * 100) / 100;
 export async function priceSchedule(admin: SupabaseClient, input: {
   customerId: string; vendorId: string; menuItem: { id: string; name: string; vendor_base_price: number }; quantity: number; fulfilmentMode: string; dates: string[];
   coords?: { latitude?: unknown; longitude?: unknown };
+  overrideUnitPrice?: number;
 }): Promise<SchedulePrice> {
   const base = Math.max(0, Number(input.menuItem.vendor_base_price || 0));
   const quantity = Math.max(0.001, Number(input.quantity || 1));
   const markup = await admin.from("vendor_item_markups").select("markup_percent").eq("menu_item_id", input.menuItem.id).maybeSingle();
   const markupPercent = Math.max(0, Number((markup.data as { markup_percent?: number } | null)?.markup_percent || 0));
-  const plan = await loadPlanContext(admin, input.vendorId, input.menuItem.name, base);
+  const plan = input.overrideUnitPrice != null ? null : await loadPlanContext(admin, input.vendorId, input.menuItem.name, base);
   const lines: { date: string; label: string | null; baseUnit: number; customerUnit: number }[] = [];
   let skipped: string[] = [];
   if (plan) {
     const priced = priceDeliveries(input.dates, plan, input.menuItem.name, markupPercent);
     skipped = priced.skipped;
     for (const d of priced.days) lines.push({ date: d.date, label: d.label, baseUnit: d.baseUnit, customerUnit: d.customerUnit });
+  } else if (input.overrideUnitPrice != null && Number.isFinite(input.overrideUnitPrice) && input.overrideUnitPrice >= 0) {
+    const unit = money2(input.overrideUnitPrice);
+    for (const date of input.dates) lines.push({ date, label: null, baseUnit: unit, customerUnit: unit });
   } else {
     for (const date of input.dates) lines.push({ date, label: null, baseUnit: base, customerUnit: withMarkup(base, markupPercent) });
   }

@@ -4,10 +4,10 @@ import { insertOrderWithBilling, priceExistingSchedule } from "@/lib/schedule-bi
 import { generateOrderVerificationCode, hashOrderVerificationCode, encryptOrderVerificationCode, orderCodeSecret } from "@/lib/order-verification";
 
 /**
- * Confirms a paid order: marks the payment paid, confirms the order, starts its schedule (creating the remaining delivery
- * orders) and notifies the vendor and the customer. It is used by the Razorpay webhook, so an order is confirmed even if the
- * customer closed the page before the browser could report the payment. It is idempotent: calling it again for an order that
- * is already paid does nothing, and it never creates a second delivery order for the same date.
+ * Records a paid order and leaves vendor acceptance pending, starts its schedule (creating the remaining delivery orders),
+ * and notifies the vendor and customer. It is used by the Razorpay webhook, so payment is recorded even if the customer
+ * closes the page before the browser can report it. It is idempotent: calling it again for an order that is already paid
+ * does nothing, and it never creates a second delivery order for the same date.
  */
 function orderNumber() { return `SP-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`; }
 function addDays(dateISO: string, days: number) { const date = new Date(`${dateISO}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
@@ -50,7 +50,7 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
   const orderId = String(order.id);
   const secret = orderCodeSecret();
   const isThirdParty = String(order.fulfilment_mode || "").toLowerCase().includes("third_party");
-  let orderUpdatePayload: Record<string, unknown> = { status: "confirmed", updated_at: new Date().toISOString() };
+  let orderUpdatePayload: Record<string, unknown> = { status: "awarded", updated_at: new Date().toISOString() };
   if (!isThirdParty && secret) {
     try {
       const code = generateOrderVerificationCode();
@@ -70,7 +70,7 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
   let orderUpdate = await admin.from("orders").update(orderUpdatePayload).eq("id", orderId);
   if (orderUpdate.error && /verification_code/i.test(orderUpdate.error.message || "")) {
     // If migration columns are missing on remote db, fallback without columns
-    orderUpdate = await admin.from("orders").update({ status: "confirmed", updated_at: new Date().toISOString() }).eq("id", orderId);
+    orderUpdate = await admin.from("orders").update({ status: "awarded", updated_at: new Date().toISOString() }).eq("id", orderId);
   }
   if (orderUpdate.error) throw orderUpdate.error;
 
@@ -110,8 +110,8 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
   const vendor = await admin.from("vendors").select("owner_id,name").eq("id", String(order.vendor_id)).maybeSingle();
   const vendorRow = vendor.data as { owner_id?: string; name?: string } | null;
   const owner = vendorRow?.owner_id;
-  if (owner) await admin.from("notifications").insert({ recipient_id: owner, kind: "new_order", title: "New paid order", body: `${order.order_number} is confirmed for ${order.scheduled_date}.`, entity_type: "order", entity_id: orderId });
-  await admin.from("notifications").insert({ recipient_id: payment.customer_id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is confirmed and sent to the vendor.`, entity_type: "order", entity_id: orderId });
+  if (owner) await admin.from("notifications").insert({ recipient_id: owner, kind: "new_order", title: "New paid order", body: `${order.order_number} is paid and waiting for your acceptance for ${order.scheduled_date}.`, entity_type: "order", entity_id: orderId });
+  await admin.from("notifications").insert({ recipient_id: payment.customer_id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is paid and waiting for vendor acceptance.`, entity_type: "order", entity_id: orderId });
   await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", payment.customer_id).eq("template_key", "payment_reminder").contains("payload", { orderId }).eq("status", "queued");
   await sendOrderEmails(admin, { order, orderId, customerId: payment.customer_id, ownerId: owner, vendorName: vendorRow?.name });
   return { ok: true, alreadyPaid: false, orderId };
@@ -127,7 +127,7 @@ async function sendOrderEmails(admin: SupabaseClient, input: { order: Record<str
     const subtotal = items.reduce((sum, i) => sum + Number(i.customer_price || 0) * Number(i.quantity || 1), 0);
     const base = process.env.NEXT_PUBLIC_APP_URL || "https://app.sheplates.com";
     const common = { orderNumber: order.order_number, date: order.scheduled_date, slot: order.scheduled_slot, mode: order.fulfilment_mode };
-    if (customerEmail) await enqueueEmail(admin, { to: customerEmail, template: "order_confirmed", dedupeKey: `order_confirmed:${orderId}`, data: { ...common, customerName: (profile.data as { full_name?: string } | null)?.full_name, vendorName: input.vendorName, items: items.map((i) => ({ name: i.product_name, quantity: i.quantity, price: i.customer_price })), subtotal, deliveryFee: order.delivery_fee, gstAmount: order.tax_amount, total: order.customer_total, link: `${base}/customer/orders` } });
+    if (customerEmail) await enqueueEmail(admin, { to: customerEmail, template: "order_confirmed", dedupeKey: `order_confirmed:${orderId}`, data: { ...common, awaitingVendorAcceptance: true, customerName: (profile.data as { full_name?: string } | null)?.full_name, vendorName: input.vendorName, items: items.map((i) => ({ name: i.product_name, quantity: i.quantity, price: i.customer_price })), subtotal, deliveryFee: order.delivery_fee, gstAmount: order.tax_amount, total: order.customer_total, link: `${base}/customer/orders` } });
     if (vendorEmail) await enqueueEmail(admin, { to: vendorEmail, template: "vendor_new_order", dedupeKey: `vendor_new_order:${orderId}`, data: { ...common, subtotal, deliveryFee: order.delivery_fee, link: `${base}/vendor/orders` } });
   } catch (error) { console.error("order email skipped", (error as Error).message); }
 }

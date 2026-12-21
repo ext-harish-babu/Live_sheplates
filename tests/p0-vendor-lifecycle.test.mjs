@@ -141,3 +141,24 @@ test("P0 listing creation uploads a validated shop image and stores its public U
   assert.match(api, /p_logo_url: logoUrl/);
   assert.match(api, /Shop image must be under 10 MB/);
 });
+
+test("P0 listing creation and editing support optional cover image independently of shop image", async () => {
+  const coverMigration = await readFile(
+    new URL("../supabase/migrations/20261209000200_p0_vendor_cover_image.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(management, /label="Cover image \(optional\)"/);
+  assert.match(management, /request\.append\("coverImage", coverImage\)/);
+  assert.match(management, /file=\{coverImage\}/);
+  assert.match(management, /updateVendorImage/);
+  assert.match(management, /URL\.createObjectURL/);
+  assert.match(api, /banner_url/);
+  assert.match(api, /p0-shop-images"\)\.upload\(coverImagePath, coverImage/);
+  assert.match(api, /p_banner_url: bannerUrl/);
+  assert.match(api, /Cover image must be under 10 MB/);
+  assert.match(api, /action === "update_images"/);
+  assert.match(api, /p0_update_vendor_images/);
+  assert.match(coverMigration, /ADD COLUMN IF NOT EXISTS banner_url text/i);
+  assert.match(coverMigration, /p_banner_url text DEFAULT NULL/i);
+  assert.match(coverMigration, /CREATE OR REPLACE FUNCTION public\.p0_update_vendor_images/i);
+});

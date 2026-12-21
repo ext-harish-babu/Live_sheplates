@@ -23,10 +23,10 @@ test("Food Drop checkout reserves stock at checkout and creates discounted vendo
   assert.match(commerce, /food_drop_id/);
 });
 
-test("Food Drop Claim button reads Claim now and no longer adds to the cart", () => {
-  assert.match(discover, /"Claim now"/);
-  assert.match(profile, /"Claim now"/);
-  assert.match(customer, /Your pick-up code is \$\{code\}/);
+test("Food Drop Preorder button reads Preorder and routes through ScheduleDialog", () => {
+  assert.match(discover, /"Preorder"/);
+  assert.match(profile, /"Preorder"/);
+  assert.match(customer, /function preorderDrop\(drop: FoodDrop\)/);
 });
 
 test("CartView renders Food Drop items with their drop title and discounted price even if product is not in local catalog cache", () => {

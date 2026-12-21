@@ -20,7 +20,17 @@ import { getTransport } from "@/lib/email/transport";
 export const dynamic = "force-dynamic";
 const BUCKET = "signed-agreements";
 
-const readDoc = (file: string) => readFile(path.join(process.cwd(), "public", "docs", file));
+async function readDoc(file: string, requestUrl?: string): Promise<Uint8Array> {
+  try {
+    return await readFile(path.join(process.cwd(), "public", "docs", file));
+  } catch (err) {
+    if (requestUrl) {
+      const res = await fetch(new URL(`/docs/${encodeURIComponent(file)}`, requestUrl));
+      if (res.ok) return new Uint8Array(await res.arrayBuffer());
+    }
+    throw err;
+  }
+}
 
 export async function GET(request: Request) {
   const ctx = await signContext(request); if ("error" in ctx) return ctx.error;
@@ -38,7 +48,7 @@ export async function GET(request: Request) {
     const values = await loadAgreementValues(ctx.admin, target, ownerEmail, now, sheplatesName);
     const missing = missingAgreementFields(values);
     if (missing.length) return NextResponse.json({ error: `Complete these details first: ${missing.join(", ")}.`, missing }, { status: 422 });
-    const filled = await fillAgreementPdf(await readDoc(AGREEMENT_DOCUMENTS[0].file), values, { kind: "review" }, now);
+    const filled = await fillAgreementPdf(await readDoc(AGREEMENT_DOCUMENTS[0].file, request.url), values, { kind: "review" }, now);
     return new NextResponse(Buffer.from(filled), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="Sheplates-Partnership-Agreement-${target.id.slice(0, 8)}.pdf"`, "Cache-Control": "no-store" } });
   }
   const [sigRows, uploadRows] = await Promise.all([
@@ -118,7 +128,7 @@ export async function POST(request: Request) {
   for (const doc of AGREEMENT_DOCUMENTS) {
     const existing = await ctx.admin.from("vendor_signatures").select("id").eq("vendor_id", vendor.id).eq("document_id", doc.id).eq("document_version", doc.version).maybeSingle();
     if (existing.data) continue; // already signed this version: never sign twice
-    const template = await readDoc(doc.file);
+    const template = await readDoc(doc.file, request.url);
     // The agreement as this vendor saw it, with their details filled in. Its fingerprint is what is recorded as signed.
     const original = await fillAgreementPdf(template, filledValues, { kind: "review" }, signedAt);
     const documentSha256 = sha256Hex(original);

@@ -7,9 +7,9 @@ import {
   generateDeliveryVerificationCode,
   hashDeliveryVerificationCode,
   verifyDeliveryVerificationCode,
-} from "../lib/third-party-delivery.mjs";
+} from "../../lib/third-party-delivery.mjs";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
+const root = fileURLToPath(new URL("../..", import.meta.url));
 
 test("delivery codes are six digits and are HMAC-protected per order", () => {
   const orderId = "order-123";
@@ -33,16 +33,17 @@ test("commerce API scopes request actions and never returns stored hashes", asyn
   assert.match(route, /action === "accept_third_party_delivery"[\s\S]*?profile\.role !== "vendor"/);
   assert.match(route, /action === "issue_third_party_delivery_code"[\s\S]*?profile\.role !== "customer"/);
   assert.match(route, /action === "verify_third_party_delivery_code"[\s\S]*?profile\.role !== "vendor"/);
-  assert.match(route, /third_party_delivery_requests"\)\s*\.select\("order_id,customer_id,vendor_id,customer_notes,status,accepted_at,code_expires_at,code_issued_count,delivered_at,created_at,updated_at"\)/);
-  assert.doesNotMatch(route, /\.select\([^)]*code_hash/);
+  const requestSelect = route.match(/\.from\("third_party_delivery_requests"\)\s*\.select\("([^"]+)"\)/);
+  assert.ok(requestSelect);
+  assert.doesNotMatch(requestSelect[1], /code_hash|failed_attempts/);
   assert.match(route, /generateDeliveryVerificationCode\(\)/);
   assert.match(route, /hashDeliveryVerificationCode\(orderId, code, secret\)/);
   assert.match(route, /Third-party orders can only be marked delivered after the handover code is verified/);
 });
 
 test("migration enforces one-time code lifecycle and prevents direct completion bypass", async () => {
-  const statusMigration = await readFile(path.join(root, "supabase/migrations/20261029000300_add_delivered_order_status.sql"), "utf8");
-  const migration = await readFile(path.join(root, "supabase/migrations/20261029000400_third_party_delivery.sql"), "utf8");
+  const statusMigration = await readFile(path.join(root, "supabase/migrations/20261026000300_add_delivered_order_status.sql"), "utf8");
+  const migration = await readFile(path.join(root, "supabase/migrations/20261026000400_third_party_delivery.sql"), "utf8");
   assert.match(statusMigration, /alter type public\.order_status add value if not exists 'delivered'/);
   assert.match(migration, /code_issued_count integer not null default 0 check \(code_issued_count between 0 and 5\)/);
   assert.match(migration, /failed_attempts integer not null default 0 check \(failed_attempts between 0 and 5\)/);
@@ -54,6 +55,8 @@ test("migration enforces one-time code lifecycle and prevents direct completion 
   assert.match(migration, /grant select \([\s\S]*?code_issued_count, delivered_at[\s\S]*?\) on public\.third_party_delivery_requests to authenticated/);
   assert.doesNotMatch(migration.match(/grant select \([\s\S]*?\) on public\.third_party_delivery_requests to authenticated/)?.[0] || "", /code_hash|failed_attempts/);
   assert.match(migration, /guard_third_party_delivery_completion/);
+  const slaMigration = await readFile(path.join(root, "supabase/migrations/20261208000700_vendor_order_slas.sql"), "utf8");
+  assert.match(slaMigration, /create or replace function public\.accept_third_party_delivery[\s\S]*?update public\.orders set status = 'confirmed'[\s\S]*?status = 'awarded'/);
 });
 
 test("customer checkout and planning expose third-party notes and vendor code verification", async () => {
@@ -61,10 +64,10 @@ test("customer checkout and planning expose third-party notes and vendor code ve
   const api = await readFile(path.join(root, "app/api/commerce/route.ts"), "utf8");
   assert.match(ui, /<SelectItem value="Vendor delivery">Vendor delivery<\/SelectItem>/);
   assert.match(ui, /<SelectItem value="Self pickup">Self-pickup<\/SelectItem>/);
-  assert.match(ui, /<SelectItem value="Third-party delivery" disabled=\{!isLiveSupabaseMode\(\)\}>3rd Party Delivery<\/SelectItem>/);
+  assert.match(ui, /<SelectItem value="Third-party delivery" disabled=\{!isLiveSupabaseMode\(\) \|\| !state\.thirdPartyDeliveryAvailable\}>3rd Party Delivery<\/SelectItem>/);
   assert.match(ui, /Instructions for the delivery handler/);
   assert.match(ui, /Accept delivery request/);
-  assert.match(ui, /Verify &amp; mark delivered|Verify & mark delivered/);
+  assert.match(ui, /Verify pickup &amp; complete order|Verify pickup & complete order/);
   assert.match(ui, /issueLiveThirdPartyDeliveryCode/);
   assert.match(api, /fulfilmentMode === "third_party_delivery" && requestedRecurrence !== "once"/);
   assert.match(api, /customer_notes: customerNotes/);

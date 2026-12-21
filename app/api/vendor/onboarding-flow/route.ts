@@ -1,12 +1,14 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { fssaiFieldProblem, phoneFieldProblem } from "@/lib/vendor-compliance";
+import { fssaiFieldProblem, maskNumber, normalizeIndianMobile, phoneFieldProblem } from "@/lib/vendor-compliance";
 import { normalizePlanCode, getPlanLimits, type PlanCode } from "@/lib/plans";
 import {
   buildFilledAgreement,
   calculatePlanBilling,
   canReachOnboardingStatus,
   computeAgreementFingerprint,
+  formatLifecycleStage,
   getAgreementVersion,
   getConfigurablePlans,
   getGstRatePercent,
@@ -18,7 +20,11 @@ import {
   confirmVendorSubscriptionPayment,
   nextMonthFirstIso,
   verifyRazorpayCheckoutSignature,
+  verifyRazorpayPaymentLinkSignature,
 } from "@/lib/vendor-subscription-server";
+import { staffGuard } from "@/lib/staff-guard";
+import { getTransport } from "@/lib/email/transport";
+import { enqueueEmail } from "@/lib/email/outbox";
 
 export const dynamic = "force-dynamic";
 
@@ -54,10 +60,151 @@ async function getAuthContext(request: Request) {
 
   if (!profile) return null;
   return {
+    caller,
     admin,
     user: authData.user,
     profile: profile as { id: string; full_name: string; role: string; vendor_id: string | null },
   };
+}
+
+function hashPhoneOtp(code: string, userId: string, phone: string): string {
+  return crypto.createHash("sha256").update(`${userId}:${phone}:${code}`).digest("hex");
+}
+
+type RazorpayPaymentLinkDetails = {
+  id?: string;
+  status?: string;
+  order_id?: string;
+  amount?: number;
+  amount_paid?: number;
+  payments?: Array<{ payment_id?: string; status?: string; amount?: number }>;
+};
+
+async function fetchRazorpayPaymentLinkOnServer(paymentLinkId: string): Promise<RazorpayPaymentLinkDetails | null> {
+  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+  if (!keyId || !keySecret || !paymentLinkId || paymentLinkId.startsWith("plink_sim_")) return null;
+  try {
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+    const resp = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}`, {
+      method: "GET",
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json().catch(() => null)) as RazorpayPaymentLinkDetails | null;
+  } catch {
+    return null;
+  }
+}
+
+async function reconcilePendingRazorpayLinks(
+  admin: NonNullable<Awaited<ReturnType<typeof getAuthContext>>>["admin"],
+  rows: Array<Record<string, unknown>>,
+): Promise<boolean> {
+  const pendingRealLinks = rows
+    .filter(
+      (r) =>
+        (r.status === "pending" || r.status === "created") &&
+        typeof r.payment_link_id === "string" &&
+        r.payment_link_id.startsWith("plink_") &&
+        !r.payment_link_id.startsWith("plink_sim_"),
+    )
+    .slice(0, 10);
+
+  if (!pendingRealLinks.length) return false;
+  let changed = false;
+
+  for (const row of pendingRealLinks) {
+    const linkId = String(row.payment_link_id);
+    const pl = await fetchRazorpayPaymentLinkOnServer(linkId);
+    if (!pl) continue;
+
+    if (pl.status === "paid") {
+      const capturedPayment = Array.isArray(pl.payments)
+        ? pl.payments.find((p) => p.status === "captured") || pl.payments[pl.payments.length - 1]
+        : undefined;
+      const rzpPaymentId = String(capturedPayment?.payment_id || pl.id || linkId);
+      const paidPaise = Number(pl.amount_paid || pl.amount || row.amount_paise || 0);
+      const res = await confirmVendorSubscriptionPayment(admin, {
+        paymentLinkId: linkId,
+        razorpayOrderId: pl.order_id || undefined,
+        razorpayPaymentId: rzpPaymentId,
+        amountPaise: paidPaise > 0 ? paidPaise : undefined,
+      });
+      if (res.ok) changed = true;
+    } else if (pl.status === "expired" || pl.status === "cancelled") {
+      const nowIso = new Date().toISOString();
+      await admin
+        .from("vendor_subscription_payments")
+        .update({ status: pl.status, updated_at: nowIso })
+        .eq("payment_link_id", linkId)
+        .in("status", ["created", "pending"]);
+      if (row.vendor_id) {
+        await admin
+          .from("vendors")
+          .update({ onboarding_status: "verified_awaiting_payment", updated_at: nowIso })
+          .eq("id", String(row.vendor_id))
+          .eq("onboarding_status", "payment_link_sent");
+      }
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+async function createRazorpayPaymentLinkOnServer(input: {
+  amountPaise: number;
+  paymentReference: string;
+  description: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  notes: Record<string, string>;
+  expiresAtUnix: number;
+}): Promise<{ id: string; shortUrl: string; testMode: boolean }> {
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
+  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+  if (!keyId || !keySecret) {
+    const simId = `plink_sim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    return {
+      id: simId,
+      shortUrl: `${appUrl}/?subscriptionPaymentRef=${encodeURIComponent(input.paymentReference)}&paymentLinkId=${encodeURIComponent(simId)}`,
+      testMode: true,
+    };
+  }
+  const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+  const resp = await fetch("https://api.razorpay.com/v1/payment_links", {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${auth}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      amount: input.amountPaise,
+      currency: "INR",
+      accept_partial: false,
+      reference_id: input.paymentReference.slice(0, 40),
+      description: input.description.slice(0, 200),
+      expire_by: input.expiresAtUnix,
+      customer: {
+        name: input.customerName || "Sheplates Vendor",
+        email: input.customerEmail || undefined,
+        contact: input.customerPhone ? `+91${input.customerPhone}` : undefined,
+      },
+      notify: { sms: Boolean(input.customerPhone), email: Boolean(input.customerEmail) },
+      reminder_enable: true,
+      notes: input.notes,
+      callback_url: `${appUrl}/?subscriptionPaymentRef=${encodeURIComponent(input.paymentReference)}`,
+      callback_method: "get",
+    }),
+  });
+  const json = (await resp.json().catch(() => ({}))) as { id?: string; short_url?: string; error?: { description?: string } };
+  if (!resp.ok || !json.id || !json.short_url) {
+    throw new Error(json.error?.description || "Could not create Razorpay payment link.");
+  }
+  return { id: json.id, shortUrl: json.short_url, testMode: keyId.startsWith("rzp_test_") };
 }
 
 async function createRazorpayOrderOnServer(input: {
@@ -130,32 +277,136 @@ export async function GET(request: Request) {
     });
   }
 
+  if (action === "sync_pending_payments") {
+    if (ctx.profile.role !== "operations" && ctx.profile.role !== "admin") {
+      return NextResponse.json({ error: "Staff access is required." }, { status: 403 });
+    }
+    const { data: openLinks } = await ctx.admin
+      .from("vendor_subscription_payments")
+      .select("*")
+      .in("status", ["created", "pending"])
+      .not("payment_link_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    const updated = await reconcilePendingRazorpayLinks(
+      ctx.admin,
+      (openLinks || []) as Array<Record<string, unknown>>,
+    );
+    return NextResponse.json({ ok: true, updated });
+  }
+
   if (ctx.profile.role !== "vendor" && ctx.profile.role !== "operations" && ctx.profile.role !== "admin") {
     return NextResponse.json({ error: "Vendor access is required." }, { status: 403 });
   }
 
-  if (ctx.profile.role === "vendor" && !ctx.user.email_confirmed_at) {
+  const requestedVendorId = searchParams.get("vendorId") || ctx.profile.vendor_id || "";
+  const isStaff = ctx.profile.role === "operations" || ctx.profile.role === "admin";
+  if (ctx.profile.role === "vendor" && !ctx.user.email_confirmed_at && !searchParams.get("vendorId")) {
     return NextResponse.json({ error: "Verify your email before accessing onboarding.", requiresEmailVerification: true }, { status: 403 });
   }
 
+  const targetVendorId = isStaff && requestedVendorId
+    ? requestedVendorId
+    : ctx.profile.vendor_id || "";
+
   const gstPercent = getGstRatePercent();
-  const [draftRes, agreementsRes, paymentsRes] = await Promise.all([
+  const [draftRes, agreementsRes, paymentsRes, vendorRes, complianceProfileRes, docsRes, sigsRes, manualUploadsRes] = await Promise.all([
     ctx.admin.from("vendor_onboarding_drafts").select("*").eq("user_id", ctx.user.id).maybeSingle(),
-    ctx.admin
-      .from("vendor_agreement_records")
-      .select("id, agreement_version, plan_code, fingerprint, agreed_at, invalidated_at, ip_address")
-      .eq("user_id", ctx.user.id)
-      .order("agreed_at", { ascending: false })
-      .limit(5),
-    ctx.admin
-      .from("vendor_subscription_payments")
-      .select("*")
-      .eq("user_id", ctx.user.id)
-      .order("created_at", { ascending: false })
-      .limit(20),
+    targetVendorId
+      ? ctx.admin
+        .from("vendor_agreement_records")
+        .select("id, agreement_version, plan_code, fingerprint, agreed_at, invalidated_at, ip_address")
+        .eq("vendor_id", targetVendorId)
+        .order("agreed_at", { ascending: false })
+        .limit(5)
+      : ctx.admin
+        .from("vendor_agreement_records")
+        .select("id, agreement_version, plan_code, fingerprint, agreed_at, invalidated_at, ip_address")
+        .eq("user_id", ctx.user.id)
+        .order("agreed_at", { ascending: false })
+        .limit(5),
+    targetVendorId
+      ? ctx.admin
+        .from("vendor_subscription_payments")
+        .select("*")
+        .eq("vendor_id", targetVendorId)
+        .order("created_at", { ascending: false })
+        .limit(20)
+      : ctx.admin
+        .from("vendor_subscription_payments")
+        .select("*")
+        .eq("user_id", ctx.user.id)
+        .order("created_at", { ascending: false })
+        .limit(20),
+    targetVendorId
+      ? ctx.admin.from("vendors").select("id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)").eq("id", targetVendorId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    targetVendorId
+      ? ctx.admin.from("vendor_compliance_profiles").select("*").eq("vendor_id", targetVendorId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    targetVendorId
+      ? ctx.admin.from("vendor_documents").select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at").eq("vendor_id", targetVendorId).order("created_at", { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+    targetVendorId
+      ? ctx.admin.from("vendor_signatures").select("id,document_id,signed_at").eq("vendor_id", targetVendorId)
+      : Promise.resolve({ data: [], error: null }),
+    targetVendorId
+      ? ctx.admin.from("vendor_signature_uploads").select("id,status").eq("vendor_id", targetVendorId)
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   const activeAgreement = ((agreementsRes.data || []) as Array<Record<string, unknown>>).find((r) => !r.invalidated_at) || null;
+  let vendorData = vendorRes.data as Record<string, unknown> | null;
+  let paymentsList = (paymentsRes.data || []) as Array<Record<string, unknown>>;
+  if (await reconcilePendingRazorpayLinks(ctx.admin, paymentsList)) {
+    const [freshPaymentsRes, freshVendorRes] = await Promise.all([
+      targetVendorId
+        ? ctx.admin.from("vendor_subscription_payments").select("*").eq("vendor_id", targetVendorId).order("created_at", { ascending: false }).limit(20)
+        : ctx.admin.from("vendor_subscription_payments").select("*").eq("user_id", ctx.user.id).order("created_at", { ascending: false }).limit(20),
+      targetVendorId
+        ? ctx.admin.from("vendors").select("id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)").eq("id", targetVendorId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    paymentsList = (freshPaymentsRes.data || []) as Array<Record<string, unknown>>;
+    if (freshVendorRes.data) vendorData = freshVendorRes.data as Record<string, unknown>;
+  }
+  const isVerified = vendorData?.verification_status === "verified";
+  // Enforce: Never expose payment link before Operations verification
+  const sanitizedPayments = paymentsList.map((p) =>
+    isVerified ? p : { ...p, payment_link_url: null }
+  );
+  const nowMs = Date.now();
+  const activePaymentLink = isVerified
+    ? sanitizedPayments.find(
+      (p) =>
+        (p.status === "pending" || p.status === "created") &&
+        Boolean(p.payment_link_url) &&
+        (!p.expires_at || new Date(String(p.expires_at)).getTime() > nowMs),
+    ) || null
+    : null;
+  const expiredPaymentLink = isVerified && !activePaymentLink
+    ? sanitizedPayments.find(
+      (p) =>
+        p.status === "expired" ||
+        ((p.status === "pending" || p.status === "created") && Boolean(p.expires_at) && new Date(String(p.expires_at)).getTime() <= nowMs),
+    ) || null
+    : null;
+  const paidPayment = sanitizedPayments.find((p) => p.status === "paid") || null;
+
+  const docs = (docsRes.data || []) as Array<Record<string, unknown>>;
+  const docsWithMask = docs.map((d) => ({
+    ...d,
+    masked_number: d.document_number ? maskNumber(String(d.document_number)) : undefined,
+  }));
+
+  const sigDone = (sigsRes.data || []).length > 0 || (manualUploadsRes.data || []).some((u) => (u as { status?: string }).status === "accepted");
+  const hasRejectedDoc = docs.some((d) => (d.document_status || d.verification_status) === "rejected");
+  const adminReviewDone = !vendorData?.admin_review_required || vendorData?.admin_review_status === "approved";
+  const planEmbed = Array.isArray(vendorData?.vendor_plans) ? vendorData?.vendor_plans[0] : vendorData?.vendor_plans;
+  const planCodeFromVendor = (planEmbed as { code?: string } | undefined)?.code || String(draftRes.data?.selected_plan_code || "");
+  const isTaster = normalizePlanCode(planCodeFromVendor) === "taster" && Boolean(planCodeFromVendor);
+  const paymentConfirmed = Boolean(paidPayment) || isTaster;
+  const canActivate = Boolean(vendorData) && isVerified && !hasRejectedDoc && sigDone && adminReviewDone && paymentConfirmed;
 
   return NextResponse.json({
     draft: draftRes.data || {
@@ -165,8 +416,29 @@ export async function GET(request: Request) {
       details_json: { ownerName: ctx.profile.full_name, email: ctx.user.email || "" },
       selected_plan_code: null,
     },
+    vendor: vendorData,
+    complianceProfile: complianceProfileRes.data || null,
+    documents: docsWithMask,
     activeAgreement,
-    payments: paymentsRes.data || [],
+    payments: sanitizedPayments,
+    activePaymentLink,
+    expiredPaymentLink,
+    paidPayment,
+    lifecycleStage: vendorData
+      ? formatLifecycleStage({
+          onboardingStatus: vendorData.onboarding_status as string | null,
+          verificationStatus: vendorData.verification_status as string | null,
+          operationalStatus: vendorData.operational_status as string | null,
+          paymentStatus: paidPayment ? "paid" : undefined,
+        })
+      : formatLifecycleStage({ onboardingStatus: draftRes.data?.onboarding_status as string | null }),
+    activationReadiness: {
+      docsVerified: isVerified && !hasRejectedDoc,
+      agreementSigned: sigDone,
+      adminReviewDone,
+      paymentConfirmed,
+      canActivate,
+    },
     plans: getConfigurablePlans(gstPercent),
     gstPercent,
     agreementVersion: getAgreementVersion(),
@@ -201,6 +473,374 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   const currentStatus = (existingDraft?.onboarding_status || "email_verified") as VendorOnboardingStatus;
+
+  // Step 1: Contact Phone OTP verification
+  if (action === "send_phone_otp") {
+    const rawPhone = String(body.phone || "");
+    const phoneErr = phoneFieldProblem(rawPhone, "contact phone number", true);
+    if (phoneErr) return NextResponse.json({ error: phoneErr, field: "phone" }, { status: 400 });
+    const phone = normalizeIndianMobile(rawPhone)!;
+    const otp = String(crypto.randomInt(100000, 999999));
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+
+    const { error: otpErr } = await ctx.admin.from("vendor_phone_verifications").insert({
+      user_id: ctx.user.id,
+      phone,
+      code_hash: hashPhoneOtp(otp, ctx.user.id, phone),
+      expires_at: expiresAt,
+    });
+    if (otpErr) return NextResponse.json({ error: "Could not generate OTP. Please try again." }, { status: 500 });
+
+    if (ctx.user.email) {
+      await getTransport().send({
+        to: ctx.user.email,
+        subject: `Sheplates Phone Verification Code: ${otp}`,
+        text: `Your 6-digit phone verification code for +91 ${phone} is ${otp}. Valid for 10 minutes.`,
+        html: `<p>Your 6-digit phone verification code for <b>+91 ${phone}</b> is <b>${otp}</b>. Valid for 10 minutes.</p>`,
+      }).catch(() => null);
+    }
+
+    const exposeDevOtp = process.env.SHEPLATES_TEST_AUTO_CONFIRM === "true" || process.env.NEXT_PUBLIC_TEST_AUTO_CONFIRM === "true" || process.env.NODE_ENV !== "production";
+    return NextResponse.json({
+      ok: true,
+      phone,
+      maskedPhone: `+91 ••••••${phone.slice(-4)}`,
+      expiresInMinutes: 10,
+      ...(exposeDevOtp ? { devOtp: otp } : {}),
+    });
+  }
+
+  if (action === "verify_phone_otp") {
+    const rawPhone = String(body.phone || "");
+    const phone = normalizeIndianMobile(rawPhone);
+    const code = String(body.code || "").trim();
+    if (!phone) return NextResponse.json({ error: "Enter a valid 10-digit contact phone number." }, { status: 400 });
+    if (!/^\d{6}$/.test(code)) return NextResponse.json({ error: "Enter the 6-digit OTP code." }, { status: 400 });
+
+    const { data: latestOtp } = await ctx.admin
+      .from("vendor_phone_verifications")
+      .select("*")
+      .eq("user_id", ctx.user.id)
+      .eq("phone", phone)
+      .is("verified_at", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!latestOtp) return NextResponse.json({ error: "Request a new OTP code first." }, { status: 400 });
+    if (new Date(String(latestOtp.expires_at)).getTime() < Date.now()) {
+      return NextResponse.json({ error: "That OTP has expired. Please request a new code." }, { status: 400 });
+    }
+    if (Number(latestOtp.attempts || 0) >= 5) {
+      return NextResponse.json({ error: "Too many incorrect attempts. Request a new OTP code." }, { status: 429 });
+    }
+    if (latestOtp.code_hash !== hashPhoneOtp(code, ctx.user.id, phone)) {
+      await ctx.admin.from("vendor_phone_verifications").update({ attempts: Number(latestOtp.attempts || 0) + 1 }).eq("id", latestOtp.id);
+      return NextResponse.json({ error: "Invalid OTP code. Please check and try again." }, { status: 400 });
+    }
+
+    await ctx.admin.from("vendor_phone_verifications").update({ verified_at: nowIso }).eq("id", latestOtp.id);
+    const updatedDetails = {
+      ...(existingDraft?.details_json as Record<string, unknown> | undefined),
+      phone,
+      phoneVerified: true,
+    };
+    await ctx.admin.from("vendor_onboarding_drafts").upsert({
+      user_id: ctx.user.id,
+      onboarding_status: existingDraft?.onboarding_status || "email_verified",
+      details_json: updatedDetails,
+      updated_at: nowIso,
+    }, { onConflict: "user_id" });
+
+    return NextResponse.json({ ok: true, phoneVerified: true, phone });
+  }
+
+  // Operations/Admin: Generate & Send Separate Razorpay Payment Link AFTER Verification
+  if (action === "create_payment_link") {
+    const denied = await staffGuard(ctx.caller, { module: "vendor_onboarding", need: "write" });
+    if (denied) return denied;
+    const vendorId = String(body.vendorId || "");
+    if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+
+    const { data: vRec } = await ctx.admin
+      .from("vendors")
+      .select("id,owner_id,name,verification_status,onboarding_status,terms_accepted,admin_review_required,admin_review_status,plan_id,vendor_plans(code,name)")
+      .eq("id", vendorId)
+      .maybeSingle();
+
+    if (!vRec) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+    if (vRec.verification_status !== "verified") {
+      return NextResponse.json({ error: "Payment link can only be generated after Operations verifies the vendor." }, { status: 400 });
+    }
+    if (!vRec.terms_accepted) {
+      return NextResponse.json({ error: "Vendor agreement must be signed before sending the payment link." }, { status: 400 });
+    }
+    if (vRec.admin_review_required && vRec.admin_review_status !== "approved") {
+      return NextResponse.json({ error: "Super Admin special-case review must be approved before sending the payment link." }, { status: 400 });
+    }
+
+    const { data: docs } = await ctx.admin.from("vendor_documents").select("id,document_status,verification_status").eq("vendor_id", vendorId);
+    if ((docs || []).some((d) => (d.document_status || d.verification_status) === "rejected")) {
+      return NextResponse.json({ error: "Resolve all rejected documents before sending the payment link." }, { status: 400 });
+    }
+
+    const { data: existingPaid } = await ctx.admin
+      .from("vendor_subscription_payments")
+      .select("id")
+      .eq("vendor_id", vendorId)
+      .eq("status", "paid")
+      .limit(1)
+      .maybeSingle();
+    if (existingPaid) {
+      return NextResponse.json({ error: "Subscription payment has already been completed for this vendor." }, { status: 409 });
+    }
+
+    // Expire any older uncompleted payment links before generating a fresh one
+    await ctx.admin
+      .from("vendor_subscription_payments")
+      .update({ status: "expired", updated_at: nowIso })
+      .eq("vendor_id", vendorId)
+      .in("status", ["created", "pending"]);
+
+    const planEmbed = Array.isArray(vRec.vendor_plans) ? vRec.vendor_plans[0] : vRec.vendor_plans;
+    const planCode = normalizePlanCode(String(body.planCode || (planEmbed as { code?: string } | undefined)?.code || "crave"));
+    const billing = calculatePlanBilling(planCode);
+    const paymentReference = `SHP-SUB-${vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+    const expiresAt = new Date(Date.now() + 7 * 86_400_000);
+
+    const [{ data: ownerProfile }, ownerAuth, { data: compProf }] = await Promise.all([
+      vRec.owner_id ? ctx.admin.from("profiles").select("full_name,phone").eq("id", vRec.owner_id).maybeSingle() : Promise.resolve({ data: null }),
+      vRec.owner_id ? ctx.admin.auth.admin.getUserById(vRec.owner_id) : Promise.resolve({ data: { user: null } }),
+      ctx.admin.from("vendor_compliance_profiles").select("business_email,contact_phone,authorised_rep_name").eq("vendor_id", vendorId).maybeSingle(),
+    ]);
+
+    const customerEmail = String(compProf?.business_email || ownerAuth.data?.user?.email || "");
+    const customerPhone = normalizeIndianMobile(String(compProf?.contact_phone || ownerProfile?.phone || "")) || "";
+    const customerName = String(compProf?.authorised_rep_name || ownerProfile?.full_name || vRec.name || "Sheplates Vendor");
+
+    const link = await createRazorpayPaymentLinkOnServer({
+      amountPaise: billing.totalPaise,
+      paymentReference,
+      description: `Sheplates ${billing.planName} Subscription (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
+      customerName,
+      customerEmail,
+      customerPhone,
+      expiresAtUnix: Math.floor(expiresAt.getTime() / 1000),
+      notes: {
+        vendorId,
+        userId: String(vRec.owner_id || ctx.user.id),
+        planCode,
+        paymentReference,
+        changeType: "onboarding",
+      },
+    });
+
+    const { data: activeAg } = await ctx.admin
+      .from("vendor_agreement_records")
+      .select("id")
+      .eq("vendor_id", vendorId)
+      .is("invalidated_at", null)
+      .order("agreed_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const { data: pmt, error: pmtErr } = await ctx.admin
+      .from("vendor_subscription_payments")
+      .insert({
+        vendor_id: vendorId,
+        user_id: String(vRec.owner_id || ctx.user.id),
+        plan_code: planCode,
+        change_type: "onboarding",
+        agreement_record_id: activeAg?.id || null,
+        razorpay_order_id: link.id,
+        payment_link_id: link.id,
+        payment_link_url: link.shortUrl,
+        payment_reference: paymentReference,
+        amount_paise: billing.totalPaise,
+        base_amount_inr: billing.baseInr,
+        gst_percent: billing.gstPercent,
+        gst_amount_inr: billing.gstInr,
+        total_amount_inr: billing.totalInr,
+        status: "pending",
+        sent_by: ctx.user.id,
+        sent_at: nowIso,
+        expires_at: expiresAt.toISOString(),
+        effective_from: nowIso.slice(0, 10),
+      })
+      .select("*")
+      .single();
+
+    if (pmtErr || !pmt) return NextResponse.json({ error: "Could not save subscription payment link." }, { status: 500 });
+
+    await ctx.admin.from("vendors").update({ onboarding_status: "payment_link_sent", updated_at: nowIso }).eq("id", vendorId);
+    if (vRec.owner_id) {
+      await ctx.admin.from("vendor_onboarding_drafts").update({ onboarding_status: "payment_link_sent", updated_at: nowIso }).eq("user_id", vRec.owner_id);
+      await ctx.admin.from("notifications").insert({
+        recipient_id: vRec.owner_id,
+        kind: "vendor_payment_link",
+        title: "Subscription payment link ready",
+        body: `Your documents are verified! Pay ₹${billing.totalInr.toFixed(2)} for the ${billing.planName} plan using your subscription payment link (Ref: ${paymentReference}).`,
+        entity_type: "vendor",
+        entity_id: vendorId,
+      });
+      if (customerEmail) {
+        await enqueueEmail(ctx.admin, {
+          to: customerEmail,
+          template: "vendor_subscription_receipt",
+          dedupeKey: `vendor_payment_link:${paymentReference}`,
+          data: {
+            planName: `${billing.planName} (Payment Link: ${link.shortUrl})`,
+            orderId: paymentReference,
+            paymentId: link.id,
+            baseAmount: `₹${billing.baseInr.toFixed(2)}`,
+            gstAmount: `₹${billing.gstInr.toFixed(2)} (${billing.gstPercent}%)`,
+            totalAmount: `₹${billing.totalInr.toFixed(2)}`,
+            paidAt: "Payment Pending",
+          },
+        }).catch(() => null);
+      }
+    }
+
+    await ctx.admin.from("audit_logs").insert({
+      actor_id: ctx.user.id,
+      actor_role: ctx.profile.role,
+      action: "vendor_payment_link_sent",
+      entity_type: "vendor",
+      entity_id: vendorId,
+      after_data: { paymentReference, paymentLinkId: link.id, planCode, totalInr: billing.totalInr },
+    }).then(() => null, () => null);
+
+    return NextResponse.json({ ok: true, payment: pmt, paymentLinkUrl: link.shortUrl, paymentReference, testMode: link.testMode });
+  }
+
+  // Operations/Admin: Review individual document status
+  if (action === "review_document") {
+    const denied = await staffGuard(ctx.caller, { module: "vendor_onboarding", need: "write" });
+    if (denied) return denied;
+    const documentId = String(body.documentId || "");
+    const status = String(body.status || "");
+    const remark = body.remark ? String(body.remark).trim().slice(0, 500) : null;
+    if (!documentId) return NextResponse.json({ error: "Document ID is required." }, { status: 400 });
+    if (!["uploaded", "under_review", "verified", "rejected"].includes(status)) {
+      return NextResponse.json({ error: "Invalid document status." }, { status: 400 });
+    }
+    if (status === "rejected" && (!remark || remark.length < 3)) {
+      return NextResponse.json({ error: "Please enter a clear remark when rejecting a document." }, { status: 400 });
+    }
+
+    const rpc = await ctx.caller.rpc("review_vendor_document", {
+      target_document: documentId,
+      new_status: status,
+      remark,
+    });
+    if (rpc.error) return NextResponse.json({ error: rpc.error.message }, { status: 400 });
+    return NextResponse.json({ ok: true, status, remark });
+  }
+
+  // Vendor: Correct and resubmit a rejected document
+  if (action === "resubmit_document") {
+    const documentId = String(body.documentId || "");
+    const vendorId = String(body.vendorId || ctx.profile.vendor_id || "");
+    if (!documentId || !vendorId) return NextResponse.json({ error: "Document and vendor ID are required." }, { status: 400 });
+    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,onboarding_status").eq("id", vendorId).maybeSingle();
+    if (!vRec || (ctx.profile.role === "vendor" && vRec.owner_id !== ctx.user.id)) {
+      return NextResponse.json({ error: "Not authorized to update this document." }, { status: 403 });
+    }
+    const updatePayload: Record<string, unknown> = {
+      document_status: "uploaded",
+      verification_status: "submitted",
+      review_remark: null,
+      updated_at: nowIso,
+    };
+    if (body.storagePath) {
+      const sp = String(body.storagePath);
+      if (!sp.startsWith(`${vRec.owner_id}/`)) {
+        return NextResponse.json({ error: "Uploaded file path is invalid for this vendor." }, { status: 400 });
+      }
+      updatePayload.storage_path = sp;
+    }
+    if (body.fileName) updatePayload.file_name = String(body.fileName);
+    if (body.documentNumber !== undefined) updatePayload.document_number = body.documentNumber ? String(body.documentNumber).trim() : null;
+    if (body.expiryDate !== undefined) updatePayload.expiry_date = body.expiryDate ? String(body.expiryDate) : null;
+
+    let { error: updErr } = await ctx.admin.from("vendor_documents").update(updatePayload).eq("id", documentId).eq("vendor_id", vendorId);
+    if (updErr && /updated_at/i.test(updErr.message || "")) {
+      const { updated_at: _omit, ...withoutUpdatedAt } = updatePayload;
+      ({ error: updErr } = await ctx.admin.from("vendor_documents").update(withoutUpdatedAt).eq("id", documentId).eq("vendor_id", vendorId));
+    }
+    if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
+
+    if (vRec.onboarding_status === "correction_required") {
+      await ctx.admin.from("vendors").update({ verification_status: "submitted", onboarding_status: "submitted_for_verification", updated_at: nowIso }).eq("id", vendorId);
+    }
+
+    const { data: opsStaff } = await ctx.admin.from("profiles").select("id").in("role", ["operations", "admin"]);
+    if (opsStaff?.length) {
+      await ctx.admin.from("notifications").insert(
+        opsStaff.map((s) => ({
+          recipient_id: s.id,
+          kind: "vendor_onboarding",
+          title: "Vendor resubmitted corrected document",
+          body: `${vRec.name} resubmitted a corrected compliance document for review.`,
+          entity_type: "vendor",
+          entity_id: vendorId,
+        })),
+      ).then(() => null, () => null);
+    }
+
+    return NextResponse.json({ ok: true });
+  }
+
+  // Super Admin ONLY: Complete special-case review (Vendor Type = Other or Shared/Third-party premises)
+  if (action === "admin_special_review") {
+    if (ctx.profile.role !== "admin") {
+      return NextResponse.json({ error: "Only Super Admin can complete special-case review." }, { status: 403 });
+    }
+    const vendorId = String(body.vendorId || "");
+    const decision = body.decision === "approved" ? "approved" : body.decision === "rejected" ? "rejected" : null;
+    const note = body.note ? String(body.note).trim().slice(0, 500) : null;
+    const activityPermitted = typeof body.activityPermitted === "boolean" ? body.activityPermitted : null;
+    if (!vendorId || !decision) return NextResponse.json({ error: "Vendor ID and valid decision required." }, { status: 400 });
+
+    const { data: cpRow } = await ctx.admin
+      .from("vendor_compliance_profiles")
+      .select("premises_ownership")
+      .eq("vendor_id", vendorId)
+      .maybeSingle();
+    if (decision === "approved" && cpRow?.premises_ownership === "Other / Third-party or Shared Premises" && activityPermitted !== true) {
+      return NextResponse.json(
+        { error: "Confirm that business/food activities are permitted at the shared or third-party premises before approving." },
+        { status: 400 },
+      );
+    }
+
+    let rpc = await ctx.caller.rpc("admin_review_vendor_special_case", {
+      target_vendor: vendorId,
+      decision,
+      note,
+      activity_permitted: activityPermitted,
+    });
+    if (rpc.error && /activity_permitted|function public\.admin_review_vendor_special_case/i.test(rpc.error.message || "")) {
+      rpc = await ctx.caller.rpc("admin_review_vendor_special_case", {
+        target_vendor: vendorId,
+        decision,
+        note,
+      });
+    }
+    if (rpc.error) return NextResponse.json({ error: rpc.error.message }, { status: 400 });
+    return NextResponse.json({ ok: true, decision, activityPermitted: Boolean(activityPermitted) });
+  }
+
+  // Operations/Admin: Final Vendor Activation after verification + agreements + payment
+  if (action === "activate_vendor") {
+    const denied = await staffGuard(ctx.caller, { module: "vendor_onboarding", need: "write" });
+    if (denied) return denied;
+    const vendorId = String(body.vendorId || "");
+    if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+    const rpc = await ctx.caller.rpc("activate_verified_paid_vendor", { target_vendor: vendorId });
+    if (rpc.error) return NextResponse.json({ error: rpc.error.message }, { status: 400 });
+    return NextResponse.json({ ok: true, onboardingStatus: "active" });
+  }
 
   if (action === "save_details") {
     const rawDetails = (body.details || {}) as Partial<VendorOnboardingDetails>;
@@ -416,8 +1056,25 @@ export async function POST(request: Request) {
     const changeType = (body.changeType === "upgrade" || body.changeType === "downgrade") ? body.changeType : "onboarding";
     const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
 
-    if (changeType === "onboarding" && !canReachOnboardingStatus(currentStatus, "agreement_signed")) {
-      return NextResponse.json({ error: "Agree to the Vendor Partnership Agreement before paying." }, { status: 400 });
+    if (changeType === "onboarding") {
+      const targetVendorId = ctx.profile.vendor_id || existingDraft?.vendor_id;
+      if (!targetVendorId) {
+        return NextResponse.json({ error: "Submit your onboarding application for Operations verification before paying." }, { status: 403 });
+      }
+      const { data: vRec } = await ctx.admin.from("vendors").select("id,verification_status,onboarding_status").eq("id", targetVendorId).maybeSingle();
+      if (!vRec || vRec.verification_status !== "verified") {
+        return NextResponse.json({ error: "Payment is blocked until Operations completes document verification." }, { status: 403 });
+      }
+      const { data: alreadyPaid } = await ctx.admin
+        .from("vendor_subscription_payments")
+        .select("id")
+        .eq("vendor_id", targetVendorId)
+        .eq("status", "paid")
+        .limit(1)
+        .maybeSingle();
+      if (alreadyPaid) {
+        return NextResponse.json({ error: "Subscription payment is already confirmed." }, { status: 409 });
+      }
     }
 
     const { data: activeAg } = await ctx.admin
@@ -510,28 +1167,60 @@ export async function POST(request: Request) {
 
   if (action === "verify_payment") {
     const razorpayOrderId = String(body.razorpay_order_id || "");
-    const razorpayPaymentId = String(body.razorpay_payment_id || "");
+    const paymentLinkId = String(body.payment_link_id || "");
+    let razorpayPaymentId = String(body.razorpay_payment_id || "");
     const razorpaySignature = String(body.razorpay_signature || "");
-    if (!razorpayOrderId || !razorpayPaymentId) {
+    if (!razorpayOrderId && !paymentLinkId) {
       return NextResponse.json({ error: "Missing Razorpay payment confirmation details." }, { status: 400 });
     }
 
     const secret = process.env.RAZORPAY_KEY_SECRET || "";
-    if (secret) {
-      if (!razorpaySignature || !verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret)) {
-        return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
+    const isSimulatedPayment = razorpayOrderId.startsWith("order_sim_") || paymentLinkId.startsWith("plink_sim_");
+    let verifiedAmountPaise: number | undefined;
+
+    if (secret && !isSimulatedPayment) {
+      const linkRef = String(body.razorpay_payment_link_reference_id || body.payment_reference || "");
+      const linkStatus = String(body.razorpay_payment_link_status || "paid");
+      const validOrderSig = Boolean(razorpayOrderId && razorpayPaymentId && razorpaySignature && verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret));
+      const validLinkSig = Boolean(paymentLinkId && linkRef && razorpayPaymentId && razorpaySignature && verifyRazorpayPaymentLinkSignature(paymentLinkId, linkRef, linkStatus, razorpayPaymentId, razorpaySignature, secret));
+
+      if (!validOrderSig && !validLinkSig) {
+        if (paymentLinkId) {
+          // Allow direct Razorpay REST API status verification when webhook/callback redirect did not fire (e.g. localhost/new tab)
+          const pl = await fetchRazorpayPaymentLinkOnServer(paymentLinkId);
+          if (!pl || pl.status !== "paid") {
+            return NextResponse.json({
+              error: pl?.status === "expired"
+                ? "This payment link has expired. Ask Operations to send a new link."
+                : "Payment is still awaiting confirmation from Razorpay. Complete payment and retry.",
+            }, { status: 400 });
+          }
+          const capturedPayment = Array.isArray(pl.payments)
+            ? pl.payments.find((p) => p.status === "captured") || pl.payments[pl.payments.length - 1]
+            : undefined;
+          razorpayPaymentId = String(razorpayPaymentId || capturedPayment?.payment_id || pl.id || paymentLinkId);
+          verifiedAmountPaise = Number(pl.amount_paid || pl.amount || 0) || undefined;
+        } else {
+          return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
+        }
       }
     }
 
-    const confirmed = await confirmVendorSubscriptionPayment(ctx.admin, {
-      razorpayOrderId,
-      razorpayPaymentId,
-    });
-    if (!confirmed.ok) {
-      return NextResponse.json({ error: "Payment could not be verified." }, { status: 400 });
+    if (!razorpayPaymentId) {
+      return NextResponse.json({ error: "Missing Razorpay payment ID." }, { status: 400 });
     }
 
-    return NextResponse.json({ ok: true, alreadyPaid: confirmed.alreadyPaid, payment: confirmed.payment });
+    const confirmed = await confirmVendorSubscriptionPayment(ctx.admin, {
+      razorpayOrderId: razorpayOrderId || undefined,
+      paymentLinkId: paymentLinkId || undefined,
+      razorpayPaymentId,
+      amountPaise: verifiedAmountPaise,
+    });
+    if (!confirmed.ok) {
+      return NextResponse.json({ error: confirmed.reason === "payment_expired" ? "This payment link has expired. Ask Operations to send a new link." : "Payment could not be verified." }, { status: 400 });
+    }
+
+    return NextResponse.json({ ok: true, alreadyPaid: confirmed.alreadyPaid, payment: confirmed.payment, onboardingStatus: "payment_confirmed_awaiting_activation" });
   }
 
   if (action === "schedule_downgrade") {

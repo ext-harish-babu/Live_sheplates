@@ -47,6 +47,22 @@ test("order email shows the real bill lines and no platform fee", () => {
   assert.match(r.html, /Veg meal × 2/); assert.match(r.html, /₹235\.00/); assert.doesNotMatch(r.html, /platform fee/i);
 });
 
+test("payment email says vendor acceptance is pending until the vendor confirms", () => {
+  const customer = renderEmail("order_confirmed", {
+    orderNumber: "SP-10",
+    vendorName: "Pragas Bakery",
+    awaitingVendorAcceptance: true,
+    total: 440,
+  });
+  const vendor = renderEmail("vendor_new_order", { orderNumber: "SP-10", date: "2026-12-09", slot: "12 PM - 1 PM" });
+
+  assert.match(customer.subject, /Payment received/);
+  assert.match(customer.text, /needs to accept it/);
+  assert.doesNotMatch(customer.subject, /confirmed/);
+  assert.match(vendor.subject, /needs acceptance/);
+  assert.match(vendor.text, /waiting for your acceptance/);
+});
+
 test("settlement and reminder emails state the amounts and the Wednesday payout", () => {
   const s = renderEmail("settlement_statement", { weekStart: "2026-11-02", weekEnd: "2026-11-08", payoutDate: "2026-11-11", totalFood: 1000, totalDelivery: 50, totalCommission: 100, totalNet: 950, rows: [{ orderNumber: "SP-1", date: "2026-11-03", food: 1000, delivery: 50, commission: 100, net: 950 }] });
   assert.match(s.html, /Wednesday/); assert.match(s.subject, /₹950\.00/);

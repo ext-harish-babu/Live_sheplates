@@ -21,7 +21,7 @@ test("Newest first sorting and Cancel (X) for expired scheduled orders", async (
 
   await t.test("3. Expired scheduled orders show Cancel (X) button", () => {
     // CustomerOrderCard calculates isExpired and renders Cancel (X) button
-    assert.match(uiSource, /const isExpired =\s*order\.status === "Expired" \|\|\s*order\.payment === "Expired" \|\|\s*\(order\.date < todayISO\(\) && !\["Completed", "Delivered", "Cancelled"\]\.includes\(order\.status\)\)/);
+    assert.match(uiSource, /const isExpired =\s*order\.status === "Expired" \|\|\s*order\.payment === "Expired" \|\|\s*\(order\.date < todayISO\(\) && !\["Completed", "Order Completed", "Delivered", "Cancelled"\]\.includes\(order\.status\)\)/);
     assert.match(uiSource, /Cancel \(X\)/);
     assert.match(uiSource, /onCancelOrder/);
     assert.match(uiSource, /handleCancelOrder/);
@@ -66,11 +66,12 @@ test("Newest first sorting and Cancel (X) for expired scheduled orders", async (
     const futureOrder = { id: "ORD-FUT", date: "2026-11-25", status: "Scheduled" };
     const deliveredPast = { id: "ORD-DEL", date: "2026-11-18", status: "Delivered" };
 
-    const checkExpired = (o) => o.status === "Expired" || o.payment === "Expired" || (o.date < today && !["Completed", "Delivered", "Cancelled"].includes(o.status));
+    const checkExpired = (o) => o.status === "Expired" || o.payment === "Expired" || (o.date < today && !["Completed", "Order Completed", "Delivered", "Cancelled"].includes(o.status));
 
     assert.equal(checkExpired(pastOrder), true);
     assert.equal(checkExpired(futureOrder), false);
     assert.equal(checkExpired(deliveredPast), false);
+    assert.equal(checkExpired({ id: "ORD-PICKUP", date: "2026-11-18", status: "Order Completed" }), false);
   });
 
   await t.test("7. CartView renders top-right X button and newest first for awaiting payment orders", () => {

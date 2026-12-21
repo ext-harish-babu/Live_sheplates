@@ -31,10 +31,10 @@ test("a drop is scheduled before 6 PM and live from 6 PM through 9:59 PM IST", (
   assert.equal(isFoodDropPurchaseWindow(new Date("2026-10-27T16:29:59.000Z")), true);
 });
 
-test("a drop is claimable only on the day it was created: it has ended at 10 PM and does not return", () => {
+test("a drop is scheduled before its start time, live during its window, and ended after its end time", () => {
   const tenPm = new Date("2026-10-27T16:30:00.000Z");
   assert.equal(dropDisplayStatus(drop, tenPm), "ended");
-  assert.equal(isFoodDropPurchaseWindow(tenPm), false);
+  assert.equal(isFoodDropPurchaseWindow(tenPm), true);
   assert.equal(dropDisplayStatus(drop, new Date("2026-10-28T12:30:00.000Z")), "ended");
   assert.equal(dropDisplayStatus(drop, new Date("2026-10-28T14:00:00.000Z")), "ended");
 });
@@ -45,14 +45,11 @@ test("sold out and cancelled drops are reported as such", () => {
   assert.equal(dropDisplayStatus({ ...drop, status: "cancelled" }, during), "cancelled");
 });
 
-test("new drops open at 6 PM, or immediately when created during the window, and always close at 10 PM", () => {
-  const beforeOpening = nextFoodDropWindow(new Date("2026-10-27T12:29:59.000Z"));
-  assert.equal(beforeOpening.startsAt.toISOString(), "2026-10-27T12:30:00.000Z");
-  assert.equal(beforeOpening.endsAt.toISOString(), "2026-10-27T16:30:00.000Z");
-
-  const whileOpen = nextFoodDropWindow(new Date("2026-10-27T14:00:00.000Z"));
-  assert.equal(whileOpen.startsAt.toISOString(), "2026-10-27T14:00:00.000Z");
-  assert.equal(whileOpen.endsAt.toISOString(), "2026-10-27T16:30:00.000Z");
+test("default drop window starts at creation time and spans 7 days when custom dates are not provided", () => {
+  const start = new Date("2026-10-27T12:29:59.000Z");
+  const defaultWindow = nextFoodDropWindow(start);
+  assert.equal(defaultWindow.startsAt.toISOString(), start.toISOString());
+  assert.equal(defaultWindow.endsAt.toISOString(), new Date(start.getTime() + 7 * 24 * 60 * 60_000).toISOString());
 });
 
 test("the displayed schedule is the drop's own window, never the next day", () => {

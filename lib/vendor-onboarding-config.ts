@@ -1,27 +1,205 @@
 import { PLAN_LIMITS, normalizePlanCode, type PlanCode } from "./plans.ts";
 
 export type VendorOnboardingStatus =
+  | "draft"
   | "registered"
   | "email_verified"
   | "details_complete"
   | "plan_selected"
   | "agreement_signed"
-  | "awaiting_payment"
-  | "paid"
+  | "submitted_for_verification"
   | "under_review"
+  | "correction_required"
+  | "verified_awaiting_payment"
+  | "payment_link_sent"
+  | "awaiting_payment"
+  | "payment_pending"
+  | "payment_confirmed_awaiting_activation"
+  | "payment_confirmed"
+  | "paid"
+  | "active"
   | "live";
 
 export const ONBOARDING_STATUS_ORDER: VendorOnboardingStatus[] = [
+  "draft",
   "registered",
   "email_verified",
   "details_complete",
   "plan_selected",
   "agreement_signed",
-  "awaiting_payment",
-  "paid",
+  "submitted_for_verification",
   "under_review",
+  "correction_required",
+  "verified_awaiting_payment",
+  "payment_link_sent",
+  "awaiting_payment",
+  "payment_pending",
+  "payment_confirmed_awaiting_activation",
+  "payment_confirmed",
+  "paid",
+  "active",
   "live",
 ];
+
+export type VendorLifecycleStage =
+  | "Draft"
+  | "Submitted for Verification"
+  | "Under Verification"
+  | "Correction Required"
+  | "Verified – Awaiting Payment"
+  | "Payment Link Sent"
+  | "Payment Confirmed – Awaiting Activation"
+  | "Active";
+
+export const VENDOR_LIFECYCLE_STAGES: readonly VendorLifecycleStage[] = [
+  "Draft",
+  "Submitted for Verification",
+  "Under Verification",
+  "Correction Required",
+  "Verified – Awaiting Payment",
+  "Payment Link Sent",
+  "Payment Confirmed – Awaiting Activation",
+  "Active",
+] as const;
+
+export const VENDOR_TYPES = [
+  "Home Chef",
+  "Home Baker",
+  "Vegetable Shop",
+  "Fruit Shop",
+  "Meat Shop",
+  "Rice Shop",
+  "Egg Shop",
+  "Snacks & Sweets",
+  "Premium & Artisanal",
+  "Spices & Papads",
+  "Other",
+] as const;
+export type VendorTypeOption = typeof VENDOR_TYPES[number];
+
+export const BUSINESS_ENTITIES = [
+  "Individual",
+  "Sole Proprietorship",
+  "Partnership Firm",
+  "LLP",
+  "Private Limited Company",
+  "One Person Company (OPC)",
+] as const;
+export type BusinessEntityOption = typeof BUSINESS_ENTITIES[number];
+
+export const PREMISES_OWNERSHIP_OPTIONS = [
+  "Owned",
+  "Rented / Leased",
+  "Other / Third-party or Shared Premises",
+] as const;
+export type PremisesOwnershipOption = typeof PREMISES_OWNERSHIP_OPTIONS[number];
+
+export const FSSAI_LICENCE_TYPES = [
+  "Basic Registration",
+  "State Licence",
+  "Central Licence",
+  "E-commerce FBO Licence",
+] as const;
+export type FssaiLicenceType = typeof FSSAI_LICENCE_TYPES[number];
+
+export const GST_SUPPLY_TYPES = [
+  { value: "goods", label: "Supply of Goods (e.g. packaged snacks, groceries, fruits, spices)" },
+  { value: "restaurant_services", label: "Restaurant / Prepared Food Services (Section 9(5))" },
+  { value: "mixed", label: "Mixed Supply (Both Packaged Goods & Prepared Food Services)" },
+] as const;
+export type GstSupplyType = (typeof GST_SUPPLY_TYPES)[number]["value"];
+
+/** Defaults GST supply classification intelligently from Vendor Type while letting the vendor classify actual supply. */
+export function defaultSupplyTypeForVendorType(vendorType?: string | null): GstSupplyType {
+  switch (vendorType) {
+    case "Home Chef":
+    case "Home Baker":
+      return "restaurant_services";
+    case "Snacks & Sweets":
+    case "Premium & Artisanal":
+      return "mixed";
+    default:
+      return "goods";
+  }
+}
+
+/** Brief Section 2: Filter Business Entity options based on Vendor Type. */
+export function allowedBusinessEntitiesForVendorType(vendorType?: string | null): BusinessEntityOption[] {
+  if (vendorType === "Home Chef" || vendorType === "Home Baker") {
+    return ["Individual", "Sole Proprietorship"];
+  }
+  return [...BUSINESS_ENTITIES];
+}
+
+/** Retains existing marketplace categories so discovery, SKUs, and billing stay intact. */
+export function vendorTypeToMarketplaceCategory(vendorType?: string | null): string {
+  switch (vendorType) {
+    case "Home Chef": return "Home food";
+    case "Home Baker": return "Bakery";
+    case "Vegetable Shop": return "Vegetables";
+    case "Fruit Shop": return "Vegetables";
+    case "Meat Shop": return "Meat & fish";
+    case "Rice Shop": return "Rice & staples";
+    case "Egg Shop": return "Eggs";
+    case "Snacks & Sweets": return "Snacks";
+    case "Premium & Artisanal": return "Groceries";
+    case "Spices & Papads": return "Groceries";
+    case "Other": return "Other";
+    default: return vendorType || "Home food";
+  }
+}
+
+export function requiresAdminSpecialReview(vendorType?: string | null, premisesOwnership?: string | null): boolean {
+  return vendorType === "Other" || premisesOwnership === "Other / Third-party or Shared Premises";
+}
+
+export function formatLifecycleStage(input: {
+  onboardingStatus?: string | null;
+  verificationStatus?: string | null;
+  operationalStatus?: string | null;
+  paymentStatus?: string | null;
+}): VendorLifecycleStage {
+  const obs = (input.onboardingStatus || "").toLowerCase();
+  const ver = (input.verificationStatus || "").toLowerCase();
+  const op = (input.operationalStatus || "").toLowerCase();
+  const pay = (input.paymentStatus || "").toLowerCase();
+
+  if (obs === "live" || obs === "active" || (ver === "verified" && op === "active")) {
+    return "Active";
+  }
+  if (obs === "payment_confirmed_awaiting_activation" || obs === "payment_confirmed" || obs === "paid" || pay === "paid") {
+    if (ver === "verified") return "Payment Confirmed – Awaiting Activation";
+  }
+  if (obs === "payment_link_sent" || obs === "awaiting_payment" || obs === "payment_pending") {
+    return "Payment Link Sent";
+  }
+  if (obs === "verified_awaiting_payment" || ver === "verified") {
+    return "Verified – Awaiting Payment";
+  }
+  if (obs === "correction_required" || ver === "changes_required" || ver === "rejected") {
+    return "Correction Required";
+  }
+  if (obs === "under_review" || ver === "under_review") {
+    return "Under Verification";
+  }
+  if (obs === "submitted_for_verification" || ver === "submitted") {
+    return "Submitted for Verification";
+  }
+  return "Draft";
+}
+
+export function isVendorActivatedForOperations(input: {
+  vendorKind?: string | null;
+  onboardingStatus?: string | null;
+  verificationStatus?: string | null;
+  operationalStatus?: string | null;
+}): boolean {
+  if (input.vendorKind === "p0_connect") {
+    return (input.verificationStatus || "").toLowerCase() === "verified" && (input.operationalStatus || "").toLowerCase() === "active";
+  }
+  const stage = formatLifecycleStage(input);
+  return stage === "Active";
+}
 
 export const EMAIL_VERIFY_LINK_HOURS = 24;
 export const EMAIL_VERIFY_CODE_MINUTES = 10;
@@ -97,20 +275,38 @@ export function calculatePlanBilling(planCode: string, gstPercent = getGstRatePe
 
 export type VendorOnboardingDetails = {
   businessName: string;
+  legalBusinessName?: string;
+  tradeName?: string;
+  vendorType?: string;
+  businessEntity?: string;
   category: string;
   ownerName: string;
   ownerRole?: string;
   phone: string;
   email: string;
+  repMobile?: string;
+  repEmail?: string;
+  repContactSameAsBusiness?: boolean;
   address: string;
+  registeredAddress?: string;
+  principalAddress?: string;
+  sameAsRegisteredAddress?: boolean;
+  premisesOwnership?: string;
   cityPincode?: string;
   latitude?: number;
   longitude?: number;
   radiusKm: number;
   delivery: boolean;
   pickup: boolean;
+  gstRegistered?: boolean;
+  gstin?: string;
+  gstSupplyType?: GstSupplyType;
   fssaiNumber: string;
   fssaiExpiry: string;
+  fssaiLicenceType?: string;
+  fssaiBusinessName?: string;
+  fssaiPremisesAddress?: string;
+  fssaiFoodActivity?: string;
   certificateName?: string;
   bio?: string;
 };
@@ -185,6 +381,10 @@ export function computeAgreementFingerprint(
     planCode: normalizePlanCode(planCode),
     ownerName: (details.ownerName || "").trim(),
     businessName: (details.businessName || "").trim(),
+    legalBusinessName: (details.legalBusinessName || "").trim(),
+    tradeName: (details.tradeName || "").trim(),
+    vendorType: (details.vendorType || "").trim(),
+    businessEntity: (details.businessEntity || "").trim(),
     category: (details.category || "").trim(),
     address: (details.address || "").trim(),
     cityPincode: deriveCityAndPincode(details),
@@ -242,13 +442,13 @@ export function buildFilledAgreement(
 This Vendor Partnership Agreement ("Agreement") and Terms & Conditions are entered into on ${todayDate} ("Effective Date"), with subscription start date ${startDate}, between Sheplates Private Limited, a company having its registered office at No.1/4, Vijayalakshmi Nagar, 7th Street, Kattuppakkam, Chennai, Tamil Nadu - 600056, India ("Platform" / "Sheplates"), and the Vendor identified below:
 
 Vendor Full Name: ${details.ownerName.trim()}
-Business Name: ${details.businessName.trim()}
+Business Name: ${details.businessName.trim()}${details.legalBusinessName ? `\nLegal Business Name: ${details.legalBusinessName.trim()}` : ""}${details.businessEntity ? `\nBusiness Entity: ${details.businessEntity.trim()}` : ""}${details.vendorType ? `\nVendor Type: ${details.vendorType.trim()}` : ""}
 Vendor Category: ${details.category.trim()}
-Business Address: ${details.address.trim()}
+Business Address: ${details.address.trim()}${details.registeredAddress && details.registeredAddress !== details.address ? `\nRegistered / Communication Address: ${details.registeredAddress.trim()}` : ""}
 City & Pincode: ${cityPincode}
 Phone: ${details.phone.trim()}
 Email: ${details.email.trim()}
-FSSAI Licence Number: ${details.fssaiNumber.trim()} (Valid until: ${details.fssaiExpiry.trim()})
+FSSAI Licence Number: ${details.fssaiNumber.trim()}${details.fssaiLicenceType ? ` (${details.fssaiLicenceType})` : ""} (Valid until: ${details.fssaiExpiry.trim()})${details.gstRegistered && details.gstin ? `\nGSTIN: ${details.gstin.trim().toUpperCase()}` : ""}
 
 1. Definitions & Purpose
 "Platform" means the Sheplates digital platform operated by Sheplates Private Limited. "Vendor" means the business identified above offering food products through the Platform. This Agreement governs listing, ordering, commercial terms, compliance, and mutual obligations.

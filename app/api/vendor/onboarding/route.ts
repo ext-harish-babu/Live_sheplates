@@ -1,6 +1,19 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
+import {
+  allowedBusinessEntitiesForVendorType,
+  requiresAdminSpecialReview,
+  vendorTypeToMarketplaceCategory,
+} from "@/lib/vendor-onboarding-config";
+import { normalizePlanCode } from "@/lib/plans";
+import {
+  GSTIN_PATTERN,
+  emailFieldProblem,
+  maskAadhaarForStorage,
+  phoneFieldProblem,
+  validateGstPanConsistency,
+} from "@/lib/vendor-compliance";
 
 export const CURRENT_VENDOR_TERMS_VERSION = "1.0";
 export const VENDOR_TERMS_DOCUMENT_REF = "/docs/sheplates-vendor-terms-v1.0.pdf";
@@ -113,7 +126,7 @@ export async function POST(request: Request) {
     const termsAccepted = body.termsAccepted === true;
     if (!termsAccepted) {
       return NextResponse.json(
-        { error: "You must review and agree to the Sheplates Vendor Terms & Conditions before submitting onboarding." },
+        { error: "You must review and agree to the Sheplates Vendor Partnership Agreement before submitting onboarding." },
         { status: 400 }
       );
     }
@@ -122,18 +135,79 @@ export async function POST(request: Request) {
     const termsDocRef = String(body.termsDocumentReference || VENDOR_TERMS_DOCUMENT_REF);
     const serverTimestamp = new Date().toISOString();
 
-    const businessName = String(body.businessName || "").trim();
-    const category = String(body.category || "").trim();
-    const address = String(body.address || body.locality || "").trim();
+    const businessName = String(body.businessName || body.tradeName || "").trim();
+    const legalBusinessName = String(body.legalBusinessName || businessName).trim();
+    const tradeName = String(body.tradeName || businessName).trim();
+    const vendorType = body.vendorType ? String(body.vendorType).trim() : null;
+    const businessEntity = body.businessEntity ? String(body.businessEntity).trim() : null;
+    const category = String(body.category || (vendorType ? vendorTypeToMarketplaceCategory(vendorType) : "")).trim();
+    const address = String(body.principalAddress || body.address || body.locality || "").trim();
+    const registeredAddress = String(body.registeredAddress || address).trim();
+    const sameAsRegisteredAddress = body.sameAsRegisteredAddress === true;
+    const premisesOwnership = body.premisesOwnership ? String(body.premisesOwnership).trim() : null;
     const fssaiNumber = String(body.fssaiNumber || "").trim();
     const expiryDate = String(body.expiryDate || "").trim();
     const certificateStoragePath = String(body.certificateStoragePath || "").trim();
+    const selectedPlanCode = body.selectedPlanCode ? normalizePlanCode(String(body.selectedPlanCode)) : null;
 
-    // PAN, bank and registration numbers are kept with their document (vendor_documents: only the vendor and
-    // Operations can read it), never as columns on the vendor row that customers can see.
+    if (vendorType && businessEntity) {
+      const allowed = allowedBusinessEntitiesForVendorType(vendorType);
+      if (!allowed.includes(businessEntity as (typeof allowed)[number])) {
+        return NextResponse.json(
+          { error: `Business Entity "${businessEntity}" is not permitted for Vendor Type "${vendorType}".` },
+          { status: 400 }
+        );
+      }
+    }
+
+    const gstRegistered = body.gstRegistered === true;
+    const gstin = String(body.gstin || "").trim().toUpperCase();
+    const gstSupplyType = ["goods", "restaurant_services", "mixed"].includes(String(body.gstSupplyType || ""))
+      ? String(body.gstSupplyType)
+      : null;
+    const gstEnrolmentEligible = gstSupplyType === "restaurant_services" ? false : body.gstEnrolmentEligible === true;
+    const gstEnrolmentNumber = gstEnrolmentEligible ? String(body.gstEnrolmentNumber || "").trim().toUpperCase() : "";
+    const gstUnregisteredDeclaration = body.gstUnregisteredDeclaration === true;
+    const businessEmailRaw = body.ownerEmail ? String(body.ownerEmail).trim().toLowerCase() : "";
+    const repMobileRaw = body.repMobile ? String(body.repMobile).trim() : "";
+    const repEmailRaw = body.repEmail ? String(body.repEmail).trim().toLowerCase() : "";
+
+    if (businessEmailRaw) {
+      const emailErr = emailFieldProblem(businessEmailRaw, "business email", true);
+      if (emailErr) return NextResponse.json({ error: emailErr }, { status: 400 });
+    }
+    if (repMobileRaw) {
+      const repPhoneErr = phoneFieldProblem(repMobileRaw, "representative mobile number", false);
+      if (repPhoneErr) return NextResponse.json({ error: repPhoneErr }, { status: 400 });
+    }
+    if (repEmailRaw) {
+      const repEmailErr = emailFieldProblem(repEmailRaw, "representative email", false);
+      if (repEmailErr) return NextResponse.json({ error: repEmailErr }, { status: 400 });
+    }
 
     // Optional list of additional compliance documents
     const rawDocuments = Array.isArray(body.documents) ? (body.documents as Array<Record<string, unknown>>) : [];
+    const supplierPanDoc = rawDocuments.find((d) => String(d.documentType) === "pan");
+    const supplierPanVal = supplierPanDoc?.documentNumber ? String(supplierPanDoc.documentNumber).trim().toUpperCase() : "";
+
+    if (gstRegistered && body.vendorType) {
+      const consistency = validateGstPanConsistency({
+        gstRegistered: true,
+        gstin,
+        panNumber: supplierPanVal || undefined,
+        legalBusinessName,
+        businessEntity: businessEntity || undefined,
+      });
+      if (consistency.errors.length) {
+        return NextResponse.json({ error: consistency.errors[0] }, { status: 400 });
+      }
+      const hasGstCert = rawDocuments.some((d) => String(d.documentType) === "business_details");
+      if (!hasGstCert) {
+        return NextResponse.json({ error: "GST Registration Certificate PDF is mandatory for GST-registered vendors." }, { status: 400 });
+      }
+    } else if (!gstRegistered && body.vendorType && body.gstUnregisteredDeclaration !== undefined && !gstUnregisteredDeclaration) {
+      return NextResponse.json({ error: "Please confirm the GST unregistered-status declaration." }, { status: 400 });
+    }
 
     // Enforce PDF-only validation for all submitted documents (empty/test PDFs are accepted)
     for (const doc of rawDocuments) {
@@ -200,35 +274,55 @@ export async function POST(request: Request) {
       }
     }
 
+    const adminReviewNeeded = requiresAdminSpecialReview(vendorType, premisesOwnership);
+    let planId: string | null = null;
+    if (selectedPlanCode) {
+      const planRow = await c.admin.from("vendor_plans").select("id").eq("code", selectedPlanCode).maybeSingle();
+      planId = planRow.data?.id ? String(planRow.data.id) : null;
+    }
+
     // 2. Insert vendor record with verified terms acceptance & server-generated timestamp
-    const vendorInsert = await c.admin
-      .from("vendors")
-      .insert({
-        owner_id: targetUserId,
-        name: businessName,
-        category,
-        locality: address,
-        address,
-        latitude: body.latitude != null ? Number(body.latitude) : null,
-        longitude: body.longitude != null ? Number(body.longitude) : null,
-        service_radius_km: body.radiusKm != null ? Number(body.radiusKm) : 5,
-        delivery_enabled: body.delivery !== false,
-        pickup_enabled: body.pickup !== false,
-        store_open_today: false,
-        verification_status: "submitted",
-        operational_status: "inactive",
-        marketplace_visible: false,
-        terms_accepted: true,
-        terms_version: termsVersion,
-        terms_accepted_at: serverTimestamp,
-        terms_document_reference: termsDocRef,
-        ...(body.logoUrl ? { logo_url: String(body.logoUrl) } : body.logo_url ? { logo_url: String(body.logo_url) } : {}),
-        ...(body.bannerUrl ? { banner_url: String(body.bannerUrl) } : body.banner_url ? { banner_url: String(body.banner_url) } : {}),
-        ...(body.bio ? { description: String(body.bio) } : body.description ? { description: String(body.description) } : {}),
-        ...(body.operatingHours ? { operating_hours: body.operatingHours } : {}),
-      })
-      .select("id")
-      .single();
+    const baseVendorPayload: Record<string, unknown> = {
+      owner_id: targetUserId,
+      name: tradeName || businessName,
+      category,
+      locality: address,
+      address,
+      latitude: body.latitude != null ? Number(body.latitude) : null,
+      longitude: body.longitude != null ? Number(body.longitude) : null,
+      service_radius_km: body.radiusKm != null ? Number(body.radiusKm) : 5,
+      delivery_enabled: body.delivery !== false,
+      pickup_enabled: body.pickup !== false,
+      store_open_today: false,
+      verification_status: "submitted",
+      operational_status: "inactive",
+      marketplace_visible: false,
+      terms_accepted: true,
+      terms_version: termsVersion,
+      terms_accepted_at: serverTimestamp,
+      terms_document_reference: termsDocRef,
+      ...(planId ? { plan_id: planId } : {}),
+      ...(body.logoUrl ? { logo_url: String(body.logoUrl) } : body.logo_url ? { logo_url: String(body.logo_url) } : {}),
+      ...(body.bannerUrl ? { banner_url: String(body.bannerUrl) } : body.banner_url ? { banner_url: String(body.banner_url) } : {}),
+      ...(body.bio ? { description: String(body.bio) } : body.description ? { description: String(body.description) } : {}),
+      ...(body.operatingHours ? { operating_hours: body.operatingHours } : {}),
+    };
+    const enhancedVendorPayload: Record<string, unknown> = {
+      ...baseVendorPayload,
+      legal_business_name: legalBusinessName,
+      trade_name: tradeName,
+      vendor_type: vendorType,
+      business_entity: businessEntity,
+      gst_registered: gstRegistered,
+      admin_review_required: adminReviewNeeded,
+      admin_review_status: adminReviewNeeded ? "pending" : "not_required",
+      onboarding_status: "submitted_for_verification",
+    };
+
+    let vendorInsert = await c.admin.from("vendors").insert(enhancedVendorPayload).select("id").single();
+    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review/i.test(vendorInsert.error.message || "")) {
+      vendorInsert = await c.admin.from("vendors").insert(baseVendorPayload).select("id").single();
+    }
 
     if (vendorInsert.error || !vendorInsert.data) {
       return NextResponse.json(
@@ -239,28 +333,90 @@ export async function POST(request: Request) {
 
     const vendorId = vendorInsert.data.id as string;
 
-    // 3. Insert compliance documents
+    // 2b. Persist private onboarding compliance profile (never exposed to customers)
+    const baseComplianceProfile: Record<string, unknown> = {
+      vendor_id: vendorId,
+      legal_business_name: legalBusinessName,
+      trade_name: tradeName,
+      vendor_type: vendorType,
+      business_entity: businessEntity,
+      authorised_rep_name: body.ownerName ? String(body.ownerName).trim() : null,
+      authorised_rep_designation: body.ownerRole ? String(body.ownerRole).trim() : null,
+      business_email: businessEmailRaw || authData.user.email || null,
+      contact_phone: body.phone ? String(body.phone).trim() : null,
+      phone_verified: body.phoneVerified === true,
+      whatsapp_number: body.whatsappNumber ? String(body.whatsappNumber).trim() : null,
+      whatsapp_same_as_phone: body.whatsappSameAsPhone === true,
+      registered_address: registeredAddress,
+      principal_address: address,
+      same_as_registered_address: sameAsRegisteredAddress,
+      premises_ownership: premisesOwnership,
+      premises_owner_name: body.premisesOwnerName ? String(body.premisesOwnerName).trim() : null,
+      premises_owner_relation: body.premisesOwnerRelation ? String(body.premisesOwnerRelation).trim() : null,
+      gst_registered: gstRegistered,
+      gstin: gstRegistered ? gstin : null,
+      gst_enrolment_eligible: !gstRegistered && gstEnrolmentEligible,
+      gst_enrolment_number: !gstRegistered && gstEnrolmentEligible && gstEnrolmentNumber ? gstEnrolmentNumber : null,
+      gst_unregistered_declaration: !gstRegistered && gstUnregisteredDeclaration,
+      fssai_licence_type: body.fssaiLicenceType ? String(body.fssaiLicenceType).trim() : null,
+      fssai_business_name: body.fssaiBusinessName ? String(body.fssaiBusinessName).trim() : null,
+      fssai_premises_address: body.fssaiPremisesAddress ? String(body.fssaiPremisesAddress).trim() : null,
+      fssai_food_activity: body.fssaiFoodActivity ? String(body.fssaiFoodActivity).trim() : null,
+      rep_kyc_type: body.repKycType ? String(body.repKycType).trim() : null,
+      admin_review_required: adminReviewNeeded,
+      admin_review_status: adminReviewNeeded ? "pending" : "not_required",
+      updated_at: serverTimestamp,
+    };
+    const extendedComplianceProfile: Record<string, unknown> = {
+      ...baseComplianceProfile,
+      authorised_rep_mobile: repMobileRaw || null,
+      authorised_rep_email: repEmailRaw || null,
+      gst_supply_type: gstSupplyType,
+      address_fssai_confirmed: body.addressFssaiConfirmed === true,
+      retention_policy_version: "1.0",
+    };
+    const cpUpsert = await c.admin
+      .from("vendor_compliance_profiles")
+      .upsert(extendedComplianceProfile, { onConflict: "vendor_id" });
+    if (cpUpsert.error && /authorised_rep_mobile|gst_supply_type|address_fssai_confirmed|retention_policy_version/i.test(cpUpsert.error.message || "")) {
+      await c.admin
+        .from("vendor_compliance_profiles")
+        .upsert(baseComplianceProfile, { onConflict: "vendor_id" })
+        .then(() => null, () => null);
+    }
+
+    // 3. Insert compliance documents with explicit document_status = 'uploaded'
     let fssaiInserted = false;
     for (const doc of rawDocuments) {
       const docType = String(doc.documentType || "document");
       if (docType === "food_certificate") fssaiInserted = true;
-      await c.admin.from("vendor_documents").insert({
+      const meta = (doc.metadata as Record<string, unknown>) || {};
+      const isAadhaarDoc = meta.idType === "Aadhaar Card" || meta.proofType === "Aadhaar Card" || meta.maskedAadhaar === true;
+      const rawDocNum = doc.documentNumber ? String(doc.documentNumber).trim() : null;
+      const safeDocNum = rawDocNum && isAadhaarDoc ? maskAadhaarForStorage(rawDocNum) : rawDocNum;
+      const docPayload: Record<string, unknown> = {
         vendor_id: vendorId,
         document_type: docType,
-        document_number: doc.documentNumber ? String(doc.documentNumber).trim() : null,
+        document_number: safeDocNum,
         storage_path: String(doc.storagePath || "pending-upload"),
         file_name: doc.fileName ? String(doc.fileName) : null,
         file_size: typeof doc.fileSize === "number" ? doc.fileSize : null,
         mime_type: "application/pdf",
         expiry_date: doc.expiryDate ? String(doc.expiryDate) : null,
         verification_status: "submitted",
-        metadata: (doc.metadata as Record<string, unknown>) || {},
-      });
+        document_status: "uploaded",
+        metadata: isAadhaarDoc ? { ...meta, maskedAadhaar: true } : meta,
+      };
+      const ins = await c.admin.from("vendor_documents").insert(docPayload);
+      if (ins.error && /document_status/i.test(ins.error.message || "")) {
+        delete docPayload.document_status;
+        await c.admin.from("vendor_documents").insert(docPayload);
+      }
     }
 
     // Insert FSSAI document if not already inserted from documents array
     if (!fssaiInserted && fssaiNumber) {
-      await c.admin.from("vendor_documents").insert({
+      const fssaiPayload: Record<string, unknown> = {
         vendor_id: vendorId,
         document_type: "food_certificate",
         document_number: fssaiNumber,
@@ -269,13 +425,29 @@ export async function POST(request: Request) {
         mime_type: "application/pdf",
         expiry_date: expiryDate,
         verification_status: "submitted",
-      });
+        document_status: "uploaded",
+        metadata: {
+          licenceType: body.fssaiLicenceType ? String(body.fssaiLicenceType).trim() : null,
+          businessName: body.fssaiBusinessName ? String(body.fssaiBusinessName).trim() : null,
+          premisesAddress: body.fssaiPremisesAddress ? String(body.fssaiPremisesAddress).trim() : null,
+          foodActivity: body.fssaiFoodActivity ? String(body.fssaiFoodActivity).trim() : null,
+        },
+      };
+      const ins = await c.admin.from("vendor_documents").insert(fssaiPayload);
+      if (ins.error && /document_status/i.test(ins.error.message || "")) {
+        delete fssaiPayload.document_status;
+        await c.admin.from("vendor_documents").insert(fssaiPayload);
+      }
     }
 
-    // 4. Link profile to the newly created vendor
-    await c.admin.from("profiles").update({ vendor_id: vendorId }).eq("id", targetUserId);
+    // 4. Link profile, draft & agreement records to the newly created vendor
+    await Promise.all([
+      c.admin.from("profiles").update({ vendor_id: vendorId }).eq("id", targetUserId),
+      c.admin.from("vendor_onboarding_drafts").update({ vendor_id: vendorId, onboarding_status: "submitted_for_verification", updated_at: serverTimestamp }).eq("user_id", targetUserId).then(() => null, () => null),
+      c.admin.from("vendor_agreement_records").update({ vendor_id: vendorId }).eq("user_id", targetUserId).is("vendor_id", null).then(() => null, () => null),
+    ]);
 
-    // 5. Explicitly log terms acceptance in history table
+    // 5. Explicitly log terms acceptance in history table + notify Operations
     await c.admin.from("vendor_terms_acceptances").insert({
       vendor_id: vendorId,
       user_id: targetUserId,
@@ -284,6 +456,20 @@ export async function POST(request: Request) {
       terms_accepted_at: serverTimestamp,
       terms_document_reference: termsDocRef,
     });
+
+    const { data: opsStaff } = await c.admin.from("profiles").select("id,role").in("role", ["operations", "admin"]);
+    if (opsStaff?.length) {
+      await c.admin.from("notifications").insert(
+        opsStaff.map((staff) => ({
+          recipient_id: staff.id,
+          kind: "vendor_onboarding",
+          title: adminReviewNeeded ? "New vendor onboarding (Admin review required)" : "New vendor application submitted",
+          body: `${tradeName || businessName}${vendorType ? ` (${vendorType}${businessEntity ? ` · ${businessEntity}` : ""})` : ""} submitted onboarding documents for verification.`,
+          entity_type: "vendor",
+          entity_id: vendorId,
+        }))
+      ).then(() => null, () => null);
+    }
 
     return NextResponse.json(
       {

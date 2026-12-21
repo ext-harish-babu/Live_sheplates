@@ -15,6 +15,8 @@ export type CatalogueDraftRow = {
   stock: number;
   foodType?: FoodType;
   description?: string;
+  hsnCode?: string;
+  gstRate?: number | null;
   /** What the vendor still has to fill in before this row can be published. */
   problems: string[];
 };
@@ -37,6 +39,8 @@ const HEADERS: Record<string, string[]> = {
   stock: ["stock", "qty", "quantity", "available", "available stock", "packs", "no of packs", "no. of packs", "number of packs", "inventory", "count", "pack stock"],
   foodType: ["food type", "foodtype", "veg/non-veg", "veg / non-veg", "veg or non veg", "veg non veg", "veg", "diet", "diet type", "type of food", "veg/nonveg"],
   description: ["description", "desc", "pack contents", "contents", "details", "about pack", "ingredients", "item description"],
+  hsnCode: ["hsn", "hsn code", "hsncode", "hsn/sac", "sac", "sac code"],
+  gstRate: ["gst", "gst rate", "gst rate %", "gst rate percent", "gstrate", "gst %", "gst%", "gst percent", "tax", "tax rate"],
 };
 
 const clean = (value: unknown) => String(value ?? "").normalize("NFKC").replace(/\s+/g, " ").trim();
@@ -144,7 +148,65 @@ export function readFoodType(value: string): FoodType | undefined {
   return undefined;
 }
 
-function problemsFor(row: { name: string; price: number; stock: number }): string[] {
+export const HSN_CODE_PATTERN = /^\d{4,8}$/;
+
+export function normalizeHsnCode(raw: unknown): string | null {
+  const s = String(raw ?? "").trim().replace(/\s+/g, "");
+  return s ? s : null;
+}
+
+export function parseGstRateInput(raw: unknown): { value: number | null; error?: string } {
+  if (raw === null || raw === undefined) return { value: null };
+  const s = String(raw).trim().replace(/%$/, "").trim();
+  if (!s) return { value: null };
+  const num = Number(s);
+  if (!Number.isFinite(num) || num < 0 || num > 100) {
+    return { value: null, error: "GST Rate (%) must be between 0 and 100" };
+  }
+  return { value: Math.round(num * 100) / 100 };
+}
+
+export function validateProductGstFields(input: {
+  gstRegistered?: boolean;
+  hsnCode?: unknown;
+  gstRate?: unknown;
+}): { ok: boolean; hsnCode: string | null; gstRate: number | null; errors: string[] } {
+  const errors: string[] = [];
+  const hsn = normalizeHsnCode(input.hsnCode);
+  const parsedRate = parseGstRateInput(input.gstRate);
+
+  if (input.gstRegistered) {
+    if (!hsn) {
+      errors.push("HSN Code is mandatory for GST-registered vendors.");
+    } else if (!HSN_CODE_PATTERN.test(hsn)) {
+      errors.push("HSN Code must be 4 to 8 digits.");
+    }
+    if (parsedRate.error) {
+      errors.push(parsedRate.error);
+    } else if (parsedRate.value === null) {
+      errors.push("GST Rate (%) is mandatory for GST-registered vendors (0% is allowed).");
+    }
+  } else {
+    if (hsn && !HSN_CODE_PATTERN.test(hsn)) {
+      errors.push("HSN Code must be 4 to 8 digits if provided.");
+    }
+    if (parsedRate.error) {
+      errors.push(parsedRate.error);
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    hsnCode: hsn,
+    gstRate: parsedRate.value,
+    errors,
+  };
+}
+
+function problemsFor(
+  row: { name: string; price: number; stock: number; hsnCode?: string; gstRate?: number | null },
+  options?: { gstRegistered?: boolean },
+): string[] {
   const problems: string[] = [];
   if (!row.name) problems.push("Add a name");
   if (!(row.price > 0)) problems.push("Add a price");
@@ -153,6 +215,14 @@ function problemsFor(row: { name: string; price: number; stock: number }): strin
   if (!(row.stock > 0)) problems.push("Add the pack stock");
   else if (!Number.isInteger(row.stock)) problems.push("Stock must be a whole number of packs");
   else if (row.stock > MAX_STOCK) problems.push("The stock is too large");
+  if (options?.gstRegistered !== undefined || row.hsnCode || (row.gstRate !== undefined && row.gstRate !== null)) {
+    const gstCheck = validateProductGstFields({
+      gstRegistered: Boolean(options?.gstRegistered),
+      hsnCode: row.hsnCode,
+      gstRate: row.gstRate,
+    });
+    problems.push(...gstCheck.errors);
+  }
   return problems;
 }
 
@@ -160,8 +230,14 @@ function finish(row: Omit<CatalogueDraftRow, "problems">): CatalogueDraftRow {
   return { ...row, problems: problemsFor(row) };
 }
 
-export function rowProblems(row: Pick<CatalogueDraftRow, "name" | "price" | "stock">): string[] {
-  return problemsFor({ name: clean(row.name), price: Number(row.price), stock: Number(row.stock) });
+export function rowProblems(
+  row: Pick<CatalogueDraftRow, "name" | "price" | "stock" | "hsnCode" | "gstRate">,
+  options?: { gstRegistered?: boolean },
+): string[] {
+  return problemsFor(
+    { name: clean(row.name), price: Number(row.price), stock: Number(row.stock), hsnCode: row.hsnCode, gstRate: row.gstRate },
+    options,
+  );
 }
 
 export function readCatalogueText(text: string, options: { categories: string[]; defaultCategory: string }): CatalogueReading {
@@ -196,8 +272,11 @@ export function readCatalogueText(text: string, options: { categories: string[];
       const stock = stockIsPack || mapping.stock === undefined ? 1 : stockNumber ?? 0;
       const descText = at("description");
       const description = descText ? sanitizeProductDescription(descText) : undefined;
+      const hsnCode = normalizeHsnCode(at("hsnCode")) ?? undefined;
+      const gstParsed = parseGstRateInput(at("gstRate"));
+      const gstRate = gstParsed.error ? null : gstParsed.value;
       if (price > 0) sawPrice = true;
-      rows.push(finish({ name, category: matchCategory(at("category"), categories, fallbackCategory), pack: pack || "1 pack", price, stock, foodType: readFoodType(at("foodType")), description }));
+      rows.push(finish({ name, category: matchCategory(at("category"), categories, fallbackCategory), pack: pack || "1 pack", price, stock, foodType: readFoodType(at("foodType")), description, hsnCode, gstRate }));
       continue;
     }
     // No header: the first cell is the name; other cells are recognised by what they look like.
@@ -225,10 +304,10 @@ export function readCatalogueText(text: string, options: { categories: string[];
 
 /** The template a vendor can download, fill in and upload again. */
 export const CATALOGUE_TEMPLATE_CSV = [
-  "Name,Category,Pack,Price,Stock,Food type,Description",
-  'Full Meals,Home food,1 pack,120,25,Veg,"Rice, dal, 2 poriyal with payasam"',
-  'Masala dosa,Home food,1 portion,90,20,Veg,"2 dosas with potato masala, sambar & chutney"',
-  'Chicken biryani,Home food,1 complete meal,180,15,Non-veg,"Seeraga samba biryani with 2 chicken pieces, raita & brinjal gravy"',
-  'Farm eggs,Eggs,Tray of 12 eggs,96,30,Egg,"Fresh brown eggs from local poultry farm"',
-  'Toor dal,Rice & staples,1 kg,155,40,Veg,"Unpolished native toor dal for everyday cooking"',
+  "Name,Category,Pack,Price,Stock,Food type,Description,HSN Code,GST Rate (%)",
+  'Full Meals,Home food,1 pack,120,25,Veg,"Rice, dal, 2 poriyal with payasam",996331,5',
+  'Masala dosa,Home food,1 portion,90,20,Veg,"2 dosas with potato masala, sambar & chutney",996331,5',
+  'Chicken biryani,Home food,1 complete meal,180,15,Non-veg,"Seeraga samba biryani with 2 chicken pieces, raita & brinjal gravy",996331,5',
+  'Farm eggs,Eggs,Tray of 12 eggs,96,30,Egg,"Fresh brown eggs from local poultry farm",0407,0',
+  'Toor dal,Rice & staples,1 kg,155,40,Veg,"Unpolished native toor dal for everyday cooking",0713,0',
 ].join("\n") + "\n";

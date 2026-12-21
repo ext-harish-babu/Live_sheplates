@@ -11,6 +11,7 @@ export type FoodDrop = {
   productId: string;
   title: string;
   description?: string;
+  imageUrl?: string;
   dropPrice: number;
   originalPrice: number;
   totalQuantity: number;
@@ -52,21 +53,22 @@ function istOpeningFor(now: Date) {
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), FOOD_DROP_OPEN_HOUR) - FOOD_DROP_TIME_ZONE_OFFSET_MS);
 }
 
-export function isFoodDropPurchaseWindow(now: Date = new Date()): boolean {
-  const hour = istClock(now).getUTCHours();
-  return hour >= FOOD_DROP_OPEN_HOUR && hour < FOOD_DROP_CLOSE_HOUR;
+export function isFoodDropPurchaseWindow(_now: Date = new Date()): boolean {
+  return true;
 }
 
 export function nextFoodDropWindow(now: Date = new Date()): { startsAt: Date; endsAt: Date } {
-  const startsAt = istOpeningFor(now);
-  const endsAt = new Date(startsAt.getTime() + FOOD_DROP_WINDOW_MS);
-  if (isFoodDropPurchaseWindow(now)) startsAt.setTime(now.getTime());
+  const startsAt = new Date(now.getTime());
+  const endsAt = new Date(startsAt.getTime() + 7 * 24 * 60 * 60_000);
   return { startsAt, endsAt };
 }
 
-/** The window a drop was saved with (the database sets it when the drop is created). */
+/** Respects the vendor-configured discount start and end timestamps directly. */
 export function normalizeDropWindow(drop: FoodDrop): { startsAt: Date; endsAt: Date } {
-  return { startsAt: new Date(drop.startsAt), endsAt: new Date(drop.endsAt) };
+  return {
+    startsAt: new Date(drop.startsAt),
+    endsAt: new Date(drop.endsAt),
+  };
 }
 
 export function foodDropSchedule(drop: FoodDrop): { startsAt: Date; endsAt: Date } {
@@ -180,4 +182,60 @@ export function validateFoodDropEditUnits(
     };
   }
   return { valid: true, quantity: num, additionalUnits: diff };
+}
+
+export type FoodDropOrderLike = {
+  status?: string;
+  payment?: string;
+  scheduleId?: string;
+  paymentProvider?: string;
+  foodDropId?: string;
+  verificationCode?: string;
+  description?: string;
+};
+
+/**
+ * True only for pay-at-store Food Drop pickup claims (e.g. `claim_food_drop`),
+ * never for online-checkout Preorder schedules (`scheduleId` / `checkout` / `razorpay`)
+ * or orders awaiting online payment.
+ */
+export function isFoodDropPickupOrder(order: FoodDropOrderLike): boolean {
+  if (order.status === "Awaiting payment") return false;
+  if (order.paymentProvider === "food_drop_pickup") return true;
+  if (order.scheduleId || order.paymentProvider === "checkout" || order.paymentProvider === "razorpay") {
+    return false;
+  }
+  return Boolean(order.foodDropId || order.verificationCode || /^food drop/i.test(order.description || ""));
+}
+
+/**
+ * Vendor-visibility predicate: an order is visible to the vendor once paid online
+ * or when it is a genuine pay-at-store Food Drop pickup claim.
+ */
+export function isOrderPaidOrFoodDropPickup(order: FoodDropOrderLike): boolean {
+  if (order.status === "Awaiting payment" || order.status === "Payment failed" || order.status === "Expired") {
+    return false;
+  }
+  return order.payment === "Paid" || isFoodDropPickupOrder(order);
+}
+
+/**
+ * Classifies a server order row from `/api/commerce` as a pay-at-store Food Drop
+ * pickup claim vs. an online-checkout order (including discounted Preorder schedules).
+ */
+export function isServerFoodDropPickup(input: {
+  scheduleId?: string | null;
+  orderStatus?: string | null;
+  paymentProvider?: string | null;
+  paymentReference?: string | null;
+  itemNames?: string[];
+}): boolean {
+  const provider = String(input.paymentProvider || "").trim().toLowerCase();
+  const status = String(input.orderStatus || "").trim().toLowerCase();
+  const ref = String(input.paymentReference || "").trim();
+  if (provider === "food_drop_pickup" || ref.startsWith("FOOD_DROP_CODE:")) return true;
+  if (input.scheduleId || provider === "checkout" || provider === "razorpay" || status === "awaiting_payment") {
+    return false;
+  }
+  return (input.itemNames || []).some((name) => /food drop/i.test(name));
 }

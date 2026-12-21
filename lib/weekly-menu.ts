@@ -16,8 +16,82 @@ export const MEAL_LABEL: Record<Meal, string> = { breakfast: "Breakfast", lunch:
 export const DIET_LABEL: Record<Diet, string> = { veg: "Veg", non_veg: "Non-veg" };
 export const MAX_DISHES = 12, MAX_DISH_LENGTH = 60;
 
+export const CUISINE_TAGS = [
+  "Chettinad",
+  "Kongu Cuisine",
+  "Nellai Cuisine",
+  "South Indian",
+  "North Indian",
+  "Kerala Cuisine",
+  "Andhra Cuisine",
+  "Other",
+] as const;
+export type CuisineTag = (typeof CUISINE_TAGS)[number];
+
+export const HEALTH_TAGS = [
+  "Diabetic Friendly",
+  "Renal-Friendly",
+  "Paleo",
+  "Keto",
+  "Vegan",
+  "Gluten-Free",
+  "High Protein",
+  "Low Carb",
+  "Other",
+] as const;
+export type HealthTag = (typeof HEALTH_TAGS)[number];
+
+export const CLINICAL_REVIEW_HEALTH_TAGS = new Set<string>(["Diabetic Friendly", "Renal-Friendly"]);
+export type HealthTagVerificationStatus = "unverified" | "pending_review" | "verified" | "rejected";
+
+export function normalizeCuisineTags(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const valid = new Set<string>(CUISINE_TAGS);
+  const seen = new Set<string>();
+  return input
+    .map((x) => String(x || "").trim())
+    .filter((x) => valid.has(x) && (!seen.has(x) ? (seen.add(x), true) : false));
+}
+
+export function normalizeHealthTags(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const valid = new Set<string>(HEALTH_TAGS);
+  const seen = new Set<string>();
+  return input
+    .map((x) => String(x || "").trim())
+    .filter((x) => valid.has(x) && (!seen.has(x) ? (seen.add(x), true) : false));
+}
+
+export function normalizeHealthTagStatus(value: unknown, healthTags: string[] = []): HealthTagVerificationStatus {
+  if (!healthTags.length) return "unverified";
+  const s = String(value || "").toLowerCase();
+  if (s === "verified" || s === "rejected" || s === "pending_review") return s;
+  return "pending_review";
+}
+
+export function requiresHealthTagVerification(healthTags: string[]): boolean {
+  return healthTags.length > 0;
+}
+
+export function hasSensitiveMedicalHealthTag(healthTags: string[]): boolean {
+  return healthTags.some((tag) => CLINICAL_REVIEW_HEALTH_TAGS.has(tag));
+}
+
 /** `price` is what the chef earns for that day's plan (before Sheplates adds its markup). */
-export type MenuCell = { id?: string; vendorId: string; weekday: Weekday; meal: Meal; diet: Diet; dishes: string[]; open: boolean; price?: number | null };
+export type MenuCell = {
+  id?: string;
+  vendorId: string;
+  weekday: Weekday;
+  meal: Meal;
+  diet: Diet;
+  dishes: string[];
+  open: boolean;
+  price?: number | null;
+  cuisineTags?: string[];
+  healthTags?: string[];
+  healthTagsStatus?: HealthTagVerificationStatus;
+  healthTagsReviewNote?: string | null;
+};
 
 /** The catalogue name of the plan product. It is how the plan is found again, so it is always built from this one function. */
 export const planName = (meal: Meal, diet: Diet) => `${DIET_LABEL[diet]} ${MEAL_LABEL[meal].toLowerCase()} plan`;
@@ -43,6 +117,71 @@ export function orderableDays(menus: MenuCell[], vendorId: string, meal: Meal, d
 }
 export function plansOffered(menus: MenuCell[], vendorId: string): { meal: Meal; diet: Diet }[] {
   return MEALS.flatMap((meal) => DIETS.map((diet) => ({ meal, diet }))).filter((p) => orderableDays(menus, vendorId, p.meal, p.diet).length > 0);
+}
+
+export function planTagsFor(
+  menus: MenuCell[],
+  vendorId: string,
+  meal: Meal,
+  diet: Diet,
+): {
+  cuisineTags: string[];
+  healthTags: string[];
+  healthTagsStatus: HealthTagVerificationStatus;
+  healthTagsReviewNote?: string | null;
+} {
+  const cells = menus.filter((c) => c.vendorId === vendorId && c.meal === meal && c.diet === diet);
+  const cuisineSet = new Set<string>();
+  const healthSet = new Set<string>();
+  let status: HealthTagVerificationStatus = "unverified";
+  let reviewNote: string | null | undefined;
+  for (const c of cells) {
+    for (const tag of normalizeCuisineTags(c.cuisineTags)) cuisineSet.add(tag);
+    for (const tag of normalizeHealthTags(c.healthTags)) healthSet.add(tag);
+    if (c.healthTagsReviewNote) reviewNote = c.healthTagsReviewNote;
+    if (c.healthTagsStatus === "rejected") status = "rejected";
+    else if (c.healthTagsStatus === "pending_review" && status !== "rejected") status = "pending_review";
+    else if (c.healthTagsStatus === "verified" && status === "unverified") status = "verified";
+  }
+  const healthTags = [...healthSet];
+  return {
+    cuisineTags: [...cuisineSet],
+    healthTags,
+    healthTagsStatus: normalizeHealthTagStatus(status, healthTags),
+    healthTagsReviewNote: reviewNote,
+  };
+}
+
+export function visibleCustomerHealthTags(healthTags: string[], status: HealthTagVerificationStatus): {
+  tags: string[];
+  isVerified: boolean;
+  label: string;
+} {
+  if (!healthTags.length || status === "rejected") {
+    return { tags: [], isVerified: false, label: "" };
+  }
+  if (status === "verified") {
+    return { tags: healthTags, isVerified: true, label: "Reviewed dietary suitability (non-medical)" };
+  }
+  return {
+    tags: healthTags,
+    isVerified: false,
+    label: hasSensitiveMedicalHealthTag(healthTags)
+      ? "Chef-declared · Pending verification (not medically certified)"
+      : "Chef-declared · Pending verification",
+  };
+}
+
+export function allVendorPlanTags(menus: MenuCell[], vendorId: string): { cuisineTags: string[]; healthTags: string[] } {
+  const offered = plansOffered(menus, vendorId);
+  const cuisineSet = new Set<string>();
+  const healthSet = new Set<string>();
+  for (const p of offered) {
+    const t = planTagsFor(menus, vendorId, p.meal, p.diet);
+    for (const c of t.cuisineTags) cuisineSet.add(c);
+    for (const h of visibleCustomerHealthTags(t.healthTags, t.healthTagsStatus).tags) healthSet.add(h);
+  }
+  return { cuisineTags: [...cuisineSet], healthTags: [...healthSet] };
 }
 
 export const weekdayOfDate = (dateISO: string): Weekday => (["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const)[new Date(`${dateISO}T12:00:00Z`).getUTCDay()];

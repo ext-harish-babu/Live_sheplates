@@ -60,7 +60,17 @@ export function extractNotificationType(item: NotificationItem): string {
   if (item.type) return item.type.toLowerCase();
   if (item.kind && item.kind !== "general") {
     const k = item.kind.toLowerCase();
-    if (k === "verification" || k === "vendor_verification" || k === "vendor_verification_update") return "vendor_verification_update";
+    if ([
+      "verification",
+      "vendor_verification",
+      "vendor_verification_update",
+      "vendor_onboarding",
+      "vendor_payment_link",
+      "vendor_payment_confirmed",
+      "vendor_activated",
+    ].includes(k)) {
+      return "vendor_verification_update";
+    }
     return k;
   }
   if (item.entityType) {
@@ -197,6 +207,18 @@ export function resolveNotificationTarget(
       targetType: "unknown",
       message: "Opening notification list.",
       url: buildNotificationUrl("Notifications"),
+    };
+  }
+
+  // 0. ORDER SLA ALERTS & ESCALATIONS
+  if (["order_sla", "order_sla_escalation", "order_sla_message"].includes(type) || item.entityType === "order_sla_alert") {
+    const view = module === "operations" || module === "admin" ? "Order SLA dashboard" : "Orders";
+    return {
+      module,
+      view,
+      targetId,
+      targetType: "order_sla_alert",
+      url: buildNotificationUrl(view),
     };
   }
 

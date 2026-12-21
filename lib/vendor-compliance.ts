@@ -8,7 +8,20 @@
  * document in vendor_documents, which only the vendor and Operations/Super Admin can read, never on the public vendor row.
  */
 
-export type VendorComplianceDocType = "food_certificate" | "pan" | "government_id" | "address_proof" | "bank_details" | "business_details" | "product_information";
+export type VendorComplianceDocType =
+  | "food_certificate"
+  | "pan"
+  | "government_id"
+  | "address_proof"
+  | "premises_supporting_proof"
+  | "bank_details"
+  | "business_details"
+  | "entity_proof"
+  | "entity_incorporation"
+  | "entity_moa"
+  | "entity_aoa"
+  | "rep_authorisation"
+  | "product_information";
 export type OptionalComplianceKey = Exclude<VendorComplianceDocType, "food_certificate">;
 
 export type VendorComplianceDocument = {
@@ -21,6 +34,10 @@ export type VendorComplianceDocument = {
   storagePath?: string;
   expiryDate?: string;
   verificationStatus?: string;
+  documentStatus?: "uploaded" | "under_review" | "verified" | "rejected";
+  reviewRemark?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
   metadata?: Record<string, unknown>;
   isHistory?: boolean;
   createdAt?: string;
@@ -32,35 +49,247 @@ export const VENDOR_TERMS_PDF = "/api/docs/sheplates-vendor-terms-v1.0.pdf"; // 
 export const VENDOR_TERMS_EFFECTIVE = "7 October 2026";
 export const MAX_COMPLIANCE_PDF_BYTES = 15 * 1024 * 1024;
 
-export const GOV_ID_TYPES = ["Aadhaar Card", "Voter ID", "Passport", "Driving License"] as const;
-export const ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Rent Agreement", "Property Tax Receipt", "Aadhaar Card"] as const;
+export const GOV_ID_TYPES = ["Passport", "Voter ID", "Driving License", "PAN Card (Personal KYC)", "Aadhaar Card"] as const;
+export const OWNED_ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Property Tax Receipt", "Local Government Premises Record", "GST Registration Certificate"] as const;
+export const RENTED_ADDRESS_PROOF_TYPES = ["Rent Agreement", "Lease Agreement"] as const;
+export const SHARED_ADDRESS_PROOF_TYPES = ["Occupancy Agreement", "Shared Premises Agreement", "Co-working Membership Agreement"] as const;
+export const ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Rent Agreement", "Property Tax Receipt", "Occupancy Agreement", "GST Registration Certificate", "Aadhaar Card"] as const;
+export const RENTED_SUPPORTING_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Property Tax Receipt", "GST Registration Certificate", "Owner / Landlord Premises Proof"] as const;
+export const SHARED_SUPPORTING_PROOF_TYPES = ["Owner / Operator Consent Letter", "Electricity Bill", "Water Bill", "Property Tax Receipt", "GST Registration Certificate"] as const;
 export const BUSINESS_REG_TYPES = ["GSTIN Certificate", "Udyam / MSME Registration", "Shop & Establishment Act", "Trade License", "Partnership Deed / Incorporation"] as const;
+export const SOLE_PROP_ENTITY_PROOF_TYPES = ["Udyam Registration Certificate", "Shop & Establishment Registration", "Trade Licence", "GST Registration Certificate"] as const;
+export const PARTNERSHIP_ENTITY_PROOF_TYPES = ["Partnership Deed", "Firm Registration Certificate"] as const;
+export const LLP_ENTITY_PROOF_TYPES = ["Certificate of Incorporation", "LLP Agreement"] as const;
+
+export function getSupportingPremisesProofChoices(ownership?: string, gstRegistered = false): string[] {
+  const base = ownership === "Other / Third-party or Shared Premises"
+    ? [...SHARED_SUPPORTING_PROOF_TYPES]
+    : [...RENTED_SUPPORTING_PROOF_TYPES];
+  return gstRegistered ? base : base.filter((t) => t !== "GST Registration Certificate");
+}
+
+export const CONFIDENTIAL_DOCUMENT_RETENTION_POLICY = {
+  version: "1.0",
+  summary: "PAN, Government ID (masked Aadhaar only), and Bank proof are stored privately under role-based RLS access, masked in standard admin views, retained strictly for statutory KYC/tax windows (5 years KYC / 8 years tax & payout), and eligible for purge/redaction upon expiry or rejected-application deletion.",
+  rules: [
+    { category: "tax_statutory", docs: ["Supplier PAN", "GST Certificate"], retentionYears: 8, basis: "Income Tax / GST Act statutory audit retention" },
+    { category: "bank_payout", docs: ["Bank Cancelled Cheque / Passbook"], retentionYears: 8, basis: "Settlement reconciliation & payment audit compliance" },
+    { category: "kyc_identity", docs: ["Authorised Representative KYC / Masked Aadhaar / Authority Letter"], retentionYears: 5, basis: "PMLA / KYC & UIDAI data-minimisation policy" },
+    { category: "general_compliance", docs: ["Address Proof", "Entity / Premises Records"], retentionYears: 5, basis: "Operational compliance & store verification" },
+  ],
+} as const;
 
 export type ComplianceFields = {
   panNumber: string;
   govIdType: string; govIdNumber: string;
   addressProofType: string; addressProofRef: string;
+  premisesSupportingType?: string; premisesSupportingRef?: string;
+  premisesOwnerName?: string; premisesOwnerRelation?: string;
   bankName: string; bankAccountNumber: string; bankIfsc: string;
   businessRegType: string; businessRegNumber: string;
+  entityProofType?: string; entityProofRef?: string;
+  incorporationNumber?: string;
+  repAuthRef?: string;
   productInfoTitle: string;
 };
 
 export const EMPTY_COMPLIANCE_FIELDS: ComplianceFields = {
   panNumber: "", govIdType: GOV_ID_TYPES[0], govIdNumber: "", addressProofType: ADDRESS_PROOF_TYPES[0], addressProofRef: "",
-  bankName: "", bankAccountNumber: "", bankIfsc: "", businessRegType: BUSINESS_REG_TYPES[0], businessRegNumber: "", productInfoTitle: "",
+  premisesSupportingType: "Electricity Bill", premisesSupportingRef: "", premisesOwnerName: "", premisesOwnerRelation: "",
+  bankName: "", bankAccountNumber: "", bankIfsc: "", businessRegType: BUSINESS_REG_TYPES[0], businessRegNumber: "",
+  entityProofType: SOLE_PROP_ENTITY_PROOF_TYPES[0], entityProofRef: "", incorporationNumber: "", repAuthRef: "", productInfoTitle: "",
 };
 
 /** Documents a vendor must attach before the application can be sent (the FSSAI certificate has its own fields). */
 export const REQUIRED_COMPLIANCE_KEYS: OptionalComplianceKey[] = ["pan", "government_id", "address_proof", "bank_details"];
-export function isRequiredCompliance(key: OptionalComplianceKey): boolean { return REQUIRED_COMPLIANCE_KEYS.includes(key); }
+export function isRequiredCompliance(key: OptionalComplianceKey, context?: ComplianceRequirementContext): boolean {
+  return getRequiredComplianceKeys(context).includes(key);
+}
 
-export const COMPLIANCE_DOCS: Array<{ key: OptionalComplianceKey; order: number; title: string; short: string; hint: string; inputId: string; uploadLabel: string }> = [
-  { key: "pan", order: 1, title: "PAN Card", short: "PAN Card", hint: "Permanent Account Number card of the proprietor or business", inputId: "pan-file-input", uploadLabel: "Upload PAN PDF" },
-  { key: "government_id", order: 2, title: "Government Identity Proof", short: "Govt ID", hint: "Official government issued identity card", inputId: "govid-file-input", uploadLabel: "Upload ID PDF" },
-  { key: "address_proof", order: 3, title: "Address Proof", short: "Address Proof", hint: "Utility bill, rent agreement or property tax receipt", inputId: "addressproof-file-input", uploadLabel: "Upload address proof PDF" },
-  { key: "bank_details", order: 4, title: "Bank Details (Cheque / Passbook)", short: "Bank Details", hint: "Bank account and cancelled cheque or passbook, used for payouts", inputId: "bank-file-input", uploadLabel: "Upload bank proof PDF" },
-  { key: "product_information", order: 5, title: "Product Information / Catalogue", short: "Product Info", hint: "Menu, product descriptions or a pricing sheet", inputId: "productinfo-file-input", uploadLabel: "Upload catalogue PDF" },
-];
+export type ComplianceDocSpec = {
+  key: OptionalComplianceKey;
+  order: number;
+  title: string;
+  short: string;
+  hint: string;
+  inputId: string;
+  uploadLabel: string;
+  required?: boolean;
+};
+
+export type ComplianceRequirementContext = {
+  businessEntity?: string;
+  gstRegistered?: boolean;
+  premisesOwnership?: string;
+  repDesignation?: string;
+  useGstCertForSoleProp?: boolean;
+};
+
+export function getPanDocTitle(businessEntity?: string): { title: string; hint: string } {
+  switch (businessEntity) {
+    case "Sole Proprietorship":
+      return { title: "Proprietor Individual PAN Card", hint: "There is no separate proprietorship PAN; upload the proprietor's individual PAN card." };
+    case "Partnership Firm":
+      return { title: "Partnership Firm PAN Card", hint: "Upload the PAN card issued to the partnership firm (not an individual partner's PAN)." };
+    case "LLP":
+      return { title: "LLP Entity PAN Card", hint: "Upload the LLP's entity PAN card, not a designated partner's personal PAN." };
+    case "Private Limited Company":
+      return { title: "Company Entity PAN Card", hint: "Upload the Private Limited Company's entity PAN card." };
+    case "One Person Company (OPC)":
+      return { title: "OPC Entity PAN Card", hint: "Upload the One Person Company's entity PAN card." };
+    default:
+      return { title: "Individual PAN Card", hint: "Permanent Account Number card of the individual supplier." };
+  }
+}
+
+export function getComplianceDocSpecs(context?: ComplianceRequirementContext): ComplianceDocSpec[] {
+  const entity = context?.businessEntity;
+  const ownership = context?.premisesOwnership;
+  const designation = context?.repDesignation;
+  const panMeta = getPanDocTitle(entity);
+
+  const addressHint = ownership === "Rented / Leased"
+    ? "Upload the Rent / Lease Agreement for your Principal Operating Address."
+    : ownership === "Other / Third-party or Shared Premises"
+      ? "Upload your occupancy / shared-premises agreement or consent document (subject to Admin review)."
+      : "Current utility bill (electricity/water), property tax receipt, or local-govt premises record.";
+
+  const specs: ComplianceDocSpec[] = [
+    { key: "pan", order: 1, title: panMeta.title, short: "Supplier PAN", hint: panMeta.hint, inputId: "pan-file-input", uploadLabel: "Upload PAN PDF", required: true },
+    { key: "government_id", order: 2, title: "Authorised Representative Identity Proof", short: "Rep KYC ID", hint: "Personal government photo ID of the authorised representative (kept separate from supplier PAN).", inputId: "govid-file-input", uploadLabel: "Upload Rep ID PDF", required: true },
+    { key: "address_proof", order: 3, title: ownership === "Rented / Leased" ? "Rent / Lease Agreement (Operating Address)" : ownership === "Other / Third-party or Shared Premises" ? "Occupancy / Shared Premises Agreement" : "Operating Address Proof", short: "Address Proof", hint: addressHint, inputId: "addressproof-file-input", uploadLabel: "Upload address proof PDF", required: true },
+  ];
+
+  if (ownership === "Rented / Leased") {
+    specs.push({
+      key: "premises_supporting_proof",
+      order: 4,
+      title: "Supporting Premises Ownership Proof",
+      short: "Owner Utility Proof",
+      hint: "Owner's electricity bill, water bill or property tax receipt for the rented/leased operating premises.",
+      inputId: "premises-supporting-file-input",
+      uploadLabel: "Upload supporting proof PDF",
+      required: true,
+    });
+  } else if (ownership === "Other / Third-party or Shared Premises") {
+    specs.push({
+      key: "premises_supporting_proof",
+      order: 4,
+      title: "Owner Consent & Supporting Address Proof",
+      short: "Consent & Proof",
+      hint: "Owner/operator consent letter plus supporting premises address proof (subject to Admin review).",
+      inputId: "premises-supporting-file-input",
+      uploadLabel: "Upload consent & proof PDF",
+      required: true,
+    });
+  }
+
+  specs.push({
+    key: "bank_details",
+    order: 5,
+    title: "Bank Details (Cheque / Passbook)",
+    short: "Bank Details",
+    hint: "Bank account and cancelled cheque or passbook, used for payouts.",
+    inputId: "bank-file-input",
+    uploadLabel: "Upload bank proof PDF",
+    required: true,
+  });
+
+  if (entity === "Sole Proprietorship") {
+    specs.push({
+      key: "entity_proof",
+      order: 6,
+      title: "Business Identity Proof (Sole Proprietorship)",
+      short: "Business Proof",
+      hint: "Udyam Registration Certificate, Shop & Establishment Registration, Trade Licence or GST Certificate linking proprietor to trade name. Note: Udyam is supporting business evidence only and does not substitute for FSSAI or other statutory licences.",
+      inputId: "entity-proof-file-input",
+      uploadLabel: "Upload business proof PDF",
+      required: !(context?.gstRegistered && context?.useGstCertForSoleProp),
+    });
+  } else if (entity === "Partnership Firm") {
+    specs.push({
+      key: "entity_proof",
+      order: 6,
+      title: "Partnership Deed or Firm Registration Certificate",
+      short: "Partnership Proof",
+      hint: "Upload Partnership Deed or Firm Registration Certificate (if registered).",
+      inputId: "entity-proof-file-input",
+      uploadLabel: "Upload partnership doc PDF",
+      required: true,
+    });
+  } else if (entity === "LLP") {
+    specs.push({
+      key: "entity_proof",
+      order: 6,
+      title: "LLP Certificate of Incorporation or LLP Agreement",
+      short: "LLP Document",
+      hint: "Upload Certificate of Incorporation or LLP Agreement.",
+      inputId: "entity-proof-file-input",
+      uploadLabel: "Upload LLP doc PDF",
+      required: true,
+    });
+  } else if (entity === "Private Limited Company" || entity === "One Person Company (OPC)") {
+    specs.push(
+      {
+        key: "entity_incorporation",
+        order: 6,
+        title: "Certificate of Incorporation",
+        short: "Incorporation",
+        hint: `Primary incorporation proof for ${entity}.`,
+        inputId: "entity-incorp-file-input",
+        uploadLabel: "Upload Incorporation PDF",
+        required: true,
+      },
+      {
+        key: "entity_moa",
+        order: 7,
+        title: "Memorandum of Association (MOA)",
+        short: "MOA",
+        hint: "Constitutional document specifying business objects.",
+        inputId: "entity-moa-file-input",
+        uploadLabel: "Upload MOA PDF",
+        required: true,
+      },
+      {
+        key: "entity_aoa",
+        order: 8,
+        title: "Articles of Association (AOA)",
+        short: "AOA",
+        hint: "Internal governance rules of the company.",
+        inputId: "entity-aoa-file-input",
+        uploadLabel: "Upload AOA PDF",
+        required: true,
+      },
+    );
+  }
+
+  if (["Partnership Firm", "LLP", "Private Limited Company", "One Person Company (OPC)"].includes(entity || "")) {
+    const authRequired = ["Authorised Signatory", "Designated Representative"].includes(designation || "");
+    specs.push({
+      key: "rep_authorisation",
+      order: 9,
+      title: "Authorised Representative Authority Letter / Resolution",
+      short: "Authority Letter",
+      hint: authRequired
+        ? "Board resolution, partner consent or authorisation letter empowering the signatory."
+        : "Optional unless signing as an Authorised Signatory rather than Proprietor/Director/Partner.",
+      inputId: "rep-auth-file-input",
+      uploadLabel: "Upload authority PDF",
+      required: authRequired,
+    });
+  }
+
+  return specs;
+}
+
+export function getRequiredComplianceKeys(context?: ComplianceRequirementContext): OptionalComplianceKey[] {
+  if (!context) return [...REQUIRED_COMPLIANCE_KEYS];
+  return getComplianceDocSpecs(context).filter((s) => s.required !== false).map((s) => s.key);
+}
+
+/** Static default list without the legacy Product Info tab. */
+export const COMPLIANCE_DOCS: Array<{ key: OptionalComplianceKey; order: number; title: string; short: string; hint: string; inputId: string; uploadLabel: string }> =
+  getComplianceDocSpecs();
 
 export function isPdfFile(file: Pick<File, "name" | "type">): boolean {
   return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
@@ -177,6 +406,80 @@ export function outletCertificationProblem(certificateNumber: string, expiryDate
   return fssaiFieldProblem(certificateNumber, true) || certificationExpiryProblem(expiryDate, today);
 }
 
+export const BUSINESS_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function emailFieldProblem(raw: string, label = "business email", required = true): string | null {
+  const value = raw.trim();
+  if (!value) return required ? `Enter a valid ${label}.` : null;
+  if (!BUSINESS_EMAIL_PATTERN.test(value)) return `Enter a valid ${label} address (e.g. name@business.com).`;
+  return null;
+}
+
+export function maskAadhaarForStorage(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 12) return `XXXX-XXXX-${digits.slice(-4)}`;
+  return maskNumber(raw);
+}
+
+export type GstPanConsistencyResult = { errors: string[]; warnings: string[] };
+
+/** Phase 2: Validate GSTIN, Legal Business Name, GST Status, and Supplier PAN constitution consistency. */
+export function validateGstPanConsistency(input: {
+  gstRegistered: boolean;
+  gstin?: string;
+  panNumber?: string;
+  legalBusinessName?: string;
+  businessEntity?: string;
+}): GstPanConsistencyResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const gstin = (input.gstin || "").trim().toUpperCase();
+  const pan = (input.panNumber || "").trim().toUpperCase();
+  const entity = input.businessEntity || "";
+
+  if (input.gstRegistered) {
+    if (!GSTIN_PATTERN.test(gstin)) {
+      errors.push("Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5).");
+    } else if (PAN_PATTERN.test(pan)) {
+      const gstinEmbeddedPan = gstin.slice(2, 12);
+      if (gstinEmbeddedPan !== pan) {
+        errors.push(`Supplier PAN (${pan}) does not match the PAN embedded in your GSTIN (${gstinEmbeddedPan}).`);
+      }
+    }
+    if ((input.legalBusinessName || "").trim().length < 2) {
+      errors.push("Legal Business Name is required for GST-registered verification.");
+    }
+  }
+
+  if (PAN_PATTERN.test(pan)) {
+    const fourth = pan[3];
+    if ((entity === "Individual" || entity === "Sole Proprietorship") && fourth !== "P") {
+      warnings.push(`Individual / Sole Proprietorship supplier PAN usually has 'P' as its 4th character (found '${fourth}'). Ensure you uploaded the proprietor's personal PAN.`);
+    } else if (entity === "Partnership Firm" && fourth !== "F") {
+      warnings.push(`Partnership Firm PAN usually has 'F' as its 4th character (found '${fourth}'). Ensure this is the firm PAN, not a partner's personal PAN.`);
+    } else if (entity === "LLP" && fourth !== "F" && fourth !== "E") {
+      warnings.push(`LLP entity PAN usually has 'F' as its 4th character (found '${fourth}'). Ensure this is the LLP's entity PAN, not a partner's personal PAN.`);
+    } else if ((entity === "Private Limited Company" || entity === "One Person Company (OPC)") && fourth !== "C") {
+      warnings.push(`${entity} PAN must have 'C' as its 4th character (found '${fourth}'). Ensure this is the company's entity PAN, not a director's personal PAN.`);
+    }
+  }
+
+  return { errors, warnings };
+}
+
+/** Validates FSSAI 14-digit number against FoSCoS Basic vs State/Central/E-Commerce licence classification. */
+export function fssaiClassificationAdvisory(fssaiNumber: string, licenceType?: string): string | null {
+  const clean = fssaiNumber.trim();
+  if (!FSSAI_PATTERN.test(clean) || !licenceType) return null;
+  if (licenceType === "Basic Registration" && clean.startsWith("1")) {
+    return "Note: 14-digit FSSAI numbers starting with '1' normally correspond to State/Central/E-Commerce licences under FoSCoS, whereas Basic Registration typically starts with '2'. Verify your selection.";
+  }
+  if (licenceType !== "Basic Registration" && clean.startsWith("2")) {
+    return `Note: 14-digit FSSAI numbers starting with '2' normally correspond to Basic Registration under FoSCoS rather than ${licenceType}. Verify your applicable FSSAI class.`;
+  }
+  return null;
+}
+
 export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 export const AADHAAR_PATTERN = /^\d{12}$/;
 
@@ -207,6 +510,8 @@ export function getComplianceDocProblems(
       } else if (clean) {
         if (type === "Aadhaar Card" && !AADHAAR_PATTERN.test(clean)) {
           problems.push("Aadhaar number must be exactly 12 digits.");
+        } else if (type === "PAN Card (Personal KYC)" && !PAN_PATTERN.test(clean.toUpperCase())) {
+          problems.push("Representative PAN must be 10 characters like ABCDE1234F.");
         } else if (type === "Passport" && !/^[A-Za-z][0-9]{7}$/i.test(clean)) {
           problems.push("Passport number must be 8 characters (1 letter followed by 7 digits).");
         } else if (type === "Voter ID" && (clean.length < 6 || clean.length > 16 || /[^A-Za-z0-9/-]/.test(clean))) {
@@ -290,6 +595,33 @@ export function getComplianceDocProblems(
       }
       break;
     }
+    case "premises_supporting_proof": {
+      const ref = (fields.premisesSupportingRef || "").trim();
+      if (hasFile && ref && ref.length < 2) {
+        problems.push("Enter a valid supporting document reference.");
+      }
+      break;
+    }
+    case "entity_proof": {
+      const ref = (fields.entityProofRef || "").trim();
+      if (hasFile && !ref) {
+        problems.push(`Enter the reference or registration number for ${fields.entityProofType || "entity proof"}.`);
+      } else if (ref && ref.length < 3) {
+        problems.push("Entity registration reference must be at least 3 characters.");
+      }
+      break;
+    }
+    case "entity_incorporation": {
+      const cin = (fields.incorporationNumber || "").trim();
+      if (hasFile && !cin) {
+        problems.push("Enter the CIN / Certificate of Incorporation number.");
+      }
+      break;
+    }
+    case "entity_moa":
+    case "entity_aoa":
+    case "rep_authorisation":
+      break;
     case "product_information": {
       const title = fields.productInfoTitle.trim();
       if (hasFile && !title) {
@@ -307,10 +639,11 @@ export function getComplianceDocProblems(
 /** Format checks for whatever the vendor typed. Empty values are fine because these fields are optional unless a file is attached. */
 export function complianceFieldProblems(
   fields: ComplianceFields,
-  files?: Partial<Record<OptionalComplianceKey, File | null>>
+  files?: Partial<Record<OptionalComplianceKey, File | null>>,
+  context?: ComplianceRequirementContext,
 ): string[] {
   const problems: string[] = [];
-  for (const doc of COMPLIANCE_DOCS) {
+  for (const doc of getComplianceDocSpecs(context)) {
     const hasFile = Boolean(files?.[doc.key]);
     problems.push(...getComplianceDocProblems(doc.key, fields, hasFile));
   }
@@ -325,18 +658,52 @@ export type RequiredComplianceProblem = { key: OptionalComplianceKey; message: s
  * What is still missing from the required documents. The first entry is the one to show. Every check here is a "must be filled" check;
  * the format checks (PAN, IFSC, account number) stay in complianceFieldProblems.
  */
-export function requiredComplianceProblems(files: Partial<Record<OptionalComplianceKey, { name: string; size: number; type: string } | null | undefined>>, fields: ComplianceFields): RequiredComplianceProblem[] {
+export function requiredComplianceProblems(
+  files: Partial<Record<OptionalComplianceKey, { name: string; size: number; type: string } | null | undefined>>,
+  fields: ComplianceFields,
+  context?: ComplianceRequirementContext,
+): RequiredComplianceProblem[] {
   const out: RequiredComplianceProblem[] = [];
   const add = (key: OptionalComplianceKey, message: string, inputId: string) => out.push({ key, message, inputId });
-  if (!fields.panNumber.trim()) add("pan", "Enter your PAN number.", "pan-number-input");
-  if (!files.pan) add("pan", "Attach your PAN card (PDF).", "pan-file-input");
-  if (!fields.govIdNumber.trim()) add("government_id", "Enter the number on your Government ID proof.", "govid-number-input");
-  if (!files.government_id) add("government_id", "Attach your Government ID proof (PDF).", "govid-file-input");
-  if (!files.address_proof) add("address_proof", "Attach your Address proof (PDF).", "addressproof-file-input");
-  if (!fields.bankName.trim()) add("bank_details", "Enter your bank name.", "bank-name-input");
-  if (!fields.bankAccountNumber.trim()) add("bank_details", "Enter your bank account number.", "bank-account-input");
-  if (!fields.bankIfsc.trim()) add("bank_details", "Enter your bank IFSC code.", "bank-ifsc-input");
-  if (!files.bank_details) add("bank_details", "Attach your bank proof, a cancelled cheque or passbook (PDF).", "bank-file-input");
+  const requiredKeys = getRequiredComplianceKeys(context);
+
+  if (requiredKeys.includes("pan")) {
+    if (!fields.panNumber.trim()) add("pan", "Enter your PAN number.", "pan-number-input");
+    if (!files.pan) add("pan", "Attach your PAN card (PDF).", "pan-file-input");
+  }
+  if (requiredKeys.includes("government_id")) {
+    if (!fields.govIdNumber.trim()) add("government_id", "Enter the number on the representative's Government ID proof.", "govid-number-input");
+    if (!files.government_id) add("government_id", "Attach the representative's Government ID proof (PDF).", "govid-file-input");
+  }
+  if (requiredKeys.includes("address_proof")) {
+    if (!files.address_proof) add("address_proof", "Attach your Operating Address proof (PDF).", "addressproof-file-input");
+  }
+  if (requiredKeys.includes("premises_supporting_proof")) {
+    if (!files.premises_supporting_proof) add("premises_supporting_proof", "Attach supporting premises proof / consent (PDF).", "premises-supporting-file-input");
+  }
+  if (requiredKeys.includes("bank_details")) {
+    if (!fields.bankName.trim()) add("bank_details", "Enter your bank name.", "bank-name-input");
+    if (!fields.bankAccountNumber.trim()) add("bank_details", "Enter your bank account number.", "bank-account-input");
+    if (!fields.bankIfsc.trim()) add("bank_details", "Enter your bank IFSC code.", "bank-ifsc-input");
+    if (!files.bank_details) add("bank_details", "Attach your bank proof, a cancelled cheque or passbook (PDF).", "bank-file-input");
+  }
+  if (requiredKeys.includes("entity_proof")) {
+    if (!(fields.entityProofRef || "").trim()) add("entity_proof", `Enter the registration number for ${fields.entityProofType || "business proof"}.`, "entity-proof-ref-input");
+    if (!files.entity_proof) add("entity_proof", `Attach ${fields.entityProofType || "business entity proof"} (PDF).`, "entity-proof-file-input");
+  }
+  if (requiredKeys.includes("entity_incorporation")) {
+    if (!(fields.incorporationNumber || "").trim()) add("entity_incorporation", "Enter your CIN / Certificate of Incorporation number.", "entity-incorp-number-input");
+    if (!files.entity_incorporation) add("entity_incorporation", "Attach Certificate of Incorporation (PDF).", "entity-incorp-file-input");
+  }
+  if (requiredKeys.includes("entity_moa") && !files.entity_moa) {
+    add("entity_moa", "Attach Memorandum of Association (MOA) (PDF).", "entity-moa-file-input");
+  }
+  if (requiredKeys.includes("entity_aoa") && !files.entity_aoa) {
+    add("entity_aoa", "Attach Articles of Association (AOA) (PDF).", "entity-aoa-file-input");
+  }
+  if (requiredKeys.includes("rep_authorisation") && !files.rep_authorisation) {
+    add("rep_authorisation", "Attach Authorised Representative authority letter / resolution (PDF).", "rep-auth-file-input");
+  }
   return out;
 }
 
@@ -345,8 +712,34 @@ export function documentEntry(key: OptionalComplianceKey, fields: ComplianceFiel
   const clean = (value: string) => value.trim() || undefined;
   switch (key) {
     case "pan": return { title: "PAN Card", documentNumber: clean(fields.panNumber.toUpperCase()) };
-    case "government_id": return { title: `Government ID (${fields.govIdType})`, documentNumber: clean(fields.govIdNumber), metadata: { idType: fields.govIdType } };
-    case "address_proof": return { title: `Address Proof (${fields.addressProofType})`, documentNumber: clean(fields.addressProofRef), metadata: { proofType: fields.addressProofType } };
+    case "government_id": {
+      const isAadhaar = fields.govIdType === "Aadhaar Card";
+      const storedNum = isAadhaar && fields.govIdNumber.trim()
+        ? maskAadhaarForStorage(fields.govIdNumber)
+        : clean(fields.govIdNumber);
+      return {
+        title: `Government ID (${fields.govIdType})`,
+        documentNumber: storedNum,
+        metadata: { idType: fields.govIdType, ...(isAadhaar ? { maskedAadhaar: true } : {}) },
+      };
+    }
+    case "address_proof": {
+      const isAadhaar = fields.addressProofType === "Aadhaar Card";
+      const storedNum = isAadhaar && fields.addressProofRef.trim()
+        ? maskAadhaarForStorage(fields.addressProofRef)
+        : clean(fields.addressProofRef);
+      return {
+        title: `Address Proof (${fields.addressProofType})`,
+        documentNumber: storedNum,
+        metadata: {
+          proofType: fields.addressProofType,
+          nameOnDoc: clean(fields.premisesOwnerName || "") ?? null,
+          relationToVendor: clean(fields.premisesOwnerRelation || "") ?? null,
+          ...(isAadhaar ? { maskedAadhaar: true } : {}),
+        },
+      };
+    }
+    case "premises_supporting_proof": return { title: `Supporting Premises Proof (${fields.premisesSupportingType || "Supporting Proof"})`, documentNumber: clean(fields.premisesSupportingRef || ""), metadata: { proofType: fields.premisesSupportingType || "Supporting Proof", ownerName: clean(fields.premisesOwnerName || "") ?? null, ownerRelation: clean(fields.premisesOwnerRelation || "") ?? null } };
     case "bank_details": {
       const account = fields.bankAccountNumber.replace(/\s+/g, "");
       return {
@@ -356,6 +749,11 @@ export function documentEntry(key: OptionalComplianceKey, fields: ComplianceFiel
       };
     }
     case "business_details": return { title: `Business Details (${fields.businessRegType})`, documentNumber: clean(fields.businessRegNumber), metadata: { regType: fields.businessRegType } };
+    case "entity_proof": return { title: fields.entityProofType || "Business Entity Proof", documentNumber: clean(fields.entityProofRef || ""), metadata: { proofType: fields.entityProofType || "Business Entity Proof" } };
+    case "entity_incorporation": return { title: "Certificate of Incorporation", documentNumber: clean(fields.incorporationNumber || ""), metadata: { docKind: "CIN" } };
+    case "entity_moa": return { title: "Memorandum of Association (MOA)" };
+    case "entity_aoa": return { title: "Articles of Association (AOA)" };
+    case "rep_authorisation": return { title: "Representative Authorisation Letter", documentNumber: clean(fields.repAuthRef || "") };
     case "product_information": return { title: "Product Information / Catalogue", documentNumber: clean(fields.productInfoTitle) };
   }
 }
@@ -368,8 +766,14 @@ export function documentTitle(type: string, metadata?: Record<string, unknown>):
     case "pan": return "PAN Card";
     case "government_id": return `Government ID${detail("idType")}`;
     case "address_proof": return `Address Proof${detail("proofType")}`;
+    case "premises_supporting_proof": return `Supporting Premises Proof${detail("proofType")}`;
     case "bank_details": return "Bank Details (Cheque / Passbook)";
     case "business_details": return `Business Details${detail("regType")}`;
+    case "entity_proof": return `Business Entity Proof${detail("proofType")}`;
+    case "entity_incorporation": return "Certificate of Incorporation";
+    case "entity_moa": return "Memorandum of Association (MOA)";
+    case "entity_aoa": return "Articles of Association (AOA)";
+    case "rep_authorisation": return "Representative Authorisation Letter";
     case "product_information": return "Product Information / Catalogue";
     default: return type.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   }

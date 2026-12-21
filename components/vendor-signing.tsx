@@ -230,14 +230,23 @@ useEffect(() => {
 }
 
 /** The agreement card on the vendor's Verification page: what is signed, what is waiting, and the two ways to sign. */
-export function AgreementPanel({ vendor, live, onSigned }: { vendor: VendorAgreementDetails; live: boolean; onSigned: () => void }) {
+export function AgreementPanel({ vendor, live, onSigned, onStatusChange }: { vendor: VendorAgreementDetails; live: boolean; onSigned: () => void; onStatusChange?: (status: { signed: boolean; state?: DocState; version?: string }) => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [open, setOpen] = useState<SigningTab | null>(null), [signedHere, setSignedHere] = useState(false), [missing, setMissing] = useState<string[]>([]);
   const [tick, setTick] = useState(0);
+  const onStatusChangeRef = useRef(onStatusChange);
+  useEffect(() => { onStatusChangeRef.current = onStatusChange; }, [onStatusChange]);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 useEffect(() => {
     if (!live) return;
     let alive = true;
-    loadAgreementStatus(vendor.id).then((r) => { if (alive) { setDocs(r.documents); setMissing(r.missing || []); } }).catch(() => { if (alive) setDocs([]); });
+    loadAgreementStatus(vendor.id).then((r) => {
+      if (!alive) return;
+      setDocs(r.documents);
+      setMissing(r.missing || []);
+      const firstDoc = r.documents[0];
+      const signed = r.documents.length > 0 && r.documents.every((d) => d.state === "signed_online" || d.state === "upload_accepted");
+      onStatusChangeRef.current?.({ signed, state: firstDoc?.state, version: firstDoc?.version });
+    }).catch(() => { if (alive) setDocs([]); });
     return () => { alive = false; };
   }, [live, vendor.id, tick]);
   const complete = live ? Boolean(docs && docs.length > 0 && docs.every((d) => d.state === "signed_online" || d.state === "upload_accepted")) : vendor.termsAccepted !== false || signedHere;

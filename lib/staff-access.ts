@@ -31,7 +31,10 @@ export const MODULE_LABEL: Record<StaffModule, string> = {
   orders: "Orders", cancellations: "Cancellations", vendor_payments: "Vendor payments", reports: "Reports",
   stories_monitor: "Stories monitor", ticket_centre: "Ticket centre",
 };
-export const MODULE_OF_NAV: Record<string, StaffModule> = Object.fromEntries(Object.entries(MODULE_LABEL).map(([module, label]) => [label, module as StaffModule]));
+export const MODULE_OF_NAV: Record<string, StaffModule> = {
+  ...Object.fromEntries(Object.entries(MODULE_LABEL).map(([module, label]) => [label, module as StaffModule])),
+  "Order SLA dashboard": "orders",
+};
 
 export const ACCESS_MATRIX: Record<StaffTeam, Record<StaffModule, AccessLevel>> = {
   vendor_growth: {

@@ -46,6 +46,9 @@ export type MarketplaceDiagnostics = {
 
 export type LiveVendorRow = {
   id: string; owner_id: string | null; vendor_kind?: "subscription" | "p0_connect"; name: string; category: string; locality: string; address: string | null;
+  legal_business_name?: string | null; trade_name?: string | null; vendor_type?: string | null; business_entity?: string | null;
+  onboarding_status?: string | null; gst_registered?: boolean; admin_review_required?: boolean; admin_review_status?: string | null;
+  activated_at?: string | null;
   latitude: number | null; longitude: number | null; service_radius_km: number;
   delivery_enabled: boolean; pickup_enabled: boolean; store_open_today: boolean;
   verification_status: string; operational_status: string; marketplace_visible: boolean;
@@ -91,6 +94,12 @@ export type LiveMenuItemRow = {
   nutrition_status?: string | null; nutrition_confidence?: number | null; nutrition_note?: string | null;
   sku_group_id?: string | null; sku_id?: string | null; sku_group_name?: string | null; pack_size?: string | null; unit_type?: string | null;
   description?: string | null;
+  hsn_code?: string | null;
+  gst_rate?: number | null;
+  cuisine_tags?: string[] | null;
+  health_tags?: string[] | null;
+  health_tags_status?: string | null;
+  health_tags_review_note?: string | null;
 };
 
 export function getSupabaseBrowserClient() {
@@ -101,7 +110,7 @@ export function getSupabaseBrowserClient() {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
       { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } },
     );
-}
+  }
   return browserClient;
 }
 
@@ -141,7 +150,7 @@ export async function liveSignInWithGoogle(role?: "customer" | "vendor") {
         access_type: "offline",
         prompt: "consent",
       },
-      },
+    },
   });
   if (error) throw new Error(error.message || "Failed to initialize Google authentication.");
   return data;
@@ -166,7 +175,7 @@ export async function getLiveAuthSession(preferredRole?: "customer" | "vendor") 
         Authorization: `Bearer ${session.access_token}`,
       },
       body: JSON.stringify({ preferredRole: effectivePreferred }),
-  });
+    });
 
     if (res.ok) {
       const data = await res.json();
@@ -178,15 +187,15 @@ export async function getLiveAuthSession(preferredRole?: "customer" | "vendor") 
             role: data.profile.role as Role,
             vendor_id: data.profile.vendor_id ?? null,
             tours_completed: data.profile.tours_completed || [],
-      },
-};
-}
-}
+          },
+        };
+      }
+    }
   } catch (caught) {
     if (caught instanceof Error && caught.message.includes("already registered as")) {
       throw caught;
-}
-}
+    }
+  }
 
   // Fallback to direct client query
   let { data: profile } = await supabase
@@ -199,15 +208,15 @@ export async function getLiveAuthSession(preferredRole?: "customer" | "vendor") 
 
   if (!profile) {
     const { data: createdProfile } = await supabase
-    .from("profiles")
+      .from("profiles")
       .upsert({ id: session.user.id, full_name: metaName, role: targetRole }, { onConflict: "id" })
-    .select("full_name, role, vendor_id, tours_completed")
-    .maybeSingle();
+      .select("full_name, role, vendor_id, tours_completed")
+      .maybeSingle();
     profile = createdProfile;
   } else if (!profile.full_name && metaName) {
     await supabase.from("profiles").update({ full_name: metaName }).eq("id", session.user.id);
     profile.full_name = metaName;
-}
+  }
 
   let vendorId = profile?.vendor_id ?? null;
   // If vendor account, resolve their owned store from public.vendors if not already linked
@@ -216,23 +225,23 @@ export async function getLiveAuthSession(preferredRole?: "customer" | "vendor") 
       .from("vendors")
       .select("id")
       .eq("owner_id", session.user.id)
-    .maybeSingle();
+      .maybeSingle();
     if (ownedVendor?.id) {
       vendorId = ownedVendor.id;
       await supabase.from("profiles").update({ vendor_id: vendorId }).eq("id", session.user.id);
-}
-}
+    }
+  }
 
   const role = (effectivePreferred === "vendor" ? "vendor" : (profile?.role || targetRole)) as Role;
-        return {
-          user: session.user,
-          profile: {
+  return {
+    user: session.user,
+    profile: {
       full_name: profile?.full_name || metaName,
       role,
       vendor_id: vendorId,
       tours_completed: profile?.tours_completed || [],
-      },
-};
+    },
+  };
 }
 
 export async function liveSignIn(email: string, password: string) {
@@ -252,26 +261,26 @@ export async function liveSignIn(email: string, password: string) {
     const fallback = await supabase.from("profiles").select("full_name, role, vendor_id").eq("id", data.user.id).single();
     profile = fallback.data ? { ...fallback.data, tours_completed: [] } : null;
     profileError = fallback.error;
-}
+  }
   if (profileError) {
     throw new Error(
       profileError.code === "PGRST116"
         ? "This Auth account has no Sheplates role profile. Run the packaged staff-user setup command, then sign in again."
         : profileError.message,
     );
-}
+  }
   const liveProfile = profile as { full_name: string; role: string; vendor_id: string | null; tours_completed?: string[] } | null;
   if (!liveProfile || !["customer", "vendor", "operations", "admin"].includes(liveProfile.role)) {
     throw new Error("This account has an invalid Sheplates role profile. Contact your administrator.");
-}
-        return {
+  }
+  return {
     user: data.user,
-          profile: {
+    profile: {
       ...liveProfile,
       role: liveProfile.role as Role,
       tours_completed: liveProfile.tours_completed || [],
-      },
-};
+    },
+  };
 }
 
 export async function checkEmailRegistered(email: string): Promise<boolean> {
@@ -281,12 +290,12 @@ export async function checkEmailRegistered(email: string): Promise<boolean> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: normalizedEmail }),
-  });
+    });
     if (res.ok) {
       const data = await res.json();
       return Boolean(data.exists);
-}
-  } catch {}
+    }
+  } catch { }
   return false;
 }
 
@@ -307,7 +316,7 @@ export async function liveSignUp(input: {
   const alreadyRegistered = await checkEmailRegistered(normalizedEmail);
   if (alreadyRegistered) {
     throw new Error("This email is already registered. Please sign in instead.");
-}
+  }
 
   const { data, error } = await supabase.auth.signUp({
     email: normalizedEmail,
@@ -319,15 +328,15 @@ export async function liveSignUp(input: {
         ...(input.termsVersion ? { terms_version: input.termsVersion, terms_accepted_at: new Date().toISOString() } : {}),
       },
       emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}?auth_role=${input.role}${input.role === "vendor" ? "&verified=1" : ""}`,
-      },
+    },
   });
 
   if (error) {
     if (/already registered|already exists|user already/i.test(error.message)) {
-    throw new Error("This email is already registered. Please sign in instead.");
-}
+      throw new Error("This email is already registered. Please sign in instead.");
+    }
     throw error;
-}
+  }
 
   if (!data.user) throw new Error("Unable to create the account.");
 
@@ -335,37 +344,37 @@ export async function liveSignUp(input: {
   // If email confirmation is enabled and the user already exists, Supabase returns user with identities: []
   if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
     throw new Error("This email is already registered. Please sign in instead.");
-}
+  }
 
   // If user was created earlier and email confirmation is pending, it is an already registered account
   if (data.user.created_at) {
     const userAgeMs = Date.now() - new Date(data.user.created_at).getTime();
     if (userAgeMs > 60 * 1000 && !data.session) {
-    throw new Error("This email is already registered. Please sign in instead.");
-}
-}
+      throw new Error("This email is already registered. Please sign in instead.");
+    }
+  }
 
   // If session is immediately returned (e.g. email confirmation disabled in Supabase), ensure role is synced
   if (data.session) {
-  try {
+    try {
       await fetch("/api/auth/profile", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
           Authorization: `Bearer ${data.session.access_token}`,
-      },
+        },
         body: JSON.stringify({ preferredRole: input.role, name: input.name.trim() }),
-  });
-  } catch {}
-}
+      });
+    } catch { }
+  }
 
   const needsEmailVerification = !data.session;
 
-        return {
+  return {
     user: data.user,
     session: data.session,
     needsEmailVerification,
-};
+  };
 }
 
 export async function resendVerificationEmail(email: string) {
@@ -375,14 +384,14 @@ export async function resendVerificationEmail(email: string) {
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     throw new Error("Enter a valid email address.");
-}
+  }
 
   const { error } = await supabase.auth.resend({
     type: "signup",
     email: normalizedEmail,
     options: {
       emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}`,
-      },
+    },
   });
 
   if (error) throw error;
@@ -404,7 +413,7 @@ export async function liveSignOut() {
 export function getAppUrl() {
   if (typeof window !== "undefined" && window.location.origin) {
     return window.location.origin;
-}
+  }
   return process.env.NEXT_PUBLIC_APP_URL || "http://localhost:5173";
 }
 
@@ -414,7 +423,7 @@ export async function sendPasswordResetEmail(email: string, redirectTo?: string)
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     throw new Error("Enter a valid email address.");
-}
+  }
   const defaultRedirect = `${getAppUrl().replace(/\/$/, "")}/reset-password`;
   const targetRedirect = redirectTo || defaultRedirect;
   const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
@@ -433,11 +442,11 @@ export async function updatePassword(newPassword: string) {
   const passwordErr = passwordProblem(newPassword);
   if (passwordErr) {
     throw new Error(passwordErr);
-}
+  }
   const { data, error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) {
     throw new Error(error.message || "Could not update your password. The reset link may have expired or is invalid.");
-}
+  }
   return data;
 }
 
@@ -478,18 +487,18 @@ export async function loadLiveCustomerPreference(userId: string) {
   if (prefResult.error) throw prefResult.error;
   if (!prefResult.data) {
     if (profileResult.data) {
-        return {
+      return {
         phone: profileResult.data.phone || "",
         full_name: profileResult.data.full_name || "",
-};
-}
+      };
+    }
     return null;
-}
-        return {
+  }
+  return {
     ...prefResult.data,
     phone: profileResult.data?.phone || "",
     full_name: profileResult.data?.full_name || "",
-};
+  };
 }
 
 export async function loadLiveCustomerMemory(userId: string) {
@@ -521,8 +530,8 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
       for (const row of rows) {
         const val = types.get(idOf(row));
         if (val !== undefined) row.food_type = val;
-}
-}
+      }
+    }
   } catch { /* not deployed yet */ }
 
   try {
@@ -531,7 +540,7 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
     for (let i = 0; i < ids.length; i += 40) {
       const part = await supabase.from("vendor_menu_items").select("id, food_type, description").in("id", ids.slice(i, i + 40));
       if (!part.error && Array.isArray(part.data)) collected.push(...(part.data as typeof collected));
-}
+    }
     const data = collected, error = null;
     if (!error && Array.isArray(data) && data.length) {
       const itemsMap = new Map(data.map((row) => [row.id, row]));
@@ -540,9 +549,9 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
         if (val) {
           if (val.food_type !== undefined && row.food_type === undefined) row.food_type = val.food_type;
           if (val.description !== undefined && !row.description) row.description = val.description;
-}
-}
-}
+        }
+      }
+    }
   } catch { /* direct select fallback failed */ }
 }
 
@@ -588,22 +597,22 @@ export async function loadLiveMarketplace(latitude: number, longitude: number) {
           banner_url: (b.banner_url as string) || null,
           description: (b.description as string) || null,
         }));
-}
-}
+      }
+    }
   } catch { /* ignore fetch error */ }
 
   if (vendorBranding.length === 0) {
     if (!brandingResult.error && Array.isArray(brandingResult.data)) {
       vendorBranding = brandingResult.data as LiveVendorBranding[];
     } else if (brandingResult.error) {
-  try {
+      try {
         const fallbackBranding = await supabase.from("vendors").select("id,logo_url,description");
         if (!fallbackBranding.error && Array.isArray(fallbackBranding.data)) {
           vendorBranding = fallbackBranding.data.map((r) => ({ ...r, banner_url: null })) as LiveVendorBranding[];
-}
+        }
       } catch { /* ignore fallback errors */ }
-}
-}
+    }
+  }
 
   let liveMarkups: Record<string, number> = {};
   try {
@@ -614,11 +623,11 @@ export async function loadLiveMarketplace(latitude: number, longitude: number) {
           String(m.menu_item_id),
           Number(m.markup_percent || 0),
         ])
-    );
-}
+      );
+    }
   } catch { /* ignore if table missing */ }
 
-        return {
+  return {
     items: marketplaceRows,
     vendorBranding,
     vendorCommercial,
@@ -626,7 +635,7 @@ export async function loadLiveMarketplace(latitude: number, longitude: number) {
     diagnostics: ((diagnostics.data || [])[0] || null) as MarketplaceDiagnostics | null,
     merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 },
     merchandisingError: homeConfig.error ? homeConfig.error.message : null,
-};
+  };
 }
 
 /**
@@ -675,7 +684,7 @@ export async function loadLiveGuestVendorStore(vendorId: string): Promise<{
           logo_url: (v.logo_url as string) || null,
           banner_url: (v.banner_url as string) || null,
           description: (v.description as string) || null,
-};
+        };
         const rawItems = Array.isArray(data.items) ? data.items : [];
         const liveProducts: LiveMenuItemRow[] = rawItems.map((item: Record<string, unknown>) => ({
           id: String(item.id),
@@ -704,19 +713,19 @@ export async function loadLiveGuestVendorStore(vendorId: string): Promise<{
           logo_url: (v.logo_url as string) || null,
           banner_url: (v.banner_url as string) || null,
           description: (v.description as string) || null,
-};
+        };
         return {
           vendor: liveVendor,
           products: liveProducts,
           markups: {},
           branding: liveBranding,
-};
-}
-}
+        };
+      }
+    }
   } catch (err) {
     console.error("loadLiveGuestVendorStore error:", err);
-}
-    return null;
+  }
+  return null;
 }
 
 export interface ConnectVendor {
@@ -759,12 +768,12 @@ export async function trackLiveVendorWhatsAppClick(
     const access = canAccessWhatsAppLeads(vendorPlan);
     if (!access.allowed) {
       throw new Error(access.message || "WhatsApp contact buttons and lead tracking are exclusive to the Taster plan.");
-}
-}
+    }
+  }
   const supabase = getSupabaseBrowserClient();
   if (!supabase || !isLiveSupabaseMode()) {
     throw new Error("Live WhatsApp click tracking is not available.");
-}
+  }
 
   const { error } = await supabase.rpc("track_vendor_whatsapp_click", {
     target_vendor_id: vendorId,
@@ -781,7 +790,7 @@ export async function loadConnectVendorsNearby(
 
   if (!supabase || !isLiveSupabaseMode()) {
     throw new Error("Live Connect access is not available.");
-}
+  }
 
   const { data, error } = await supabase.rpc("connect_vendors_nearby", {
     customer_lat: latitude,
@@ -791,7 +800,7 @@ export async function loadConnectVendorsNearby(
   if (error) {
     console.error("Failed to load Connect vendors:", error.message);
     throw error;
-}
+  }
 
   return uniqueById((data ?? []) as ConnectVendor[], (vendor) => vendor.vendor_id)
     .filter((vendor) => vendor.vendor_kind === "p0_connect");
@@ -800,38 +809,49 @@ export async function loadConnectVendorsNearby(
 export async function loadLiveVendorWorkspace(vendorId: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const vendorPromise = supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
-  const documentsPromise = supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,expiry_date,verification_status").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  const vendorPromise = supabase.from("vendors").select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
+  const documentsPromise = supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   const outletsPromise = supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").eq("vendor_id", vendorId).order("created_at", { ascending: true });
-  let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  if (productResult.error && /hsn_code|gst_rate/i.test(productResult.error.message || "")) {
+    productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  }
   if (productResult.error && /description/i.test(productResult.error.message || "")) {
     productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id").eq("vendor_id", vendorId).order("created_at", { ascending: false });
-}
+  }
   let productRows = productResult.data as LiveMenuItemRow[] | null;
   let productError = productResult.error;
   if (productError && /sku_group_name|pack_size|unit_type|sku_id|sku_group_id/i.test(productError.message || "")) {
     const fallbackProducts = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type").eq("vendor_id", vendorId).order("created_at", { ascending: false });
     productRows = fallbackProducts.data as LiveMenuItemRow[] | null;
     productError = fallbackProducts.error;
-}
+  }
   if (productError && /nutrition_status|nutrition_confidence|nutrition_note/i.test(productError.message || "")) {
     const fallbackProducts = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type").eq("vendor_id", vendorId).order("created_at", { ascending: false });
     productRows = fallbackProducts.data as LiveMenuItemRow[] | null;
     productError = fallbackProducts.error;
-}
+  }
   if (productError && /food_type/i.test(productError.message || "")) {
     const fallbackProducts = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url").eq("vendor_id", vendorId).order("created_at", { ascending: false });
     productRows = fallbackProducts.data as LiveMenuItemRow[] | null;
     productError = fallbackProducts.error;
-}
-  const [initialVendor, documents, outlets] = await Promise.all([vendorPromise, documentsPromise, outletsPromise]);
+  }
+  const [initialVendor, initialDocuments, outlets] = await Promise.all([vendorPromise, documentsPromise, outletsPromise]);
+  let documents: { data: Array<Record<string, unknown>> | null; error: { message?: string } | null } = initialDocuments as unknown as { data: Array<Record<string, unknown>> | null; error: { message?: string } | null };
+  if (documents.error && /document_status|review_remark|reviewed_at|file_name|metadata/i.test(documents.error.message || "")) {
+    const fallbackDocs = await supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,expiry_date,verification_status").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+    documents = {
+      data: (fallbackDocs.data || []).map((row) => ({ ...row, file_name: null, document_status: null, review_remark: null, reviewed_at: null, metadata: null })),
+      error: fallbackDocs.error,
+    };
+  }
   let vendor = initialVendor;
-  if (vendor.error && (vendor.error.code === "42703" || /banner_url|logo_url|description/i.test(vendor.error.message || ""))) {
-    vendor = await supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,description").eq("id", vendorId).single();
+  if (vendor.error && (vendor.error.code === "42703" || /legal_business_name|vendor_type|business_entity|onboarding_status|banner_url|logo_url|description/i.test(vendor.error.message || ""))) {
+    vendor = await supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,description,terms_accepted,marketplace_visible,plan_id,vendor_plans(code,name)").eq("id", vendorId).single();
     if (vendor.error) {
       vendor = await supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status").eq("id", vendorId).single();
-}
-}
+    }
+  }
   if (vendor.error) throw vendor.error;
   if (productError) throw productError;
   if (documents.error) throw documents.error;
@@ -852,9 +872,9 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
           logo_url: vendorRow.logo_url || b.logo_url || null,
           banner_url: vendorRow.banner_url || b.banner_url || null,
           description: vendorRow.description || b.description || null,
-};
-}
-}
+        };
+      }
+    }
   } catch { /* ignore branding fetch error */ }
   return { vendor: vendorRow, products: ownRows, document: certificate, documents: documents.data || [], outlets: (outlets.data || []) as LiveVendorOutletRow[] };
 }
@@ -871,19 +891,23 @@ export async function loadLiveVendorWorkspaceForOwner(userId: string) {
 export async function loadLiveOperationsWorkspace() {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const [vendors, products, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
-    supabase.from("vendors").select("id,owner_id,vendor_kind,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
-    supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description").order("created_at", { ascending: false }),
+  const [vendors, productsResult, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
+    supabase.from("vendors").select("id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
+    supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
-    supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,metadata,created_at").order("created_at", { ascending: false }),
+    supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at").order("created_at", { ascending: false }),
     supabase.from("platform_settings").select("config").eq("setting_key", "marketplace_home").maybeSingle(),
     supabase.from("marketing_campaigns").select("*").order("created_at", { ascending: false }).limit(100),
     supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").order("created_at", { ascending: true }),
   ]);
+  let products: { data: unknown; error: { message?: string } | null } = productsResult;
+  if (products.error && /hsn_code|gst_rate/i.test(products.error.message || "")) {
+    products = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description").order("created_at", { ascending: false });
+  }
   let vendorRows: LiveVendorRow[];
   if (!vendors.error) {
     vendorRows = (vendors.data || []) as LiveVendorRow[];
-  } else if ((vendors.error.code === "42703" || vendors.error.code === "PGRST204") && /vendor_kind|terms_version|terms_accepted_at|terms_document_reference/i.test(vendors.error.message)) {
+  } else if ((vendors.error.code === "42703" || vendors.error.code === "PGRST204") && /legal_business_name|vendor_type|business_entity|onboarding_status|gst_registered|admin_review|vendor_kind|terms_version|terms_accepted_at|terms_document_reference/i.test(vendors.error.message)) {
     const fallback = await supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").order("created_at", { ascending: false });
     if (!fallback.error) {
       vendorRows = (fallback.data || []).map((row) => ({ ...row, vendor_kind: "subscription" })) as LiveVendorRow[];
@@ -891,10 +915,10 @@ export async function loadLiveOperationsWorkspace() {
       const basicFallback = await supabase.from("vendors").select("id,owner_id,name,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,description").order("created_at", { ascending: false });
       if (basicFallback.error) throw basicFallback.error;
       vendorRows = (basicFallback.data || []).map((row) => ({ ...row, vendor_kind: "subscription" })) as LiveVendorRow[];
-}
-    } else {
+    }
+  } else {
     throw vendors.error;
-}
+  }
   try {
     const res = await brandingFetch("").catch(() => null);
     if (res && res.ok) {
@@ -903,23 +927,23 @@ export async function loadLiveOperationsWorkspace() {
         const brandMap = new Map((json.brandings as LiveVendorBranding[]).map((b) => [b.id, b]));
         vendorRows = vendorRows.map((r) => {
           const b = brandMap.get(r.id);
-        return {
+          return {
             ...r,
             logo_url: r.logo_url || b?.logo_url || null,
             banner_url: r.banner_url || b?.banner_url || null,
             description: r.description || b?.description || null,
-};
-  });
-}
-}
+          };
+        });
+      }
+    }
   } catch { /* ignore branding enrichment error */ }
-  let documentsData = documents.data || [];
+  let documentsData = (documents.data || []) as Array<Record<string, unknown>>;
   let documentsError = documents.error;
   if (documentsError && (documentsError.code === "42703" || documentsError.code === "PGRST204" || /column .* does not exist/i.test(documentsError.message || ""))) {
     const fallbackDocs = await supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,expiry_date,verification_status,created_at").order("created_at", { ascending: false });
-    documentsData = (fallbackDocs.data || []).map((row) => ({ ...row, file_name: null, metadata: null }));
+    documentsData = (fallbackDocs.data || []).map((row) => ({ ...row, file_name: null, document_status: null, review_remark: null, reviewed_at: null, metadata: null }));
     documentsError = fallbackDocs.error;
-}
+  }
   if (documentsError) throw documentsError;
   for (const result of [products, profiles, outlets]) if (result.error) throw result.error;
   if (homeConfig.error) console.error("Homepage merchandising is unavailable:", homeConfig.error.message);
@@ -937,8 +961,8 @@ export async function loadLiveOperationsWorkspace() {
           String(m.menu_item_id),
           Number(m.markup_percent || 0),
         ])
-    );
-}
+      );
+    }
   } catch { /* ignore if table missing */ }
   // The commission, GST mode and flat delivery fee Operations saved for each vendor, so they are still there after a refresh.
   const commercial: Record<string, { commissionPercent?: number; gstMode?: string; deliveryFeeOverride?: number }> = {};
@@ -946,13 +970,13 @@ export async function loadLiveOperationsWorkspace() {
     const [vendorTerms, commissionTerms] = await Promise.all([
       supabase.from("vendors").select("id,gst_mode,delivery_fee_override"),
       supabase.from("vendor_commercial_terms").select("vendor_id,commission_percent"),
-  ]);
+    ]);
     if (!vendorTerms.error) for (const row of (vendorTerms.data || []) as Array<{ id: string; gst_mode: string | null; delivery_fee_override: number | null }>) {
       commercial[row.id] = { ...commercial[row.id], ...(row.gst_mode ? { gstMode: row.gst_mode } : {}), ...(row.delivery_fee_override != null ? { deliveryFeeOverride: Number(row.delivery_fee_override) } : {}) };
-}
+    }
     if (!commissionTerms.error) for (const row of (commissionTerms.data || []) as Array<{ vendor_id: string; commission_percent: number | null }>) {
       if (row.commission_percent != null) commercial[row.vendor_id] = { ...commercial[row.vendor_id], commissionPercent: Number(row.commission_percent) };
-}
+    }
   } catch { /* tables or columns not created yet: defaults apply */ }
   return { vendors: vendorRows, products: allProductRows, profiles: profiles.data || [], documents: documentsData, outlets: (outlets.data || []) as LiveVendorOutletRow[], markups: liveMarkups, commercial, merchandising: { featuredProductIds: config?.featuredProductIds || [], recommendationPopupEnabled: config?.recommendationPopupEnabled ?? true, maxFeatured: config?.maxFeatured || 6 }, campaigns: campaigns.error ? [] : (campaigns.data || []), merchandisingError };
 }
@@ -968,7 +992,7 @@ export async function saveLiveItemMarkup(productId: string, markupPercent: numbe
     if (error) console.warn("Could not save live item markup:", error.message);
   } catch (e) {
     console.warn("Could not save live item markup:", e);
-}
+  }
 }
 
 export async function saveLiveMarketplaceHome(config: { featuredProductIds: string[]; recommendationPopupEnabled: boolean; maxFeatured: number }) {
@@ -995,7 +1019,7 @@ export async function saveLiveCampaign(input: CampaignSaveInput) {
     status: input.status.toLowerCase(),
     ai_rationale: input.aiRationale,
     updated_at: new Date().toISOString(),
-};
+  };
   if (input.headline !== undefined) {
     Object.assign(row, {
       headline: input.headline.trim(),
@@ -1008,8 +1032,8 @@ export async function saveLiveCampaign(input: CampaignSaveInput) {
       starts_at: input.startsAt || null,
       ends_at: input.endsAt || null,
       priority: Math.round(input.priority ?? 0),
-  });
-}
+    });
+  }
   const result = await supabase.from("marketing_campaigns").upsert(row).select("id").single();
   if (result.error) throw new Error(/active_needs_headline/.test(result.error.message) ? "Write the headline customers will see before going live" : /window_check/.test(result.error.message) ? "The end must be after the start" : result.error.message);
   return result.data.id as string;
@@ -1025,7 +1049,7 @@ export async function deleteLiveCampaign(id: string) {
 export async function uploadLiveProductImage(vendorId: string, dataUrl: string) {
   const token = await getAccessToken();
   const response = await fetch("/api/product-image-upload", {
-      method: "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ vendorId, dataUrl }),
   });
@@ -1038,7 +1062,7 @@ export async function uploadLiveProductImage(vendorId: string, dataUrl: string) 
 export async function generateLiveProductImage(input: { productId?: string; name?: string; category?: string; force?: boolean }): Promise<string> {
   const token = await getAccessToken();
   const response = await fetch("/api/product-image-generate", {
-      method: "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(input),
   });
@@ -1060,7 +1084,7 @@ export async function loadProductImageGap(): Promise<{ products: number; kinds: 
 export async function runProductImageBackfill(limit = 1, skip: string[] = []): Promise<{ generated: number; reused: number; failed: number; failedKeys: string[]; remainingProducts: number; remainingKinds: number; message: string }> {
   const token = await getAccessToken();
   const response = await fetch("/api/admin/backfill-product-images", {
-      method: "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ limit, skip }),
   });
@@ -1077,7 +1101,7 @@ export async function saveLiveProductFoodType(productId: string, foodType: "veg"
   if (result.error) {
     if (/food_type/i.test(result.error.message || "")) throw new Error("Food types need the V9_18 database update. Ask the Super Admin to run it.");
     throw result.error;
-}
+  }
   if (!result.data) throw new Error("That product could not be updated.");
 }
 
@@ -1086,25 +1110,33 @@ export async function saveLiveVendorProduct(input: {
   active: boolean; calories: number; protein: number; carbs: number; fat: number; fibre: number;
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
+  hsnCode?: string | null; gstRate?: number | null;
+  cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected";
   nutritionStatus?: "verified" | "estimated" | "pending_review"; nutritionConfidence?: number; nutritionNote?: string;
   skuGroupName?: string; packSize?: string; unitType?: string; skuId?: string; skuGroupId?: string;
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const { count: currentProductCount } = await supabase.from("vendor_menu_items").select("id", { count: "exact", head: true }).eq("vendor_id", input.vendorId);
-  const { data: vendorData } = await supabase.from("vendors").select("plan_id,vendor_plans(code)").eq("id", input.vendorId).maybeSingle();
+  const { data: vendorData } = await supabase.from("vendors").select("plan_id,verification_status,operational_status,onboarding_status,gst_registered,vendor_plans(code)").eq("id", input.vendorId).maybeSingle();
   const planCode = extractPlanCode(vendorData?.vendor_plans) || "crave";
   const limitCheck = canAddProduct(planCode, currentProductCount ?? 0);
   if (!limitCheck.allowed) {
     throw new Error(limitCheck.message);
-}
+  }
+  const canPublish = vendorData?.verification_status === "verified" && vendorData?.operational_status === "active" && ["active", "live"].includes(String(vendorData?.onboarding_status || "live"));
+  const effectiveActive = input.active && canPublish;
+  const hsnVal = input.hsnCode ? String(input.hsnCode).trim() : null;
+  const gstVal = input.gstRate !== undefined && input.gstRate !== null && Number.isFinite(Number(input.gstRate)) ? Number(input.gstRate) : null;
   const basePayload = {
     vendor_id: input.vendorId, name: input.name, category: input.category, unit: input.unit,
-    quantity_step: 1, vendor_base_price: input.price, stock_quantity: input.stock, active: input.active,
+    quantity_step: 1, vendor_base_price: input.price, stock_quantity: input.stock, active: effectiveActive,
     calories_per_unit: input.calories, protein_g: input.protein, carbs_g: input.carbs,
     fat_g: input.fat, fibre_g: input.fibre, dietary_tags: input.dietaryTags,
     pack_amount: input.packAmount, pack_measure: input.packMeasure, image_url: input.imageUrl || null,
     description: input.description ? input.description.slice(0, 200) : null,
+    hsn_code: hsnVal,
+    gst_rate: gstVal,
     nutrition_status: input.nutritionStatus || "pending_review",
     nutrition_confidence: input.nutritionConfidence ?? null,
     nutrition_note: input.nutritionNote || null,
@@ -1113,19 +1145,30 @@ export async function saveLiveVendorProduct(input: {
     unit_type: input.unitType || null,
     sku_id: input.skuId || null,
     sku_group_id: input.skuGroupId || null,
-};
+    ...(input.cuisineTags ? { cuisine_tags: input.cuisineTags } : {}),
+    ...(input.healthTags ? { health_tags: input.healthTags, health_tags_status: input.healthTags.length ? (input.healthTagsStatus || "pending_review") : "unverified" } : {}),
+  };
   const payload = input.foodType ? { ...basePayload, food_type: input.foodType } : basePayload;
   let result = await supabase.from("vendor_menu_items").insert(payload).select("id").single();
+  if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
+    const { cuisine_tags: _ct, health_tags: _ht, health_tags_status: _hts, ...withoutPlanTags } = payload as Record<string, unknown>;
+    void _ct; void _ht; void _hts;
+    result = await supabase.from("vendor_menu_items").insert(withoutPlanTags).select("id").single();
+  }
+  if (result.error && /hsn_code|gst_rate/i.test(result.error.message || "")) {
+    const { hsn_code: _h, gst_rate: _gr, ...withoutGst } = payload;
+    result = await supabase.from("vendor_menu_items").insert(withoutGst).select("id").single();
+  }
   // If description column doesn't exist yet, retry without description
   if (result.error && /description/i.test(result.error.message || "")) {
     const { description: _d, ...withoutDesc } = payload;
     result = await supabase.from("vendor_menu_items").insert(withoutDesc).select("id").single();
-}
+  }
   // If SKU columns don't exist yet, retry without SKU columns
   if (result.error && /sku_group_name|pack_size|unit_type|sku_id|sku_group_id/i.test(result.error.message || "")) {
     const { sku_group_name: _g, pack_size: _p, unit_type: _u, sku_id: _s, sku_group_id: _sg, description: _d, ...withoutSku } = payload;
     result = await supabase.from("vendor_menu_items").insert(withoutSku).select("id").single();
-}
+  }
   // Same idea for the food type column: save the product even if the V9_18 migration has not been applied yet.
   if (result.error && /food_type/i.test(result.error.message || "")) result = await supabase.from("vendor_menu_items").insert(basePayload).select("id").single();
   // Backward-compatible retry lets the UI keep working if the production migration
@@ -1136,7 +1179,7 @@ export async function saveLiveVendorProduct(input: {
     void _confidence;
     void _note;
     result = await supabase.from("vendor_menu_items").insert(legacyPayload).select("id").single();
-}
+  }
   if (result.error) throw result.error;
   return result.data.id as string;
 }
@@ -1146,11 +1189,15 @@ export async function updateLiveVendorProduct(input: {
   active: boolean; calories: number; protein: number; carbs: number; fat: number; fibre: number;
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
+  hsnCode?: string | null; gstRate?: number | null;
+  cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected";
   nutritionStatus?: "verified" | "estimated" | "pending_review"; nutritionConfidence?: number; nutritionNote?: string;
   skuGroupName?: string; packSize?: string; unitType?: string; skuId?: string; skuGroupId?: string;
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const hsnVal = input.hsnCode ? String(input.hsnCode).trim() : null;
+  const gstVal = input.gstRate !== undefined && input.gstRate !== null && Number.isFinite(Number(input.gstRate)) ? Number(input.gstRate) : null;
   const payload = {
     name: input.name, category: input.category, unit: input.unit,
     vendor_base_price: input.price, stock_quantity: input.stock, active: input.active,
@@ -1159,6 +1206,8 @@ export async function updateLiveVendorProduct(input: {
     pack_amount: input.packAmount, pack_measure: input.packMeasure, image_url: input.imageUrl || null,
     food_type: input.foodType || null,
     description: input.description ? input.description.slice(0, 200) : null,
+    hsn_code: hsnVal,
+    gst_rate: gstVal,
     nutrition_status: input.nutritionStatus || "pending_review",
     nutrition_confidence: input.nutritionConfidence ?? null,
     nutrition_note: input.nutritionNote || null,
@@ -1168,16 +1217,20 @@ export async function updateLiveVendorProduct(input: {
     sku_id: input.skuId || null,
     sku_group_id: input.skuGroupId || null,
     updated_at: new Date().toISOString(),
-};
+  };
   let result = await supabase.from("vendor_menu_items").update(payload).eq("id", input.id).select("id").maybeSingle();
+  if (result.error && /hsn_code|gst_rate/i.test(result.error.message || "")) {
+    const { hsn_code: _h, gst_rate: _gr, ...withoutGst } = payload;
+    result = await supabase.from("vendor_menu_items").update(withoutGst).eq("id", input.id).select("id").maybeSingle();
+  }
   if (result.error && /description/i.test(result.error.message || "")) {
     const { description: _d, ...withoutDesc } = payload;
     result = await supabase.from("vendor_menu_items").update(withoutDesc).eq("id", input.id).select("id").maybeSingle();
-}
+  }
   if (result.error && /sku_group_name|pack_size|unit_type|sku_id|sku_group_id/i.test(result.error.message || "")) {
     const { sku_group_name: _g, pack_size: _p, unit_type: _u, sku_id: _s, sku_group_id: _sg, description: _d, ...fallbackPayload } = payload;
     result = await supabase.from("vendor_menu_items").update(fallbackPayload).eq("id", input.id).select("id").maybeSingle();
-}
+  }
   if (result.error) throw result.error;
 }
 
@@ -1201,12 +1254,12 @@ export async function deleteLiveVendorProduct(productId: string): Promise<{ dele
   if (!direct.error) {
     if (!direct.data?.length) throw new Error("That product could not be deleted.");
     return { deleted: true, removedFromBaskets: 0 };
-}
+  }
   if (direct.error.code === "23503") {
     const off = await supabase.from("vendor_menu_items").update({ active: false, updated_at: new Date().toISOString() }).eq("id", productId);
     if (off.error) throw off.error;
     return { deleted: false, removedFromBaskets: 0 };
-}
+  }
   throw direct.error;
 }
 
@@ -1224,7 +1277,7 @@ export async function clearLiveVendorProducts(productIds: string[]): Promise<{ d
       chunk.map((id) =>
         deleteLiveVendorProduct(id).catch((err) => {
           console.error(`Failed to delete product ${id}:`, err);
-    return { deleted: false, removedFromBaskets: 0 };
+          return { deleted: false, removedFromBaskets: 0 };
         })
       )
     );
@@ -1232,17 +1285,29 @@ export async function clearLiveVendorProducts(productIds: string[]): Promise<{ d
       if (res.deleted) {
         deletedCount++;
         removedFromBaskets += res.removedFromBaskets;
-    } else {
+      } else {
         deactivatedCount++;
-}
-}
-}
+      }
+    }
+  }
   return { deletedCount, deactivatedCount, removedFromBaskets };
 }
 
 export async function setLiveProductActive(productId: string, active: boolean) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  if (active) {
+    const { data: item } = await supabase.from("vendor_menu_items").select("vendor_id,hsn_code,gst_rate").eq("id", productId).maybeSingle();
+    if (item?.vendor_id) {
+      const { data: v } = await supabase.from("vendors").select("verification_status,operational_status,onboarding_status,gst_registered").eq("id", item.vendor_id).maybeSingle();
+      if (v && (v.verification_status !== "verified" || v.operational_status !== "active" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
+        throw new Error("Products cannot be published until Operations activates your vendor account.");
+      }
+      if (v?.gst_registered && (!String(item.hsn_code || "").trim() || item.gst_rate == null)) {
+        throw new Error("Enter HSN Code and GST Rate (%) on this product before publishing.");
+      }
+    }
+  }
   const result = await supabase.from("vendor_menu_items").update({ active, updated_at: new Date().toISOString() }).eq("id", productId);
   if (result.error) throw result.error;
 }
@@ -1253,6 +1318,12 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  if (patch.store_open_today === true || patch.operational_status === "active" || patch.marketplace_visible === true) {
+    const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status").eq("id", vendorId).maybeSingle();
+    if (v && v.vendor_kind === "subscription" && (v.verification_status !== "verified" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
+      throw new Error("Your store cannot be opened until verification, payment, and final Operations activation are complete.");
+    }
+  }
   const result = await supabase.from("vendors").update({
     ...patch,
     ...(patch.service_radius_km !== undefined ? { radius_updated_at: new Date().toISOString() } : {}),
@@ -1271,25 +1342,25 @@ export async function saveLiveVendorPlan(
 
   // 1. Try dedicated server API route if token is available
   try {
-  const token = await getAccessToken();
+    const token = await getAccessToken();
     if (token) {
       const res = await fetch("/api/admin/vendor-plan", {
-      method: "POST",
+        method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ vendorId, planCode, reason: options?.reason }),
-  });
-    if (res.ok) {
+      });
+      if (res.ok) {
         const json = await res.json().catch(() => ({}));
         return json;
-}
-}
+      }
+    }
   } catch (apiErr) {
     console.warn("Server route /api/admin/vendor-plan skipped, falling back to direct DB update:", apiErr);
-}
+  }
 
   // 2. Fetch existing vendor & plan details to capture before_data
   const { data: currentVendor } = await supabase
-      .from("vendors")
+    .from("vendors")
     .select("id, name, plan_id, operational_status")
     .eq("id", vendorId)
     .maybeSingle();
@@ -1302,9 +1373,9 @@ export async function saveLiveVendorPlan(
       .from("vendor_plans")
       .select("id, code, name, monthly_price")
       .eq("id", currentVendor.plan_id)
-    .maybeSingle();
+      .maybeSingle();
     oldPlanRecord = pData;
-}
+  }
 
   const plan = await supabase.from("vendor_plans").select("id, code, name, monthly_price").eq("code", planCode).single();
   if (plan.error) throw plan.error;
@@ -1312,7 +1383,7 @@ export async function saveLiveVendorPlan(
   // Prevent duplicate if already same plan
   if (oldPlanRecord && oldPlanRecord.id === plan.data.id) {
     return { ok: true, updated: false, message: "Vendor is already on this plan" };
-}
+  }
 
   const result = await supabase.from("vendors").update({ plan_id: plan.data.id, updated_at: new Date().toISOString() }).eq("id", vendorId);
   if (result.error) throw result.error;
@@ -1331,7 +1402,7 @@ export async function saveLiveVendorPlan(
     const excess = activeProducts.slice(0, activeProducts.length - limits.maxProducts);
     const excessIds = excess.map((p) => p.id);
     await supabase.from("vendor_menu_items").update({ active: false, updated_at: new Date().toISOString() }).in("id", excessIds);
-}
+  }
 
   // 2. Deactivate excess active delivery staff (newest first)
   const { data: activeStaff } = await supabase
@@ -1344,7 +1415,7 @@ export async function saveLiveVendorPlan(
     const excess = activeStaff.slice(0, activeStaff.length - limits.maxDeliveryStaff);
     const excessIds = excess.map((s) => s.id);
     await supabase.from("vendor_delivery_staff").update({ active: false, updated_at: new Date().toISOString() }).in("id", excessIds);
-}
+  }
 
   // 3. Deactivate excess active delivery slots (newest first)
   const { data: activeSlots } = await supabase
@@ -1357,7 +1428,7 @@ export async function saveLiveVendorPlan(
     const excess = activeSlots.slice(0, activeSlots.length - limits.maxDeliverySlots);
     const excessIds = excess.map((s) => s.id);
     await supabase.from("vendor_delivery_slots").update({ is_active: false, updated_at: new Date().toISOString() }).in("id", excessIds);
-}
+  }
 
   // 4. Record audit log entry
   try {
@@ -1402,10 +1473,10 @@ export async function saveLiveVendorPlan(
         reason: options?.reason || "Vendor plan updated by admin",
         limits,
       },
-  });
+    });
   } catch (err) {
     console.error("Audit log error in saveLiveVendorPlan:", err);
-}
+  }
 }
 
 export async function decideLiveVendorVerification(vendorId: string, verification: string) {
@@ -1431,8 +1502,8 @@ export function subscribeLiveNotifications(
   const supabase = getSupabaseBrowserClient();
 
   if (!supabase || !userId) {
-    return () => {};
-}
+    return () => { };
+  }
 
   const channel = supabase
     .channel(`notifications-${userId}`)
@@ -1447,12 +1518,12 @@ export function subscribeLiveNotifications(
       (payload) => {
         onNotification(payload.new as LiveNotificationRow);
       },
-      )
+    )
     .subscribe();
 
   return () => {
     void supabase.removeChannel(channel);
-};
+  };
 }
 
 export async function loadLiveNotifications() {
@@ -1470,6 +1541,20 @@ export async function markLiveNotificationsRead() {
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const result = await supabase.from("notifications").update({ read_at: new Date().toISOString() }).is("read_at", null);
   if (result.error) throw result.error;
+}
+
+export async function deleteLiveNotification(notificationId: string) {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return;
+  await supabase.from("notifications").delete().eq("id", notificationId);
+}
+
+export async function clearLiveNotifications() {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) return;
+  const { data } = await supabase.auth.getUser();
+  if (!data?.user?.id) return;
+  await supabase.from("notifications").delete().eq("recipient_id", data.user.id);
 }
 
 export async function saveLiveTourCompleted(userId: string, toursCompleted: string[]) {
@@ -1504,11 +1589,11 @@ export async function saveLiveCustomerProfile(input: {
   ];
   if (input.phone !== undefined && input.phone.trim().length > 0) {
     operations.push(supabase.from("profiles").update({ phone: input.phone.trim() }).eq("id", input.userId));
-}
+  }
   const results = await Promise.all(operations);
-    for (const res of results) {
+  for (const res of results) {
     if (res.error) throw res.error;
-}
+  }
 }
 
 export async function saveLiveVendorLocation(input: { vendorId: string; address: string; latitude: number; longitude: number; radiusKm: number }) {
@@ -1532,22 +1617,22 @@ export async function saveLiveVendorBranding(input: {
   bio?: string;
 }) {
   try {
-  const token = await getAccessToken();
+    const token = await getAccessToken();
     const response = await fetch("/api/vendor/branding", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-    body: JSON.stringify(input),
-  });
+      body: JSON.stringify(input),
+    });
     if (response.ok) {
       const json = await response.json().catch(() => ({}));
       if (json.ok) return;
-}
+    }
   } catch (err) {
     console.warn("Branding API call encountered error, falling back to direct update:", err);
-}
+  }
 
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
@@ -1562,7 +1647,7 @@ export async function saveLiveVendorBranding(input: {
     if (patch.logo_url) fallbackPatch.logo_url = patch.logo_url;
     if (patch.description) fallbackPatch.description = patch.description;
     result = await supabase.from("vendors").update(fallbackPatch).eq("id", input.vendorId);
-}
+  }
   if (result.error) throw result.error;
 }
 
@@ -1584,7 +1669,7 @@ export async function saveLiveVendorProfile(input: {
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const updatePayload: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
-};
+  };
   if (input.businessName !== undefined) updatePayload.name = input.businessName;
   if (input.category !== undefined) updatePayload.category = input.category;
   if (input.bio !== undefined) updatePayload.description = input.bio;
@@ -1592,19 +1677,19 @@ export async function saveLiveVendorProfile(input: {
   if (input.address !== undefined) {
     updatePayload.address = input.address;
     updatePayload.locality = input.address;
-}
+  }
   if (input.logoUrl !== undefined) updatePayload.logo_url = input.logoUrl;
   if (input.bannerUrl !== undefined) updatePayload.banner_url = input.bannerUrl;
   let result = await supabase.from("vendors").update(updatePayload).eq("id", input.vendorId);
   if (result.error && (result.error.code === "42703" || /banner_url/i.test(result.error.message || "")) && input.bannerUrl) {
     delete updatePayload.banner_url;
     result = await supabase.from("vendors").update(updatePayload).eq("id", input.vendorId);
-}
+  }
   if (result.error) throw result.error;
 
   if (input.logoUrl !== undefined || input.bannerUrl !== undefined) {
-    await saveLiveVendorBranding({ vendorId: input.vendorId, logoUrl: input.logoUrl, bannerUrl: input.bannerUrl }).catch(() => {});
-}
+    await saveLiveVendorBranding({ vendorId: input.vendorId, logoUrl: input.logoUrl, bannerUrl: input.bannerUrl }).catch(() => { });
+  }
 
   const { data: authData } = await supabase.auth.getUser();
   if (authData?.user) {
@@ -1613,13 +1698,13 @@ export async function saveLiveVendorProfile(input: {
     if (input.phone) profileUpdates.phone = input.phone;
     if (Object.keys(profileUpdates).length) {
       await supabase.from("profiles").update(profileUpdates).eq("id", authData.user.id);
-}
-}
+    }
+  }
 }
 
 
 export type OnboardingComplianceDocument = {
-  documentType: "food_certificate" | "pan" | "government_id" | "address_proof" | "bank_details" | "business_details" | "product_information";
+  documentType: "food_certificate" | "pan" | "government_id" | "address_proof" | "premises_supporting_proof" | "bank_details" | "business_details" | "entity_proof" | "entity_incorporation" | "entity_moa" | "entity_aoa" | "rep_authorisation" | "product_information";
   documentNumber?: string;
   file: File;
   expiryDate?: string;
@@ -1628,8 +1713,83 @@ export type OnboardingComplianceDocument = {
 
 const isPdfUpload = (file: Pick<File, "name" | "type">) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 
+export async function callVendorOnboardingFlowApi(
+  action: string,
+  payload?: Record<string, unknown>,
+  query?: string,
+) {
+  const token = await getAccessToken();
+  const isGet = action === "get";
+  const response = await fetch(`/api/vendor/onboarding-flow${query || ""}`, {
+    method: isGet ? "GET" : "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...(isGet ? {} : { body: JSON.stringify({ action, ...(payload || {}) }) }),
+  });
+  const json = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw new Error(String(json.error || "Onboarding request failed."));
+  return json;
+}
+
+export async function sendLiveVendorPhoneOtp(phone: string) {
+  return callVendorOnboardingFlowApi("send_phone_otp", { phone });
+}
+
+export async function verifyLiveVendorPhoneOtp(phone: string, code: string) {
+  return callVendorOnboardingFlowApi("verify_phone_otp", { phone, code });
+}
+
+export async function reviewLiveVendorDocument(documentId: string, status: "uploaded" | "under_review" | "verified" | "rejected", remark?: string) {
+  return callVendorOnboardingFlowApi("review_document", { documentId, status, remark });
+}
+
+export async function resubmitLiveVendorDocument(input: { vendorId: string; documentId: string; userId: string; file?: File | null; documentNumber?: string; expiryDate?: string }) {
+  const supabase = getSupabaseBrowserClient();
+  let storagePath: string | undefined;
+  let fileName: string | undefined;
+  if (input.file && supabase) {
+    if (!isPdfUpload(input.file)) throw new Error(`Document "${input.file.name}" must be in PDF format (.pdf) only.`);
+    const path = `${input.userId}/${crypto.randomUUID()}-${input.file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+    const up = await supabase.storage.from("vendor-certificates").upload(path, input.file, { upsert: false, contentType: "application/pdf" });
+    if (up.error) throw up.error;
+    storagePath = path;
+    fileName = input.file.name;
+  }
+  return callVendorOnboardingFlowApi("resubmit_document", {
+    vendorId: input.vendorId,
+    documentId: input.documentId,
+    ...(storagePath ? { storagePath, fileName } : {}),
+    ...(input.documentNumber !== undefined ? { documentNumber: input.documentNumber } : {}),
+    ...(input.expiryDate !== undefined ? { expiryDate: input.expiryDate } : {}),
+  });
+}
+
+export async function adminReviewLiveSpecialCase(vendorId: string, decision: "approved" | "rejected", note?: string, activityPermitted?: boolean) {
+  return callVendorOnboardingFlowApi("admin_special_review", { vendorId, decision, note, activityPermitted });
+}
+
+export async function createLiveVendorPaymentLink(vendorId: string, planCode?: string) {
+  return callVendorOnboardingFlowApi("create_payment_link", { vendorId, planCode });
+}
+
+export async function activateLiveVerifiedVendor(vendorId: string) {
+  return callVendorOnboardingFlowApi("activate_vendor", { vendorId });
+}
+
 async function submitLiveVendorApplicationOnce(input: {
   userId: string; businessName: string; category: string; locality: string;
+  legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
+  ownerName?: string; ownerRole?: string; ownerEmail?: string; phone?: string; phoneVerified?: boolean;
+  repMobile?: string; repEmail?: string;
+  whatsappNumber?: string; whatsappSameAsPhone?: boolean;
+  registeredAddress?: string; principalAddress?: string; sameAsRegisteredAddress?: boolean;
+  premisesOwnership?: string; premisesOwnerName?: string; premisesOwnerRelation?: string;
+  gstRegistered?: boolean; gstin?: string; gstSupplyType?: string; gstEnrolmentEligible?: boolean; gstEnrolmentNumber?: string; gstUnregisteredDeclaration?: boolean;
+  addressFssaiConfirmed?: boolean;
+  fssaiLicenceType?: string; fssaiBusinessName?: string; fssaiPremisesAddress?: string; fssaiFoodActivity?: string;
+  repKycType?: string; selectedPlanCode?: string; requiredKeys?: string[];
   fssaiNumber: string; expiryDate: string; certificate: File; address?: string;
   latitude?: number; longitude?: number; radiusKm?: number; delivery?: boolean; pickup?: boolean;
   operatingHours?: Record<string, unknown>;
@@ -1637,42 +1797,40 @@ async function submitLiveVendorApplicationOnce(input: {
   termsAccepted?: boolean;
   termsVersion?: string;
   termsDocumentReference?: string;
-  /** Optional compliance documents (PAN, ID, address, bank, business, products). Their numbers stay with the document, which only the vendor and Operations can read. */
+  /** Compliance documents (PAN, ID, address, bank, entity docs). Their numbers stay with the document, never on public vendor row. */
   additionalDocuments?: OnboardingComplianceDocument[];
 }) {
-  if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf).`);
+  if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf) only.`);
   if (input.certificate.size <= 0) throw new Error(`The certificate "${input.certificate.name}" is empty (0 bytes). Please upload a valid certificate in PDF format.`);
   for (const doc of input.additionalDocuments ?? []) {
-    if (!isPdfUpload(doc.file)) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) must be in PDF format (.pdf).`);
+    if (!isPdfUpload(doc.file)) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) must be in PDF format (.pdf) only.`);
     if (doc.file.size <= 0) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) is empty (0 bytes). Please upload a valid document in PDF format.`);
-}
-  if (input.certificate.size <= 0) throw new Error(`"${input.certificate.name}" is empty. Please upload a valid certificate.`);
-  for (const doc of input.additionalDocuments ?? []) {
-    if (doc.file.size <= 0) throw new Error(`"${doc.file.name}" is empty. Please upload a valid document.`);
-}
-  // The ID proof, address proof and bank details are required for every application, whoever sends it.
+  }
   const attached = new Set((input.additionalDocuments ?? []).map((doc) => doc.documentType));
-  for (const required of REQUIRED_COMPLIANCE_KEYS) {
-    if (!attached.has(required)) throw new Error(`${documentTitle(required)} is required before the application can be submitted.`);
-}
+  const keysToRequire = input.requiredKeys?.length ? input.requiredKeys : REQUIRED_COMPLIANCE_KEYS;
+  for (const required of keysToRequire) {
+    if (!attached.has(required as OnboardingComplianceDocument["documentType"])) {
+      throw new Error(`${documentTitle(required)} is required before the application can be submitted.`);
+    }
+  }
 
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
 
-  // Upload every file first. If any upload fails, nothing is left half-saved: the files already uploaded are removed.
+  // Upload every file first. If any upload fails, nothing is left half-saved.
   const uploaded: string[] = [];
   const store = async (file: File) => {
     const path = `${input.userId}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-  try {
+    try {
       const result = await supabase.storage.from("vendor-certificates").upload(path, file, { upsert: false, contentType: "application/pdf" });
       if (!result.error) {
         uploaded.push(path);
-}
+      }
     } catch {
       // Fallback if storage bucket is not configured or network glitch
-}
+    }
     return path;
-};
+  };
   const discard = async () => { if (uploaded.length) await supabase.storage.from("vendor-certificates").remove(uploaded); };
   let objectPath = "";
   const extraPaths: string[] = [];
@@ -1681,10 +1839,94 @@ async function submitLiveVendorApplicationOnce(input: {
     for (const doc of input.additionalDocuments ?? []) extraPaths.push(await store(doc.file));
   } catch (error) { await discard(); throw error; }
 
-  // Ensure caller profile is marked as vendor role for RLS policy check
+  // Prefer the dedicated server route so compliance profile, vendor record, docs, and Operations alerts save transactionally.
+  try {
+    const token = await getAccessToken();
+    if (token) {
+      const docsPayload = (input.additionalDocuments ?? []).map((doc, index) => ({
+        documentType: doc.documentType,
+        documentNumber: doc.documentNumber || null,
+        storagePath: extraPaths[index],
+        fileName: doc.file.name,
+        fileSize: doc.file.size,
+        mimeType: "application/pdf",
+        expiryDate: doc.expiryDate || null,
+        metadata: doc.metadata || {},
+      }));
+      const resp = await fetch("/api/vendor/onboarding", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          action: "submit_onboarding",
+          userId: input.userId,
+          businessName: input.businessName,
+          legalBusinessName: input.legalBusinessName,
+          tradeName: input.tradeName,
+          vendorType: input.vendorType,
+          businessEntity: input.businessEntity,
+          category: input.category,
+          locality: input.locality,
+          address: input.address ?? input.principalAddress ?? input.locality,
+          registeredAddress: input.registeredAddress,
+          principalAddress: input.principalAddress,
+          sameAsRegisteredAddress: input.sameAsRegisteredAddress,
+          premisesOwnership: input.premisesOwnership,
+          premisesOwnerName: input.premisesOwnerName,
+          premisesOwnerRelation: input.premisesOwnerRelation,
+          ownerName: input.ownerName,
+          ownerRole: input.ownerRole,
+          ownerEmail: input.ownerEmail,
+          phone: input.phone,
+          phoneVerified: input.phoneVerified,
+          repMobile: input.repMobile,
+          repEmail: input.repEmail,
+          whatsappNumber: input.whatsappNumber,
+          whatsappSameAsPhone: input.whatsappSameAsPhone,
+          gstRegistered: input.gstRegistered,
+          gstin: input.gstin,
+          gstSupplyType: input.gstSupplyType,
+          gstEnrolmentEligible: input.gstEnrolmentEligible,
+          gstEnrolmentNumber: input.gstEnrolmentNumber,
+          gstUnregisteredDeclaration: input.gstUnregisteredDeclaration,
+          addressFssaiConfirmed: input.addressFssaiConfirmed,
+          fssaiNumber: input.fssaiNumber,
+          expiryDate: input.expiryDate,
+          fssaiLicenceType: input.fssaiLicenceType,
+          fssaiBusinessName: input.fssaiBusinessName,
+          fssaiPremisesAddress: input.fssaiPremisesAddress,
+          fssaiFoodActivity: input.fssaiFoodActivity,
+          repKycType: input.repKycType,
+          selectedPlanCode: input.selectedPlanCode,
+          certificateStoragePath: objectPath,
+          latitude: input.latitude ?? 13.0827,
+          longitude: input.longitude ?? 80.2707,
+          radiusKm: input.radiusKm ?? 5,
+          delivery: input.delivery ?? true,
+          pickup: input.pickup ?? true,
+          operatingHours: input.operatingHours,
+          termsAccepted: input.termsAccepted !== false,
+          termsVersion: input.termsVersion,
+          termsDocumentReference: input.termsDocumentReference,
+          documents: docsPayload,
+        }),
+      });
+      const json = await resp.json().catch(() => ({})) as { ok?: boolean; vendorId?: string; error?: string };
+      if (!resp.ok) {
+        await discard();
+        throw new Error(json.error || "Vendor application could not be submitted.");
+      }
+      if (json.vendorId) return json.vendorId;
+    }
+  } catch (err) {
+    if (err instanceof Error && !/Failed to fetch|network/i.test(err.message)) {
+      throw err;
+    }
+  }
+
+  // Fallback direct client path
   try {
     await supabase.from("profiles").update({ role: "vendor" }).eq("id", input.userId);
-  } catch {}
+  } catch { }
 
   const vendor = await supabase.from("vendors").insert({
     owner_id: input.userId, vendor_kind: "subscription", name: input.businessName, category: input.category,
@@ -1694,11 +1936,10 @@ async function submitLiveVendorApplicationOnce(input: {
     pickup_enabled: input.pickup ?? true, store_open_today: false,
     ...(input.operatingHours ? { operating_hours: input.operatingHours } : {}),
   }).select("id").single();
-    if (vendor.error) {
-    // Do not leave the uploaded files behind when the application itself was refused.
+  if (vendor.error) {
     await discard();
     throw vendor.error;
-}
+  }
 
   const rows = [
     { vendor_id: vendor.data.id, document_type: "food_certificate", document_number: input.fssaiNumber, storage_path: objectPath, file_name: input.certificate.name, file_size: input.certificate.size, mime_type: "application/pdf", expiry_date: input.expiryDate, verification_status: "submitted", metadata: {} },
@@ -1708,16 +1949,14 @@ async function submitLiveVendorApplicationOnce(input: {
     })),
   ];
   let documents = await supabase.from("vendor_documents").insert(rows);
-  // A database that has not had the V9_20 update yet has no file detail columns: save the documents without them.
   if (documents.error && /file_name|file_size|mime_type|metadata/i.test(documents.error.message || "")) {
     documents = await supabase.from("vendor_documents").insert(rows.map(({ vendor_id, document_type, document_number, storage_path, expiry_date, verification_status }) => ({ vendor_id, document_type, document_number, storage_path, expiry_date, verification_status })));
-}
+  }
   if (documents.error) throw documents.error;
 
   const profile = await supabase.from("profiles").update({ vendor_id: vendor.data.id, role: "vendor" }).eq("id", input.userId).select("id").maybeSingle();
   if (profile.error) throw profile.error;
   if (!profile.data) throw new Error("Your vendor application was saved, but your account could not be linked to it. Please contact Operations before submitting again.");
-
 
   return vendor.data.id as string;
 }
@@ -1732,11 +1971,11 @@ export function submitLiveVendorApplication(input: Parameters<typeof submitLiveV
   const running = vendorApplicationsInFlight.get(input.userId);
   if (running) return running;
   const attempt = (async () => {
-  const supabase = getSupabaseBrowserClient();
+    const supabase = getSupabaseBrowserClient();
     if (supabase) {
       const waiting = await supabase.from("vendors").select("id").eq("owner_id", input.userId).eq("vendor_kind", "subscription").in("verification_status", ["submitted", "under_review"]).limit(1).maybeSingle();
       if (waiting.data?.id) return waiting.data.id as string;
-}
+    }
     return submitLiveVendorApplicationOnce(input);
   })().finally(() => vendorApplicationsInFlight.delete(input.userId));
   vendorApplicationsInFlight.set(input.userId, attempt);
@@ -1764,7 +2003,7 @@ export async function signedVendorDocumentUrl(storagePath: string, seconds = 600
 export async function createStaffUser(input: { name: string; email: string; role: "operations" | "admin"; team?: string | null; level?: string | null; employeeId?: string | null }) {
   const token = await getAccessToken();
   const response = await fetch("/api/admin/create-user", {
-      method: "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(input),
   });
@@ -1833,8 +2072,179 @@ export async function loadLiveCommerceSnapshot() {
   return await commerceRequest() as unknown as LiveCommerceSnapshot;
 }
 
+export type LiveOrderSlaMessage = {
+  id: string;
+  message: string;
+  createdAt: string;
+  senderName: string;
+};
+
+export type LiveOrderSlaEscalation = {
+  id: string;
+  alertId: string;
+  orderId: string;
+  orderNumber: string;
+  vendorName: string;
+  currentOrderStatus: string;
+  expectedOrderStatus: string;
+  slaBreachDetails: string;
+  slaDeadlineAt: string;
+  senderName: string;
+  remarks: string;
+  status: "pending_admin_review" | "resolved";
+  resolvedByName: string | null;
+  resolutionNote: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LiveOrderSlaEscalationMessage = {
+  id: string;
+  escalationId: string;
+  senderRole: "operations" | "admin";
+  senderName: string;
+  message: string;
+  createdAt: string;
+};
+
+export type LiveOrderSlaAlert = {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  vendorId: string;
+  vendorName: string;
+  milestone: string;
+  deadlineAt: string;
+  currentStatus: string;
+  expectedStatus: string;
+  overdueMinutes: number;
+  overdueLabel: string;
+  status: "open" | "resolved" | "superseded";
+  breachedAt: string;
+  resolvedAt: string | null;
+  fulfilmentMode: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  messages: LiveOrderSlaMessage[];
+  escalationStatus: "not_escalated" | "pending_admin_review" | "resolved";
+  escalations: LiveOrderSlaEscalation[];
+  escalationMessages: LiveOrderSlaEscalationMessage[];
+};
+
+export type LiveMonitoredSlaOrder = {
+  id: string;
+  orderNumber: string;
+  vendorId: string;
+  vendorName: string;
+  status: string;
+  fulfilmentMode: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  createdAt: string;
+  openBreaches: number;
+  totalBreaches: number;
+  withinSla: boolean;
+  nextMilestone: string | null;
+  nextDeadlineAt: string | null;
+};
+
+export type LiveOrderSlaSummary = {
+  totalOrders: number;
+  withinSla: number;
+  openBreaches: number;
+  resolvedBreaches: number;
+  delayedPreparation: number;
+  delayedReadiness: number;
+  delayedDelivery: number;
+  delayedCompletion: number;
+  escalationsSent: number;
+  pendingEscalations: number;
+  resolvedEscalations: number;
+};
+
+export type OrderSlaFilterKey =
+  | "open_breaches"
+  | "resolved_breaches"
+  | "all_alerts"
+  | "total_orders"
+  | "within_sla"
+  | "delayed_prepare"
+  | "delayed_ready"
+  | "delayed_dispatch"
+  | "delayed_complete"
+  | "escalations_total"
+  | "escalations_pending"
+  | "escalations_resolved";
+
+export type LiveOrderSlaPage = {
+  alerts: LiveOrderSlaAlert[];
+  monitoredOrders: LiveMonitoredSlaOrder[];
+  total: number;
+  openCount: number;
+  resolvedCount: number;
+  canEscalate: boolean;
+  canResolveEscalations: boolean;
+  summary: LiveOrderSlaSummary;
+};
+
+const EMPTY_SLA_SUMMARY: LiveOrderSlaSummary = {
+  totalOrders: 0,
+  withinSla: 0,
+  openBreaches: 0,
+  resolvedBreaches: 0,
+  delayedPreparation: 0,
+  delayedReadiness: 0,
+  delayedDelivery: 0,
+  delayedCompletion: 0,
+  escalationsSent: 0,
+  pendingEscalations: 0,
+  resolvedEscalations: 0,
+};
+
+export type LiveOrderSlaQuery = {
+  includeHistory: boolean;
+  offset: number;
+  vendorSearch?: string;
+  orderSearch?: string;
+  slaStatus?: string;
+  escalationStatus?: string;
+  milestone?: string;
+  fulfilmentMode?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  filter?: OrderSlaFilterKey;
+};
+
+export async function loadLiveOrderSlaAlerts(input: LiveOrderSlaQuery): Promise<LiveOrderSlaPage> {
+  const result = await commerceRequest({ action: "list_order_sla_alerts", ...input });
+  const rawSummary = (result.summary && typeof result.summary === "object") ? (result.summary as Partial<LiveOrderSlaSummary>) : {};
+  return {
+    alerts: Array.isArray(result.alerts) ? result.alerts as LiveOrderSlaAlert[] : [],
+    monitoredOrders: Array.isArray(result.monitoredOrders) ? result.monitoredOrders as LiveMonitoredSlaOrder[] : [],
+    total: Number(result.total || 0),
+    openCount: Number(result.openCount || 0),
+    resolvedCount: Number(result.resolvedCount || 0),
+    canEscalate: Boolean(result.canEscalate),
+    canResolveEscalations: Boolean(result.canResolveEscalations),
+    summary: { ...EMPTY_SLA_SUMMARY, ...rawSummary },
+  };
+}
+
+export async function sendLiveOrderSlaVendorMessage(input: { alertId: string; message: string }) {
+  return commerceRequest({ action: "send_order_sla_vendor_message", ...input });
+}
+
+export async function escalateLiveOrderSlaAlert(input: { alertId: string; remarks: string }) {
+  return commerceRequest({ action: "escalate_order_sla_alert", ...input });
+}
+
+export async function resolveLiveOrderSlaEscalation(input: { escalationId: string; resolutionNote?: string }) {
+  return commerceRequest({ action: "resolve_order_sla_escalation", ...input });
+}
+
 export async function createLiveScheduledCheckout(input: {
-  productId: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
+  productId: string; foodDropId?: string; startDate: string; endDate?: string; recurrence: string; weekdays: string[]; slot: string;
   quantity: number; unit: string; mode: string; deliveryInstructions?: string; deliveryAddress?: string; customerPrice: number; perDeliveryTotal: number; total: number; whatsappReminder?: boolean;
 }) {
   return commerceRequest({ action: "create_schedule", ...input });
@@ -1896,7 +2306,7 @@ export async function issueLiveThirdPartyDeliveryCode(orderId: string) {
   const result = await commerceRequest({ action: "issue_third_party_delivery_code", orderId });
   if (typeof result.code !== "string" || typeof result.expiresAt !== "string") {
     throw new Error("The delivery code response was incomplete.");
-}
+  }
   return { code: result.code, expiresAt: result.expiresAt };
 }
 
@@ -1911,7 +2321,7 @@ export async function markLiveOrderPaid(input: { orderId: string; method: string
 export async function createLiveRazorpayOrder(orderId: string) {
   const token = await getAccessToken();
   const response = await fetch("/api/payments/razorpay", {
-      method: "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ action: "create_order", orderId }),
   });
@@ -1926,19 +2336,19 @@ export async function createLiveRazorpayOrder(orderId: string) {
     orderNumber: string;
     orderId: string;
     customer?: { name?: string; email?: string };
-  description?: string;
-};
+    description?: string;
+  };
 }
 
 export async function verifyLiveRazorpayPayment(payload: {
-    orderId: string;
+  orderId: string;
   razorpay_order_id: string;
   razorpay_payment_id: string;
   razorpay_signature: string;
 }) {
   const token = await getAccessToken();
   const response = await fetch("/api/payments/razorpay", {
-      method: "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ action: "verify_payment", ...payload }),
   });
@@ -2172,15 +2582,15 @@ export async function recordLiveTasteFeedback(customerId: string, productId: str
 export async function fetchLiveFoodAttributes(products: { id: string; name: string; category: string }[]): Promise<Record<string, Record<string, number>>> {
   if (!products.length) return {};
   try {
-  const token = await getAccessToken();
+    const token = await getAccessToken();
     if (!token) return {};
     const response = await fetch("/api/food-attributes", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ products }) });
     if (!response.ok) return {};
     const data = await response.json() as { attributes?: Record<string, Record<string, number>> };
     return data.attributes || {};
-    } catch {
+  } catch {
     return {};
-}
+  }
 }
 
 // --- Food Drops ----------------------------------------------------------
@@ -2190,51 +2600,70 @@ export async function fetchLiveFoodAttributes(products: { id: string; name: stri
 // the RPC and surfaces whatever Postgres decided.
 type FoodDropRow = {
   id: string; vendor_id: string; product_id: string; title: string; description: string | null;
+  image_url?: string | null;
   drop_price: number; original_price: number; total_quantity: number; remaining_quantity: number;
   starts_at: string; ends_at: string; status: "active" | "cancelled";
 };
 function mapFoodDropRow(row: FoodDropRow): import("@/lib/food-drops").FoodDrop {
   const raw: import("@/lib/food-drops").FoodDrop = {
     id: row.id, vendorId: row.vendor_id, productId: row.product_id, title: row.title,
-    description: row.description || undefined, dropPrice: Number(row.drop_price), originalPrice: Number(row.original_price),
+    description: row.description || undefined,
+    imageUrl: row.image_url || undefined,
+    dropPrice: Number(row.drop_price), originalPrice: Number(row.original_price),
     totalQuantity: row.total_quantity, remainingQuantity: row.remaining_quantity,
     startsAt: row.starts_at, endsAt: row.ends_at, status: row.status,
-};
+  };
   const normalized = normalizeDropWindow(raw);
-        return {
+  return {
     ...raw,
     startsAt: normalized.startsAt.toISOString(),
     endsAt: normalized.endsAt.toISOString(),
-};
+  };
 }
-const FOOD_DROP_COLUMNS = "id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
+const FOOD_DROP_COLUMNS_BASE = "id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
+const FOOD_DROP_COLUMNS = `${FOOD_DROP_COLUMNS_BASE},image_url`;
+const isMissingImageCol = (err: { message?: string } | null | undefined) => Boolean(err && /image_url/i.test(err.message || ""));
 
-/** Marketplace-facing: today's drops, including those still waiting for the 8 PM opening.
+/** Marketplace-facing: active discounted products for Food Drops.
  * Returns null (not []) when the list couldn't be fetched, so callers keep
  * what they already have instead of blanking the screen on a network error. */
 export async function loadLiveFoodDrops(): Promise<import("@/lib/food-drops").FoodDrop[] | null> {
-  // Demo mode keeps its own sample drops and must never read (or be overwritten by) the real table.
   if (!isLiveSupabaseMode()) return null;
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return null;
-  const result = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("status", "active").gt("ends_at", new Date().toISOString()).order("ends_at", { ascending: true });
-  if (result.error || !result.data) return null;
-  return (result.data as FoodDropRow[]).map(mapFoodDropRow);
+  const nowIso = new Date().toISOString();
+  const primary = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
+  let rows = primary.data as FoodDropRow[] | null;
+  let error = primary.error;
+  if (isMissingImageCol(error)) {
+    const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("status", "active").gt("ends_at", nowIso).order("ends_at", { ascending: true });
+    rows = fallback.data as FoodDropRow[] | null;
+    error = fallback.error;
+  }
+  if (error || !rows) return null;
+  return rows.map(mapFoodDropRow);
 }
 
-/** Vendor-facing: every drop this vendor has ever created, for management/history. */
+/** Vendor-facing: every discount/drop this vendor has ever created, for management/history. */
 export async function loadLiveVendorFoodDrops(vendorId: string): Promise<import("@/lib/food-drops").FoodDrop[]> {
   if (!isLiveSupabaseMode()) return [];
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return [];
-  const result = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("vendor_id", vendorId).order("created_at", { ascending: false });
-  if (result.error || !result.data) return [];
-  return (result.data as FoodDropRow[]).map(mapFoodDropRow);
+  const primary = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  let rows = primary.data as FoodDropRow[] | null;
+  let error = primary.error;
+  if (isMissingImageCol(error)) {
+    const fallback = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("vendor_id", vendorId).order("created_at", { ascending: false });
+    rows = fallback.data as FoodDropRow[] | null;
+    error = fallback.error;
+  }
+  if (error || !rows) return [];
+  return rows.map(mapFoodDropRow);
 }
 
 export async function createLiveFoodDrop(input: {
-  vendorId: string; productId: string; title: string; description?: string;
-  dropPrice: number; originalPrice: number; totalQuantity: number;
+  vendorId: string; productId: string; title: string; description?: string; imageUrl?: string;
+  dropPrice: number; originalPrice: number; totalQuantity: number; startsAt?: string; endsAt?: string;
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
@@ -2243,41 +2672,30 @@ export async function createLiveFoodDrop(input: {
   const dropCheck = canCreateFoodDrop(planCode);
   if (!dropCheck.allowed) {
     throw new Error(dropCheck.message);
-}
+  }
   const istMidnight = getIstMidnightDate();
   const { count } = await supabase.from("food_drops").select("id", { count: "exact", head: true }).eq("vendor_id", input.vendorId).gte("created_at", istMidnight.toISOString());
   const dailyCheck = canCreateFoodDrop(planCode, count || 0);
   if (!dailyCheck.allowed) {
     throw new Error(dailyCheck.message);
-}
+  }
 
-  // 1. Check Product Stock
   const { data: prodRow, error: prodErr } = await supabase.from("vendor_menu_items").select("id, name, stock_quantity, active").eq("id", input.productId).maybeSingle();
   if (prodErr || !prodRow) throw new Error("Product not found");
 
   const validation = validateFoodDropUnits(input.totalQuantity, prodRow.stock_quantity ?? 0, prodRow.name);
   if (!validation.valid) {
     throw new Error(validation.error);
-}
+  }
   const validQty = validation.quantity!;
 
-  // 2. Try stored procedure if available, else standard transaction
-  try {
-    const { data: rpcDrop, error: rpcErr } = await supabase.rpc("create_food_drop_with_stock", {
-      p_vendor_id: input.vendorId,
-      p_product_id: input.productId,
-      p_title: input.title.trim(),
-      p_drop_price: input.dropPrice,
-      p_original_price: input.originalPrice,
-      p_total_quantity: validQty,
-      p_description: input.description || null,
-  });
-    if (!rpcErr && rpcDrop) {
-      return mapFoodDropRow(rpcDrop as FoodDropRow);
-}
-  } catch {}
+  const fallbackWindow = nextFoodDropWindow();
+  const startsAt = input.startsAt ? new Date(input.startsAt) : fallbackWindow.startsAt;
+  const endsAt = input.endsAt ? new Date(input.endsAt) : fallbackWindow.endsAt;
+  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= startsAt.getTime()) {
+    throw new Error("End date and time must be after the start date and time.");
+  }
 
-  // Reserve stock
   const { data: updatedProd, error: stockErr } = await supabase
     .from("vendor_menu_items")
     .update({ stock_quantity: (prodRow.stock_quantity ?? 0) - validQty, updated_at: new Date().toISOString() })
@@ -2288,66 +2706,62 @@ export async function createLiveFoodDrop(input: {
 
   if (stockErr || !updatedProd) {
     throw new Error(`You entered ${validQty} units, but only ${prodRow.stock_quantity ?? 0} are in stock for ${prodRow.name}. Please enter ${prodRow.stock_quantity ?? 0} or fewer, or update your stock first.`);
-}
+  }
 
-  const { startsAt, endsAt } = nextFoodDropWindow();
-  const result = await supabase.from("food_drops").insert({
-    vendor_id: input.vendorId, product_id: input.productId, title: input.title, description: input.description || null,
-    drop_price: input.dropPrice, original_price: input.originalPrice,
-    total_quantity: validQty, remaining_quantity: validQty,
-    starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(),
-  }).select(FOOD_DROP_COLUMNS).single();
+  const basePayload = {
+    vendor_id: input.vendorId,
+    product_id: input.productId,
+    title: input.title,
+    description: input.description || null,
+    drop_price: input.dropPrice,
+    original_price: input.originalPrice,
+    total_quantity: validQty,
+    remaining_quantity: validQty,
+    starts_at: startsAt.toISOString(),
+    ends_at: endsAt.toISOString(),
+  };
+  let result = await supabase
+    .from("food_drops")
+    .insert({ ...basePayload, ...(input.imageUrl ? { image_url: input.imageUrl } : {}) })
+    .select(FOOD_DROP_COLUMNS)
+    .single();
+  if (isMissingImageCol(result.error)) {
+    result = await supabase.from("food_drops").insert(basePayload).select(FOOD_DROP_COLUMNS_BASE).single();
+  }
   if (result.error || !result.data) {
-    // Rollback stock reservation
     await supabase.from("vendor_menu_items").update({ stock_quantity: prodRow.stock_quantity }).eq("id", input.productId);
     const failure = result.error;
     if (failure && (failure.code === "42501" || /row-level security|permission denied/i.test(failure.message || ""))) {
-      // The database only lets a store publish a Food Drop when its plan includes the feature. Say which of the two it is.
       const entitled = await supabase.rpc("vendor_has_entitlement", { p_vendor: input.vendorId, p_key: "food_drops" });
       if (!entitled.error && entitled.data === false) throw new Error("Your store's plan does not include Food Drops in the database yet. Ask Operations to confirm the Crave, Thrive or Crown plan on your store, then try again.");
-      throw new Error("You are not allowed to publish a Food Drop for this store. Sign in with the store owner's account, or ask Operations for help.");
-}
-    if (failure && /food_drops|schema cache|does not exist/i.test(failure.message || "") && !/violates/i.test(failure.message || "")) throw new Error("Food Drops are not set up in the database yet. Ask the Super Admin to run the Food Drops update (V8_2 and V9_12).");
-    throw failure || new Error("Drop could not be created");
-}
-  const created = result.data as FoodDropRow;
-  if (created.starts_at !== startsAt.toISOString()) {
-  try {
-      await supabase.from("food_drops").update({
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
-      }).eq("id", created.id);
-      created.starts_at = startsAt.toISOString();
-      created.ends_at = endsAt.toISOString();
-  } catch {}
-}
-  return mapFoodDropRow(created);
+      throw new Error("You are not allowed to publish a product discount for this store. Sign in with the store owner's account, or ask Operations for help.");
+    }
+    if (failure && /food_drops|schema cache|does not exist/i.test(failure.message || "") && !/violates/i.test(failure.message || "")) {
+      throw new Error("Food Drops are not set up in the database yet. Ask the Super Admin to run the Food Drops update (V8_2 and V11_1).");
+    }
+    throw failure || new Error("Discount could not be created");
+  }
+  return mapFoodDropRow(result.data as FoodDropRow);
 }
 
 export async function updateLiveFoodDrop(input: {
   dropId: string;
   title?: string;
+  imageUrl?: string | null;
   dropPrice?: number;
   totalQuantity: number;
+  startsAt?: string;
+  endsAt?: string;
 }): Promise<import("@/lib/food-drops").FoodDrop> {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
 
-  // Try RPC first
-  try {
-    const { data: rpcDrop, error: rpcErr } = await supabase.rpc("update_food_drop_with_stock", {
-      p_drop_id: input.dropId,
-      p_title: input.title || null,
-      p_drop_price: input.dropPrice ?? null,
-      p_new_quantity: input.totalQuantity,
-  });
-    if (!rpcErr && rpcDrop) {
-      return mapFoodDropRow(rpcDrop as FoodDropRow);
-}
-  } catch {}
-
-  const { data: dropRow, error: dropErr } = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("id", input.dropId).maybeSingle();
-  if (dropErr || !dropRow) throw new Error("Food Drop not found");
+  let dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS).eq("id", input.dropId).maybeSingle();
+  if (isMissingImageCol(dropFetch.error)) {
+    dropFetch = await supabase.from("food_drops").select(FOOD_DROP_COLUMNS_BASE).eq("id", input.dropId).maybeSingle();
+  }
+  const { data: dropRow, error: dropErr } = dropFetch;
+  if (dropErr || !dropRow) throw new Error("Discounted offer not found");
 
   const { data: prodRow, error: prodErr } = await supabase.from("vendor_menu_items").select("id, name, stock_quantity").eq("id", dropRow.product_id).maybeSingle();
   if (prodErr || !prodRow) throw new Error("Product not found");
@@ -2356,36 +2770,44 @@ export async function updateLiveFoodDrop(input: {
   const validation = validateFoodDropEditUnits(input.totalQuantity, dropRow.total_quantity, claimed, prodRow.stock_quantity ?? 0, prodRow.name);
   if (!validation.valid) {
     throw new Error(validation.error);
-}
+  }
 
   const diff = validation.additionalUnits ?? 0;
   if (diff > 0) {
     const { error: reserveErr } = await supabase.from("vendor_menu_items").update({
       stock_quantity: (prodRow.stock_quantity ?? 0) - diff,
-    updated_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     }).eq("id", dropRow.product_id).gte("stock_quantity", diff);
     if (reserveErr) {
       throw new Error(`You entered ${input.totalQuantity} units, but only ${prodRow.stock_quantity ?? 0} more are in stock for ${prodRow.name}. Please enter ${dropRow.total_quantity + (prodRow.stock_quantity ?? 0)} or fewer, or update your stock first.`);
-}
+    }
   } else if (diff < 0) {
     await supabase.from("vendor_menu_items").update({
       stock_quantity: (prodRow.stock_quantity ?? 0) + (-diff),
-    updated_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     }).eq("id", dropRow.product_id);
-}
+  }
 
   const newRemaining = dropRow.remaining_quantity + diff;
   const updates: Record<string, unknown> = {
     total_quantity: validation.quantity ?? input.totalQuantity,
     remaining_quantity: newRemaining,
     updated_at: new Date().toISOString(),
-};
+  };
   if (input.title) updates.title = input.title;
   if (typeof input.dropPrice === "number") updates.drop_price = input.dropPrice;
+  if (input.startsAt) updates.starts_at = new Date(input.startsAt).toISOString();
+  if (input.endsAt) updates.ends_at = new Date(input.endsAt).toISOString();
+  if (input.imageUrl !== undefined) updates.image_url = input.imageUrl || null;
 
-  const { data: updated, error: updateErr } = await supabase.from("food_drops").update(updates).eq("id", input.dropId).select(FOOD_DROP_COLUMNS).single();
-  if (updateErr || !updated) throw updateErr || new Error("Failed to update Food Drop");
-  return mapFoodDropRow(updated);
+  let updateRes = await supabase.from("food_drops").update(updates).eq("id", input.dropId).select(FOOD_DROP_COLUMNS).single();
+  if (isMissingImageCol(updateRes.error)) {
+    const rest = { ...updates };
+    delete rest.image_url;
+    updateRes = await supabase.from("food_drops").update(rest).eq("id", input.dropId).select(FOOD_DROP_COLUMNS_BASE).single();
+  }
+  if (updateRes.error || !updateRes.data) throw updateRes.error || new Error("Failed to update discounted offer");
+  return mapFoodDropRow(updateRes.data as FoodDropRow);
 }
 
 export async function cancelLiveFoodDrop(dropId: string): Promise<void> {
@@ -2396,7 +2818,7 @@ export async function cancelLiveFoodDrop(dropId: string): Promise<void> {
   try {
     const { data: rpcDrop, error: rpcErr } = await supabase.rpc("cancel_food_drop_with_stock", { p_drop_id: dropId });
     if (!rpcErr && rpcDrop) return;
-  } catch {}
+  } catch { }
 
   const { data: dropRow } = await supabase.from("food_drops").select("id, product_id, remaining_quantity, status").eq("id", dropId).maybeSingle();
   if (!dropRow || dropRow.status === "cancelled") return;
@@ -2407,12 +2829,12 @@ export async function cancelLiveFoodDrop(dropId: string): Promise<void> {
   if (dropRow.product_id && (dropRow.remaining_quantity ?? 0) > 0) {
     const { data: prod } = await supabase.from("vendor_menu_items").select("stock_quantity").eq("id", dropRow.product_id).maybeSingle();
     if (prod) {
-    await supabase.from("vendor_menu_items").update({
+      await supabase.from("vendor_menu_items").update({
         stock_quantity: (prod.stock_quantity ?? 0) + dropRow.remaining_quantity,
-    updated_at: new Date().toISOString(),
-    }).eq("id", dropRow.product_id);
-}
-}
+        updated_at: new Date().toISOString(),
+      }).eq("id", dropRow.product_id);
+    }
+  }
 }
 
 /**
@@ -2422,10 +2844,10 @@ export async function cancelLiveFoodDrop(dropId: string): Promise<void> {
 export async function claimLiveFoodDrop(dropId: string, quantity: number): Promise<import("@/lib/food-drops").FoodDropClaim & { snapshot?: LiveCommerceSnapshot }> {
   const res = await commerceRequest({ action: "claim_food_drop", dropId, quantity }) as { success?: boolean; remainingQuantity?: number; orderId?: string; orderNumber?: string; verificationCode?: string; snapshot?: LiveCommerceSnapshot };
   if (!res.success || !res.orderId) throw new Error("This Food Drop could not be claimed.");
-        return {
+  return {
     id: res.orderId, dropId, customerEmail: "", quantity, unitPrice: 0, totalPrice: 0, claimedAt: new Date().toISOString(),
     orderId: res.orderId, orderNumber: res.orderNumber, verificationCode: res.verificationCode, remainingQuantity: res.remainingQuantity, snapshot: res.snapshot,
-};
+  };
 }
 
 /** The store types the code the customer shows; a right code hands the order over. */
@@ -2442,15 +2864,52 @@ export async function loadLiveFoodDropClaims(dropIds: string[]): Promise<import(
   return result.data.map((row) => ({ id: row.id as string, dropId: row.drop_id as string, customerEmail: "", quantity: row.quantity as number, unitPrice: Number(row.unit_price), totalPrice: Number(row.total_price), claimedAt: row.claimed_at as string }));
 }
 
-// ---- Home-food weekly menu (V9_25). Tolerant: when the table is not there yet, the menu simply stays empty. ----
-type MenuRow = { id: string; vendor_id: string; weekday: string; meal: string; diet: string; dishes: string[] | null; is_open: boolean | null; price?: number | string | null };
-const mapMenuRow = (r: MenuRow): import("@/lib/weekly-menu").MenuCell => ({ id: r.id, vendorId: r.vendor_id, weekday: r.weekday as import("@/lib/weekly-menu").Weekday, meal: r.meal as import("@/lib/weekly-menu").Meal, diet: r.diet as import("@/lib/weekly-menu").Diet, dishes: r.dishes || [], open: r.is_open !== false, price: r.price == null ? null : Number(r.price) });
+// ---- Home-food weekly menu (V9_25 + Cuisine/Health tags). Tolerant: when new columns are not there yet, reads fall back safely. ----
+type MenuRow = {
+  id: string;
+  vendor_id: string;
+  weekday: string;
+  meal: string;
+  diet: string;
+  dishes: string[] | null;
+  is_open: boolean | null;
+  price?: number | string | null;
+  cuisine_tags?: string[] | null;
+  health_tags?: string[] | null;
+  health_tags_status?: string | null;
+  health_tags_review_note?: string | null;
+};
+const mapMenuRow = (r: MenuRow): import("@/lib/weekly-menu").MenuCell => {
+  const healthTags = Array.isArray(r.health_tags) ? r.health_tags.filter(Boolean) : [];
+  const rawStatus = String(r.health_tags_status || "").toLowerCase();
+  const healthTagsStatus: import("@/lib/weekly-menu").HealthTagVerificationStatus =
+    !healthTags.length ? "unverified"
+    : rawStatus === "verified" || rawStatus === "rejected" || rawStatus === "pending_review" ? rawStatus
+    : "pending_review";
+  return {
+    id: r.id,
+    vendorId: r.vendor_id,
+    weekday: r.weekday as import("@/lib/weekly-menu").Weekday,
+    meal: r.meal as import("@/lib/weekly-menu").Meal,
+    diet: r.diet as import("@/lib/weekly-menu").Diet,
+    dishes: r.dishes || [],
+    open: r.is_open !== false,
+    price: r.price == null ? null : Number(r.price),
+    cuisineTags: Array.isArray(r.cuisine_tags) ? r.cuisine_tags.filter(Boolean) : [],
+    healthTags,
+    healthTagsStatus,
+    healthTagsReviewNote: r.health_tags_review_note ?? null,
+  };
+};
 export async function loadLiveWeeklyMenus(vendorId?: string): Promise<import("@/lib/weekly-menu").MenuCell[] | null> {
   if (!isLiveSupabaseMode()) return null;
   const supabase = getSupabaseBrowserClient();
   if (!supabase) return null;
   const run = (columns: string) => { let q = supabase.from("home_menu_days").select(columns); if (vendorId) q = q.eq("vendor_id", vendorId); return q.limit(5000); };
-  let result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open,price");
+  let result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open,price,cuisine_tags,health_tags,health_tags_status,health_tags_review_note");
+  if (result.error && /cuisine_tags|health_tags/i.test(result.error.message || "")) {
+    result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open,price");
+  }
   if (result.error && /price/i.test(result.error.message || "")) result = await run("id,vendor_id,weekday,meal,diet,dishes,is_open"); // V9_26 not applied yet
   if (result.error || !result.data) return null;
   return (result.data as unknown as MenuRow[]).map(mapMenuRow);
@@ -2459,19 +2918,109 @@ export async function saveLiveWeeklyMenuCells(cells: import("@/lib/weekly-menu")
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   if (!cells.length) return;
-  const rows = cells.map((c) => ({ vendor_id: c.vendorId, weekday: c.weekday, meal: c.meal, diet: c.diet, dishes: c.dishes, is_open: c.open, price: c.price ?? null, updated_at: new Date().toISOString() }));
-  const result = await supabase.from("home_menu_days").upsert(rows, { onConflict: "vendor_id,weekday,meal,diet" });
+  const hasAnyTag = cells.some((c) => (c.cuisineTags?.length || 0) > 0 || (c.healthTags?.length || 0) > 0);
+  const rows = cells.map((c) => {
+    const healthTags = c.healthTags || [];
+    const healthStatus = !healthTags.length
+      ? "unverified"
+      : (c.healthTagsStatus === "verified" ? "pending_review" : c.healthTagsStatus || "pending_review");
+    return {
+      vendor_id: c.vendorId,
+      weekday: c.weekday,
+      meal: c.meal,
+      diet: c.diet,
+      dishes: c.dishes,
+      is_open: c.open,
+      price: c.price ?? null,
+      cuisine_tags: c.cuisineTags || [],
+      health_tags: healthTags,
+      health_tags_status: healthStatus,
+      updated_at: new Date().toISOString(),
+    };
+  });
+  let result = await supabase.from("home_menu_days").upsert(rows, { onConflict: "vendor_id,weekday,meal,diet" });
+  if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
+    if (hasAnyTag) {
+      throw new Error("Saving Cuisine & Health tags requires the database migration (20261211000100_weekly_plan_cuisine_health_tags.sql). Ask Operations/Admin to run it in Supabase SQL Editor.");
+    }
+    const legacyRows = rows.map(({ cuisine_tags: _c, health_tags: _h, health_tags_status: _hs, ...rest }) => {
+      void _c; void _h; void _hs;
+      return rest;
+    });
+    result = await supabase.from("home_menu_days").upsert(legacyRows, { onConflict: "vendor_id,weekday,meal,diet" });
+  }
   if (result.error && /price/i.test(result.error.message || "")) throw new Error("Day prices need the V9_26 database update. Ask Operations to run it, then save again.");
   if (result.error) throw new Error(/home_menu_days/i.test(result.error.message) ? "The weekly menu is not set up yet. Ask Operations to run the V9_25 database update." : result.error.message);
+
+  // Notify Operations/Admin when Health tags requiring verification are submitted
+  const healthSample = cells.find((c) => (c.healthTags?.length || 0) > 0);
+  if (healthSample && healthSample.healthTags?.length) {
+    try {
+      const [{ data: vInfo }, { data: staff }] = await Promise.all([
+        supabase.from("vendors").select("name").eq("id", healthSample.vendorId).maybeSingle(),
+        supabase.from("profiles").select("id").in("role", ["operations", "admin"]).limit(10),
+      ]);
+      if (staff?.length) {
+        const vName = (vInfo as { name?: string } | null)?.name || "A Home Chef";
+        await supabase.from("notifications").insert(
+          staff.map((s) => ({
+            recipient_id: s.id,
+            kind: "vendor_verification",
+            title: "Weekly plan health tags pending review",
+            body: `${vName} added health tag(s) (${healthSample.healthTags!.join(", ")}) on ${healthSample.diet === "veg" ? "Veg" : "Non-veg"} ${healthSample.meal} plan. Verify before approving claims.`,
+            entity_type: "vendor",
+            entity_id: healthSample.vendorId,
+          })),
+        );
+      }
+    } catch { /* non-blocking */ }
+  }
 }
 
 /** Changes a plan product's flat day price (and whether it is on sale). */
-export async function updateLivePlanProduct(productId: string, patch: { price: number; active: boolean }) {
+export async function updateLivePlanProduct(
+  productId: string,
+  patch: { price: number; active: boolean; cuisineTags?: string[]; healthTags?: string[]; healthTagsStatus?: "unverified" | "pending_review" | "verified" | "rejected" },
+) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const result = await supabase.from("vendor_menu_items").update({ vendor_base_price: patch.price, active: patch.active, updated_at: new Date().toISOString() }).eq("id", productId).select("id").maybeSingle();
+  const payload: Record<string, unknown> = {
+    vendor_base_price: patch.price,
+    active: patch.active,
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.cuisineTags) payload.cuisine_tags = patch.cuisineTags;
+  if (patch.healthTags) {
+    payload.health_tags = patch.healthTags;
+    payload.health_tags_status = patch.healthTags.length ? (patch.healthTagsStatus || "pending_review") : "unverified";
+  }
+  let result = await supabase.from("vendor_menu_items").update(payload).eq("id", productId).select("id").maybeSingle();
+  if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
+    const { cuisine_tags: _c, health_tags: _h, health_tags_status: _hs, ...legacy } = payload;
+    void _c; void _h; void _hs;
+    result = await supabase.from("vendor_menu_items").update(legacy).eq("id", productId).select("id").maybeSingle();
+  }
   if (result.error) throw result.error;
   if (!result.data) throw new Error("That plan could not be found.");
+}
+
+export async function reviewLiveWeeklyPlanHealthTags(input: {
+  vendorId: string;
+  meal: import("@/lib/weekly-menu").Meal;
+  diet: import("@/lib/weekly-menu").Diet;
+  decision: "verified" | "rejected";
+  note?: string;
+}): Promise<void> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { error } = await supabase.rpc("review_weekly_plan_health_tags", {
+    target_vendor: input.vendorId,
+    target_meal: input.meal,
+    target_diet: input.diet,
+    decision: input.decision,
+    review_note: input.note?.trim() || null,
+  });
+  if (error) throw new Error(error.message || "Could not update health tag verification.");
 }
 
 /** What the signed-in staff member may open (from the database, the same answer the data rules use). Null when it cannot be read. */

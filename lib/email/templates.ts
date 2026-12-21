@@ -40,10 +40,17 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
       const items = Array.isArray(d.items) ? (d.items as Array<{ name?: string; quantity?: number; price?: number }>) : [];
       const lines = items.map((i) => row(`${s(i.name)} × ${s(i.quantity, "1")}`, rupees(Number(i.price || 0) * Number(i.quantity || 1)))).join("");
       const money = [row("Items", rupees(d.subtotal)), Number(d.deliveryFee) > 0 ? row("Delivery", rupees(d.deliveryFee)) : "", Number(d.gstAmount) > 0 ? row("GST", rupees(d.gstAmount)) : "", row("Total paid", rupees(d.total))].join("");
+      const awaitingVendorAcceptance = d.awaitingVendorAcceptance === true;
+      const title = awaitingVendorAcceptance ? "Payment received" : "Your order is confirmed";
+      const statusText = awaitingVendorAcceptance
+        ? `Your payment is complete for order ${s(d.orderNumber)}. ${s(d.vendorName, "Your vendor")} has your order and needs to accept it. You will see an update in Sheplates when they confirm.`
+        : `${s(d.vendorName, "Your vendor")} has your order ${s(d.orderNumber)} for ${s(d.date)} (${s(d.slot)}).`;
       return {
-        subject: `Order ${s(d.orderNumber)} confirmed`,
-        html: layout(`Your order is confirmed`, p(`Hi ${escapeHtml(s(d.customerName, "there"))}, ${escapeHtml(s(d.vendorName, "your vendor"))} has your order <b>${escapeHtml(s(d.orderNumber))}</b> for ${escapeHtml(s(d.date))} (${escapeHtml(s(d.slot))}).`) + table(lines + money) + p(`<b>${escapeHtml(s(d.documentLabel, "Bill"))}</b>${d.gstNote ? ` · ${escapeHtml(s(d.gstNote))}` : ""}`) + (d.address ? p(`${d.mode === "Self pickup" ? "Pickup" : "Delivery"}: ${escapeHtml(s(d.address))}`) : "") + (d.link ? button("View your order", s(d.link)) : "")),
-        text: `Your order ${s(d.orderNumber)} is confirmed for ${s(d.date)} (${s(d.slot)}). Total paid ${rupees(d.total)}.`,
+        subject: awaitingVendorAcceptance ? `Payment received for order ${s(d.orderNumber)}` : `Order ${s(d.orderNumber)} confirmed`,
+        html: layout(title, p(`Hi ${escapeHtml(s(d.customerName, "there"))}, ${escapeHtml(statusText)}`) + table(lines + money) + p(`<b>${escapeHtml(s(d.documentLabel, "Bill"))}</b>${d.gstNote ? ` · ${escapeHtml(s(d.gstNote))}` : ""}`) + (d.address ? p(`${d.mode === "Self pickup" ? "Pickup" : "Delivery"}: ${escapeHtml(s(d.address))}`) : "") + (d.link ? button("View your order", s(d.link)) : "")),
+        text: awaitingVendorAcceptance
+          ? `Payment received for order ${s(d.orderNumber)}. Your vendor needs to accept it. Total paid ${rupees(d.total)}.`
+          : `Your order ${s(d.orderNumber)} is confirmed for ${s(d.date)} (${s(d.slot)}). Total paid ${rupees(d.total)}.`,
       };
     }
     case "order_status": {
@@ -58,7 +65,7 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
     case "refund_issued":
       return { subject: `Refund of ${rupees(d.amount)} for order ${s(d.orderNumber)}`, html: layout("Your refund is on its way", p(`We have refunded <b>${rupees(d.amount)}</b> for order <b>${escapeHtml(s(d.orderNumber))}</b>. It usually reaches your account in 5 to 7 working days.`) + (d.reference ? p(`Reference: ${escapeHtml(s(d.reference))}`) : "")), text: `Refund of ${rupees(d.amount)} issued for order ${s(d.orderNumber)}.` };
     case "vendor_new_order":
-      return { subject: `New order ${s(d.orderNumber)}`, html: layout("You have a new order", p(`Order <b>${escapeHtml(s(d.orderNumber))}</b> is paid and confirmed for ${escapeHtml(s(d.date))} (${escapeHtml(s(d.slot))}).`) + table(row("Items", rupees(d.subtotal)) + (Number(d.deliveryFee) > 0 ? row("Delivery fee (yours)", rupees(d.deliveryFee)) : "") + row("Fulfilment", escapeHtml(s(d.mode)))) + (d.link ? button("Open your orders", s(d.link)) : ""), `Questions? Write to ${BRAND.partnerSupport}.`), text: `New order ${s(d.orderNumber)} for ${s(d.date)} (${s(d.slot)}).` };
+      return { subject: `New order ${s(d.orderNumber)} needs acceptance`, html: layout("Accept your new order", p(`Order <b>${escapeHtml(s(d.orderNumber))}</b> is paid and waiting for your acceptance for ${escapeHtml(s(d.date))} (${escapeHtml(s(d.slot))}).`) + table(row("Items", rupees(d.subtotal)) + (Number(d.deliveryFee) > 0 ? row("Delivery fee (yours)", rupees(d.deliveryFee)) : "") + row("Fulfilment", escapeHtml(s(d.mode)))) + (d.link ? button("Accept in your orders", s(d.link)) : ""), `Questions? Write to ${BRAND.partnerSupport}.`), text: `New paid order ${s(d.orderNumber)} is waiting for your acceptance for ${s(d.date)} (${s(d.slot)}).` };
     case "vendor_decision": {
       const decision = s(d.decision);
       const head = decision === "verified" ? "Your store is approved" : decision === "rejected" ? "Your application was not approved" : "Changes are needed on your application";

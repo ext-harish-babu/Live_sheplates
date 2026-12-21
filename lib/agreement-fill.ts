@@ -143,13 +143,15 @@ export type VendorForAgreement = { id: string; name: string; owner_id: string };
  * missingAgreementFields() then lists it, so the vendor is asked to complete the profile instead of signing a blank.
  */
 export async function loadAgreementValues(admin: SupabaseClient, vendor: VendorForAgreement, ownerEmail: string, now: Date, sheplatesSignatory: string): Promise<AgreementValues> {
-  const [row, profile, terms] = await Promise.all([
-    admin.from("vendors").select("name,category,address,locality,whatsapp_number,plan_id").eq("id", vendor.id).maybeSingle(),
+  const [row, profile, terms, compRes] = await Promise.all([
+    admin.from("vendors").select("name,legal_business_name,trade_name,vendor_type,business_entity,category,address,locality,whatsapp_number,plan_id").eq("id", vendor.id).maybeSingle(),
     admin.from("profiles").select("full_name,phone").eq("id", vendor.owner_id).maybeSingle(),
     loadVendorBillingTerms(admin, vendor.id),
+    admin.from("vendor_compliance_profiles").select("authorised_rep_name,contact_phone,principal_address,registered_address,legal_business_name,vendor_type,business_entity").eq("vendor_id", vendor.id).maybeSingle(),
   ]);
-  const v = (row.data || {}) as { name?: string; category?: string; address?: string; locality?: string; whatsapp_number?: string; plan_id?: string };
+  const v = (row.data || {}) as { name?: string; legal_business_name?: string; trade_name?: string; vendor_type?: string; business_entity?: string; category?: string; address?: string; locality?: string; whatsapp_number?: string; plan_id?: string };
   const p = (profile.data || {}) as { full_name?: string; phone?: string };
+  const c = (compRes.data || {}) as { authorised_rep_name?: string; contact_phone?: string; principal_address?: string; registered_address?: string; legal_business_name?: string; vendor_type?: string; business_entity?: string };
   let planName = "", monthlyPrice: number | null = null, planCode = "";
   if (v.plan_id) {
     const plan = await admin.from("vendor_plans").select("code,name,monthly_price").eq("id", v.plan_id).maybeSingle();
@@ -160,13 +162,19 @@ export async function loadAgreementValues(admin: SupabaseClient, vendor: VendorF
   }
   const listing = planCode === "taster";
   const commission = listing ? 0 : commissionPercentFor(terms.category || v.category, terms.commissionPercent, planCode);
+  const legal = (c.legal_business_name || v.legal_business_name || "").trim();
+  const trade = (v.name || v.trade_name || vendor.name || "").trim();
+  const displayBusiness = legal && trade && legal.toLowerCase() !== trade.toLowerCase() ? `${trade} (${legal})` : (trade || legal);
+  const vType = (c.vendor_type || v.vendor_type || "").trim();
+  const entity = (c.business_entity || v.business_entity || "").trim();
+  const categoryLabel = [vType || terms.category || v.category || "", entity].filter(Boolean).join(" · ");
   return {
     effectiveDate: agreementDate(now),
-    vendorName: (p.full_name || "").trim(),
-    businessName: (v.name || vendor.name || "").trim(),
-    category: (terms.category || v.category || "").trim(),
-    address: (v.address || v.locality || "").trim(),
-    phone: (p.phone || v.whatsapp_number || "").trim(),
+    vendorName: (c.authorised_rep_name || p.full_name || "").trim(),
+    businessName: displayBusiness,
+    category: categoryLabel,
+    address: (c.principal_address || v.address || c.registered_address || v.locality || "").trim(),
+    phone: (c.contact_phone || p.phone || v.whatsapp_number || "").trim(),
     email: ownerEmail.trim(),
     planName,
     planFee: monthlyPrice !== null && Number.isFinite(monthlyPrice) && monthlyPrice > 0 ? String(Math.round(monthlyPrice)) : "",
