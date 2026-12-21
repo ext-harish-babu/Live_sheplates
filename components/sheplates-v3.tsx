@@ -5066,7 +5066,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
 
   return <div className="space-y-6"><Heading eyebrow="CALENDAR" title="My schedule" body="Only paid, active schedules appear here. Every confirmed delivery date is taken from your actual orders, so recurring deliveries remain visible after payment and across future days." />
     {pendingOrders.length > 0 && <button onClick={() => navigate("Cart")} className="flex w-full items-center gap-3 rounded-[22px] border border-amber-200 bg-amber-50 p-4 text-left text-sm text-amber-950"><CreditCard className="size-5 shrink-0" /><span className="flex-1"><b>{pendingOrders.length} schedule{pendingOrders.length === 1 ? "" : "s"} waiting for payment.</b> Complete checkout to activate the delivery calendar.</span><ArrowRight className="size-4" /></button>}
-    <div className="surface-card rounded-[28px] p-4 sm:p-5"><div className="mb-4 flex items-center justify-between gap-3"><div><div className="text-xs font-black uppercase tracking-[.12em] text-[#155F65]">Next 7 days</div><div className="mt-1 text-sm text-stone-500">Tap a date to see confirmed paid deliveries.</div></div>{paidDeliveries.length > 0 && <Status>{paidDeliveries.filter((order) => order.date >= todayISO()).length} upcoming</Status>}</div><div className="grid grid-cols-7 gap-1.5 sm:gap-2">{Array.from({ length: 7 }, (_, index) => addDaysISO(todayISO(), index)).map((date) => { const dayOrders = ordersByDate.get(date) || []; const d = new Date(`${date}T12:00:00`); return <button key={date} type="button" onClick={() => setSelectedDate(date)} aria-pressed={selectedDate === date} className={`sp-calendar-day relative rounded-2xl px-1 py-3 text-center transition ${selectedDate === date ? "bg-[#155F65] text-white" : "bg-white hover:bg-[#EAF4F2]"}`}><span className="block text-xs font-medium">{d.toLocaleDateString("en-IN", { weekday: "short" })}</span><span className="block text-xl font-bold tabular-nums">{d.getDate()}</span>{dayOrders.length > 0 ? <span className={`mx-auto mt-1 grid size-5 place-items-center rounded-full text-[10px] font-bold ${selectedDate === date ? "bg-[#155F65] text-white" : "bg-[#155F65] text-white"}`}>{dayOrders.length}</span> : <span className="mt-1 block h-5" />}</button>; })}</div>
+    <div className="surface-card ms-next rounded-[28px] p-4 sm:p-5"><div className="mb-4 flex items-center justify-between gap-3"><div><div className="ms-title">Next 7 Days</div><div className="ms-sub">Tap a date to see confirmed paid deliveries.</div></div>{paidDeliveries.length > 0 && <Status>{paidDeliveries.filter((order) => order.date >= todayISO()).length} upcoming deliveries</Status>}</div><div className="grid grid-cols-7 gap-1.5 sm:gap-2">{Array.from({ length: 7 }, (_, index) => addDaysISO(todayISO(), index)).map((date) => { const dayOrders = ordersByDate.get(date) || []; const d = new Date(`${date}T12:00:00`); return <button key={date} type="button" onClick={() => setSelectedDate(date)} aria-pressed={selectedDate === date} className={`sp-calendar-day relative rounded-2xl px-1 py-3 text-center transition ${selectedDate === date ? "bg-[#155F65] text-white" : "bg-white hover:bg-[#EAF4F2]"}`}><span className="block text-xs font-medium">{d.toLocaleDateString("en-IN", { weekday: "short" })}</span><span className="block text-xl font-bold tabular-nums">{d.getDate()}</span><span className="ms-cap">{dayOrders.length ? `${dayOrders.length} deliver${dayOrders.length === 1 ? "y" : "ies"}` : "No delivery"}</span></button>; })}</div>
       {selectedOrders.length > 0 ? <div className="mt-4 rounded-[22px] bg-[#EEF2F2] p-4"><b>{new Date(`${selectedDate}T12:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}</b><div className="mt-3 space-y-2">{selectedOrders.map((order) => {
         const isExpiredDelivery = order.date < todayISO() && !["Completed", "Delivered", "Cancelled"].includes(order.status);
         return <div key={order.id} className="flex items-center gap-2">
@@ -5102,8 +5102,9 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
       const pastSchedules = items.filter((s) => isSchedulePast(s));
       const visibleSchedules = scheduleTab === "live" ? liveSchedules : pastSchedules;
       return (
-        <div className="space-y-4">
-          <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1" role="tablist" aria-label="Schedule status">
+        <div className="space-y-4 ms-sched">
+          <div className="ms-yourhead"><div><h2>Your Schedules</h2><p>Manage recurring orders and review delivery history.</p></div>
+          <div className="ms-tabs inline-flex rounded-2xl bg-[#EEF2F2] p-1" role="tablist" aria-label="Schedule status">
             <button
               type="button"
               role="tab"
@@ -5122,8 +5123,8 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
             >
               Past schedules · {pastSchedules.length}
             </button>
-          </div>
-          {visibleSchedules.length ? <div className="grid gap-4 lg:grid-cols-2">{visibleSchedules.map((schedule) => {
+          </div></div>
+          {visibleSchedules.length ? <div className="grid gap-4">{visibleSchedules.map((schedule) => {
       const product = schedule.productId ? state.products.find((x) => x.id === schedule.productId) : undefined;
       const scheduleOrders = groupedOrders.get(schedule.id) || [];
       const status = schedule.status || "Active";
@@ -5138,8 +5139,8 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
       const resumeFormatted = schedule.resumeBy ? new Date(schedule.resumeBy).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }) : previewResumeDate;
       const isStaff = session.role === "admin" || session.role === "operations";
 
-      return <div key={schedule.id} className="surface-card rounded-[26px] p-5">
-        <div className="flex items-start gap-3">
+      return <div key={schedule.id} className="surface-card ms-card rounded-[26px] p-5">
+        <div className="ms-h flex items-start gap-3">
           <div className="grid size-12 shrink-0 place-items-center rounded-2xl" style={{ background: product ? categoryVisual(product.category).bg : "#eff6e6" }}>
             {product ? <ProductGlyph category={product.category} /> : <Package className="size-6 text-stone-400" />}
       </div>
@@ -5173,7 +5174,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
       </div>
       </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2 rounded-[20px] bg-[#EEF2F2] p-3 text-xs">
+        <div className="ms-stats mt-4 grid grid-cols-2 gap-2 rounded-[20px] bg-[#EEF2F2] p-3 text-xs">
           <div><span className="text-stone-400">Paid deliveries</span><div className="mt-1 font-black">{scheduleOrders.length || schedule.estimatedOccurrences}</div></div>
           <div><span className="text-stone-400">Next delivery</span><div className="mt-1 font-black">{isPaused ? "Paused" : isClosed ? "Closed" : (upcoming[0] || schedule.nextDeliveryAt || "Completed")}</div></div>
       </div>
@@ -5195,13 +5196,13 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
             <p className="mt-1 text-[11px] text-stone-500">This schedule closed automatically after the 15-day pause window elapsed. As per policy, unused deliveries are not refunded.</p>
       </div>
             ) : (
-          <div className="mt-3 rounded-2xl bg-[#EAF4F2] p-3 text-xs text-[#202827]"><CalendarDays className="mr-2 inline size-4" />{upcoming.length ? `Upcoming: ${upcoming.slice(0, 5).join(", ")}${upcoming.length > 5 ? ` +${upcoming.length - 5} more` : ""}` : "No future paid deliveries remain."}</div>
+          <div className="ms-up mt-3 rounded-2xl bg-[#EAF4F2] p-3 text-xs text-[#202827]"><CalendarDays className="mr-2 inline size-4" /><b>Upcoming deliveries</b>{upcoming.length ? `${upcoming.slice(0, 5).join(", ")}${upcoming.length > 5 ? ` +${upcoming.length - 5} more` : ""}` : "No future paid deliveries remain."}</div>
         )}
 
-        <div className="mt-2 rounded-2xl bg-[#EEF2F2] p-3 text-xs text-stone-500"><MessageSquareText className="mr-2 inline size-4" />Reminder is prepared for one hour before each delivery.</div>
+        <div className="ms-rem mt-2 rounded-2xl bg-[#EEF2F2] p-3 text-xs text-stone-500"><MessageSquareText className="mr-2 inline size-4" /><b>Delivery reminder</b><span>Prepared for one hour before each delivery.</span></div>
 
         {persisted && !finished ? (
-          <div className="mt-4 flex flex-wrap gap-2">
+          <div className="ms-act mt-4 flex flex-wrap gap-2">
         {isPaused ? (
               <Button size="sm" onClick={() => executeResume(schedule)} disabled={actionBusyId === schedule.id} className="bg-[#155F65] text-white">
                 <Play className="mr-1 size-3.5" />{actionBusyId === schedule.id ? "Resuming…" : "Resume"}

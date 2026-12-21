@@ -865,3 +865,40 @@ html.theme-customer .rb .sp-page-heading p.sr-only, html.theme-customer .sp-cust
   font: 600 11px var(--font-sub); letter-spacing: .16em; text-transform: uppercase; color: var(--brand-primary);
 }
 html.theme-customer .rb .sp-page-heading p.sr-only::after, html.theme-customer .sp-customer-main[data-page="Cart"] .sp-page-heading p.sr-only::after { content: ""; width: 28px; height: 1px; background: var(--brand-primary); }
+
+/* ---- My schedule ---- */
+html.theme-customer .sp-customer-main[data-page="My schedule"] > .space-y-6 > button { padding: 20px 24px; border: 0; border-radius: 16px; background: #FFF3D6; color: #3A3320; font: 400 14px var(--font-sub); }
+html.theme-customer .ms-next { padding: 28px 28px 28px !important; border-radius: 16px !important; }
+html.theme-customer .ms-title { font: 500 26px/32px var(--font-app); color: #202923; }
+html.theme-customer .ms-sub { margin-top: 4px; font: 400 13px var(--font-sub); color: #828181; }
+html.theme-customer .ms-next .grid.grid-cols-7 { grid-template-columns: repeat(7, 1fr); gap: 14px; }
+html.theme-customer .sp-calendar-day { padding: 22px 8px !important; border: 1px solid #E4E4E4; border-radius: 12px !important; background: #fff; }
+html.theme-customer .sp-calendar-day > span:first-child { font: 500 11px var(--font-sub); text-transform: uppercase; color: #828181; }
+html.theme-customer .sp-calendar-day > span:nth-child(2) { margin-top: 6px; font: 500 26px/30px var(--font-app); }
+html.theme-customer .sp-calendar-day[aria-pressed="true"] { background: var(--brand-primary) !important; border-color: var(--brand-primary); color: #fff; }
+html.theme-customer .sp-calendar-day[aria-pressed="true"] > span:first-child { color: #D6E5DD; }
+html.theme-customer .ms-cap { display: block; margin-top: 8px; font: 400 11px var(--font-sub); color: #828181; }
+html.theme-customer .sp-calendar-day[aria-pressed="true"] .ms-cap { color: #D6E5DD; }
+html.theme-customer .ms-next .rounded-\[22px\].bg-\[\#EEF2F2\] { border-radius: 12px; background: #EDF2EE; padding: 22px 24px !important; font: 500 16px var(--font-sub); }
+html.theme-customer .ms-yourhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-top: 18px; }
+html.theme-customer .ms-yourhead h2 { font: 400 30px/36px var(--font-app); color: var(--brand-primary); }
+html.theme-customer .ms-yourhead p { margin-top: 4px; font: 400 13px var(--font-sub); color: #828181; }
+html.theme-customer .ms-tabs { padding: 6px !important; border-radius: 10px !important; background: #D9D9D9 !important; }
+html.theme-customer .ms-tabs button { height: 38px; border-radius: 8px !important; background: transparent !important; color: #828181 !important; box-shadow: none !important; font: 400 13px var(--font-sub) !important; padding: 0 18px !important; }
+html.theme-customer .ms-tabs button[aria-selected="true"] { background: #fff !important; color: #202923 !important; }
+html.theme-customer .ms-card { display: grid; grid-template-columns: 470px minmax(0, 1fr); grid-template-areas: "h up" "s rem" "act act"; gap: 0 16px; padding: 24px !important; border-radius: 16px !important; }
+html.theme-customer .ms-card .ms-h { grid-area: h; padding: 20px 20px 0; border-radius: 12px 12px 0 0; background: #FFF9F1; }
+html.theme-customer .ms-card .ms-stats { grid-area: s; margin: 0; padding: 20px !important; border-radius: 0 0 12px 12px !important; background: #FFF9F1 !important; }
+html.theme-customer .ms-card .ms-up { grid-area: up; margin: 0; padding: 24px !important; border-radius: 12px 12px 0 0 !important; background: #EDF2EE !important; display: grid; gap: 6px; font: 500 14px var(--font-sub); }
+html.theme-customer .ms-card .ms-rem { grid-area: rem; margin: 0; padding: 20px 24px !important; border-radius: 0 0 12px 12px !important; background: #EDF2EE !important; display: grid; gap: 6px; border-top: 1px solid #D8DFDA; font: 400 13px var(--font-sub); }
+html.theme-customer .ms-card .ms-up b, html.theme-customer .ms-card .ms-rem b { font: 500 11px var(--font-sub); letter-spacing: .08em; text-transform: uppercase; color: #5B5F5C; }
+html.theme-customer .ms-card .ms-up svg, html.theme-customer .ms-card .ms-rem svg { display: none; }
+html.theme-customer .ms-card > .mt-3:not(.ms-up) { grid-area: up; margin: 0; }
+html.theme-customer .ms-card .ms-act { grid-area: act; margin-top: 16px; gap: 12px; }
+html.theme-customer .ms-card .ms-act button { height: 44px; padding: 0 28px; border-radius: 22px; border: 0; background: var(--brand-primary); color: #fff; font: 500 14px var(--font-sub); }
+html.theme-customer .ms-card .ms-stats > div > span { font: 500 11px var(--font-sub); letter-spacing: .08em; text-transform: uppercase; color: #828181 !important; }
+@media (max-width: 1000px) {
+  html.theme-customer .ms-card { grid-template-columns: 1fr; grid-template-areas: "h" "s" "up" "rem" "act"; }
+  html.theme-customer .ms-next .grid.grid-cols-7 { gap: 6px; }
+  html.theme-customer .ms-yourhead { flex-wrap: wrap; }
+}
