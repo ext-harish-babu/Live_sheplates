@@ -902,3 +902,29 @@ html.theme-customer .ms-card .ms-stats > div > span { font: 500 11px var(--font-
   html.theme-customer .ms-next .grid.grid-cols-7 { gap: 6px; }
   html.theme-customer .ms-yourhead { flex-wrap: wrap; }
 }
+
+/* ---- Orders ---- */
+html.theme-customer .ord-stats { gap: 16px !important; padding: 20px; border-radius: 16px; background: #fff; }
+html.theme-customer .ord-stats .sp-metric-card { padding: 18px 20px !important; border: 1px solid #D9D9D9; border-radius: 10px !important; background: #fff; box-shadow: none; }
+html.theme-customer .ord-stats .sp-metric-card:nth-child(even) { background: #F3EBDD; border-color: #E6DAC4; }
+html.theme-customer .ord-stats .sp-metric-card .text-\[13px\] { font: 400 12px var(--font-sub); color: #828181; }
+html.theme-customer .ord-stats .sp-metric-card .text-\[28px\] { margin-top: 6px; font: 500 18px var(--font-app); color: #202923; }
+html.theme-customer .ord-stats .sp-metric-card .size-10 { width: 22px; height: 22px; background: transparent; border-radius: 0; }
+html.theme-customer .ord-tabs { padding: 6px !important; border-radius: 10px !important; background: #D9D9D9 !important; }
+html.theme-customer .ord-tabs button { height: 38px; padding: 0 18px !important; border-radius: 8px !important; background: transparent !important; color: #828181 !important; box-shadow: none !important; font: 400 13px var(--font-sub) !important; }
+html.theme-customer .ord-tabs button[aria-selected="true"] { background: #fff !important; color: #202923 !important; }
+html.theme-customer .oc { display: grid; gap: 12px; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0 !important; }
+html.theme-customer .oc-meta { gap: 6px 14px; padding: 0 !important; border: 0 !important; font: 400 12px var(--font-sub); color: #828181; }
+html.theme-customer .oc-meta * { background: transparent !important; border: 0 !important; padding: 0 !important; border-radius: 0 !important; font: 400 12px var(--font-sub) !important; color: #828181 !important; }
+html.theme-customer .oc-meta .font-mono { font-family: var(--font-sub) !important; }
+html.theme-customer .oc-main { padding: 22px 24px; border-radius: 12px; background: #fff; }
+html.theme-customer .oc-main h4 { font: 500 18px/24px var(--font-app); color: #202923; }
+html.theme-customer .oc-main img, html.theme-customer .oc-main [class*="size-16"] { border-radius: 8px !important; box-shadow: none !important; }
+html.theme-customer .oc-main .text-xl, html.theme-customer .oc-main .sm\:text-2xl { font: 500 22px var(--font-app); }
+html.theme-customer .oc-main .uppercase { color: #174C3C !important; font-weight: 600; }
+html.theme-customer .oc-track { padding: 28px 32px; border-radius: 12px; background: #fff; }
+html.theme-customer .oc > div:not(.oc-meta):not(.oc-main):not(.oc-track):not(.oc-actions) { margin: 0 !important; padding: 20px 24px !important; border: 0 !important; border-radius: 12px !important; background: #fff !important; box-shadow: none !important; }
+html.theme-customer .oc-actions { border: 0 !important; padding: 0 !important; margin: 0 !important; }
+html.theme-customer .oc-actions button, html.theme-customer .oc-actions a { height: 40px; padding: 0 20px; border-radius: 20px !important; border: 1px solid #202923 !important; background: #fff !important; color: #202923 !important; font: 500 13px var(--font-sub) !important; }
+html.theme-customer .oc-actions button:disabled { opacity: .4; }
+html.theme-customer .oc-actions button.bg-\[\#155F65\] { background: var(--brand-primary) !important; border-color: var(--brand-primary) !important; color: #fff !important; }
