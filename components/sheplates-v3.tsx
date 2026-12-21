@@ -5725,15 +5725,16 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
       <Heading
         eyebrow="YOUR PROFILE"
         title="Addresses, food preferences & She Agent memory"
-        body="Your explicit profile and the shopping preferences She Agent remembers are separated. Learned shopping preferences are kept privately with your account and can be cleared here at any time."
+        body="Your explicit profile settings and She Agent's learned preferences stay separate, private and always within your control."
         action={
           <Button variant="outline" onClick={addAddress}>
             <Plus />Add address
             </Button>
 }
         />
-      <div className="grid gap-5 lg:grid-cols-2">
-        <div className="surface-card space-y-4 rounded-[28px] p-6">
+      <div className="pf2 grid gap-5 lg:grid-cols-2">
+        <div className="surface-card pf2-addr space-y-4 rounded-[28px] p-6">
+          <div className="pf2-head"><h3>Delivery address &amp; map</h3><p>Pin the exact entrance so vendors can deliver without delays.</p></div>
           <Field label="Phone / WhatsApp">
             <input
                 value={phone}
@@ -5791,7 +5792,8 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
       </div>
       </div>
 
-        <div className="surface-card space-y-4 rounded-[28px] p-6">
+        <div className="surface-card pf2-food space-y-4 rounded-[28px] p-6">
+          <div className="pf2-head"><h3>Food preferences &amp; agent instructions</h3><p>Tell us what works for your household and how She Agent should help.</p></div>
           <Field label="Diet">
             <Select value={diet} onValueChange={setDiet}>
               <SelectTrigger className="h-11 rounded-xl">

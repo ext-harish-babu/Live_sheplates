@@ -988,7 +988,7 @@ html.theme-customer .ct-secure-ico { width: 14px; height: 14px; }
   html.theme-customer .pf-head h1 { font: 500 44px/52px var(--font-app); color: #202923; }
   html.theme-customer .pf-contact { display: flex; gap: 24px; margin-top: 6px; font: 400 18px var(--font-sub) !important; color: #3C4540 !important; }
   html.theme-customer .pf-head .text-xs { display: none; }
-  html.theme-customer .pf-stats { display: flex !important; gap: 14px !important; margin-top: 8px !important; padding-left: 300px !important; }
+  html.theme-customer .pf-stats { display: flex !important; gap: 14px !important; margin-top: 8px !important; padding-left: 280px !important; }
   html.theme-customer .pf-stats > section, html.theme-customer .pf-stats > section > div { display: contents; }
   html.theme-customer .pf-stats h2 { display: none; }
   html.theme-customer .pf-stats button { display: flex !important; align-items: center; gap: 12px; width: auto !important; min-width: 130px; padding: 12px 22px !important; border-radius: 10px !important; background: #CFE3D6 !important; text-align: left; }
@@ -1010,3 +1010,12 @@ html.theme-customer .ct-secure-ico { width: 14px; height: 14px; }
 @media (max-width: 1023px) { html.theme-customer .pf-prefhead, html.theme-customer .pf-banner { display: none; } }
 @media (min-width: 1024px) { html.theme-customer .pf-head { justify-content: flex-start !important; } html.theme-customer .pf-av > span { background: #D9D9D9 !important; color: #5B5F5C !important; } }
 @media (min-width: 1024px) { html.theme-customer .pf-hero > * { width: 100%; box-sizing: border-box; } }
+
+/* ---- Profile & food ---- */
+@media (min-width: 1024px) { html.theme-customer .pf2-food { order: 1; } html.theme-customer .pf2-addr { order: 2; } }
+html.theme-customer .pf2 > div, html.theme-customer .sp-customer-main .surface-card.rounded-\[28px\] { border-radius: 16px !important; }
+html.theme-customer .pf2-head h3 { font: 500 22px/28px var(--font-app); color: #202923; }
+html.theme-customer .pf2-head p { margin: 4px 0 12px; font: 400 12px var(--font-sub); color: #828181; }
+html.theme-customer .pf2 .sp-field > span { font: 500 12px var(--font-sub); letter-spacing: 0; text-transform: none; color: #202923; }
+html.theme-customer .pf2 input, html.theme-customer .pf2 textarea, html.theme-customer .pf2 [data-slot="select-trigger"] { border-radius: 10px !important; border: 1px solid #D8D8D8 !important; background: #fff !important; box-shadow: none !important; font: 400 13px var(--font-sub); }
+html.theme-customer .pf2 button[aria-pressed="true"], html.theme-customer .pf2 button.bg-\[\#155F65\] { background: #3C9664 !important; color: #fff !important; border-color: #3C9664 !important; }
