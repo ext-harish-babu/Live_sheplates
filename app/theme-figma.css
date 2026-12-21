@@ -1008,3 +1008,4 @@ html.theme-customer .ct-secure-ico { width: 14px; height: 14px; }
   html.theme-customer .pf-links { display: none; }
 }
 @media (max-width: 1023px) { html.theme-customer .pf-prefhead, html.theme-customer .pf-banner { display: none; } }
+@media (min-width: 1024px) { html.theme-customer .pf-head { justify-content: flex-start !important; } html.theme-customer .pf-av > span { background: #D9D9D9 !important; color: #5B5F5C !important; } }
