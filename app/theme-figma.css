@@ -1041,3 +1041,16 @@ html.theme-customer .tk-ways b { display: block; font: 500 15px var(--font-sub);
 html.theme-customer .tk-form > button:last-child { border-radius: 26px !important; height: 48px; background: var(--brand-primary) !important; }
 html.theme-customer .tk-form [data-slot="select-trigger"] { width: 100%; height: 44px; border-radius: 8px !important; border: 1px solid #E0E0E0 !important; background: #fff !important; color: #202923 !important; box-shadow: none !important; }
 html.theme-customer .tk-main > div:has(.lucide-ticket-check) { border: 0 !important; box-shadow: none !important; }
+
+/* ---- Notifications page ---- */
+@media (min-width: 1024px) {
+  html.theme-customer .sp-customer-main[data-page="Notifications"] { background: #E8E8E8; }
+  html.theme-customer .np { max-width: 1632px; }
+  html.theme-customer .np h1 { font: 500 28px/36px var(--font-app); color: var(--brand-primary); }
+  html.theme-customer .np-device button { width: 100%; justify-content: flex-start; height: auto; padding: 18px 20px; border: 0 !important; border-radius: 8px !important; background: #FFF4DC !important; color: #202923 !important; font: 500 12px var(--font-sub); }
+  html.theme-customer .np-latest { display: flex; align-items: center; gap: 10px; font: 500 18px var(--font-app); color: var(--brand-primary); }
+  html.theme-customer .np-latest span { padding: 2px 8px; border-radius: 6px; background: #D9EDE0; font: 600 10px var(--font-sub); }
+  html.theme-customer .np-card { padding: 22px 28px; border: 0 !important; border-radius: 8px !important; background: #fff !important; box-shadow: 0 2px 4px rgba(0,0,0,.08); }
+  html.theme-customer .np-card b { font: 600 15px var(--font-app); color: var(--brand-primary); }
+  html.theme-customer .np-card p { font: 400 12px var(--font-sub); color: #5B5F5C; }
+}

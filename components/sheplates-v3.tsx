@@ -14936,7 +14936,7 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       tabIndex={0}
       onClick={() => void handleNotificationClick(item)}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void handleNotificationClick(item); } }}
-      className={`group relative rounded-2xl border p-4 cursor-pointer transition-all duration-150 hover:border-[#155F65] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#155F65]/40 active:scale-[0.99] ${item.read ? "bg-white" : "border-[#155F65]/30 bg-[#EAF4F2]"}`}
+      className={`np-card group relative rounded-2xl border p-4 cursor-pointer transition-all duration-150 hover:border-[#155F65] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#155F65]/40 active:scale-[0.99] ${item.read ? "bg-white" : "border-[#155F65]/30 bg-[#EAF4F2]"}`}
         >
       <div className="flex items-start justify-between gap-2">
         <b className="text-sm text-[#202827] group-hover:text-[#155F65] transition-colors">{item.title}</b>
@@ -14992,7 +14992,7 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
 
   if (page) {
   return (
-      <div className="mx-auto max-w-3xl space-y-4">
+      <div className="np mx-auto max-w-3xl space-y-4">
         <div className="flex items-end justify-between gap-3">
           <div>
             <h1 className="text-[28px] font-bold leading-tight">Notifications</h1>
@@ -15000,14 +15000,15 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       </div>
       </div>
     <div className="space-y-3">
-          {deviceButton}
+          <div className="np-device">{deviceButton}</div>
           {items.length > 0 && (
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <button type="button" onClick={() => void markAll()} className="text-xs font-black text-[#155F65] hover:underline">Mark all as read</button>
-              <button type="button" onClick={() => void clearAll()} className="inline-flex items-center gap-1 text-xs font-black text-rose-600 hover:underline"><Trash2 className="size-3.5" />Clear all</button>
+            <div className="np-bar mb-3 flex items-center justify-between gap-3">
+              <h2 className="np-latest">Latest updates{items.some((x) => !x.read) ? <span>{items.filter((x) => !x.read).length} unread</span> : null}</h2>
+              <span className="flex items-center gap-4"><button type="button" onClick={() => void markAll()} className="text-xs font-black text-[#155F65] hover:underline">Mark all as read</button>
+              <button type="button" onClick={() => void clearAll()} className="inline-flex items-center gap-1 text-xs font-black text-rose-600 hover:underline"><Trash2 className="size-3.5" />Clear all</button></span>
             </div>
           )}
-    <div className="space-y-3">
+    <div className="np-list space-y-3">
             {items.map(notificationCard)}
             {!items.length && <Empty icon={Bell} title="No notifications" body="Verification, quote, schedule and order updates will appear here." />}
       </div>
