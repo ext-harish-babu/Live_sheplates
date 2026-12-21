@@ -1,9 +1,15 @@
 "use client";
 // Home page sections from the design (web app "Sheplates Home"): She Agent picks, category rows, Grocery & Kitchen tiles and Popular Today.
 // They only draw things. Data, wishlist, scheduling and navigation all stay in the page that renders them.
-import type { ReactNode } from "react";
-import { Heart } from "@/components/icons";
+import { useMemo, useState, type ReactNode } from "react";
+import { Heart, MapPin, Play } from "@/components/icons";
+import type { MapVendor } from "@/components/nearby-vendors-map";
+import type { FoodShort } from "@/lib/food-shorts";
+import type { LiveCampaign } from "@/lib/campaigns";
+import type { V3State, Vendor } from "@/components/sheplates-v3";
 import { DesignIcon } from "./design-icon";
+import { LazyMap, vendorDistanceKm } from "./discover";
+import { categoryEmoji, PhotoTile, vendorPhoto, vendorRating } from "./kit";
 
 export type TileData = {
   id: string;
@@ -97,5 +103,82 @@ export function PopularToday({ tiles, onSeeAll }: { tiles: TileData[]; onSeeAll:
   return <section className="sh hm-pop" aria-label="Popular today"><div className="hm-in">
     <div className="hm-title-row"><h2 className="hm-title">Popular Today</h2><button type="button" className="hm-see" onClick={onSeeAll}>See all</button></div>
     <div className="hm-pop-grid">{tiles.map((tile) => <ProductTile key={tile.id} tile={tile} variant="popular" />)}</div>
+  </div></section>;
+}
+
+/** Offers band: the live campaigns after the hero. Nothing is invented, so the band is hidden when there are none. */
+export function PromoBand({ campaigns, onCta }: { campaigns: LiveCampaign[]; onCta: (campaign: LiveCampaign) => void }) {
+  if (!campaigns.length) return null;
+  return <section className="sh hm-promo" aria-label="Offers"><div className="hm-in"><div className="hm-promo-row hide-scrollbar">
+    {campaigns.map((c, i) => <button key={c.id} type="button" onClick={() => onCta(c)} className={`hm-promo-card tone${i % 4}`}>
+      {c.offer && <span className="hm-promo-offer">{c.offer}</span>}
+      <b>{c.headline}</b>
+      {c.subline && <i>{c.subline}</i>}
+      <span className="hm-promo-cta">{c.ctaLabel}</span>
+    </button>)}
+  </div></div></section>;
+}
+
+/** Trending Stories: the nearby Food Shorts as big video cards. Playing and liking use the same player and like store as the Stories page. */
+export function TrendingStories({ shorts, liked, onLike, onOpen, onSeeAll }: { shorts: FoodShort[]; liked: string[]; onLike: (id: string) => void; onOpen: (list: FoodShort[], index: number) => void; onSeeAll: () => void }) {
+  if (!shorts.length) return null;
+  const list = shorts.slice(0, 12);
+  return <section className="sh hm-stories" aria-label="Trending stories"><div className="hm-in">
+    <div className="hm-title-row"><h2 className="hm-title">Trending Stories</h2><button type="button" className="hm-see" onClick={onSeeAll}>See all</button></div>
+    <div className="hm-st-row hide-scrollbar">{list.map((short, i) => {
+      const isLiked = liked.includes(short.id);
+      return <article key={short.id} className="hm-st">
+        <div className="hm-st-media" role="button" tabIndex={0} aria-label={`Play ${short.title}`} onClick={() => onOpen(list, i)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(list, i); } }}>
+          {short.thumbUrl ? <img src={short.thumbUrl} alt="" loading="lazy" /> : <div className="hm-st-blank" />}
+          <span className="hm-st-play"><Play className="size-7 fill-current" /></span>
+          <span className="hm-st-pill"><Heart className="size-3" />{short.likeCount + (isLiked ? 1 : 0)}<i>· {short.viewCount} views</i></span>
+          <button type="button" className={`hm-pt-heart${isLiked ? " on" : ""}`} aria-label={isLiked ? "Unlike" : "Like"} aria-pressed={isLiked} onClick={(e) => { e.stopPropagation(); onLike(short.id); }}><Heart className="size-6" /></button>
+        </div>
+        <h3>{short.title}</h3>
+        <p><span className="hm-st-av">{short.vendorName?.[0] ?? "S"}</span>By {short.vendorName}</p>
+      </article>;
+    })}</div>
+  </div></section>;
+}
+
+/** Map: vendor list beside the live map. The Following / Trending / Shorts views live on the Map page, so those chips open it. */
+export function HomeMap({ state, profile, vendors, onOpenVendor, onOpenMap }: { state: V3State; profile: { latitude?: number; longitude?: number; address?: string }; vendors: Vendor[]; onOpenVendor: (id: string) => void; onOpenMap: () => void }) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState("");
+  const [radius, setRadius] = useState(10);
+  const hasPin = Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude);
+  const rows = useMemo(() => vendors
+    .filter((v) => Number.isFinite(v.latitude) && Number.isFinite(v.longitude))
+    .map((vendor) => ({ vendor, distance: vendorDistanceKm(profile, vendor) }))
+    .filter((r) => r.distance == null || r.distance <= radius)
+    .filter((r) => !query.trim() || `${r.vendor.businessName} ${r.vendor.category} ${r.vendor.address ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9)), [vendors, profile, radius, query]);
+  const mapVendors: MapVendor[] = rows.map(({ vendor, distance }) => ({ id: vendor.id, name: vendor.businessName, lat: vendor.latitude!, lng: vendor.longitude!, distanceKm: distance ?? 0, verified: vendor.verification === "Verified", emoji: categoryEmoji(vendor.category), photoUrl: vendorPhoto(state, vendor), kind: "vendor", shortCount: 0 }));
+  if (!hasPin) return null;
+  return <section className="sh hm-map" aria-label="Map"><div className="hm-in">
+    <h2 className="hm-title">Map</h2>
+    <div className="hm-map-box">
+      <aside className="hm-map-side">
+        <label className="hm-map-search"><DesignIcon name="search" className="hm-ico" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search Business on map" aria-label="Search business on map" /></label>
+        <div className="hm-map-chips" role="tablist" aria-label="Map views">
+          <button type="button" role="tab" aria-selected="true" className="on">Nearby</button>
+          {["Following", "Trending", "Shorts"].map((c) => <button key={c} type="button" role="tab" aria-selected="false" onClick={onOpenMap}>{c}</button>)}
+        </div>
+        <div className="hm-map-list">{rows.length ? rows.map(({ vendor, distance }) => {
+          const rating = vendorRating(state, vendor.id);
+          const kind = vendor.delivery && vendor.pickup ? "Delivery & pickup" : vendor.pickup ? "Pickup only" : "Delivery only";
+          return <div key={vendor.id} className={`hm-map-item${selected === vendor.id ? " on" : ""}`} onClick={() => setSelected(vendor.id)}>
+            <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="hm-map-ph" emojiSize={34} />
+            <div>
+              <h3>{vendor.businessName}</h3>
+              <p>{distance != null && <span><DesignIcon name="clock" className="hm-ico" />{distance.toFixed(1)} km</span>}{rating && <span><b aria-hidden="true">★</b>{rating.average.toFixed(1)}</span>}</p>
+              <p className="hm-map-kind">{vendor.category} · {kind}</p>
+              <button type="button" aria-label={`Open ${vendor.businessName}`} onClick={(e) => { e.stopPropagation(); onOpenVendor(vendor.id); }}>{["Home food", "Caterer", "Cloud kitchen", "Ready to cook", "Bakery", "Snacks"].includes(vendor.category) ? "View Menu" : "View Store"}</button>
+            </div>
+          </div>;
+        }) : <p className="hm-map-empty"><MapPin className="size-4" />No business within {radius} km.</p>}</div>
+      </aside>
+      <div className="hm-map-canvas"><LazyMap customerLat={profile.latitude!} customerLng={profile.longitude!} vendors={mapVendors} radiusKm={radius} onRadiusChange={setRadius} height={620} photoPins selectedId={selected || mapVendors[0]?.id} onPinClick={setSelected} /></div>
+    </div>
   </div></section>;
 }

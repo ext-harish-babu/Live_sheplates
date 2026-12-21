@@ -294,3 +294,72 @@ html.theme-customer .hm-extra { padding-block: 40px; }
   html.theme-customer .hm-pop-grid { grid-template-columns: 1fr; }
   html.theme-customer .hm-eyebrow { font-size: 14px; }
 }
+
+/* ---- Offers band ---- */
+html.theme-customer .hm-promo { background: var(--band-grey); padding: 80px 0; }
+html.theme-customer .hm-promo-row { display: flex; gap: 30px; margin-inline: -24px; padding: 0 24px; overflow-x: auto; }
+html.theme-customer .hm-promo-card { position: relative; display: flex; flex: none; flex-direction: column; justify-content: center; gap: 10px; width: 500px; height: 300px; padding: 0 44px; border: 0; border-radius: 16px; text-align: left; color: #fff; cursor: pointer; overflow: hidden; }
+html.theme-customer .hm-promo-card.tone0 { background: linear-gradient(135deg, #1F5FBF, #2E86DE); }
+html.theme-customer .hm-promo-card.tone1 { background: linear-gradient(135deg, #D4568A, #F2A6C5); }
+html.theme-customer .hm-promo-card.tone2 { background: linear-gradient(135deg, #174C3C, #3C9664); }
+html.theme-customer .hm-promo-card.tone3 { background: linear-gradient(135deg, #D8452B, #F08A4B); }
+html.theme-customer .hm-promo-card b { font: 800 36px/42px var(--font-app); max-width: 330px; }
+html.theme-customer .hm-promo-card i { font: 500 16px/22px var(--font-sub); font-style: normal; max-width: 330px; opacity: .92; }
+html.theme-customer .hm-promo-offer { align-self: flex-start; padding: 4px 12px; border-radius: 14px; background: rgba(255, 255, 255, .22); font: 700 13px var(--font-sub); }
+html.theme-customer .hm-promo-cta { align-self: flex-start; margin-top: 8px; padding: 10px 24px; border-radius: 22px; background: #fff; color: #174C3C; font: 700 14px var(--font-sub); }
+
+/* ---- Trending Stories ---- */
+html.theme-customer .hm-stories { background: #fff; padding: 80px 0 87px; }
+html.theme-customer .hm-st-row { display: flex; gap: 30px; margin-top: 30px; margin-inline: -24px; padding: 0 24px; overflow-x: auto; }
+html.theme-customer .hm-st { flex: none; width: 600px; }
+html.theme-customer .hm-st-media { position: relative; height: 323px; border-radius: 16px; overflow: hidden; background: #2b2b2b; cursor: pointer; }
+html.theme-customer .hm-st-media img, html.theme-customer .hm-st-blank { width: 100%; height: 100%; object-fit: cover; display: block; }
+html.theme-customer .hm-st-play { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 80px; height: 80px; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(60, 60, 60, .62); color: #fff; }
+html.theme-customer .hm-st-pill { position: absolute; left: 16px; bottom: 14px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 12px; background: rgba(0, 0, 0, .55); color: #fff; font: 500 11px var(--font-sub); }
+html.theme-customer .hm-st-pill i { font-style: normal; color: rgba(255, 255, 255, .7); }
+html.theme-customer .hm-st .hm-pt-heart { top: 14px; right: 14px; width: 40px; height: 40px; }
+html.theme-customer .hm-st h3 { margin-top: 14px; font: 500 20px/26px var(--font-app); color: var(--foreground); }
+html.theme-customer .hm-st p { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 400 13px var(--font-sub); color: #828181; }
+html.theme-customer .hm-st-av { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #174C3C; color: #fff; font: 600 13px var(--font-sub); }
+
+/* ---- Map ---- */
+html.theme-customer .hm-map { background: var(--band-grey); padding: 60px 0 80px; }
+html.theme-customer .hm-map-box { display: grid; grid-template-columns: 542px minmax(0, 1fr); height: 736px; margin-top: 30px; background: #fff; overflow: hidden; }
+html.theme-customer .hm-map-side { display: flex; flex-direction: column; min-height: 0; padding: 16px 0 0 42px; }
+html.theme-customer .hm-map-search { display: flex; align-items: center; gap: 12px; width: 448px; max-width: calc(100% - 40px); height: 51px; padding: 0 20px; border-radius: 26px; background: #F5F5F5; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
+html.theme-customer .hm-map-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 400 14px var(--font-sub); color: var(--foreground); }
+html.theme-customer .hm-map-chips { display: flex; gap: 14px; margin-top: 26px; overflow-x: auto; scrollbar-width: none; }
+html.theme-customer .hm-map-chips button { flex: none; height: 41px; padding: 0 24px; border: 0; border-radius: 21px; background: #EAEAEA; color: var(--foreground); font: 500 15px var(--font-sub); cursor: pointer; }
+html.theme-customer .hm-map-chips button.on { background: #5E7268; color: #fff; }
+html.theme-customer .hm-map-list { flex: 1; min-height: 0; margin-top: 26px; overflow-y: auto; padding-right: 20px; }
+html.theme-customer .hm-map-item { display: grid; grid-template-columns: 141px 1fr; gap: 20px; padding: 18px 0; border-bottom: 1px solid #EDEDED; cursor: pointer; }
+html.theme-customer .hm-map-item.on h3 { color: var(--brand-primary); }
+html.theme-customer .hm-map-ph { width: 141px; height: 154px; border-radius: 16px; overflow: hidden; }
+html.theme-customer .hm-map-item h3 { font: 500 20px/26px var(--font-app); color: var(--foreground); }
+html.theme-customer .hm-map-item p { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; font: 400 14px/18px var(--font-sub); color: #5F5F5F; }
+html.theme-customer .hm-map-item p span { display: inline-flex; align-items: center; gap: 6px; }
+html.theme-customer .hm-map-item p b { color: #F5B63F; }
+html.theme-customer .hm-map-kind { color: #828181; }
+html.theme-customer .hm-map-item button { height: 38px; width: 246px; max-width: 100%; margin-top: 14px; border: 0; border-radius: 19px; background: #EAEAEA; color: var(--foreground); font: 500 13px var(--font-sub); cursor: pointer; }
+html.theme-customer .hm-map-empty { display: flex; align-items: center; gap: 8px; color: #828181; font: 400 14px var(--font-sub); }
+html.theme-customer .hm-map-canvas { min-width: 0; height: 100%; }
+html.theme-customer .hm-map-canvas > div, html.theme-customer .hm-map-canvas .leaflet-container { height: 100% !important; border-radius: 0 !important; }
+
+@media (max-width: 1100px) {
+  html.theme-customer .hm-st { width: min(600px, 80vw); }
+  html.theme-customer .hm-map-box { grid-template-columns: 1fr; height: auto; }
+  html.theme-customer .hm-map-side { padding: 16px 20px 0; }
+  html.theme-customer .hm-map-list { max-height: 420px; }
+  html.theme-customer .hm-map-canvas { height: 460px; }
+}
+@media (max-width: 767px) {
+  html.theme-customer .hm-promo, html.theme-customer .hm-stories, html.theme-customer .hm-map { padding: 40px 0 44px; }
+  html.theme-customer .hm-promo-card { width: 300px; height: 190px; padding: 0 24px; }
+  html.theme-customer .hm-promo-card b { font-size: 24px; line-height: 28px; }
+  html.theme-customer .hm-st { width: 78vw; }
+  html.theme-customer .hm-st-media { height: 200px; }
+  html.theme-customer .hm-st-play { width: 56px; height: 56px; }
+  html.theme-customer .hm-map-item { grid-template-columns: 96px 1fr; gap: 14px; }
+  html.theme-customer .hm-map-ph { width: 96px; height: 110px; }
+  html.theme-customer .hm-map-item button { width: 100%; }
+}

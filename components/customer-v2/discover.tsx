@@ -184,7 +184,7 @@ const MAP_TABS = ["Nearby", "Following", "Trending", "Shorts", "People"] as cons
 const PEOPLE_FILTERS = ["Everyone", "Following", "With status"] as const;
 type PeopleFilter = (typeof PEOPLE_FILTERS)[number];
 
-function LazyMap(props: React.ComponentProps<typeof NearbyVendorsMapComponent>) {
+export function LazyMap(props: React.ComponentProps<typeof NearbyVendorsMapComponent>) {
   const [Component, setComponent] = useState<typeof NearbyVendorsMapComponent | null>(null);
   useEffect(() => { let alive = true; import("@/components/nearby-vendors-map").then((mod) => { if (alive) setComponent(() => mod.NearbyVendorsMap); }); return () => { alive = false; }; }, []);
   if (!Component) return <div className="grid h-[330px] place-items-center md:h-[460px] rounded-[26px] border border-stone-200/70 bg-stone-50 text-sm text-stone-400">Loading map…</div>;

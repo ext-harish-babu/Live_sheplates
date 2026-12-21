@@ -137,7 +137,7 @@ import {
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
 import { CategoryGrid, CategoryTiles, FoodDropsTab, MapsTab, SchedulesTab, VendorRow } from "@/components/customer-v2/discover";
-import { AgentPicks, GroceryTiles, PopularToday, ProductRow, type TileData } from "@/components/customer-v2/home-sections";
+import { AgentPicks, GroceryTiles, HomeMap, PopularToday, ProductRow, PromoBand, TrendingStories, type TileData } from "@/components/customer-v2/home-sections";
 import { MarketBanner, ResultsToggle, SubCategoryChips, VendorResultList, type VendorResult } from "@/components/customer-v2/market-vendors";
 import { matchesSub, realVendorRating, subCategoriesOf } from "@/lib/market-vendors";
 import { StoriesTab } from "@/components/customer-v2/stories";
@@ -3947,6 +3947,62 @@ function Marketplace({
       <MarketBanner category={category} vendorCount={vendorResults.length} />
       <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); }} />
       <SubCategoryChips category={category} subs={subOptions} sub={sub} total={subTotal} onSelect={(key) => setSubPick({ category, sub: key })} />
+      <div className="hm-extra">
+    {(() => {
+      const homeChefs = popularVendors.filter((v) => v.category === "Home food");
+      const allMenuCells = state.weeklyMenus || [];
+      const availableHomeCuisine = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).cuisineTags))];
+      const availableHomeHealth = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).healthTags))];
+      const filteredHomeChefs = homeChefs.filter((v) => {
+        const vt = allVendorPlanTags(allMenuCells, v.id);
+        if (homeChefCuisine !== "all" && !vt.cuisineTags.includes(homeChefCuisine)) return false;
+        if (homeChefHealth !== "all" && !vt.healthTags.includes(homeChefHealth)) return false;
+        return true;
+      });
+      return (
+        <div className="space-y-2.5">
+          {(availableHomeCuisine.length > 0 || availableHomeHealth.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#F4F9F8] p-2.5" data-testid="marketplace-homechef-tag-filters">
+              <span className="text-xs font-black uppercase tracking-wider text-[#155F65] px-1">Filter Home Chefs</span>
+              {availableHomeCuisine.length > 0 && (
+                <select
+                  aria-label="Filter Home Chefs by cuisine"
+                  value={homeChefCuisine}
+                  onChange={(e) => setHomeChefCuisine(e.target.value)}
+                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
+                >
+                  <option value="all">All cuisines</option>
+                  {availableHomeCuisine.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+                </select>
+              )}
+              {availableHomeHealth.length > 0 && (
+                <select
+                  aria-label="Filter Home Chefs by health tag"
+                  value={homeChefHealth}
+                  onChange={(e) => setHomeChefHealth(e.target.value)}
+                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
+                >
+                  <option value="all">All health tags</option>
+                  {availableHomeHealth.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+                </select>
+              )}
+              {(homeChefCuisine !== "all" || homeChefHealth !== "all") && (
+                <button type="button" onClick={() => { setHomeChefCuisine("all"); setHomeChefHealth("all"); }} className="text-xs font-bold text-[#155F65] hover:underline px-2">Reset</button>
+              )}
+            </div>
+          )}
+          <VendorRow title="Home Meals" vendors={filteredHomeChefs} state={state} profile={profile} onOpen={openVendor} />
+        </div>
+      );
+    })()}
+      <TasteOnboardingBanner state={state} setState={setState} session={session} />
+
+      {!showAiPicks && <div className="flex justify-end"><button onClick={() => setShowAiPicks(true)} className="soft-chip"><Sparkles className="size-3.5" />Show AI picks</button></div>}
+
+      {featured.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[#155F65]">Featured today</p><h2 className="mt-1 text-lg font-black">Picked by Sheplates</h2></div></div><div className="mt-4 flex gap-3 overflow-x-auto pb-2 hide-scrollbar">{featured.map((product) => <button key={product.id} onClick={() => openProduct(product)} className="surface-card min-w-60 rounded-3xl p-3 text-left"><div className="flex items-center gap-3"><div className="grid size-14 place-items-center overflow-hidden rounded-2xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div><div className="font-black">{product.name}</div><div className="text-xs text-stone-500">{money(finalPrice(product, state))}</div></div></div></button>)}</div></section>}
+
+
+      </div>
     </>}
     {view === "search" ? <>
       <div className="k-search-layout">
@@ -4054,67 +4110,13 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<HomeHeroDefault onCta={() => navigate("Search")} />} />
     <VendorRow title="Nearby Business" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <CategoryTiles selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
+    <PromoBand campaigns={campaigns.slice(1)} onCta={runCampaign} />
+    <TrendingStories shorts={shorts.nearby(shortsRadius)} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch(() => toast.error("Could not save your like. Try again."))} onOpen={openShorts} onSeeAll={onSeeAllShorts} />
+    <HomeMap state={state} profile={profile} vendors={popularVendors} onOpenVendor={openVendor} onOpenMap={() => navigate("Maps")} />
     {showAiPicks && state.merchandising.recommendationPopupEnabled && aiPicks.length > 0 && <AgentPicks tiles={aiPicks.slice(0, 5).map(tileOf)} intro="These are grounded in currently serviceable products. She Agent can refine by budget, calories, protein, diet, schedule or anything you ask naturally." onAsk={openAgent} onHide={() => setShowAiPicks(false)} />}
     <ProductRow title="Fresh Fruits & Vegetables" tiles={serviceable.filter((product) => groupMatches("Vegetables & Fruits", product.category)).slice(0, 10).map(tileOf)} onSeeAll={() => { setCategory("Vegetables & Fruits"); setSubPick({ category: "Vegetables & Fruits", sub: "All" }); navigate("Search"); }} />
     <GroceryTiles onOpen={(q) => { setQuery(q); navigate("Search"); }} />
     <PopularToday tiles={visible.slice(0, 6).map(tileOf)} onSeeAll={() => navigate("Search")} />
-    {(() => {
-      const homeChefs = popularVendors.filter((v) => v.category === "Home food");
-      const allMenuCells = state.weeklyMenus || [];
-      const availableHomeCuisine = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).cuisineTags))];
-      const availableHomeHealth = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).healthTags))];
-      const filteredHomeChefs = homeChefs.filter((v) => {
-        const vt = allVendorPlanTags(allMenuCells, v.id);
-        if (homeChefCuisine !== "all" && !vt.cuisineTags.includes(homeChefCuisine)) return false;
-        if (homeChefHealth !== "all" && !vt.healthTags.includes(homeChefHealth)) return false;
-        return true;
-      });
-      return (
-        <div className="space-y-2.5">
-          {(availableHomeCuisine.length > 0 || availableHomeHealth.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#F4F9F8] p-2.5" data-testid="marketplace-homechef-tag-filters">
-              <span className="text-xs font-black uppercase tracking-wider text-[#155F65] px-1">Filter Home Chefs</span>
-              {availableHomeCuisine.length > 0 && (
-                <select
-                  aria-label="Filter Home Chefs by cuisine"
-                  value={homeChefCuisine}
-                  onChange={(e) => setHomeChefCuisine(e.target.value)}
-                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
-                >
-                  <option value="all">All cuisines</option>
-                  {availableHomeCuisine.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-                </select>
-              )}
-              {availableHomeHealth.length > 0 && (
-                <select
-                  aria-label="Filter Home Chefs by health tag"
-                  value={homeChefHealth}
-                  onChange={(e) => setHomeChefHealth(e.target.value)}
-                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#202827] outline-none focus:border-[#155F65]"
-                >
-                  <option value="all">All health tags</option>
-                  {availableHomeHealth.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-                </select>
-              )}
-              {(homeChefCuisine !== "all" || homeChefHealth !== "all") && (
-                <button type="button" onClick={() => { setHomeChefCuisine("all"); setHomeChefHealth("all"); }} className="text-xs font-bold text-[#155F65] hover:underline px-2">Reset</button>
-              )}
-            </div>
-          )}
-          <VendorRow title="Home Meals" vendors={filteredHomeChefs} state={state} profile={profile} onOpen={openVendor} />
-        </div>
-      );
-    })()}
-
-    <div className="hm-in hm-extra">
-      <TasteOnboardingBanner state={state} setState={setState} session={session} />
-
-      {!showAiPicks && <div className="flex justify-end"><button onClick={() => setShowAiPicks(true)} className="soft-chip"><Sparkles className="size-3.5" />Show AI picks</button></div>}
-
-      {featured.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[#155F65]">Featured today</p><h2 className="mt-1 text-lg font-black">Picked by Sheplates</h2></div></div><div className="mt-4 flex gap-3 overflow-x-auto pb-2 hide-scrollbar">{featured.map((product) => <button key={product.id} onClick={() => openProduct(product)} className="surface-card min-w-60 rounded-3xl p-3 text-left"><div className="flex items-center gap-3"><div className="grid size-14 place-items-center overflow-hidden rounded-2xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div><div className="font-black">{product.name}</div><div className="text-xs text-stone-500">{money(finalPrice(product, state))}</div></div></div></button>)}</div></section>}
-
-
-    </div>
     </div>}
 
     <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} initialStartDate={deliveryDate} onCreated={() => navigate("Cart")} />
