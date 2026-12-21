@@ -383,7 +383,7 @@ test("Test 13: Filters button stays working, opens from top bar sliders icon wit
 
   // Top search bar has the Sliders button with data-tour="filters" and count badge
   assert.match(searchBarSrc, /data-tour="filters"/);
-  assert.match(searchBarSrc, /<SlidersHorizontal/);
+  assert.match(searchBarSrc, /<DesignIcon name="search-filters"/);
   assert.match(searchBarSrc, /activeFilterCount > 0/);
 
   // In sheplates-v3.tsx, onToggleFilters navigates to Search and toggles filters

@@ -6,6 +6,7 @@ import { Wordmark } from "@/components/brand";
 import { Heart, Bell, ShoppingBag, MapPin, ChevronDown, Search, Sparkles, SlidersHorizontal, Home, Zap, Play, ReceiptText, UserRound, CalendarDays, ClipboardCheck, ListChecks, TicketCheck, HelpCircle, LogOut, Package, HeartPulse, MapPinned, Storefront, LocateFixed } from "@/components/icons";
 import type { ComponentType, ReactNode } from "react";
 import { CustomerSearchBar } from "./search-bar";
+import { DesignIcon, designIcon } from "./design-icon";
 import type { Product, Vendor } from "@/components/sheplates-v3";
 import type { CustomerLocationProfile } from "@/lib/marketplace-search";
 
@@ -13,14 +14,14 @@ type Icon = ComponentType<{ className?: string }>;
 
 /** Menu row (desktop/tablet). `key` is the page name the app routes on. */
 export const CUSTOMER_MENU: { key: string; label: string; icon: Icon }[] = [
-  { key: "Marketplace", label: "Home", icon: Home },
-  { key: "Search", label: "Marketplace", icon: Storefront },
-  { key: "Food Drops", label: "Food Drops", icon: Zap },
-  { key: "Stories", label: "Stories", icon: Play },
-  { key: "Maps", label: "Maps", icon: MapPinned },
-  { key: "My quotations", label: "Quotations", icon: ClipboardCheck },
-  { key: "My schedule", label: "Schedules", icon: CalendarDays },
-  { key: "Orders", label: "Orders", icon: ReceiptText },
+  { key: "Marketplace", label: "Home", icon: designIcon("home") },
+  { key: "Search", label: "Marketplace", icon: designIcon("marketplace") },
+  { key: "Food Drops", label: "Food Drop", icon: designIcon("fooddrops") },
+  { key: "Stories", label: "Stories", icon: designIcon("stories") },
+  { key: "Maps", label: "Map", icon: designIcon("map") },
+  { key: "My quotations", label: "Quotations", icon: designIcon("quotation") },
+  { key: "My schedule", label: "Schedules", icon: designIcon("schedules") },
+  { key: "Orders", label: "Orders", icon: designIcon("orders") },
 ];
 
 /** Bottom pill (phones): the five places used every day. */
@@ -106,10 +107,9 @@ export function CustomerHeader({
   markups?: Record<string, number>;
 }) {
   const current = tabOf(active);
-  const initials = name.slice(0, 2).toUpperCase();
   return <header className="sh k-head">
     <div className="k-top">
-      <button type="button" className="k-logo" onClick={() => onNavigate("Marketplace")} aria-label="Sheplates home"><Wordmark height={32} /></button>
+      <button type="button" className="k-logo" onClick={() => onNavigate("Marketplace")} aria-label="Sheplates home"><img src="/design/logo-sheplates.svg" alt="" width={159} height={35} /></button>
       <button
         type="button"
         data-tour="location"
@@ -123,7 +123,7 @@ export function CustomerHeader({
           <LocateFixed className="size-5 shrink-0 text-amber-700" />
         )}
         <span className="k-loc-t">{locationConfirmed ? area : "Confirm delivery location"}</span>
-        <ChevronDown className="size-4 shrink-0" />
+        <DesignIcon name="dropdownarrow" className="k-caret" />
       </button>
 
       <CustomerSearchBar
@@ -143,12 +143,13 @@ export function CustomerHeader({
       />
 
       <div className="k-actions">
-        <button type="button" data-tour="agent" onClick={onAgent} className="btn sm dark k-agent" aria-label="Open She Agent"><Sparkles className="size-5" /><span>She Agent</span></button>
-        <button type="button" onClick={() => onNavigate("Wishlist")} className="ibtn w k-ring k-wish" aria-label="Wishlist"><Heart className="size-5" /></button>
-        <button type="button" onClick={onNotifications} className="ibtn w k-ring" aria-label="Notifications" style={{ position: "relative" }}><Bell className="size-5" />{unread > 0 && <span className="cnt k-cnt">{unread}</span>}</button>
-        <button type="button" data-tour="cart" onClick={() => onNavigate("Cart")} className="ibtn o" aria-label={`Cart, ${cartCount} items`} title="Cart" style={{ position: "relative" }}><ShoppingBag className="size-5" />{cartCount > 0 && <span className="cnt k-cnt">{cartCount}</span>}</button>
+        <button type="button" data-tour="agent" onClick={onAgent} className="k-agent" aria-label="Open She Agent"><DesignIcon name="sheagent" className="k-ico" /><span>She Agent</span></button>
+        <span className="k-div" aria-hidden="true" />
+        <button type="button" onClick={() => onNavigate("Wishlist")} className="k-ib k-wish" aria-label="Wishlist"><DesignIcon name="wishlists" className="k-ico" /></button>
+        <button type="button" onClick={onNotifications} className="k-ib" aria-label="Notifications" style={{ position: "relative" }}><DesignIcon name="notification" className="k-ico" />{unread > 0 && <span className="cnt k-cnt">{unread}</span>}</button>
+        <button type="button" data-tour="cart" onClick={() => onNavigate("Cart")} className="k-ib" aria-label={`Cart, ${cartCount} items`} title="Cart" style={{ position: "relative" }}><DesignIcon name="viewcart" className="k-ico" />{cartCount > 0 && <span className="cnt k-cnt">{cartCount}</span>}</button>
         <div className="k-acct">
-          <button type="button" data-tour="account" onClick={onToggleAccount} aria-label="Account menu" aria-expanded={accountOpen} className="av o k-av">{initials}</button>
+          <button type="button" data-tour="account" onClick={onToggleAccount} aria-label="Account menu" aria-expanded={accountOpen} className="k-av"><DesignIcon name="userprofile" className="k-ico" /></button>
           {accountOpen && <div className="k-menu">
             <div className="k-menu-id"><b>{name}</b><span className="s m">{email}</span></div>
             {ACCOUNT_LINKS.map(([label, Icon]) => <button key={label} type="button" onClick={() => onNavigate(label)}><Icon className="size-5" />{label}</button>)}
@@ -159,7 +160,7 @@ export function CustomerHeader({
       </div>
     </div>
     <nav data-tour="nav-tabs" aria-label="Primary" className="k-menurow">
-      {CUSTOMER_MENU.map(({ key, label, icon: Icon }) => <button key={key} type="button" aria-current={current === key ? "page" : undefined} onClick={() => onNavigate(key)} className={current === key ? "on" : ""}><Icon className="size-5" />{label}</button>)}
+      {CUSTOMER_MENU.map(({ key, label, icon: Icon }) => <button key={key} type="button" aria-current={current === key ? "page" : undefined} onClick={() => onNavigate(key)} className={current === key ? "on" : ""}><Icon className="k-ico" />{label}</button>)}
     </nav>
   </header>;
 }

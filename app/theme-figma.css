@@ -83,3 +83,34 @@ html.theme-customer small {
 }
 
 html.theme-customer .k-head { background: var(--header-bg); }
+
+/* ---- design icons: black SVGs used as masks, painted with the text colour ---- */
+html.theme-customer .di { display: inline-block; flex: none; width: 20px; height: 20px; background-color: currentColor; -webkit-mask: var(--di) center / contain no-repeat; mask: var(--di) center / contain no-repeat; }
+html.theme-customer .k-ico { width: 22px; height: 22px; }
+html.theme-customer .k-sico { width: 18px; height: 18px; }
+html.theme-customer .k-caret { width: 12px; height: 6px; color: #6C6C6C; }
+
+/* ---- customer header (web app screens, 1920 wide: bar 90px, menu row 50px) ---- */
+html.theme-customer .k-head { background: var(--header-bg); box-shadow: none; }
+html.theme-customer .k-top { max-width: 1584px; gap: 24px; padding: 20px 24px; }
+html.theme-customer .k-logo { margin-right: 8px; }
+html.theme-customer .k-logo img { width: 159px; height: 35px; border-radius: 0; object-fit: contain; }
+html.theme-customer .k-loc { height: 50px; max-width: 280px; padding: 0 14px; border-radius: 25px; background: #EAEAEA; font: 500 14px var(--font-sub); color: var(--foreground); gap: 10px; }
+html.theme-customer .k-loc svg:first-child { color: #6C6C6C; }
+html.theme-customer .k-search-wrap { flex: none; width: 444px; margin-left: auto; }
+html.theme-customer .k-search { height: 50px; padding: 0 18px; border: 0; border-radius: 25px; background: #EAEAEA; font: 400 15px var(--font-sub); color: #69756E; }
+html.theme-customer .k-actions { gap: 6px; margin-left: 16px; }
+html.theme-customer .k-agent { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px; border: 0; background: transparent; color: #3C9664; font: 500 16px var(--font-sub); cursor: pointer; }
+html.theme-customer .k-div { width: 1px; height: 26px; margin: 0 10px; background: #CFCFCF; }
+html.theme-customer .k-ib, html.theme-customer .k-av { position: relative; display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent; color: var(--foreground); cursor: pointer; }
+html.theme-customer .k-ib:hover, html.theme-customer .k-av:hover { background: rgba(0, 0, 0, 0.05); }
+html.theme-customer .k-menu { border-radius: var(--radius-card); }
+html.theme-customer .k-menu button { border-radius: var(--radius-element); font-family: var(--font-app); }
+
+/* menu row: white strip, line icons, thin dividers; the active page is dark, the others grey */
+html.theme-customer .k-menurow { max-width: none; justify-content: center; gap: 0; padding: 0 20px; background: #fff; }
+html.theme-customer .k-menurow button { position: relative; height: 50px; padding: 0 28px; gap: 10px; border-radius: 0; background: transparent; font: 500 15px var(--font-sub); color: #828181; }
+html.theme-customer .k-menurow button + button::before { content: ""; position: absolute; left: 0; top: 15px; width: 1px; height: 20px; background: #CFCFCF; }
+html.theme-customer .k-menurow button:hover { background: transparent; color: var(--foreground); }
+html.theme-customer .k-menurow button.on { background: transparent; color: var(--foreground); }
+html.theme-customer .k-menurow .k-ico { width: 20px; height: 20px; }
