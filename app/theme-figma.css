@@ -973,3 +973,38 @@ html.theme-customer .ct-sum .text-2xl { font: 500 24px var(--font-app); }
 html.theme-customer .ct-sum > button { height: 52px; border-radius: 26px; background: var(--brand-primary) !important; font: 500 15px var(--font-sub); }
 html.theme-customer .ct-secure { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; font: 400 11px var(--font-sub); color: #828181; }
 html.theme-customer .ct-secure-ico { width: 14px; height: 14px; }
+
+/* ---- Profile (desktop) ---- */
+@media (min-width: 1024px) {
+  html.theme-customer .app-shell-bg:has(main[data-page="Profile"]) { background: #E8E8E8; }
+  html.theme-customer .sp-customer-main[data-page="Profile"] > .pf { max-width: none; width: auto; }
+  html.theme-customer .pf-hero { display: flex; flex-direction: column; position: relative; margin-inline: calc(50% - 50vw); padding: 0 !important; border-radius: 0 !important; background: #FFF9F1 !important; box-shadow: none !important; }
+  html.theme-customer .pf-hero > * { max-width: 1632px; margin-inline: auto; padding-inline: 24px; }
+  html.theme-customer .pf-banner { padding: 24px 24px 0 !important; }
+  html.theme-customer .pf-banner img { width: 100%; height: 400px; object-fit: cover; border-radius: 16px 16px 0 0; display: block; }
+  html.theme-customer .pf-head { position: relative; flex-direction: row !important; align-items: flex-start !important; text-align: left !important; gap: 36px !important; padding-top: 0; }
+  html.theme-customer .pf-av { flex: none; margin-top: -76px; padding: 8px; border-radius: 50%; background: #FFF9F1; }
+  html.theme-customer .pf-av > span { width: 200px !important; height: 200px !important; font-size: 64px !important; box-shadow: none !important; }
+  html.theme-customer .pf-head h1 { font: 500 44px/52px var(--font-app); color: #202923; }
+  html.theme-customer .pf-contact { display: flex; gap: 24px; margin-top: 6px; font: 400 18px var(--font-sub) !important; color: #3C4540 !important; }
+  html.theme-customer .pf-head .text-xs { display: none; }
+  html.theme-customer .pf-stats { display: flex !important; gap: 14px !important; margin-top: 8px !important; padding-left: 300px !important; }
+  html.theme-customer .pf-stats > section, html.theme-customer .pf-stats > section > div { display: contents; }
+  html.theme-customer .pf-stats h2 { display: none; }
+  html.theme-customer .pf-stats button { display: flex !important; align-items: center; gap: 12px; width: auto !important; min-width: 130px; padding: 12px 22px !important; border-radius: 10px !important; background: #CFE3D6 !important; text-align: left; }
+  html.theme-customer .pf-stats button > div:first-child { font: 600 18px var(--font-sub); order: 2; }
+  html.theme-customer .pf-stats button > div:last-child { font: 400 12px var(--font-sub); color: #202923; }
+  html.theme-customer .pf-edit { position: absolute; right: max(24px, calc(50% - 768px)); top: 450px; margin: 0 !important; width: auto !important; height: 52px !important; padding: 0 40px; border: 0 !important; border-radius: 26px !important; background: var(--brand-primary) !important; color: #fff !important; font: 500 16px var(--font-sub) !important; }
+  html.theme-customer .pf-banner { order: 0; } html.theme-customer .pf-head { order: 1; } html.theme-customer .pf-stats { order: 2; } html.theme-customer .pf-about { order: 3; margin-top: 28px; padding-bottom: 40px; }
+  html.theme-customer .pf-about h2 { font: 600 12px var(--font-sub); letter-spacing: .08em; text-transform: uppercase; }
+  html.theme-customer .pf-about p { max-width: 1300px; font: 400 13px/20px var(--font-sub); color: #202923; }
+  html.theme-customer .pf-prefhead { margin-top: 56px; }
+  html.theme-customer .pf-prefhead p { display: flex; align-items: center; gap: 10px; font: 600 11px var(--font-sub); letter-spacing: .16em; text-transform: uppercase; color: var(--brand-primary); }
+  html.theme-customer .pf-prefhead p::after { content: ""; width: 28px; height: 1px; background: var(--brand-primary); }
+  html.theme-customer .pf-prefhead h2 { margin-top: 10px; font: 400 34px/42px var(--font-app); color: var(--brand-primary); }
+  html.theme-customer .pf-prefhead span { display: block; margin-top: 6px; font: 400 14px var(--font-sub); color: #828181; }
+  html.theme-customer .pf .k-rowcard { padding: 22px 28px; border-radius: 12px; background: #fff; box-shadow: none; }
+  html.theme-customer .pf .k-rowcard h2 { font: 500 15px var(--font-sub); }
+  html.theme-customer .pf-links { display: none; }
+}
+@media (max-width: 1023px) { html.theme-customer .pf-prefhead, html.theme-customer .pf-banner { display: none; } }

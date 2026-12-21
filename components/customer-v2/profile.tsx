@@ -61,13 +61,14 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
   const myReviews = state.reviews.filter((r) => r.customerEmail === session.email);
   const links: [string, React.ComponentType<{ className?: string }>][] = [["Wishlist", Heart], ["Profile & food", UserRound], ["Orders", Package], ["My schedule", CalendarDays], ["Food Drops", Zap], ["My quotations", ClipboardCheck], ["Ticket centre", TicketCheck]];
   const active = statuses.mine.length;
-  return <div className="mx-auto max-w-3xl space-y-5">
-    <section className="k-prof">
-      <div className="k-prof-head"><Avatar name={session.name} size={96} ring />
-        <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="text-sm text-[#55656A]">@{social.profile.handle} · {session.email}</div>
+  return <div className="pf mx-auto max-w-3xl space-y-5">
+    <section className="k-prof pf-hero">
+      <div className="pf-banner" aria-hidden="true"><img src="/design/profile/banner.webp" alt="" /></div>
+      <div className="k-prof-head pf-head"><span className="pf-av"><Avatar name={session.name} size={96} ring /></span>
+        <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="pf-contact text-sm text-[#55656A]"><span>@{social.profile.handle} · {session.email}</span>{customer?.phone ? <span>{customer.phone.startsWith("+") ? customer.phone : `+91 ${customer.phone}`}</span> : null}</div>
           <div className="mt-1 text-xs font-bold text-stone-500">{shortArea(customer?.address)}</div></div></div>
-      <p className="mt-3 text-sm leading-6 text-stone-600">{social.profile.bio || "Add a bio so neighbours know what you love to eat."}</p>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="profile-stats">
+      <div className="pf-about"><h2>About</h2><p className="mt-3 text-sm leading-6 text-stone-600">{social.profile.bio || "Add a bio so neighbours know what you love to eat."}</p></div>
+      <div className="pf-stats mt-4 grid gap-3 sm:grid-cols-2" data-testid="profile-stats">
         <section className="rounded-2xl bg-stone-50 p-3" aria-label="People followers and following"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">People</h2><div className="mt-1 grid grid-cols-3 gap-1 text-center">
           <button type="button" onClick={() => setList("followers")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People followers ${people.followCounts.followers}`}><div className="text-lg font-black">{people.followCounts.followers}</div><div className="text-[11px] font-bold text-stone-500">Followers</div></button>
           <button type="button" onClick={() => setList("following")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People following ${people.followCounts.following}`}><div className="text-lg font-black">{people.followCounts.following}</div><div className="text-[11px] font-bold text-stone-500">Following</div></button>
@@ -75,8 +76,9 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
         </div></section>
         <section className="rounded-2xl bg-stone-50 p-3" aria-label="Vendors you follow"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Vendors</h2><button type="button" onClick={() => setVendorListOpen(true)} className="mt-1 w-full rounded-xl py-1 text-center transition hover:bg-white" aria-label={`Vendors following ${social.followed.length}`}><div className="text-lg font-black">{social.followed.length}</div><div className="text-[11px] font-bold text-stone-500">Vendors I follow</div></button></section>
       </div>
-      <button type="button" onClick={() => setEditing(true)} className="mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[#155F65] hover:text-[#155F65]">Edit Profile</button>
+      <button type="button" onClick={() => setEditing(true)} className="pf-edit mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[#155F65] hover:text-[#155F65]">Edit Profile</button>
     </section>
+    <div className="pf-prefhead"><p>Preferences</p><h2>Account &amp; Privacy</h2><span>Manage how people can connect with and discover you.</span></div>
     <section className="k-rowcard" aria-label="Account privacy">
       <div className="min-w-0"><h2 className="text-sm font-black">{people.privateAccount ? "Private account" : "Public account"}</h2><p className="mt-1 text-xs leading-5 text-stone-500">{people.privateAccount ? "People must request to follow you. You approve each request." : "Other customers can follow you without approval."}</p></div>
       <button type="button" role="switch" aria-label="Private account" aria-checked={people.privateAccount} disabled={privacyBusy} onClick={() => void setAccountPrivacy(!people.privateAccount)} className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-60 ${people.privateAccount ? "bg-[#155F65]" : "bg-stone-300"}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${people.privateAccount ? "left-[22px]" : "left-0.5"}`} /></button>
@@ -88,7 +90,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
     </section>
     <DiscoverCard people={people} onSetLocation={onSetLocation} />
     {myReviews.length > 0 && <section className="space-y-2" aria-label="My reviews"><h2 className="px-1 text-xs font-black uppercase tracking-[.14em] text-stone-400">My reviews</h2>{myReviews.map((r) => { const product = state.products.find((p) => p.id === r.productId); return <div key={r.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-stone-200/70"><div className="flex items-center justify-between gap-2"><b className="truncate">{product?.name || "Product"}</b><Stars value={r.rating} /></div><p className="mt-1 text-sm text-stone-600">{r.comment || "No written feedback."}</p></div>; })}</section>}
-    <section className="k-rows" aria-label="Account">
+    <section className="k-rows pf-links" aria-label="Account">
       {links.map(([label, Icon]) => <button key={label} type="button" onClick={() => onNavigate(label)} className="k-row"><Icon className="size-5" /><span className="grow">{label}</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>)}
       <button type="button" onClick={() => onNavigate("Cart")} className="k-row"><ShoppingCart className="size-5" /><span className="grow">Cart</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>
       <button type="button" onClick={onReplayTour} className="k-row"><HelpCircle className="size-5" /><span className="grow">Help · Product tour</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>
