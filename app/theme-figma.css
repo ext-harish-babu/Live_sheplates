@@ -641,10 +641,10 @@ html.theme-customer .pay-dialog [data-slot="dialog-title"] { font: 700 26px/32px
 
 /* ---- Store page (vendor profile): full page under the header, banner, cream band, tabs, product cards ---- */
 html.theme-customer .st-page[data-slot="dialog-content"] {
-  position: fixed; inset: 140px 0 0 0; translate: none !important; transform: none; width: auto; max-width: none !important; max-height: none; height: auto;
-  display: block; padding: 0 !important; border: 0; border-radius: 0 !important; background: #E8E8E8 !important; box-shadow: none; overflow-y: auto; animation: none !important; backdrop-filter: none;
+  width: min(1550px, calc(100vw - 48px)); max-width: none !important; max-height: calc(100dvh - 48px); height: auto;
+  display: block; padding: 0 !important; border: 0; border-radius: 28px !important; background: #E8E8E8 !important; box-shadow: 0 24px 80px rgba(0, 0, 0, .28); overflow-y: auto; overflow-x: hidden;
 }
-html.theme-customer body:has(.st-page) [data-slot="dialog-overlay"] { background: transparent; backdrop-filter: none; }
+html.theme-customer .st-page .st-band { margin-inline: 0; margin-top: 0; padding: 36px clamp(16px, 4vw, 64px) 32px; }
 html.theme-customer .st-page [data-slot="dialog-close"] { top: 16px; right: 24px; z-index: 5; background: rgba(255, 255, 255, .9); border-radius: 999px; }
 html.theme-customer .st-banner { height: clamp(220px, 24vw, 468px); overflow: hidden; }
 html.theme-customer .st-banner > * { height: 100%; width: 100%; }
@@ -728,7 +728,7 @@ html.theme-customer .st-cart > div:has(> span:first-child.mt-0\.5) { display: no
   html.theme-customer .st-about-cols > section + section, html.theme-customer .st-about-reach > section + section { border-left: 0; border-top: 1px solid #E4E4E4; }
 }
 @media (max-width: 767px) {
-  html.theme-customer .st-page[data-slot="dialog-content"] { inset: 0; }
+  html.theme-customer .st-page[data-slot="dialog-content"] { width: 100vw; max-height: 100dvh; height: 100dvh; border-radius: 0 !important; }
   html.theme-customer .st-band-in { flex-direction: column; gap: 12px; }
   html.theme-customer .st-logo { width: 120px; height: 120px; margin: -70px 0 0; }
   html.theme-customer .st-name { font-size: 30px; line-height: 36px; }
@@ -1096,3 +1096,10 @@ html.theme-customer .gd-people > :last-child, html.theme-customer .gd-status > :
 html.theme-customer .gd-people .gd-intro, html.theme-customer .gd-status .gd-intro { padding-bottom: 16px; }
 html.theme-customer .gd-people .gd-intro [data-slot="dialog-description"], html.theme-customer .gd-status .gd-intro [data-slot="dialog-description"] { font-size: 15px; color: #5B5F5C; }
 html.theme-customer .gd-status label[for="status-photo"], html.theme-customer .gd-status .border-dashed { border: 1px dashed #6FA58B !important; border-radius: 16px; background: #F1F7F3 !important; }
+
+/* ---- She Agent as a centred pop-up (as in the design), on every screen size ---- */
+@media (min-width: 640px) {
+  html.theme-customer .fixed.inset-0.z-70:has(> .sp-agent-panel) { pointer-events: auto !important; background: rgba(0, 0, 0, .42); display: grid; place-items: center; }
+  html.theme-customer .fixed.inset-0.z-70 > button[aria-label="Close She Agent"] { display: block !important; background: transparent !important; backdrop-filter: none !important; }
+  html.theme-customer .fixed.inset-0.z-70 > .sp-agent-panel { position: relative !important; inset: auto !important; width: min(874px, calc(100vw - 48px)) !important; height: min(1000px, calc(100dvh - 48px)) !important; border-radius: 28px !important; box-shadow: 0 24px 80px rgba(0, 0, 0, .3) !important; }
+}
