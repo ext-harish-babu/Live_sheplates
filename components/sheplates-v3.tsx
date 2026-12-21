@@ -4644,10 +4644,10 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
             </Button>
   </div>;
     })}</div></div>}
-    {items.length ? <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+    {items.length ? <div className="ct-grid grid gap-5 lg:grid-cols-[1fr_340px]">
       <div className="space-y-4">
-        <section className="surface-card rounded-3xl p-5">
-          {(() => { const first = state.products.find((x) => x.id === items[0]?.productId); const kitchen = state.vendors.find((v) => v.id === first?.vendorId); return <div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">{kitchen?.businessName || "Your basket"}</h3><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#2F3C3F]">One kitchen per order</span></div>; })()}
+        <section className="surface-card ct-kitchen rounded-3xl p-5">
+          {(() => { const first = state.products.find((x) => x.id === items[0]?.productId); const kitchen = state.vendors.find((v) => v.id === first?.vendorId); return <div className="ct-khead"><span className="ct-kav">{(kitchen?.businessName || "K").slice(0, 2)}</span><div><h3>{kitchen?.businessName || "Your basket"}</h3><p>{items.length} item{items.length === 1 ? "" : "s"} from this store</p></div><span className="ct-kone">One kitchen per order</span></div>; })()}
           <div className="mt-3 divide-y divide-[#DDE3E4]">{items.map((item) => {
       const product = state.products.find((x) => x.id === item.productId);
         const drop = item.foodDropId ? state.foodDrops.find((x) => x.id === item.foodDropId) : undefined;
@@ -4656,7 +4656,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
             const displayName = drop?.title || product?.name || "Flash Drop item";
             const displayUnit = drop ? (product ? `${product.baseUnit} · Food Drop` : "Food Drop") : (product?.baseUnit || "pack");
             const category = product?.category || "Pantry";
-            return <div key={item.id} className="surface-card relative flex flex-wrap items-center gap-3 rounded-[22px] p-4 pr-12 transition hover:-translate-y-0.5 hover:shadow-md sm:flex-nowrap sm:gap-4">
+            return <div key={item.id} className="ct-item relative flex flex-wrap items-center gap-3 sm:flex-nowrap sm:gap-4">
         <button
           type="button"
                 disabled={savingCart}
@@ -4678,10 +4678,11 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   </div>;
           })}</div>
         </section>
-        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">Plan ahead: pick any day from tomorrow, up to 15 days away</p>
+        <section className="surface-card ct-how rounded-3xl p-5"><h3>How would you like your order?</h3><p>Choose delivery or collect it from the kitchen.</p><div className="ct-modes" role="group" aria-label="Order method">{(["Vendor delivery", "Self pickup"] as const).map((mode) => <button key={mode} type="button" aria-pressed={checkoutMode === mode} onClick={() => setCheckoutMode(mode)} className="ct-mode"><DesignIcon name={mode === "Self pickup" ? "selfpickup" : "delivery"} className="ct-mode-ico" /><span><b>{mode === "Self pickup" ? "Store Pickup" : "Home delivery"}</b><i>{mode === "Self pickup" ? "Collect from the kitchen" : "Delivered to your saved address"}</i></span><em>{mode === "Self pickup" ? "Free" : (billingSummary.isPickup ? "" : money(billingSummary.deliveryFee))}</em></button>)}</div></section>
+        <section className="surface-card ct-date rounded-3xl p-5"><h3 className="text-lg font-semibold">Preferred delivery date</h3><p className="mt-1 text-sm text-[#55656A]">Available from tomorrow, up to 15 days ahead.</p>
           <label className="mt-3 block max-w-sm text-sm font-semibold text-[#2F3C3F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label></section>
       </div>
-      <aside className="surface-card h-fit rounded-3xl p-5 lg:sticky lg:top-40"><h3 className="text-lg font-semibold">Order summary</h3>
+      <aside className="surface-card ct-sum h-fit rounded-3xl p-5 lg:sticky lg:top-40"><h3 className="text-lg font-semibold">Order summary</h3>
         <div className="mt-3 space-y-2 text-sm">
           <div className="flex justify-between"><span className="text-[#2F3C3F]">Products</span><b>{items.length}</b></div>
           <div className="flex justify-between"><span className="text-[#2F3C3F]">Items</span><b>{items.reduce((sum, item) => sum + item.quantity, 0)}</b></div>
@@ -4723,6 +4724,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         >
           <CreditCard />{savingCart ? "Saving…" : "Continue to payment"}
             </Button>
+        <p className="ct-secure"><DesignIcon name="tick-secure-checkout" className="ct-secure-ico" />Secure checkout · Tax invoice included</p>
       </aside>
     </div> : pendingOrders.length === 0 ? <Empty icon={ShoppingCart} title="Your cart is empty" body="Ask She Agent to add products or add them from the marketplace. The same saved basket appears everywhere." /> : null}
     <Dialog open={addressDialogOpen} onOpenChange={setAddressDialogOpen}>
