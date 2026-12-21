@@ -597,7 +597,7 @@ html.theme-customer .sp-empty-state p { font: 400 14px/20px var(--font-sub); col
 html.theme-customer .sch-page[data-slot="dialog-content"] {
   position: fixed; inset: 140px 0 0 0; transform: none; width: auto; max-width: none !important; max-height: none; height: auto;
   display: grid; grid-template-columns: minmax(0, 1fr) 440px; grid-template-rows: auto 1fr; gap: 0 24px; align-content: start;
-  padding: 32px max(24px, calc(50vw - 792px)) 40px !important; border: 0; border-radius: 0 !important; background: #E8E8E8; box-shadow: none; overflow-y: auto; translate: none !important; animation: none !important; backdrop-filter: none;
+  padding: 32px max(24px, calc(50vw - 792px)) 40px !important; border: 0; border-radius: 0 !important; background: #E8E8E8 !important; background-color: #E8E8E8 !important; box-shadow: none; overflow-y: auto; translate: none !important; animation: none !important; backdrop-filter: none;
 }
 html.theme-customer body:has(.sch-page) [data-slot="dialog-overlay"] { background: transparent; backdrop-filter: none; }
 html.theme-customer .sch-page .sch-head { grid-column: 1; grid-row: 1; border-radius: 16px 16px 0 0; background: #fff !important; padding: 22px 28px !important; border-bottom: 1px solid #E4E4E4; }
