@@ -1054,3 +1054,32 @@ html.theme-customer .tk-main > div:has(.lucide-ticket-check) { border: 0 !import
   html.theme-customer .np-card b { font: 600 15px var(--font-app); color: var(--brand-primary); }
   html.theme-customer .np-card p { font: 400 12px var(--font-sub); color: #5B5F5C; }
 }
+
+/* ---- She Agent panel ---- */
+html.theme-customer .sp-agent-panel { background: #fff !important; border-radius: 28px !important; border: 0 !important; }
+html.theme-customer .sp-agent-panel > div:first-child { background: #fff !important; color: #202923; padding: 0 !important; }
+html.theme-customer .sp-agent-panel > div:first-child > div[class*="blur-3xl"] { display: none; }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.flex { background: #3C9664; padding: 22px 24px; color: #fff; }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.flex h2 { font: 600 22px var(--font-app); color: #fff; }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.flex span.rounded-full { border: 1px solid rgba(255,255,255,.6); background: transparent; color: #fff; font: 500 10px var(--font-sub); }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.flex p { color: rgba(255,255,255,.85); font: 400 13px var(--font-sub); }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.flex .sp-agent-orb { background: rgba(255,255,255,.18) !important; border: 1px solid rgba(255,255,255,.35); box-shadow: none !important; }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.mt-4 { margin: 14px 20px 6px; border: 1px solid #E1E1E1; border-radius: 10px; background: #fff; color: #202923; }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.mt-4 span.text-white\/45 { color: #828181; }
+html.theme-customer .sp-agent-panel > div:first-child > div.relative.mt-4 .ml-auto { font: 600 14px var(--font-sub); }
+html.theme-customer .sp-agent-panel > div:nth-child(2) { margin: 0 20px; border: 0; border-radius: 10px; background: #E6F1EA; color: #2D4A3A; }
+html.theme-customer .sp-agent-panel > div.flex-1 { background: #fff; }
+html.theme-customer .sp-agent-panel > div:last-child { background: #fff; }
+html.theme-customer .sp-agent-panel textarea, html.theme-customer .sp-agent-panel input[type="text"] { background: #E6F1EA !important; border-radius: 10px !important; border: 0 !important; }
+html.theme-customer .sp-agent-panel button[aria-label*="Send" i] { background: var(--brand-primary) !important; border-radius: 10px !important; }
+
+/* ---- Delivery Location / Choose a delivery address dialogs ---- */
+html.theme-customer .gd-intro { padding: 24px 28px 0; margin-inline: 0 !important; }
+html.theme-customer .gd-intro h2 { font: 600 28px/36px var(--font-app); color: #202923; }
+html.theme-customer .gd-intro [data-slot="dialog-description"] { margin-top: 6px; font: 400 13px/20px var(--font-sub); color: #828181; }
+html.theme-customer .gd-loc > div:not([data-slot="dialog-header"]):not(.gd-intro):not([data-slot="dialog-close"]) { padding-bottom: 28px; }
+html.theme-customer .gd-loc > .grid { margin-top: 20px; }
+html.theme-customer .gd-addr > .space-y-3 { padding: 16px 28px 24px; margin-inline: 0 !important; }
+html.theme-customer .gd-addr [data-slot="select-trigger"] { height: 48px; border-radius: 10px !important; background: #fff !important; border: 1px solid #E0E0E0 !important; }
+html.theme-customer .gd-addr label > span:first-child, html.theme-customer .gd-addr .sp-field > span { text-transform: uppercase; font: 500 12px var(--font-sub); letter-spacing: 0; color: #202923; }
+html.theme-customer .gd-addr button.rounded-2xl, html.theme-customer .gd-addr [role="radio"] { border-radius: 10px !important; }
