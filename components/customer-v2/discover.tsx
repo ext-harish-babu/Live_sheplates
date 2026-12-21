@@ -120,18 +120,19 @@ export function VendorCard({ state, vendor, profile, onOpen, compact = false, co
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor);
   const isTasterOrConnect = !vendor.plan || vendor.plan === "Taster" || vendor.vendorKind === "p0_connect";
   const connectNumber = connectVendor?.whatsapp_number ? normalizeWhatsAppNumber(connectVendor.whatsapp_number) : null;
-  return <div className={`flex items-center gap-3 rounded-[22px] border border-stone-200/70 bg-white p-3 shadow-sm ${compact ? "" : "sm:p-4"}`}>
-    <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="size-18 shrink-0 rounded-2xl" emojiSize={30} />
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-1.5"><span className="truncate font-black">{vendor.businessName}</span>{vendor.verification === "Verified" && <BadgeCheck className="size-4 shrink-0 text-emerald-600" aria-label="Verified" />}</div>
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold text-stone-500">{rating ? <span className="flex items-center gap-1 text-amber-600"><Stars value={rating.average} size={12} />{rating.average.toFixed(1)} <span className="text-stone-400">({rating.count})</span></span> : <span>New on Sheplates</span>}{distance !== null && <span>· {distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}</span>}<span>· {shortArea(vendor.address)}</span></div>
-      <div className="mt-1.5 flex flex-wrap gap-1.5"><span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">{vendor.category}</span>{vendor.delivery && <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">Delivery</span>}{vendor.pickup && <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">Pickup</span>}</div>
+  const kind = vendor.delivery && vendor.pickup ? "Delivery & pickup" : vendor.pickup ? "Pickup only" : "Delivery only";
+  return <div className={`mp-item${compact ? " compact" : ""}`}>
+    <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="mp-ph" emojiSize={34} />
+    <div className="mp-main">
+      <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 shrink-0" aria-label="Verified" />}</h3>
+      <p>{distance !== null && <span><DesignIcon name="clock" className="hm-ico" />{distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}</span>}{rating ? <span><b aria-hidden="true">★</b>{rating.average.toFixed(1)}<i>({rating.count})</i></span> : <span>New on Sheplates</span>}</p>
+      <p><span className={vendor.openToday ? "mp-open" : "mp-closed"}>{vendor.openToday ? "Open Now" : "Closed"}</span><span>{vendor.category} · {kind}</span></p>
+      <p className="mp-area"><MapPin className="size-3.5" />{shortArea(vendor.address)}</p>
+      <div className="mp-act">
+        {connectVendor && connectNumber && onContact && (isTasterOrConnect ? <button type="button" disabled={contactPending} onClick={() => onContact(connectVendor, contactSource)} className="mp-wa"><MessageCircle className="size-3.5" />{contactPending ? "Opening…" : "WhatsApp"}</button> : null)}
+        <button type="button" aria-label={`Open ${vendor.businessName}`} onClick={() => onOpen(vendor.id)}>{MENU_KINDS.includes(vendor.category) ? "View Menu" : "View Store"}</button>
+      </div>
     </div>
-    <div className="flex shrink-0 flex-col items-end gap-2">{vendor.openToday ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-700">Open Now</span> : <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-black text-stone-500">Closed</span>}
-      <div className="flex items-center gap-2">
-        {connectVendor && connectNumber && onContact && (isTasterOrConnect ? <button type="button" disabled={contactPending} onClick={() => onContact(connectVendor, contactSource)} className="inline-flex items-center gap-1 rounded-full bg-[#155F65] px-3 py-1.5 text-xs font-black text-white disabled:opacity-60"><MessageCircle className="size-3" />{contactPending ? "Opening…" : "WhatsApp"}</button> : null)}
-        <button type="button" onClick={() => onOpen(vendor.id)} className="rounded-full bg-[#155F65] px-4 py-1.5 text-xs font-black text-white transition hover:bg-[#155F65]">View</button>
-      </div></div>
   </div>;
 }
 
@@ -204,6 +205,8 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
   const [selectedId, setSelectedId] = useState<string>("");
   const [query, setQuery] = useState("");
   const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>("Everyone");
+  const [quick, setQuick] = useState<string[]>([]);
+  const toggleQuick = (name: string) => setQuick((cur) => cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]);
   const [pendingWhatsAppVendorId, setPendingWhatsAppVendorId] = useState<string | null>(null);
   const whatsappClickLocks = useRef(new Set<string>());
   const mobile = useIsMobile();
@@ -312,11 +315,19 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
     if (onPeople) vendors = [];
     const withDistance = vendors.map((vendor) => ({ vendor, distance: vendorDistanceKm(profile, vendor) ?? 0 }));
     const inRange = withDistance.filter((r) => tab === "Following" || r.distance <= vendorRadius);
-    const ordered = tab === "Trending"
-      ? inRange.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
-      : inRange.sort((a, b) => a.distance - b.distance);
+    const quickFiltered = inRange.filter((r) => {
+      if (quick.includes("Open Now") && !r.vendor.openToday) return false;
+      if (quick.includes("Grocery") && MENU_KINDS.includes(r.vendor.category)) return false; // stores, not kitchens
+      if (quick.includes("Food") && !MENU_KINDS.includes(r.vendor.category)) return false;
+      return true;
+    });
+    const ordered = quick.includes("Top Rated")
+      ? quickFiltered.sort((a, b) => (vendorRating(state, b.vendor.id)?.average ?? 0) - (vendorRating(state, a.vendor.id)?.average ?? 0) || a.distance - b.distance)
+      : tab === "Trending"
+        ? quickFiltered.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
+        : quickFiltered.sort((a, b) => a.distance - b.distance);
     return uniqueById(ordered, (row) => row.vendor.id);
-  }, [state.vendors, state.foodDrops, state.orders, social.followed, tab, query, vendorRadius, onPeople, profile, shortsByVendor]);
+  }, [state, state.vendors, state.foodDrops, state.orders, social.followed, tab, query, quick, vendorRadius, onPeople, profile, shortsByVendor]);
 
   // People who chose to be on the map, inside the radius (the database already limits what it returns)
   const peopleQuery = usePeopleQuery(() => people.nearby(peopleRadius, query), [peopleRadius, query, people.mode, people.hasPin, locationConfirmed], onPeople && locationConfirmed && people.hasPin);
@@ -417,8 +428,10 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
   if (!locationConfirmed) return <EmptyState emoji="📍" title="Confirm your location to see the map" body="We match vendors to your exact delivery pin, so the map only appears once it's set." action={<button type="button" onClick={onConfirmLocation} className="rounded-full bg-[#155F65] px-5 py-2 text-sm font-black text-white">Set my location</button>} />;
 
   return <div className={wide ? "k-maps space-y-4" : "space-y-4"}>
-    <div className="flex items-center gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-sm"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={onPeople ? "Search people on the map by handle" : "Search vendors on the map"} aria-label={onPeople ? "Search people on the map" : "Search vendors on the map"} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
-    <SegTabs tabs={MAP_TABS} value={tab} onChange={(next) => { setTab(next); setSelectedId(""); }} />
+    <div className="mp-top"><div className="mp-top-in">
+    <div className="mp-search"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={onPeople ? "Search people on the map by handle" : "Search vendors on the map"} aria-label={onPeople ? "Search people on the map" : "Search vendors on the map"} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
+    <div className="mp-chips"><SegTabs tabs={MAP_TABS} value={tab} onChange={(next) => { setTab(next); setSelectedId(""); }} />{!onPeople && <div role="group" aria-label="Quick filters" className="mp-quick">{["Top Rated", "Open Now", "Grocery", "Food"].map((name) => <button key={name} type="button" aria-pressed={quick.includes(name)} className={quick.includes(name) ? "on" : ""} onClick={() => toggleQuick(name)}>{name}</button>)}</div>}</div>
+    </div></div>
     {onPeople && <div className="space-y-2">
       <PeopleDistanceChips value={peopleRadius} onChange={onPeopleRadius} />
       <div role="tablist" aria-label="Who to show" className="flex gap-2 overflow-x-auto pb-1 hide-scrollbar">{PEOPLE_FILTERS.map((f) => <button key={f} role="tab" type="button" aria-selected={f === peopleFilter} onClick={() => setPeopleFilter(f)} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-bold transition ${f === peopleFilter ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-400"}`}>{f}</button>)}</div>

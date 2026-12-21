@@ -18,21 +18,21 @@ type Group = { authorId: string; source: "following" | "nearby"; items: Status[]
 
 const ringStyle = () => "bg-gradient-to-tr from-[#3DBE74] via-[#155F65] to-[#155F65] p-[3px]";
 
-export function StatusRail({ mine, groups, onAdd, onOpenMine, onOpenGroup, name, hasPin }: {
-  mine: MyStatus[]; groups: Group[]; onAdd: () => void; onOpenMine: () => void; onOpenGroup: (index: number) => void; name: string; hasPin: boolean;
+export function StatusRail({ mine, groups, onAdd, onOpenMine, onOpenGroup, name, hasPin, size = 62 }: {
+  mine: MyStatus[]; groups: Group[]; onAdd: () => void; onOpenMine: () => void; onOpenGroup: (index: number) => void; name: string; hasPin: boolean; size?: number;
 }) {
   const newest = mine[mine.length - 1];
   return <section aria-label="Statuses" data-testid="status-rail" className="space-y-2">
     <div className="flex gap-4 overflow-x-auto pb-1 hide-scrollbar">
-      <div className="flex w-[68px] shrink-0 flex-col items-center gap-1.5">
+      <div className="flex shrink-0 flex-col items-center gap-1.5" style={{ width: size + 6 }}>
         <button type="button" onClick={mine.length ? onOpenMine : onAdd} aria-label={mine.length ? "Your status" : "Add your status"} data-testid="my-status" className="relative">
-          <Avatar name={name} size={62} ring={mine.length > 0} />
+          <Avatar name={name} size={size} ring={mine.length > 0} />
           <span role="button" tabIndex={-1} aria-label="Add a status" onClick={(e) => { e.stopPropagation(); onAdd(); }} className="absolute -bottom-0.5 -right-0.5 grid size-6 place-items-center rounded-full border-2 border-white bg-[#155F65] text-white"><Plus className="size-3.5" /></span>
         </button>
         <span className="w-full truncate text-center text-[11px] font-bold">{mine.length ? `Your status` : "Add status"}</span>
         {newest && <span className="-mt-1 text-[9px] font-bold text-stone-400">{statusTimeLeft(newest.expiresAt)}</span>}
       </div>
-      {groups.map((g, i) => <button key={g.authorId} type="button" onClick={() => onOpenGroup(i)} aria-label={`${g.items[0].handle}'s status, ${g.items.length} to watch`} data-testid="status-ring" data-source={g.source} className="flex w-[68px] shrink-0 flex-col items-center gap-1.5">
+      {groups.map((g, i) => <button key={g.authorId} type="button" onClick={() => onOpenGroup(i)} aria-label={`${g.items[0].handle}'s status, ${g.items.length} to watch`} data-testid="status-ring" data-source={g.source} className="flex shrink-0 flex-col items-center gap-1.5" style={{ width: size + 6 }}>
         <span className="relative inline-block">
           <span
             className={`block rounded-full ${
@@ -41,7 +41,7 @@ export function StatusRail({ mine, groups, onAdd, onOpenMine, onOpenGroup, name,
                 : ringStyle()
             }`}
           >
-            <Avatar name={g.items[0].handle} size={62} />
+            <Avatar name={g.items[0].handle} size={size} />
           </span>
           {g.items.length > 1 && (
             <span className="absolute right-0 top-0 z-10 grid size-5 translate-x-1/4 -translate-y-1/4 place-items-center rounded-full bg-[#155F65] text-[10px] font-black text-white shadow-sm">

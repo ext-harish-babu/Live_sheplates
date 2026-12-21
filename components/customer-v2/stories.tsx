@@ -36,26 +36,26 @@ export function StoriesTab({ state, social, shorts, people, statuses, shortsRadi
   const list = scope === "Nearby" ? nearbyShorts : followingShorts;
   const vendorOptions = useMemo(() => state.vendors.map((v) => ({ id: v.id, name: v.businessName })), [state.vendors]);
 
-  return <div className="mx-auto max-w-5xl space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-[28px] font-bold leading-tight">Stories</h1>
-      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-        <button type="button" onClick={() => (onFindPeople ? onFindPeople() : setFinder(true))} className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-black shadow-sm transition hover:border-[#C5E3E4]"><Search className="size-4" />Find people</button>
-        <button type="button" onClick={() => setComposer(true)} className="inline-flex items-center gap-1.5 rounded-full bg-[#155F65] px-4 py-2 text-sm font-black text-white shadow-none">Add status</button>
+  return <div className="st-page">
+    <div className="st-band"><div className="st-band-in">
+      <StatusRail size={118} mine={statuses.mine} groups={statuses.groups} name={userName} hasPin={hasPin} onAdd={() => setComposer(true)}
+        onOpenMine={() => setWatching({ items: statuses.mine, own: true })} onOpenGroup={(i) => setWatching({ items: statuses.groups[i].items, own: false })} />
+      <p className="st-note">Statuses disappear after 24 hours. Each person can watch one once.</p>
+    </div></div>
+
+    <section className="st-feed" aria-label="Food Shorts">
+      <div className="st-bar">
+        <div className="st-tabs" role="tablist" aria-label="Stories from">{SHORT_SCOPES.map((tab) => <button key={tab} role="tab" type="button" aria-selected={tab === scope} className={tab === scope ? "on" : ""} onClick={() => setScope(tab)}>{tab}</button>)}</div>
+        <h1 className="sr-only">Stories</h1>
+        <div className="st-actions">
+          <button type="button" onClick={() => (onFindPeople ? onFindPeople() : setFinder(true))} className="st-find">Find people</button>
+          <button type="button" onClick={() => setComposer(true)} className="st-add">Add status</button>
+        </div>
       </div>
-    </div>
-
-    <div className="rounded-3xl bg-[#EEF2F2] p-4"><StatusRail mine={statuses.mine} groups={statuses.groups} name={userName} hasPin={hasPin} onAdd={() => setComposer(true)}
-      onOpenMine={() => setWatching({ items: statuses.mine, own: true })} onOpenGroup={(i) => setWatching({ items: statuses.groups[i].items, own: false })} /></div>
-    <p className="flex items-center gap-2 rounded-2xl bg-[#edf3fd] px-4 py-2.5 text-xs font-medium text-[#285fba]">Statuses disappear after 24 hours. Each person can watch one once.</p>
-
-    <section className="space-y-3" aria-label="Food Shorts">
-      <div><h2 className="text-lg font-black tracking-[-.02em]">Food Shorts</h2><p className="mt-0.5 text-xs font-bold text-stone-500">Videos from vendors. A vendor only reaches customers inside the distance they chose.</p></div>
       {shorts.feedError && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">Food Shorts could not be loaded: {shorts.feedError}. Check that the Food Shorts database migrations are applied.</p>}
-      <SegTabs tabs={SHORT_SCOPES} value={scope} onChange={setScope} />
       {scope === "Nearby" && (hasPin ? <DistanceChips value={shortsRadius} onChange={onShortsRadius} /> : null)}
       {scope === "Nearby" && !hasPin ? <EmptyState emoji="📍" title="Set your location to see Food Shorts" body="Shorts are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[#155F65] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />
-        : list.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="shorts-grid">{list.map((s, i) => <ShortThumb key={s.id} short={s} onOpen={() => onOpenShorts(list, i)} />)}</div>
+        : list.length ? <div className="st-grid" data-testid="shorts-grid">{list.map((s, i) => <ShortThumb key={s.id} short={s} onOpen={() => onOpenShorts(list, i)} />)}</div>
         : scope === "Following" ? <EmptyState emoji="💛" title={social.followed.length ? "No shorts from vendors you follow" : "You are not following any vendors yet"} body={social.followed.length ? "Shorts from vendors you follow appear here when they post one that reaches you." : "Open a vendor and tap Follow to see their Food Shorts here."} />
         : <EmptyState emoji="🎬" title={`No Food Shorts within ${shortsRadius} km`} body={shortsRadius < 30 ? "Try a wider distance. New shorts from nearby vendors appear here as they are posted." : "Vendors around you haven't posted a short yet."} />}
     </section>
