@@ -12,9 +12,10 @@ const pkg = JSON.parse(read('package.json'));
 
 test('v7.2 is the true design-match visual release', () => {
   assert.equal(pkg.version, '7.2.0');
-  assert.match(entry, /Your neighbourhood marketplace for everything food/);
-  assert.match(entry, /e-hero-card/);
-  assert.match(entry, /e-steps/);
+  assert.match(entry, /<LandingPage /);
+  const page = read('components/landing/landing-page.tsx');
+  assert.match(page, /lp-hero/);
+  assert.match(page, /lp-steps/);
   assert.match(css, /Sheplates v7\.2 — TRUE DESIGN MATCH/);
 });
 
@@ -25,12 +26,12 @@ test('public entry uses the approved light editorial visual system', () => {
   assert.match(css, /\.sp-entry-plan-card/);
 });
 
-test('staff portal is light: white sidebar with a plum active pill, navigation logic unchanged', () => {
+test('staff portal is light: night-green sidebar with a highlighted active item, navigation logic unchanged', () => {
   const staffShell = fs.readFileSync(new URL('../components/staff/shell.tsx', import.meta.url), 'utf8');
   const staffCss = fs.readFileSync(new URL('../app/staff-kit.css', import.meta.url), 'utf8');
   assert.match(staffShell, /k-side/);
   assert.match(staffShell, /data-tour-nav/);
-  assert.match(staffCss, /\.k-side \{[^}]*background: #fff/);
+  assert.match(staffCss, /\.k-side \{[^}]*background: #202923/);
   assert.match(staffCss, /\.k-nv\.on \{ background: var\(--selected\)/);
 });
 

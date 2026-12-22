@@ -96,7 +96,7 @@ export function LiveCustomerRfqs({ onCreateNew, toggle }: { onCreateNew?: () => 
       <div className="rq-bar-end">{toggle}<Button variant="outline" onClick={() => void reload()} disabled={busy} className="rq-refresh"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div>
     </div>
     {error && <p role="alert" className="rq-error">{error}</p>}
-    {data && !data.length && <div className="rq-empty"><ClipboardCheck className="mx-auto size-8 text-[#174C3C]" /><h3>No monthly requirements yet</h3><p>Create and publish a monthly requirement here to invite eligible local Crown vendors.</p>{onCreateNew && <Button type="button" onClick={onCreateNew} className="rq-cta">Create monthly requirement</Button>}</div>}
+    {data && !data.length && <div className="rq-empty"><ClipboardCheck className="mx-auto size-8 text-[#A33F27]" /><h3>No monthly requirements yet</h3><p>Create and publish a monthly requirement here to invite eligible local Crown vendors.</p>{onCreateNew && <Button type="button" onClick={onCreateNew} className="rq-cta">Create monthly requirement</Button>}</div>}
     {data && data.length > 0 && !shown.length && <div className="rq-empty"><h3>No requests match</h3><p>Try a different filter or search.</p></div>}
     {shown.map((r: CustomerRfq) => { const isOpen = expanded === r.id; return <section key={r.id} data-testid="rfq-card" aria-label={r.title} className="rq-card">
       <div className="rq-card-head">
@@ -160,9 +160,9 @@ function QuoteForm({ rfq, onSent }: { rfq: VendorRfq; onSent: () => void }) {
   return <div className="mt-4 space-y-3">
     <div className="overflow-x-auto rounded-2xl border border-stone-200"><table className="w-full min-w-120 text-sm"><thead className="bg-stone-50 text-left text-xs font-black uppercase tracking-wider text-stone-500"><tr><th className="p-3">Item</th><th className="p-3">Quantity</th><th className="p-3">Your price per unit</th><th className="p-3">Cannot supply</th></tr></thead>
       <tbody>{rfq.items.map((i) => <tr key={i.id} className="border-t border-stone-100"><td className="p-3 font-bold">{i.name}{i.brand ? <span className="ml-1 text-xs font-normal text-stone-500">({i.brand})</span> : null}</td><td className="p-3">{i.quantity} {i.unit}</td>
-        <td className="p-3"><input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Price for ${i.name}`} disabled={off[i.id]} value={price[i.id]} onChange={(e) => setPrice((p) => ({ ...p, [i.id]: e.target.value }))} className="w-28 rounded-lg border border-stone-200 px-2 py-1.5 outline-none focus:border-[#155F65] disabled:bg-stone-100" /></td>
+        <td className="p-3"><input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Price for ${i.name}`} disabled={off[i.id]} value={price[i.id]} onChange={(e) => setPrice((p) => ({ ...p, [i.id]: e.target.value }))} className="w-28 rounded-lg border border-stone-200 px-2 py-1.5 outline-none focus:border-[#202923] disabled:bg-stone-100" /></td>
         <td className="p-3"><input type="checkbox" aria-label={`Cannot supply ${i.name}`} checked={off[i.id]} onChange={(e) => setOff((o) => ({ ...o, [i.id]: e.target.checked }))} className="size-4" /></td></tr>)}</tbody></table></div>
-    <div className="flex flex-wrap items-end gap-4"><label className="text-xs font-black uppercase tracking-wider text-stone-500">Delivery fee<input type="number" min="0" step="0.01" inputMode="decimal" aria-label="Delivery fee" value={fee} onChange={(e) => setFee(e.target.value)} className="mt-1 block w-28 rounded-lg border border-stone-200 px-2 py-1.5 text-sm font-normal normal-case tracking-normal outline-none focus:border-[#155F65]" /></label>
+    <div className="flex flex-wrap items-end gap-4"><label className="text-xs font-black uppercase tracking-wider text-stone-500">Delivery fee<input type="number" min="0" step="0.01" inputMode="decimal" aria-label="Delivery fee" value={fee} onChange={(e) => setFee(e.target.value)} className="mt-1 block w-28 rounded-lg border border-stone-200 px-2 py-1.5 text-sm font-normal normal-case tracking-normal outline-none focus:border-[#202923]" /></label>
       <div className="text-sm"><span className="text-stone-500">Items total</span> <b data-testid="quote-items-total">{money(total)}</b>{Number(fee) > 0 && <span className="text-stone-500"> + delivery {money(Number(fee))}</span>}</div>
       <Button onClick={() => void send()} disabled={busy || total <= 0} className="rounded-xl">{busy ? "Sending…" : prior ? "Update quotation" : "Send quotation"}</Button></div>
   </div>;
@@ -172,12 +172,12 @@ export function LiveVendorRfqs({ vendor }: { vendor: VendorLite }) {
   const entitled = vendor.plan === "Crown";
   const { data, error, busy, reload } = useLoader(() => (entitled ? loadVendorRfqs(vendor.id) : Promise.resolve([] as VendorRfq[])));
   return <div className="space-y-6">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">PACKAGE 3 FEATURE</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Local RFQ opportunities</h1>
+    <div className="flex flex-wrap items-end justify-between gap-3"><div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#A33F27] sm:text-xs">PACKAGE 3 FEATURE</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Local RFQ opportunities</h1>
       <p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">You only see RFQs from customers inside your own service radius. Prices stay sealed from other vendors until the customer chooses.</p></div>
       {entitled && <Button variant="outline" onClick={() => void reload()} disabled={busy} className="rounded-xl"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button>}</div>
-    {!entitled && <div className="surface-card sp-empty-state rounded-[28px] border border-dashed p-10 text-center"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><WalletCards className="size-7" /></div><h3 className="mt-4 font-black">Quotations are available on the Crown plan</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-stone-500">Crown vendors receive customer RFQs inside their service radius and can send quotations. Ask Sheplates operations to upgrade your store.</p></div>}
+    {!entitled && <div className="surface-card sp-empty-state rounded-[28px] border border-dashed p-10 text-center"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#FCF1C8] text-[#A33F27]"><WalletCards className="size-7" /></div><h3 className="mt-4 font-black">Quotations are available on the Crown plan</h3><p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-stone-500">Crown vendors receive customer RFQs inside their service radius and can send quotations. Ask Sheplates operations to upgrade your store.</p></div>}
     {error && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
-    {entitled && data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#155F65]" /><h3 className="mt-3 font-black">No RFQs for your store yet</h3><p className="mx-auto mt-2 max-w-md text-sm text-stone-500">When a customer within your service radius posts a monthly requirement, it appears here.</p></div>}
+    {entitled && data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#A33F27]" /><h3 className="mt-3 font-black">No RFQs for your store yet</h3><p className="mx-auto mt-2 max-w-md text-sm text-stone-500">When a customer within your service radius posts a monthly requirement, it appears here.</p></div>}
     {entitled && (data || []).map((r) => { const open = rfqIsOpen(r); const q = r.myQuote;
       return <section key={r.id} data-testid="vendor-rfq" aria-label={r.title} className="surface-card rounded-[28px] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-black">{r.title}</h3><p className="mt-0.5 text-xs text-stone-500">{r.items.length} item{r.items.length === 1 ? "" : "s"} · {r.locality} · closes {day(r.quoteDeadline)} · delivery {day(r.deliveryDate)} · {r.fulfilment === "self_pickup" ? "pickup" : "vendor delivery"}</p></div>
@@ -207,9 +207,9 @@ function participationChipClass(status: string): string {
 export function LiveRfqDesk() {
   const { data, error } = useLoader(loadOpsRfqs, 30_000);
   return <div className="space-y-6">
-    <div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">RFQ CONTROL</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Monthly requirement desk</h1><p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Every customer requirement, invited Crown vendors, acceptance status, response time, and quoted amounts (INR).</p></div>
+    <div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#A33F27] sm:text-xs">RFQ CONTROL</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Monthly requirement desk</h1><p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Every customer requirement, invited Crown vendors, acceptance status, response time, and quoted amounts (INR).</p></div>
     {error && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</p>}
-    {data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#155F65]" /><h3 className="mt-3 font-black">No RFQs yet</h3><p className="mt-2 text-sm text-stone-500">Customer monthly requirements will appear here.</p></div>}
+    {data && !data.length && <div className="surface-card rounded-[28px] border border-dashed p-10 text-center"><ClipboardCheck className="mx-auto size-8 text-[#A33F27]" /><h3 className="mt-3 font-black">No RFQs yet</h3><p className="mt-2 text-sm text-stone-500">Customer monthly requirements will appear here.</p></div>}
     {(data || []).map((r) => (
       <div key={r.id} data-testid="ops-rfq" className="surface-card rounded-[26px] p-5">
         <div className="flex flex-wrap justify-between gap-2">
@@ -241,14 +241,14 @@ export function LiveRfqDesk() {
               <tbody className="divide-y divide-stone-100">
                 {r.vendors.map((v) => (
                   <tr key={v.vendorId} className="hover:bg-stone-50/70">
-                    <td className="px-3.5 py-2.5 font-bold text-[#202827]">{v.vendorName}</td>
+                    <td className="px-3.5 py-2.5 font-bold text-[#1E1F1A]">{v.vendorName}</td>
                     <td className="px-3.5 py-2.5">
                       <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${participationChipClass(v.participationStatus)}`}>
                         {v.participationStatus}
                       </span>
                     </td>
                     <td className="px-3.5 py-2.5 font-mono text-stone-600">{formatResponseTime(v.responseMinutes)}</td>
-                    <td className="px-3.5 py-2.5 text-right font-bold text-[#202827]">
+                    <td className="px-3.5 py-2.5 text-right font-bold text-[#1E1F1A]">
                       {v.totalQuotedAmount !== null ? (
                         <div>
                           <span>{money(v.totalQuotedAmount)}</span>

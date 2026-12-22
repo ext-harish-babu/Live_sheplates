@@ -70,10 +70,10 @@ export default function VerifyEmailPage() {
       <div className="surface-card w-full max-w-md rounded-3xl p-7 text-center shadow-xl space-y-5">
         {status === "verifying" && (
           <>
-            <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]">
+            <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#FCF1C8] text-[#A33F27]">
               <ShieldCheck className="size-7 animate-pulse" />
             </div>
-            <h1 className="text-xl font-black text-[#202827]">Verifying email…</h1>
+            <h1 className="text-xl font-black text-[#1E1F1A]">Verifying email…</h1>
             <p className="text-sm text-stone-500">{message}</p>
           </>
         )}
@@ -83,9 +83,9 @@ export default function VerifyEmailPage() {
             <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-emerald-50 text-emerald-600">
               <BadgeCheck className="size-8" />
             </div>
-            <h1 className="text-xl font-black text-[#202827]">Email verified</h1>
+            <h1 className="text-xl font-black text-[#1E1F1A]">Email verified</h1>
             <p className="text-sm text-stone-600">{message}</p>
-            <Button asChild className="h-12 w-full rounded-xl bg-[#155F65] font-black text-white">
+            <Button asChild className="h-12 w-full rounded-xl bg-[#CC3A1E] font-black text-white">
               <Link href="/">
                 Sign in to continue
                 <ArrowRight />
@@ -99,7 +99,7 @@ export default function VerifyEmailPage() {
             <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-amber-50 text-amber-600">
               <AlertTriangle className="size-8" />
             </div>
-            <h1 className="text-xl font-black text-[#202827]">Verification link issue</h1>
+            <h1 className="text-xl font-black text-[#1E1F1A]">Verification link issue</h1>
             <p className="text-sm text-stone-600">{message}</p>
             <div className="space-y-3 text-left">
               <input
@@ -113,11 +113,11 @@ export default function VerifyEmailPage() {
                 type="button"
                 disabled={resending || !email.trim()}
                 onClick={() => void handleResend()}
-                className="h-11 w-full rounded-xl bg-[#155F65] font-black text-white"
+                className="h-11 w-full rounded-xl bg-[#CC3A1E] font-black text-white"
               >
                 {resending ? "Sending…" : "Get a new verification email"}
               </Button>
-              {resendDone && <p className="text-xs font-semibold text-[#155F65]">{resendDone}</p>}
+              {resendDone && <p className="text-xs font-semibold text-[#A33F27]">{resendDone}</p>}
             </div>
             <Link href="/" className="block text-xs font-bold text-stone-500 hover:text-stone-900">
               Back to sign in

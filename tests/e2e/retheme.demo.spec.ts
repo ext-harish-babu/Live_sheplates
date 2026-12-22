@@ -16,7 +16,7 @@ async function open(page: Page, who: keyof typeof SESSIONS | null) {
     if (u) localStorage.setItem("sheplates-v3-session", JSON.stringify(u));
   }, [buildDemoState(), who ? SESSIONS[who] : null] as const);
   await page.goto("/");
-  await page.waitForSelector(who ? (who === "customer" ? ".k-head, .k-pill" : ".k-app") : ".e-page", { timeout: 30_000 });
+  await page.waitForSelector(who ? (who === "customer" ? ".k-head, .k-pill" : ".k-app") : ".lp-head", { timeout: 30_000 });
   if (who === "customer") await dismissTourIfOpen(page);
 }
 
@@ -24,12 +24,12 @@ const VIEWPORTS = [{ name: "phone", width: 390, height: 844 }, { name: "tablet",
 
 for (const who of ["customer", "vendor", "operations", "admin"] as const) {
   for (const vp of VIEWPORTS) {
-    test(`${who} on ${vp.name}: no horizontal overflow and ivory page ground`, async ({ page }) => {
+    test(`${who} on ${vp.name}: no horizontal overflow and cream page ground`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await open(page, who);
       const m = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth, bg: getComputedStyle(document.body).backgroundColor }));
       expect(m.scroll, "page scrolls sideways").toBeLessThanOrEqual(m.inner + 1);
-      expect(m.bg).toBe("rgb(255, 255, 255)");
+      expect(m.bg).toBe("rgb(247, 240, 228)");
     });
   }
 }
@@ -45,7 +45,7 @@ test("brand roles: actions, navigation and dark panels are teal, the accent is f
   expect(await colour(".promo .btn.accent", "backgroundColor"), "banner highlight is fresh green").toBe("rgb(61, 190, 116)");
 });
 
-test("keyboard focus is a visible solid teal ring on buttons and links", async ({ page }) => {
+test("keyboard focus is a visible solid red ring on buttons and links", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, "customer");
   const rings = new Set<string>();
@@ -55,7 +55,7 @@ test("keyboard focus is a visible solid teal ring on buttons and links", async (
   }
   rings.delete("none");
   expect(rings.size, "something took focus").toBeGreaterThan(0);
-  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(21, 95, 101\)$/);
+  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(204, 58, 30\)$/);
 });
 
 test("status colours stay distinct from the brand", async ({ page }) => {
@@ -69,10 +69,10 @@ for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 800 });
     await open(page, null);
     await page.waitForTimeout(1200);
-    const head = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, rights: Array.from(document.querySelector(".e-head")!.children).map((c) => Math.round(c.getBoundingClientRect().right)) }));
+    const head = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, rights: Array.from(document.querySelector(".lp-head")!.children).map((c) => Math.round(c.getBoundingClientRect().right)) }));
     expect(head.sw, "page scrolls sideways").toBeLessThanOrEqual(head.iw);
     for (const right of head.rights) expect(right, "header item runs off the screen").toBeLessThanOrEqual(head.iw);
-    await page.locator(".e-hero").getByRole("button", { name: "Sign In", exact: true }).first().click();
+    await page.getByRole("button", { name: /^User login$/i }).first().click();
     await page.waitForSelector("[data-slot='dialog-content']");
     await page.waitForTimeout(600);
     const dialog = await page.evaluate(() => { const d = document.querySelector("[data-slot='dialog-content']")!; const r = d.getBoundingClientRect(); const t = d.querySelector("[data-slot='dialog-title']")!; return { l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight, title: getComputedStyle(t).color }; });
@@ -80,7 +80,7 @@ for (const width of [320, 360, 390]) {
     expect(dialog.r).toBeLessThanOrEqual(dialog.vw);
     expect(dialog.t).toBeGreaterThanOrEqual(0);
     expect(dialog.b).toBeLessThanOrEqual(dialog.vh + 1);
-    expect(dialog.title, "heading is readable on the teal panel").toBe("rgb(255, 255, 255)");
+    expect(dialog.title, "heading is dark on the cream page").toBe("rgb(30, 31, 26)");
   });
 }
 

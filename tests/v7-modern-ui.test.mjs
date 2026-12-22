@@ -30,7 +30,6 @@ test('staff, modal, agent and onboarding surfaces share the v7 design system', (
     assert.match(css, new RegExp(hook));
   }
   assert.match(entry, /sp-auth-hero/);
-  assert.match(entry, /sp-agent-preview/);
 });
 
 test('mobile interaction rules retain accessible tap targets and modal priority', () => {

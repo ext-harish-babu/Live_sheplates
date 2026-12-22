@@ -17,6 +17,28 @@ const PHONE_TABS: Record<string, string[]> = {
 };
 const TAB_LABEL: Record<string, string> = { Dashboard: "Home", "Command centre": "Home", "Executive view": "Home", "Vendor onboarding": "Vendors", "Ticket centre": "Tickets", Catalog: "Catalogue" };
 
+/** Menu headings per role. A page missing from this list still shows, under "More". */
+const MENU_GROUPS: Record<string, [string, string[]][]> = {
+  vendor: [
+    ["Today", ["Dashboard", "Orders", "Delivery team"]],
+    ["My store", ["Catalog", "Weekly menu", "Online shop & POS", "Store & radius", "Verification"]],
+    ["Grow", ["Food Drops", "Food Shorts", "Campaign request", "Quote opportunities", "People followers", "AI insights"]],
+    ["Money & help", ["Settlements", "Ticket centre", "Notifications"]],
+  ],
+  operations: [
+    ["Today", ["Command centre", "Orders", "Order SLA dashboard", "Cancellations", "Notifications"]],
+    ["Vendors", ["P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing"]],
+    ["Desk", ["RFQ desk", "Stories monitor", "Ticket centre", "AI insights"]],
+    ["Money", ["Vendor payments", "Reports"]],
+  ],
+  admin: [
+    ["Overview", ["Executive view", "AI insights", "Notifications"]],
+    ["People & vendors", ["Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans"]],
+    ["Money & pricing", ["Item pricing", "Pricing policies", "Vendor payments", "Reports"]],
+    ["Operations", ["Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Stories monitor", "Ticket centre", "Homepage & campaigns", "Audit log"]],
+  ],
+};
+
 export function StaffShell({
   role,
   roleLabel,
@@ -68,7 +90,7 @@ export function StaffShell({
     onMenu(false);
     setAccountOpen(false);
   };
-  const navButtons = items.map((label) => {
+  const navButton = (label: string) => {
     const Icon = icons[label] ?? LayoutDashboard;
     const disabled = disabledItems?.[label];
     if (disabled) {
@@ -106,6 +128,19 @@ export function StaffShell({
         {counts?.[label] ? <span className="cnt" style={{ marginLeft: "auto" }}>{counts[label]}</span> : null}
       </button>
     );
+  };
+  const groups = MENU_GROUPS[role] ?? [];
+  const grouped = new Set(groups.flatMap(([, labels]) => labels));
+  const sections: [string, string[]][] = [...groups, ["More", items.filter((label) => !grouped.has(label))]];
+  const navButtons = sections.map(([title, labels]) => {
+    const shown = labels.filter((label) => items.includes(label));
+    if (!shown.length) return null;
+    return (
+      <div key={title} className="k-navgroup" role="group" aria-label={title}>
+        <p className="k-navhead" aria-hidden="true">{title}</p>
+        {shown.map(navButton)}
+      </div>
+    );
   });
 
   const accountMenu = (
@@ -120,15 +155,15 @@ export function StaffShell({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-black text-sm text-[#202827]">{vendor?.businessName || name}</span>
+            <span className="truncate font-black text-sm text-[#1E1F1A]">{vendor?.businessName || name}</span>
           </div>
           {vendor?.ownerName && (
-            <p className="truncate text-xs font-semibold text-[#155F65]">
+            <p className="truncate text-xs font-semibold text-[#A33F27]">
               {vendor.ownerName} ({vendor.ownerRole || "Proprietor"})
             </p>
           )}
           <p className="truncate text-[11px] text-stone-500">{email}</p>
-          <span className="mt-1 inline-block rounded-full bg-[#EAF4F2] px-2 py-0.5 text-[10px] font-bold text-[#155F65]">
+          <span className="mt-1 inline-block rounded-full bg-[#FCF1C8] px-2 py-0.5 text-[10px] font-bold text-[#A33F27]">
             {roleLabel}
           </span>
         </div>
@@ -143,9 +178,9 @@ export function StaffShell({
               setAccountOpen(false);
               onOpenVendorProfile();
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#155F65] bg-[#EAF4F2]/70 hover:bg-[#EAF4F2] transition"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#A33F27] bg-[#FCF1C8]/70 hover:bg-[#FCF1C8] transition"
           >
-            <Eye className="size-4 shrink-0 text-[#155F65]" />
+            <Eye className="size-4 shrink-0 text-[#A33F27]" />
             <span>View Public Store Profile</span>
           </button>
         )}
@@ -156,7 +191,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Vendor profile")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202827] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E1F1A] hover:bg-stone-100 transition"
             >
               <Store className="size-4 shrink-0 text-stone-600" />
               <span>Edit Profile &amp; Branding</span>
@@ -165,7 +200,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Store & radius")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202827] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E1F1A] hover:bg-stone-100 transition"
             >
               <MapPin className="size-4 shrink-0 text-stone-600" />
               <span>Store Location &amp; Radius</span>
@@ -174,7 +209,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Verification")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202827] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E1F1A] hover:bg-stone-100 transition"
             >
               <BadgeCheck className="size-4 shrink-0 text-stone-600" />
               <span>Verification &amp; Compliance</span>
@@ -188,7 +223,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Command centre")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202827] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E1F1A] hover:bg-stone-100 transition"
             >
               <LayoutDashboard className="size-4 shrink-0 text-stone-600" />
               <span>Command Centre</span>
@@ -197,7 +232,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Vendor onboarding")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202827] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E1F1A] hover:bg-stone-100 transition"
             >
               <BadgeCheck className="size-4 shrink-0 text-stone-600" />
               <span>Vendor Verification Queue</span>
@@ -213,7 +248,7 @@ export function StaffShell({
               setAccountOpen(false);
               onReplayTour();
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202827] hover:bg-stone-100 transition"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#1E1F1A] hover:bg-stone-100 transition"
           >
             <HelpCircle className="size-4 shrink-0 text-stone-600" />
             <span>Help · Product tour</span>
@@ -338,6 +373,7 @@ export function StaffShell({
 
       <main className="k-main sp-portal-main">
         <div className="k-util relative">
+          {role === "vendor" && vendor?.businessName && <span className="k-store"><Store className="size-4" />{vendor.businessName}</span>}
           <span className="k-role">{roleLabel}</span>
           <button
             type="button"
@@ -352,7 +388,7 @@ export function StaffShell({
           <button
             type="button"
             onClick={() => setAccountOpen(!accountOpen)}
-            className="av o cursor-pointer transition hover:opacity-90 active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#155F65]"
+            className="av o cursor-pointer transition hover:opacity-90 active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#CC3A1E]"
             title={`${name} (${email})`}
             aria-label="User profile and account settings"
             aria-expanded={accountOpen}

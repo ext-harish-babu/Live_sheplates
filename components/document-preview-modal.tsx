@@ -228,11 +228,11 @@ export function DocumentPreviewModal({ doc, onClose }: { doc: PreviewDocumentInp
       >
         <div className="flex h-[85vh] flex-col">
           <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
-            <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]">
+            <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#FCF1C8] text-[#A33F27]">
               <FileText className="size-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <DialogTitle className="truncate text-lg font-black text-[#202827]">
+              <DialogTitle className="truncate text-lg font-black text-[#1E1F1A]">
                 {doc?.title || "Document preview"}
               </DialogTitle>
               <DialogDescription className="truncate font-mono text-xs text-stone-500">
@@ -242,11 +242,11 @@ export function DocumentPreviewModal({ doc, onClose }: { doc: PreviewDocumentInp
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F6FAFA] px-4 py-5 sm:px-8">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#FBF7EE] px-4 py-5 sm:px-8">
             {state.kind === "loading" && (
               <div className="mx-auto flex h-full min-h-[260px] max-w-3xl flex-col items-center justify-center gap-3 text-center">
-                <div className="size-9 animate-spin rounded-full border-2 border-[#155F65] border-t-transparent" />
-                <p className="text-sm font-bold text-[#202827]">Loading document preview…</p>
+                <div className="size-9 animate-spin rounded-full border-2 border-[#A33F27] border-t-transparent" />
+                <p className="text-sm font-bold text-[#1E1F1A]">Loading document preview…</p>
                 <p className="text-xs text-stone-500">Preparing pages securely within this window</p>
               </div>
             )}
@@ -254,8 +254,8 @@ export function DocumentPreviewModal({ doc, onClose }: { doc: PreviewDocumentInp
             {state.kind === "empty" && (
               <div className="grid h-full min-h-[260px] place-items-center p-6 text-center">
                 <div className="max-w-sm">
-                  <FileText className="mx-auto size-12 text-[#155F65]" />
-                  <p className="mt-3 text-base font-black text-[#202827]">{doc?.title || "Document preview"}</p>
+                  <FileText className="mx-auto size-12 text-[#A33F27]" />
+                  <p className="mt-3 text-base font-black text-[#1E1F1A]">{doc?.title || "Document preview"}</p>
                   <p className="mt-2 text-sm text-stone-600">
                     Uploaded files are stored securely on the live site. When opened with a live document file, the preview displays here directly.
                   </p>
@@ -267,7 +267,7 @@ export function DocumentPreviewModal({ doc, onClose }: { doc: PreviewDocumentInp
               <div className="grid h-full min-h-[260px] place-items-center p-6 text-center">
                 <div className="max-w-md rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
                   <AlertTriangle className="mx-auto size-10 text-[#b42332]" />
-                  <p className="mt-3 text-base font-black text-[#202827]">Unable to display document</p>
+                  <p className="mt-3 text-base font-black text-[#1E1F1A]">Unable to display document</p>
                   <p className="mt-1.5 text-sm text-stone-600">{state.message}</p>
                 </div>
               </div>
@@ -289,7 +289,7 @@ export function DocumentPreviewModal({ doc, onClose }: { doc: PreviewDocumentInp
 
             {state.kind === "text" && (
               <div className="mx-auto max-w-3xl rounded-2xl border border-stone-200/90 bg-white p-6 shadow-sm">
-                <div className="whitespace-pre-wrap break-words text-sm leading-7 text-[#2F3C3F]">{state.content}</div>
+                <div className="whitespace-pre-wrap break-words text-sm leading-7 text-[#33362F]">{state.content}</div>
               </div>
             )}
           </div>

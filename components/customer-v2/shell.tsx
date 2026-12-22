@@ -118,7 +118,7 @@ export function CustomerHeader({
         aria-label={`Delivery area: ${locationConfirmed ? area : "Confirm your delivery location"}`}
       >
         {locationConfirmed ? (
-          <MapPin className="size-5 shrink-0 text-[#155F65]" />
+          <MapPin className="size-5 shrink-0 text-[#A33F27]" />
         ) : (
           <LocateFixed className="size-5 shrink-0 text-amber-700" />
         )}

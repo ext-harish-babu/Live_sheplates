@@ -8,9 +8,9 @@ test("new customer must confirm and save a movable delivery pin before continuin
   await page.goto("/");
   await page.waitForLoadState("networkidle");
 
-  await expect(page.getByRole("button", { name: /Customer login|^Sign in$/i }).first()).toBeVisible();
-  await page.getByRole("button", { name: /Customer login|^Sign in$/i }).first().click();
-  await expect(page.getByText("Customer access")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^User login$/i }).first()).toBeVisible();
+  await page.getByRole("button", { name: /^User login$/i }).first().click();
+  await expect(page.getByText("Welcome back.")).toBeVisible();
   await page.getByRole("button", { name: "Create account", exact: true }).click();
   await page.getByLabel("Full name").fill("New Location Customer");
   await page.getByLabel("Email").fill(`new-location-${Date.now()}@example.com`);
