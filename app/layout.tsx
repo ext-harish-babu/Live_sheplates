@@ -5,6 +5,7 @@ import "./design-kit.css";
 import "./shell-kit.css";
 import "./staff-kit.css";
 import "./theme-figma.css";
+import "./theme-brand.css";
 import "./landing.css";
 import "./pages.css";
 import { TableLabels } from "@/components/table-labels";
@@ -14,7 +15,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#155F65",
+  themeColor: "#202923",
 };
 
 export const metadata: Metadata = {

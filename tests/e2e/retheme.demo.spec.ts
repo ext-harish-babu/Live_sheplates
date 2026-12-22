@@ -24,12 +24,12 @@ const VIEWPORTS = [{ name: "phone", width: 390, height: 844 }, { name: "tablet",
 
 for (const who of ["customer", "vendor", "operations", "admin"] as const) {
   for (const vp of VIEWPORTS) {
-    test(`${who} on ${vp.name}: no horizontal overflow and ivory page ground`, async ({ page }) => {
+    test(`${who} on ${vp.name}: no horizontal overflow and cream page ground`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await open(page, who);
       const m = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth, bg: getComputedStyle(document.body).backgroundColor }));
       expect(m.scroll, "page scrolls sideways").toBeLessThanOrEqual(m.inner + 1);
-      expect(m.bg).toBe("rgb(255, 255, 255)");
+      expect(m.bg).toBe("rgb(247, 240, 228)");
     });
   }
 }
@@ -45,7 +45,7 @@ test("brand roles: actions, navigation and dark panels are teal, the accent is f
   expect(await colour(".promo .btn.accent", "backgroundColor"), "banner highlight is fresh green").toBe("rgb(61, 190, 116)");
 });
 
-test("keyboard focus is a visible solid teal ring on buttons and links", async ({ page }) => {
+test("keyboard focus is a visible solid red ring on buttons and links", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, "customer");
   const rings = new Set<string>();
@@ -55,7 +55,7 @@ test("keyboard focus is a visible solid teal ring on buttons and links", async (
   }
   rings.delete("none");
   expect(rings.size, "something took focus").toBeGreaterThan(0);
-  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(21, 95, 101\)$/);
+  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(204, 58, 30\)$/);
 });
 
 test("status colours stay distinct from the brand", async ({ page }) => {

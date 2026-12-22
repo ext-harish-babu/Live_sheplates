@@ -38,9 +38,9 @@ function EditProfileDialog({ open, onClose, social, name }: { open: boolean; onC
   return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="rounded-[28px] sm:max-w-md">
     <DialogHeader><DialogTitle className="text-lg font-black">Edit profile</DialogTitle><DialogDescription>Only your name, handle and bio are public. Diet, allergies and addresses never appear here.</DialogDescription></DialogHeader>
     <div className="flex items-center gap-3"><Avatar name={name} size={56} /><div className="text-sm font-black">{name}</div></div>
-    <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Handle<div className="mt-1.5 flex items-center rounded-xl border border-stone-200 px-3 focus-within:border-[#155F65]"><span className="text-stone-400">@</span><input value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} aria-label="Handle" className="h-11 min-w-0 flex-1 bg-transparent px-1 text-sm font-bold normal-case tracking-normal text-stone-800 outline-none" /></div></label>
-    <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Bio<textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={160} rows={3} aria-label="Bio" placeholder="Exploring local food & home kitchens" className="mt-1.5 w-full rounded-xl border border-stone-200 p-3 text-sm font-medium normal-case tracking-normal text-stone-800 outline-none focus:border-[#155F65]" /><span className="mt-1 block text-right text-[10px] font-bold text-stone-400">{bio.length}/160</span></label>
-    <button type="button" disabled={busy} onClick={() => void save()} className="h-12 w-full rounded-full bg-[#155F65] font-black text-white disabled:opacity-50">{busy ? "Saving…" : "Save changes"}</button>
+    <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Handle<div className="mt-1.5 flex items-center rounded-xl border border-stone-200 px-3 focus-within:border-[#202923]"><span className="text-stone-400">@</span><input value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} aria-label="Handle" className="h-11 min-w-0 flex-1 bg-transparent px-1 text-sm font-bold normal-case tracking-normal text-stone-800 outline-none" /></div></label>
+    <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Bio<textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={160} rows={3} aria-label="Bio" placeholder="Exploring local food & home kitchens" className="mt-1.5 w-full rounded-xl border border-stone-200 p-3 text-sm font-medium normal-case tracking-normal text-stone-800 outline-none focus:border-[#202923]" /><span className="mt-1 block text-right text-[10px] font-bold text-stone-400">{bio.length}/160</span></label>
+    <button type="button" disabled={busy} onClick={() => void save()} className="h-12 w-full rounded-full bg-[#CC3A1E] font-black text-white disabled:opacity-50">{busy ? "Saving…" : "Save changes"}</button>
   </DialogContent></Dialog>;
 }
 
@@ -65,7 +65,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
     <section className="k-prof pf-hero">
       <div className="pf-banner" aria-hidden="true"><img src="/design/profile/banner.webp" alt="" /></div>
       <div className="k-prof-head pf-head"><span className="pf-av"><Avatar name={session.name} size={96} ring /></span>
-        <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="pf-contact text-sm text-[#55656A]"><span>@{social.profile.handle} · {session.email}</span>{customer?.phone ? <span>{customer.phone.startsWith("+") ? customer.phone : `+91 ${customer.phone}`}</span> : null}</div>
+        <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="pf-contact text-sm text-[#565B50]"><span>@{social.profile.handle} · {session.email}</span>{customer?.phone ? <span>{customer.phone.startsWith("+") ? customer.phone : `+91 ${customer.phone}`}</span> : null}</div>
           <div className="mt-1 text-xs font-bold text-stone-500">{shortArea(customer?.address)}</div></div></div>
       <div className="pf-about"><h2>About</h2><p className="mt-3 text-sm leading-6 text-stone-600">{social.profile.bio || "Add a bio so neighbours know what you love to eat."}</p></div>
       <div className="pf-stats mt-4 grid gap-3 sm:grid-cols-2" data-testid="profile-stats">
@@ -76,30 +76,30 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
         </div></section>
         <section className="rounded-2xl bg-stone-50 p-3" aria-label="Vendors you follow"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Vendors</h2><button type="button" onClick={() => setVendorListOpen(true)} className="mt-1 w-full rounded-xl py-1 text-center transition hover:bg-white" aria-label={`Vendors following ${social.followed.length}`}><div className="text-lg font-black">{social.followed.length}</div><div className="text-[11px] font-bold text-stone-500">Vendors I follow</div></button></section>
       </div>
-      <button type="button" onClick={() => setEditing(true)} className="pf-edit mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[#155F65] hover:text-[#155F65]">Edit Profile</button>
+      <button type="button" onClick={() => setEditing(true)} className="pf-edit mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[#202923] hover:text-[#A33F27]">Edit Profile</button>
     </section>
     <div className="pf-prefhead"><p>Preferences</p><h2>Account &amp; Privacy</h2><span>Manage how people can connect with and discover you.</span></div>
     <section className="k-rowcard" aria-label="Account privacy">
       <div className="min-w-0"><h2 className="text-sm font-black">{people.privateAccount ? "Private account" : "Public account"}</h2><p className="mt-1 text-xs leading-5 text-stone-500">{people.privateAccount ? "People must request to follow you. You approve each request." : "Other customers can follow you without approval."}</p></div>
-      <button type="button" role="switch" aria-label="Private account" aria-checked={people.privateAccount} disabled={privacyBusy} onClick={() => void setAccountPrivacy(!people.privateAccount)} className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-60 ${people.privateAccount ? "bg-[#155F65]" : "bg-stone-300"}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${people.privateAccount ? "left-[22px]" : "left-0.5"}`} /></button>
+      <button type="button" role="switch" aria-label="Private account" aria-checked={people.privateAccount} disabled={privacyBusy} onClick={() => void setAccountPrivacy(!people.privateAccount)} className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-60 ${people.privateAccount ? "bg-[#CC3A1E]" : "bg-stone-300"}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${people.privateAccount ? "left-[22px]" : "left-0.5"}`} /></button>
     </section>
     <FollowRequestsPanel people={people} />
     <section className="k-rowcard" aria-label="Your status">
       <div className="min-w-0"><h2 className="text-sm font-black">Your status</h2><p className="mt-0.5 text-xs font-bold text-stone-500">{active ? `${active} active. Each disappears after 24 hours.` : "Share a photo or a 30 second video. It disappears after 24 hours."}</p></div>
-      <button type="button" onClick={() => onNavigate("Stories")} className="shrink-0 rounded-full bg-[#155F65] px-4 py-2 text-xs font-black text-white">{active ? "View" : "Add status"}</button>
+      <button type="button" onClick={() => onNavigate("Stories")} className="shrink-0 rounded-full bg-[#CC3A1E] px-4 py-2 text-xs font-black text-white">{active ? "View" : "Add status"}</button>
     </section>
     <DiscoverCard people={people} onSetLocation={onSetLocation} />
     {myReviews.length > 0 && <section className="space-y-2" aria-label="My reviews"><h2 className="px-1 text-xs font-black uppercase tracking-[.14em] text-stone-400">My reviews</h2>{myReviews.map((r) => { const product = state.products.find((p) => p.id === r.productId); return <div key={r.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-stone-200/70"><div className="flex items-center justify-between gap-2"><b className="truncate">{product?.name || "Product"}</b><Stars value={r.rating} /></div><p className="mt-1 text-sm text-stone-600">{r.comment || "No written feedback."}</p></div>; })}</section>}
     <section className="k-rows pf-links" aria-label="Account">
-      {links.map(([label, Icon]) => <button key={label} type="button" onClick={() => onNavigate(label)} className="k-row"><Icon className="size-5" /><span className="grow">{label}</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>)}
-      <button type="button" onClick={() => onNavigate("Cart")} className="k-row"><ShoppingCart className="size-5" /><span className="grow">Cart</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>
-      <button type="button" onClick={onReplayTour} className="k-row"><HelpCircle className="size-5" /><span className="grow">Help · Product tour</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>
+      {links.map(([label, Icon]) => <button key={label} type="button" onClick={() => onNavigate(label)} className="k-row"><Icon className="size-5" /><span className="grow">{label}</span><ChevronRight className="size-5 text-[#62675B]" /></button>)}
+      <button type="button" onClick={() => onNavigate("Cart")} className="k-row"><ShoppingCart className="size-5" /><span className="grow">Cart</span><ChevronRight className="size-5 text-[#62675B]" /></button>
+      <button type="button" onClick={onReplayTour} className="k-row"><HelpCircle className="size-5" /><span className="grow">Help · Product tour</span><ChevronRight className="size-5 text-[#62675B]" /></button>
       <div className="k-row"><FileText className="size-5" /><span className="grow">Terms and Conditions · Privacy Policy</span></div>
       <button type="button" onClick={onSignOut} className="k-signout"><LogOut className="size-5" />Sign out</button>
     </section>
     {editing && <EditProfileDialog open onClose={() => setEditing(false)} social={social} name={session.name} />}
     <FollowListDialog open={list !== null} kind={list || "followers"} onClose={() => setList(null)} people={people} />
-    <Dialog open={vendorListOpen} onOpenChange={(value) => !value && setVendorListOpen(false)}><DialogContent className="max-h-[85vh] overflow-y-auto rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Vendors I follow</DialogTitle><DialogDescription>The stores you follow on Sheplates appear here.</DialogDescription></DialogHeader>{social.followed.length ? <div className="space-y-2">{social.followed.map((vendorId) => { const vendor = state.vendors.find((item) => item.id === vendorId); if (!vendor) return null; return <button key={vendorId} type="button" onClick={() => { setVendorListOpen(false); onOpenVendor(vendorId); }} className="flex w-full items-center gap-3 rounded-2xl border border-stone-200/70 bg-white p-3 text-left transition hover:bg-stone-50"><span className="grid size-10 place-items-center rounded-xl bg-[#EAF4F2] text-sm font-black text-[#155F65]">{vendor.businessName.slice(0, 1)}</span><span className="min-w-0 flex-1"><b className="block truncate text-sm">{vendor.businessName}</b><span className="block truncate text-xs text-stone-500">{vendor.category}</span></span><span className="text-xs font-black text-[#155F65]">View</span></button>; })}</div> : <EmptyState emoji="🏪" title="No followed vendors yet" body="Open a vendor profile from Marketplace and tap Follow to save a store here." />}</DialogContent></Dialog>
+    <Dialog open={vendorListOpen} onOpenChange={(value) => !value && setVendorListOpen(false)}><DialogContent className="max-h-[85vh] overflow-y-auto rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Vendors I follow</DialogTitle><DialogDescription>The stores you follow on Sheplates appear here.</DialogDescription></DialogHeader>{social.followed.length ? <div className="space-y-2">{social.followed.map((vendorId) => { const vendor = state.vendors.find((item) => item.id === vendorId); if (!vendor) return null; return <button key={vendorId} type="button" onClick={() => { setVendorListOpen(false); onOpenVendor(vendorId); }} className="flex w-full items-center gap-3 rounded-2xl border border-stone-200/70 bg-white p-3 text-left transition hover:bg-stone-50"><span className="grid size-10 place-items-center rounded-xl bg-[#FCF1C8] text-sm font-black text-[#A33F27]">{vendor.businessName.slice(0, 1)}</span><span className="min-w-0 flex-1"><b className="block truncate text-sm">{vendor.businessName}</b><span className="block truncate text-xs text-stone-500">{vendor.category}</span></span><span className="text-xs font-black text-[#A33F27]">View</span></button>; })}</div> : <EmptyState emoji="🏪" title="No followed vendors yet" body="Open a vendor profile from Marketplace and tap Follow to save a store here." />}</DialogContent></Dialog>
   </div>;
 }
 
@@ -151,7 +151,7 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
         <div className="mt-0.5 text-xs font-bold text-stone-500">
           {status === "live" ? <>Ends in {formatCountdown(drop.endsAt, currentTime)}</> : <>Upcoming</>} · {drop.remainingQuantity} left · {discountPercent(drop)}% off
         </div>
-        <div className="mt-0.5 text-[11px] font-semibold text-[#155F65]">
+        <div className="mt-0.5 text-[11px] font-semibold text-[#A33F27]">
           {gst.gstAmount > 0 ? `+ ${money(gst.gstAmount)} GST (${gst.gstRate}%)` : "0% GST"}
         </div>
       </div>
@@ -163,7 +163,7 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
           aria-label={`Preorder ${drop.title}`}
           disabled={status !== "live" || drop.remainingQuantity <= 0}
           onClick={() => onPreorder(drop)}
-          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
+          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#CC3A1E]" : "bg-[#62675B]"}`}
         >
           {status === "live" ? "Preorder" : "Upcoming"}
         </button>
@@ -257,7 +257,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           <span className="st-chip">{vendor.ownerRole || "Proprietor"}: {vendor.ownerName || "Verified Vendor"}</span>
         </div>
       </div>
-      <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`st-follow ${following ? "on" : ""} h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#155F65] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
+      <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`st-follow ${following ? "on" : ""} h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#202923] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
     </div></div>
     <div className="st-wrap">
       {vendor.bio && tab !== "About" && <p className="st-bio">{vendor.bio}</p>}
@@ -275,7 +275,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-black">Today&apos;s Menu ({filteredProducts.length}{hasActiveMenuFilter ? ` of ${products.length}` : ""})</h3>
-              {hasActiveMenuFilter && <button type="button" onClick={resetMenuFilters} className="text-xs font-bold text-[#155F65] hover:underline">Reset filters</button>}
+              {hasActiveMenuFilter && <button type="button" onClick={resetMenuFilters} className="text-xs font-bold text-[#A33F27] hover:underline">Reset filters</button>}
             </div>
             {filteredProducts.length ? (
               <div className="sv-grid">
@@ -285,7 +285,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
               <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
                 <p className="text-sm font-bold text-stone-700">No items match the selected filters</p>
                 <p className="text-xs text-stone-500">Try a different meal category or food preference.</p>
-                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset filters</button>
+                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#CC3A1E] px-4 text-xs font-bold text-white">Reset filters</button>
               </div>
             )}
           </div> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
@@ -308,7 +308,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             ) : (
               <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
                 <p className="text-sm font-bold text-stone-700">No items match the selected filters</p>
-                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#155F65] px-4 text-xs font-bold text-white">Reset filters</button>
+                <button type="button" onClick={resetMenuFilters} className="mt-1 inline-flex h-9 items-center rounded-full bg-[#CC3A1E] px-4 text-xs font-bold text-white">Reset filters</button>
               </div>
             )}
           </div> : <EmptyState emoji="🔁" title="No scheduled items" body="Items you can schedule appear here." />)}
@@ -337,9 +337,9 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
         </div>
       </div>
         <aside className="st-cart" aria-label="Your cart"><h3 className="text-lg font-semibold">Your cart</h3>
-          {cartLines.length ? <div className="mt-3 space-y-2 text-sm">{cartLines.map((line) => <div key={line.id} className="flex justify-between gap-3"><span className="min-w-0 truncate">{line.quantity} × {line.name}</span><b className="tabular-nums">{money(line.total)}</b></div>)}</div> : <p className="mt-2 text-sm text-[#55656A]">Nothing yet. Add something from the menu.</p>}
-          <div className="mt-3 flex items-start gap-2 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]"><span className="mt-0.5 shrink-0">ⓘ</span>One kitchen per order. Adding from another kitchen clears this cart.</div>
-          <button type="button" disabled={!cartLines.length} onClick={handleViewCart} className="mt-3 h-12 w-full rounded-full bg-[#155F65] text-[15px] font-bold text-white disabled:opacity-50">View cart{cartLines.length ? ` · ${cartLines.reduce((sum, line) => sum + line.quantity, 0)} items · ${money(cartLines.reduce((sum, line) => sum + line.total, 0))}` : ""}</button></aside>
+          {cartLines.length ? <div className="mt-3 space-y-2 text-sm">{cartLines.map((line) => <div key={line.id} className="flex justify-between gap-3"><span className="min-w-0 truncate">{line.quantity} × {line.name}</span><b className="tabular-nums">{money(line.total)}</b></div>)}</div> : <p className="mt-2 text-sm text-[#565B50]">Nothing yet. Add something from the menu.</p>}
+          <div className="mt-3 flex items-start gap-2 rounded-2xl bg-[#EDF3FD] p-3 text-xs font-medium text-[#285FBA]"><span className="mt-0.5 shrink-0">ⓘ</span>One kitchen per order. Adding from another kitchen clears this cart.</div>
+          <button type="button" disabled={!cartLines.length} onClick={handleViewCart} className="mt-3 h-12 w-full rounded-full bg-[#CC3A1E] text-[15px] font-bold text-white disabled:opacity-50">View cart{cartLines.length ? ` · ${cartLines.reduce((sum, line) => sum + line.quantity, 0)} items · ${money(cartLines.reduce((sum, line) => sum + line.total, 0))}` : ""}</button></aside>
       </div>
     </div>
     {qrOpen && (

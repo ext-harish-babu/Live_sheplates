@@ -1,5 +1,5 @@
 /*
- * Sheplates theme: Outfit, peacock teal identity and actions on white cards, near-black text, fresh green and mint accents, light-grey neutrals,
+ * Sheplates theme: DM Sans with Archivo Black headings, tomato-red actions, night-green navigation and yellow highlights on warm cream,
  * flat surfaces, pill controls, 24px cards.
  * Loaded last, so it re-points every earlier colour family (--sp-*, --sp7-*, --sp71-*, --sp72-*) at the semantic tokens below
  * and flattens the older glass, gradient and shadow treatments. One look for all four roles.
@@ -14,41 +14,41 @@
 
 /*
  * Semantic brand tokens. Every colour in the app resolves to one of these roles.
- *   teal        primary: buttons, navigation, selected states, links, focus ring, dark panels
- *   white       secondary: cards and secondary buttons
- *   fresh green accent fill (with near-black text only; white on it fails contrast) and mint tint / highlight text on teal
+ *   tomato      primary: buttons, links, focus ring
+ *   night green navigation, selected states and dark panels; paper for cards
+ *   yellow      accent fill (with near-black text only) and highlight text on night green
  * Status colours (success, warning, destructive, info) are deliberately NOT brand colours.
  */
 :root,
 html.theme-customer {
   /* Brand identity */
-  --brand-primary: #155F65;
-  --brand-primary-hover: #0F4A4F;
-  --brand-secondary: #FFFFFF;
-  --brand-secondary-hover: #EEF2F2;
-  --brand-accent: #3DBE74;
-  --brand-mint: #D9F5E7;
+  --brand-primary: #CC3A1E;
+  --brand-primary-hover: #A8301A;
+  --brand-secondary: #FFFDF8;
+  --brand-secondary-hover: #F3EBDA;
+  --brand-accent: #F5CA46;
+  --brand-mint: #FDEBA8;
   --label-green: #247343;   /* rating badges and the vegetarian mark: white text on it is 5.8:1 */
 
   /* Surfaces */
-  --background: #FFFFFF;
-  --card: #FFFFFF;
-  --surface-soft: #EEF2F2;
-  --surface-soft-2: #E3E9E9;
-  --border: #DDE3E4;
+  --background: #F7F0E4;
+  --card: #FFFDF8;
+  --surface-soft: #F3EBDA;
+  --surface-soft-2: #EADFC8;
+  --border: #E4DAC6;
 
   /* Typography */
-  --foreground: #202827;
-  --text-body: #2F3C3F;
-  --text-secondary: #55656A;
-  --text-muted: #5F6F74;
+  --foreground: #1E1F1A;
+  --text-body: #33362F;
+  --text-secondary: #565B50;
+  --text-muted: #62675B;
 
   /* Interaction */
   --action-primary: var(--brand-primary);
   --action-hover: var(--brand-primary-hover);
-  --selected: var(--brand-primary);
-  --selected-soft: #EAF4F2;
-  --selected-soft-strong: #C5E3E4;
+  --selected: #202923;
+  --selected-soft: #FCF1C8;
+  --selected-soft-strong: #EBD596;
   --focus-ring: var(--brand-primary);
   --on-brand: #FFFFFF;
 
@@ -63,7 +63,7 @@ html.theme-customer {
   --info: #285FBA;
   --info-bg: #EDF3FD;
 
-  --font-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-card: 24px;
   --radius-control: 999px;
   --radius: 1.5rem;
@@ -81,7 +81,7 @@ html.theme-customer {
   --ink-2: var(--text-body);
   --mut: var(--text-secondary);
   --ph: var(--text-muted);
-  --dis: #B6C0C2;
+  --dis: #BBB39B;
   --surf: var(--surface-soft);
   --surf-2: var(--surface-soft-2);
   --line: var(--border);
@@ -96,7 +96,7 @@ html.theme-customer {
 
   /* shadcn semantic variables */
   --card-foreground: var(--foreground);
-  --popover: #FFFFFF;
+  --popover: #FFFDF8;
   --popover-foreground: var(--foreground);
   --primary: var(--action-primary);
   --primary-foreground: #FFFFFF;
@@ -108,18 +108,18 @@ html.theme-customer {
   --accent-foreground: var(--foreground);
   --input: var(--border);
   --ring: var(--focus-ring);
-  --chart-1: #155F65;
-  --chart-2: #3DBE74;
+  --chart-1: #CC3A1E;
+  --chart-2: #F5CA46;
   --chart-3: #7FD1B9;
-  --chart-4: #55656A;
+  --chart-4: #565B50;
   --chart-5: #285FBA;
-  --sidebar: var(--brand-primary);
+  --sidebar: #202923;
   --sidebar-foreground: #FFFFFF;
-  --sidebar-primary: #FFFFFF;
-  --sidebar-primary-foreground: var(--brand-primary);
-  --sidebar-accent: var(--brand-primary-hover);
+  --sidebar-primary: #F5CA46;
+  --sidebar-primary-foreground: #1E1F1A;
+  --sidebar-accent: #2F3B32;
   --sidebar-accent-foreground: #FFFFFF;
-  --sidebar-border: #6A4452;
+  --sidebar-border: #3B453D;
   --sidebar-ring: var(--brand-accent);
 
   /* Legacy families (--sp-*, --sp7-*, --sp71-*, --sp72-*): each keeps its meaning but points at a semantic role.
@@ -179,11 +179,11 @@ html.theme-customer {
 }
 
 @theme inline {
-  --font-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 html body {
-  font-family: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--background);
   color: var(--foreground);
 }
@@ -234,7 +234,7 @@ html.theme-customer .sp-v7 .surface-card-muted {
 }
 html .glass,
 html .sp-glass {
-  background: #ffffff !important;
+  background: #FFFDF8 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-color: var(--border) !important;
@@ -248,7 +248,7 @@ html.theme-customer .sp-agent-preview .surface-dark {
   border: 0;
   background: var(--brand-primary) !important;
   box-shadow: none;
-  color: #ffffff;
+  color: #FFFFFF;
 }
 /* Older rules (.sp-v7 .surface-dark) are more specific than the selectors above, so every dark panel is restated here. */
 html .sp-v7 .surface-dark,
@@ -258,7 +258,7 @@ html .sp-agent-panel .surface-dark {
   border: 0;
   background: var(--brand-primary) !important;
   box-shadow: none;
-  color: #ffffff;
+  color: #FFFFFF;
 }
 html .soft-chip,
 html.theme-customer .soft-chip {
@@ -277,7 +277,7 @@ html .brand-grid {
 /* ---- header and navigation ---- */
 html .sp-v7 .sp-app-header,
 html.theme-customer .sp-v7 .sp-app-header {
-  background: #ffffff !important;
+  background: #FFFDF8 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-bottom: 1px solid var(--border) !important;
@@ -302,7 +302,7 @@ html .nav-item:hover,
 html .sp-v7 .sp-portal-sidebar .nav-item:hover,
 html.theme-customer .sp-v7 .sp-portal-sidebar .nav-item:hover {
   background: var(--brand-primary-hover) !important;
-  color: #ffffff;
+  color: #FFFFFF;
 }
 html .nav-item-active,
 html.theme-customer .nav-item-active,
@@ -376,7 +376,7 @@ html.theme-customer .sp-v7 [data-slot="select-trigger"]:focus {
 }
 html [data-slot="input"][aria-invalid="true"],
 html [data-slot="select-trigger"][aria-invalid="true"] {
-  box-shadow: inset 0 0 0 2px #b42332 !important;
+  box-shadow: inset 0 0 0 2px #B42332 !important;
 }
 html [data-slot="textarea"],
 html .sp-v7 [data-slot="textarea"] {
@@ -426,7 +426,7 @@ html [data-slot="button"][data-variant="default"]:hover {
   transform: none;
   box-shadow: none; color: var(--on-brand); }
 html [data-slot="button"][data-variant="outline"] {
-  background: #ffffff;
+  background: #FFFDF8;
   border: 0;
   box-shadow: inset 0 0 0 2px var(--selected);
   color: var(--foreground);
@@ -446,12 +446,12 @@ html [data-slot="button"][data-variant="ghost"]:hover {
   background: var(--surface-soft);
 }
 html [data-slot="button"][data-variant="destructive"] {
-  background: #ffffff;
-  color: #b42332;
-  box-shadow: inset 0 0 0 2px #f0c3c9;
+  background: #FFFDF8;
+  color: #B42332;
+  box-shadow: inset 0 0 0 2px #F0C3C9;
 }
 html [data-slot="button"][data-variant="destructive"]:hover {
-  background: #fdecef;
+  background: #FDECEF;
 }
 html [data-slot="button"][data-variant="link"] {
   color: var(--brand-primary);
@@ -512,7 +512,7 @@ html.theme-customer [data-slot="sheet-content"],
 html.theme-customer [data-slot="popover-content"],
 html.theme-customer [data-slot="dropdown-menu-content"],
 html.theme-customer [data-slot="select-content"] {
-  background: #ffffff !important;
+  background: #FFFDF8 !important;
   border: 0 !important;
   border-radius: 28px;
   box-shadow: 0 18px 48px rgba(32, 40, 39, 0.18) !important;
@@ -534,7 +534,7 @@ html [data-slot="dropdown-menu-item"][data-highlighted] {
 html .sp-market-toolbar,
 html .sp-v7 .sp-market-toolbar,
 html.theme-customer .sp-v7 .sp-market-toolbar {
-  background: #ffffff !important;
+  background: #FFFDF8 !important;
   border: 0 !important;
   box-shadow: 0 1px 0 var(--border) !important;
   backdrop-filter: none !important;
@@ -562,7 +562,7 @@ html.theme-customer .sp-v7 .sp-product-image {
   border-radius: 20px;
 }
 html .sp-filter-drawer {
-  background: #ffffff;
+  background: #FFFDF8;
   border: 0;
 }
 html .sp-v7 .sp-category-chip,
@@ -601,12 +601,12 @@ html.theme-customer .sp-agent-launcher > span:first-child {
 }
 html .sp-agent-orb-status,
 html.theme-customer .sp-agent-orb-status {
-  background: #26834a;
+  background: #26834A;
   box-shadow: none;
 }
 html .sp-agent-panel,
 html.theme-customer .sp-agent-panel {
-  background: #ffffff !important;
+  background: #FFFDF8 !important;
   border: 0 !important;
   box-shadow: 0 18px 48px rgba(32, 40, 39, 0.18) !important;
   backdrop-filter: none !important;
@@ -638,7 +638,7 @@ html.theme-customer .sp-entry-kicker {
 html .sp-entry-search,
 html.theme-customer .sp-entry-search {
   border: 0 !important;
-  background: #ffffff;
+  background: #FFFDF8;
   border-radius: 999px;
   box-shadow: none !important;
 }
@@ -700,7 +700,7 @@ html.theme-customer .sp-map-you-dot {
   box-shadow: 0 2px 8px rgba(32, 40, 39, 0.3); color: var(--on-brand); }
 html .sp-map-you-pulse,
 html.theme-customer .sp-map-you-pulse {
-  background: rgba(21, 95, 101, 0.28);
+  background: rgba(32, 41, 35, 0.28);
 }
 html .sp-map-vendor-pin,
 html.theme-customer .sp-map-vendor-pin {
@@ -730,27 +730,27 @@ html [class*="backdrop-blur"] {
  * Status families (emerald/green = success, amber = warning, red = error, sky = info) keep their own hues on purpose:
  * a verified badge, a warning or an error must never turn brand-coloured. */
 :root {
-  --color-stone-50: #FFFFFF; --color-stone-100: #EEF2F2; --color-stone-200: #DDE3E4; --color-stone-300: #C9D2D4;
-  --color-stone-400: #5F6F74; --color-stone-500: #55656A; --color-stone-600: #2F3C3F; --color-stone-700: #243134;
-  --color-stone-800: #182426; --color-stone-900: #202827; --color-stone-950: #202827;
+  --color-stone-50: #FFFFFF; --color-stone-100: #F3EBDA; --color-stone-200: #E4DAC6; --color-stone-300: #D0C5AC;
+  --color-stone-400: #62675B; --color-stone-500: #565B50; --color-stone-600: #33362F; --color-stone-700: #282A23;
+  --color-stone-800: #1E1F1A; --color-stone-900: #1E1F1A; --color-stone-950: #1E1F1A;
 
-  --color-violet-50: #EAF4F2; --color-violet-100: #CFE5E3; --color-violet-200: #A5CFCD; --color-violet-300: #74B2B1;
-  --color-violet-400: #3F8F91; --color-violet-700: #155F65; --color-violet-800: #0F4A4F; --color-violet-900: #0A3438;
-  --color-violet-950: #062226;
-  --color-rose-50: #EAF4F2; --color-rose-100: #CFE5E3; --color-rose-200: #A5CFCD; --color-rose-500: #155F65;
-  --color-rose-600: #0F4A4F; --color-rose-700: #155F65;
+  --color-violet-50: #FCF1C8; --color-violet-100: #F3EBDA; --color-violet-200: #E0BB45; --color-violet-300: #E0BB45;
+  --color-violet-400: #2F3B32; --color-violet-700: #CC3A1E; --color-violet-800: #A8301A; --color-violet-900: #202923;
+  --color-violet-950: #202923;
+  --color-rose-50: #FCF1C8; --color-rose-100: #F3EBDA; --color-rose-200: #E0BB45; --color-rose-500: #CC3A1E;
+  --color-rose-600: #A8301A; --color-rose-700: #CC3A1E;
 
-  --color-orange-50: #EAF8F0; --color-orange-100: #D9F5E7; --color-orange-200: #B5EACB; --color-orange-500: #3DBE74;
+  --color-orange-50: #EAF8F0; --color-orange-100: #FDEBA8; --color-orange-200: #FDEBA8; --color-orange-500: #F5CA46;
   --color-orange-600: #2FA062; --color-orange-700: #23804E;
-  --color-lime-50: #EAF8F0; --color-lime-500: #3DBE74; --color-lime-600: #2FA062; --color-lime-700: #23804E;
+  --color-lime-50: #EAF8F0; --color-lime-500: #F5CA46; --color-lime-600: #2FA062; --color-lime-700: #23804E;
 
   /* status: unchanged hues */
-  --color-emerald-50: #eaf5ec; --color-emerald-100: #eaf5ec; --color-emerald-200: #cde6d3; --color-emerald-500: #26834a;
-  --color-emerald-600: #21683b; --color-emerald-700: #21683b; --color-emerald-800: #1b5a33; --color-emerald-900: #1a3d29;
-  --color-green-50: #eaf5ec; --color-green-100: #eaf5ec; --color-green-500: #26834a; --color-green-600: #21683b; --color-green-700: #21683b;
-  --color-amber-50: #fff4cf; --color-amber-100: #fff4cf; --color-amber-200: #ffe58a; --color-amber-500: #ffca2c;
-  --color-amber-600: #795900; --color-amber-700: #795900; --color-amber-800: #6b4f00; --color-amber-900: #5c4300;
-  --color-red-50: #fdecef; --color-red-100: #fdecef; --color-red-200: #f0c3c9; --color-red-500: #d63a4a;
-  --color-red-600: #b42332; --color-red-700: #b42332; --color-red-800: #8f1c29;
-  --color-sky-50: #edf3fd; --color-sky-100: #edf3fd; --color-sky-200: #cbdaf3; --color-sky-700: #285fba; --color-sky-800: #285fba; --color-sky-900: #1f4f9e;
+  --color-emerald-50: #EAF5EC; --color-emerald-100: #EAF5EC; --color-emerald-200: #CDE6D3; --color-emerald-500: #26834A;
+  --color-emerald-600: #21683B; --color-emerald-700: #21683B; --color-emerald-800: #1B5A33; --color-emerald-900: #1A3D29;
+  --color-green-50: #EAF5EC; --color-green-100: #EAF5EC; --color-green-500: #26834A; --color-green-600: #21683B; --color-green-700: #21683B;
+  --color-amber-50: #FFF4CF; --color-amber-100: #FFF4CF; --color-amber-200: #FFE58A; --color-amber-500: #FFCA2C;
+  --color-amber-600: #795900; --color-amber-700: #795900; --color-amber-800: #6B4F00; --color-amber-900: #5C4300;
+  --color-red-50: #FDECEF; --color-red-100: #FDECEF; --color-red-200: #F0C3C9; --color-red-500: #D63A4A;
+  --color-red-600: #B42332; --color-red-700: #B42332; --color-red-800: #8F1C29;
+  --color-sky-50: #EDF3FD; --color-sky-100: #EDF3FD; --color-sky-200: #CBDAF3; --color-sky-700: #285FBA; --color-sky-800: #285FBA; --color-sky-900: #1F4F9E;
 }

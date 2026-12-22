@@ -1,6 +1,7 @@
 "use client";
 // Vendor portal: create and manage Food Shorts (video up to 30 seconds). The vendor picks how
 // far the short reaches; customers inside that distance see it (enforced by the database).
+import { TwoTone } from "@/components/two-tone";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/error-message";
 import Image from "next/image";
@@ -57,7 +58,7 @@ export function VendorShortsManager({ vendor, products, shorts }: { vendor: Mana
 
   return <div className="space-y-6">
     <div className="sp-page-heading flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-      <div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-[.19em] text-[#155F65] sm:text-xs">SHORT VIDEOS</p><h1 className="mt-1.5 text-lg font-black leading-[1.15] tracking-[-.03em] sm:text-xl">Food Shorts</h1>
+      <div className="min-w-0"><p className="sp-eyebrow">SHORT VIDEOS</p><h1 className="sp-title"><TwoTone text="Food Shorts" /></h1>
         <p className="mt-2 max-w-3xl text-[13px] leading-6 text-stone-500">Post a video of up to {MAX_SHORT_SECONDS} seconds. You choose how far it reaches: only customers inside that distance from your shop can see it.</p></div>
     </div>
     {!hasPin && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Set your exact store pin in Store &amp; radius first. Customers see shorts by distance from your pin, so shorts without a pin reach nobody.</div>}
@@ -68,23 +69,23 @@ export function VendorShortsManager({ vendor, products, shorts }: { vendor: Mana
       {!info ? <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <input ref={fileInput} id="short-file" type="file" accept="video/mp4,video/quicktime,video/webm,video/*" className="sr-only" aria-label="Choose a video" onChange={(e) => void choose(e.target.files?.[0])} />
         <input id="short-camera" type="file" accept="video/*" capture="environment" className="sr-only" aria-label="Record a video" onChange={(e) => void choose(e.target.files?.[0])} />
-        <label htmlFor="short-file" className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-stone-300 p-4 transition hover:border-[#155F65] hover:bg-stone-50"><span className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Upload className="size-5" /></span><span><span className="block text-sm font-black">Choose a video</span><span className="block text-xs text-stone-500">MP4, MOV or WebM, up to {MAX_SHORT_SECONDS} seconds and 30 MB</span></span></label>
-        <label htmlFor="short-camera" className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-stone-300 p-4 transition hover:border-[#155F65] hover:bg-stone-50"><span className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Video className="size-5" /></span><span><span className="block text-sm font-black">Record now</span><span className="block text-xs text-stone-500">Opens your phone camera</span></span></label>
+        <label htmlFor="short-file" className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-stone-300 p-4 transition hover:border-[#202923] hover:bg-stone-50"><span className="grid size-11 place-items-center rounded-xl bg-[#FCF1C8] text-[#A33F27]"><Upload className="size-5" /></span><span><span className="block text-sm font-black">Choose a video</span><span className="block text-xs text-stone-500">MP4, MOV or WebM, up to {MAX_SHORT_SECONDS} seconds and 30 MB</span></span></label>
+        <label htmlFor="short-camera" className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-stone-300 p-4 transition hover:border-[#202923] hover:bg-stone-50"><span className="grid size-11 place-items-center rounded-xl bg-[#FCF1C8] text-[#A33F27]"><Video className="size-5" /></span><span><span className="block text-sm font-black">Record now</span><span className="block text-xs text-stone-500">Opens your phone camera</span></span></label>
         {checking && <p className="text-sm font-bold text-stone-500 sm:col-span-2" role="status">Checking your video…</p>}
       </div>
       : <div className="mt-4 grid gap-5 md:grid-cols-[200px_1fr]">
         <div><video src={previewUrl} controls playsInline muted className="aspect-[9/16] w-full rounded-2xl bg-black object-cover" aria-label="Preview of your video" /><p className="mt-2 text-xs font-bold text-stone-500">Length {formatDuration(info.durationS)} of {formatDuration(MAX_SHORT_SECONDS)}</p></div>
         <div className="space-y-4">
-          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Title</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder="Fresh croissants out of the oven" aria-label="Short title" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#155F65]" /></label>
-          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Caption (optional)</span><textarea value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={300} rows={2} aria-label="Short caption" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#155F65]" /></label>
-          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Shop link (optional)</span><input type="url" value={shopLink} onChange={(e) => setShopLink(e.target.value)} maxLength={2048} placeholder="https://your-shop-or-product-link" aria-label="Shop link" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#155F65]" /><span className="mt-1 block text-xs text-stone-500">Customers can open this link while watching your short.</span></label>
+          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Title</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder="Fresh croissants out of the oven" aria-label="Short title" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#202923]" /></label>
+          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Caption (optional)</span><textarea value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={300} rows={2} aria-label="Short caption" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#202923]" /></label>
+          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Shop link (optional)</span><input type="url" value={shopLink} onChange={(e) => setShopLink(e.target.value)} maxLength={2048} placeholder="https://your-shop-or-product-link" aria-label="Shop link" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#202923]" /><span className="mt-1 block text-xs text-stone-500">Customers can open this link while watching your short.</span></label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Reach</span>
-              <select value={reachKm} onChange={(e) => setReachKm(Number(e.target.value))} aria-label="Reach distance" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#155F65]">{REACH_OPTIONS_KM.map((km) => <option key={km} value={km}>{km} km from my shop{km === defaultReachKm(vendor.radiusKm) ? " (my delivery radius)" : ""}</option>)}</select></label>
+              <select value={reachKm} onChange={(e) => setReachKm(Number(e.target.value))} aria-label="Reach distance" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#202923]">{REACH_OPTIONS_KM.map((km) => <option key={km} value={km}>{km} km from my shop{km === defaultReachKm(vendor.radiusKm) ? " (my delivery radius)" : ""}</option>)}</select></label>
             <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Product (optional)</span>
-              <select value={productId} onChange={(e) => setProductId(e.target.value)} aria-label="Tag product" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#155F65]"><option value="">No product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+              <select value={productId} onChange={(e) => setProductId(e.target.value)} aria-label="Tag product" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#202923]"><option value="">No product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           </div>
-          <p className="flex items-center gap-1.5 text-xs font-bold text-stone-500"><MapPin className="size-3.5 text-[#155F65]" />Customers within {reachKm} km of your shop can see this short. Your delivery radius is {vendor.radiusKm} km.</p>
+          <p className="flex items-center gap-1.5 text-xs font-bold text-stone-500"><MapPin className="size-3.5 text-[#A33F27]" />Customers within {reachKm} km of your shop can see this short. Your delivery radius is {vendor.radiusKm} km.</p>
           {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
           <div className="flex flex-wrap gap-2"><Button onClick={() => void publish()} disabled={busy || !title.trim()} className="rounded-xl"><Clapperboard />{busy ? "Publishing…" : "Publish short"}</Button><Button variant="outline" onClick={reset} disabled={busy} className="rounded-xl">Choose another video</Button></div>
         </div>
@@ -109,7 +110,7 @@ export function VendorShortsManager({ vendor, products, shorts }: { vendor: Mana
           </div>
         </div>
       </article>)}</div>
-        : <div className="surface-card flex flex-col items-center rounded-[28px] border border-dashed p-10 text-center"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><Clapperboard className="size-7" /></div><h3 className="mt-4 font-black">No Food Shorts yet</h3><p className="mx-auto mt-2 max-w-lg text-center text-sm leading-6 text-stone-500">Show customers nearby what is fresh today. A 15 second clip of the kitchen or the counter works well.</p></div>}
+        : <div className="surface-card flex flex-col items-center rounded-[28px] border border-dashed p-10 text-center"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#FCF1C8] text-[#A33F27]"><Clapperboard className="size-7" /></div><h3 className="mt-4 font-black">No Food Shorts yet</h3><p className="mx-auto mt-2 max-w-lg text-center text-sm leading-6 text-stone-500">Show customers nearby what is fresh today. A 15 second clip of the kitchen or the counter works well.</p></div>}
     </section>
   </div>;
 }

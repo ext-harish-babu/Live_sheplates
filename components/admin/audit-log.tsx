@@ -1,3 +1,4 @@
+import { TwoTone } from "@/components/two-tone";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
 import {
@@ -188,8 +189,8 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
       <div className="sp-page-heading flex flex-col gap-3 sm:gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <p className="sr-only">AUDITABILITY</p>
-          <h1 className="text-[28px] font-bold leading-[1.15] tracking-[-.01em]">Platform activity trail</h1>
-          <p className="mt-1 max-w-3xl text-sm leading-5 text-[#55656A]">
+          <h1 className="sp-title"><TwoTone text="Platform activity trail" /></h1>
+          <p className="mt-1 max-w-3xl text-sm leading-5 text-[#565B50]">
             Who did what, and when. Vendor plans, verification, pricing, catalogue, schedule and team management actions are recorded.
           </p>
         </div>
@@ -209,7 +210,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
             aria-selected={kind === name}
             onClick={() => setKind(name)}
             className={`h-9 rounded-full px-4 text-xs font-semibold transition-colors ${
-              kind === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F] hover:bg-stone-100"
+              kind === name ? "bg-[#202923] text-white" : "bg-white text-[#33362F] hover:bg-stone-100"
             }`}
           >
             {name}
@@ -255,7 +256,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
             type="date"
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
-            className="mt-1 h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs outline-none focus:border-[#155F65]"
+            className="mt-1 h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs outline-none focus:border-[#202923]"
           />
         </div>
 
@@ -265,7 +266,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
-            className="mt-1 h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs outline-none focus:border-[#155F65]"
+            className="mt-1 h-9 w-full rounded-xl border border-stone-200 bg-white px-3 text-xs outline-none focus:border-[#202923]"
           />
         </div>
 
@@ -277,7 +278,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
               onChange={(e) => setAuditQuery(e.target.value)}
               placeholder="Vendor, actor, action..."
               aria-label="Search actor or action"
-              className="h-9 w-full rounded-xl border border-stone-200 bg-white pl-8 pr-3 text-xs outline-none focus:border-[#155F65]"
+              className="h-9 w-full rounded-xl border border-stone-200 bg-white pl-8 pr-3 text-xs outline-none focus:border-[#202923]"
             />
             <Search className="absolute left-2.5 top-2.5 size-3.5 text-stone-400" />
           </div>
@@ -291,7 +292,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
             variant="ghost"
             size="sm"
             onClick={resetFilters}
-            className="h-7 text-xs font-semibold text-[#155F65] hover:text-[#0F4A4F]"
+            className="h-7 text-xs font-semibold text-[#A33F27] hover:text-[#8F3520]"
           >
             <RotateCcw className="mr-1 size-3.5" />Reset Filters
           </Button>
@@ -348,7 +349,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
-                          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#C5E3E4] text-[11px] font-bold text-[#155F65]">
+                          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#EBD596] text-[11px] font-bold text-[#A33F27]">
                             {actorName.slice(0, 1).toUpperCase()}
                           </span>
                           <div className="min-w-0">
@@ -390,14 +391,14 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-sm text-[#2F3C3F] max-w-[280px]">
+                      <TableCell className="text-sm text-[#33362F] max-w-[280px]">
                         <div className="truncate" title={item.detail}>{item.detail}</div>
                       </TableCell>
                     </TableRow>
 
                     {/* Expandable Details Container */}
                     {isExpanded && (
-                      <TableRow className="bg-[#F8FAF9] hover:bg-[#F8FAF9]">
+                      <TableRow className="bg-[#FCF8F0] hover:bg-[#FCF8F0]">
                         <TableCell colSpan={7} className="p-4 sm:p-6 border-b border-stone-200">
                           <div className="space-y-4">
                             {/* General Information Grid */}
@@ -529,7 +530,7 @@ export function AuditLog({ items, vendors = [] }: { items: TrailEvent[]; vendors
         </div>
       ) : (
         <div className="surface-card sp-empty-state rounded-[28px] border border-dashed p-10 text-center">
-          <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]">
+          <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-[#FCF1C8] text-[#A33F27]">
             <Activity className="size-7" />
           </div>
           <h3 className="mt-4 font-black">{hasActiveFilters ? "No matching audit events" : "No audit events"}</h3>
