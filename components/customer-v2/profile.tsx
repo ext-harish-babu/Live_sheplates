@@ -20,7 +20,8 @@ import { filterStoreProducts, getAvailableStoreMenuFilters } from "@/lib/store-m
 import { plansOffered } from "@/lib/weekly-menu";
 import type { SocialApi } from "@/lib/social";
 import { Avatar, EmptyState, PhotoTile, SegTabs, ShopStatusBoard, Stars, money, priceOf, shortArea, useTicker, vendorPhoto, vendorRating } from "./kit";
-import { vendorDistanceKm } from "./discover";
+import { LazyMap, vendorDistanceKm } from "./discover";
+import { DesignIcon } from "./design-icon";
 import type { FoodShort } from "@/lib/food-shorts";
 import { ShortThumb } from "./shorts";
 import { DiscoverCard, FollowListDialog, FollowRequestsPanel } from "./people";
@@ -61,13 +62,14 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
   const myReviews = state.reviews.filter((r) => r.customerEmail === session.email);
   const links: [string, React.ComponentType<{ className?: string }>][] = [["Wishlist", Heart], ["Profile & food", UserRound], ["Orders", Package], ["My schedule", CalendarDays], ["Food Drops", Zap], ["My quotations", ClipboardCheck], ["Ticket centre", TicketCheck]];
   const active = statuses.mine.length;
-  return <div className="mx-auto max-w-3xl space-y-5">
-    <section className="k-prof">
-      <div className="k-prof-head"><Avatar name={session.name} size={96} ring />
-        <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="text-sm text-[#55656A]">@{social.profile.handle} · {session.email}</div>
+  return <div className="pf mx-auto max-w-3xl space-y-5">
+    <section className="k-prof pf-hero">
+      <div className="pf-banner" aria-hidden="true"><img src="/design/profile/banner.webp" alt="" /></div>
+      <div className="k-prof-head pf-head"><span className="pf-av"><Avatar name={session.name} size={96} ring /></span>
+        <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="pf-contact text-sm text-[#55656A]"><span>@{social.profile.handle} · {session.email}</span>{customer?.phone ? <span>{customer.phone.startsWith("+") ? customer.phone : `+91 ${customer.phone}`}</span> : null}</div>
           <div className="mt-1 text-xs font-bold text-stone-500">{shortArea(customer?.address)}</div></div></div>
-      <p className="mt-3 text-sm leading-6 text-stone-600">{social.profile.bio || "Add a bio so neighbours know what you love to eat."}</p>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="profile-stats">
+      <div className="pf-about"><h2>About</h2><p className="mt-3 text-sm leading-6 text-stone-600">{social.profile.bio || "Add a bio so neighbours know what you love to eat."}</p></div>
+      <div className="pf-stats mt-4 grid gap-3 sm:grid-cols-2" data-testid="profile-stats">
         <section className="rounded-2xl bg-stone-50 p-3" aria-label="People followers and following"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">People</h2><div className="mt-1 grid grid-cols-3 gap-1 text-center">
           <button type="button" onClick={() => setList("followers")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People followers ${people.followCounts.followers}`}><div className="text-lg font-black">{people.followCounts.followers}</div><div className="text-[11px] font-bold text-stone-500">Followers</div></button>
           <button type="button" onClick={() => setList("following")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People following ${people.followCounts.following}`}><div className="text-lg font-black">{people.followCounts.following}</div><div className="text-[11px] font-bold text-stone-500">Following</div></button>
@@ -75,8 +77,9 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
         </div></section>
         <section className="rounded-2xl bg-stone-50 p-3" aria-label="Vendors you follow"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Vendors</h2><button type="button" onClick={() => setVendorListOpen(true)} className="mt-1 w-full rounded-xl py-1 text-center transition hover:bg-white" aria-label={`Vendors following ${social.followed.length}`}><div className="text-lg font-black">{social.followed.length}</div><div className="text-[11px] font-bold text-stone-500">Vendors I follow</div></button></section>
       </div>
-      <button type="button" onClick={() => setEditing(true)} className="mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[#155F65] hover:text-[#155F65]">Edit Profile</button>
+      <button type="button" onClick={() => setEditing(true)} className="pf-edit mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[#155F65] hover:text-[#155F65]">Edit Profile</button>
     </section>
+    <div className="pf-prefhead"><p>Preferences</p><h2>Account &amp; Privacy</h2><span>Manage how people can connect with and discover you.</span></div>
     <section className="k-rowcard" aria-label="Account privacy">
       <div className="min-w-0"><h2 className="text-sm font-black">{people.privateAccount ? "Private account" : "Public account"}</h2><p className="mt-1 text-xs leading-5 text-stone-500">{people.privateAccount ? "People must request to follow you. You approve each request." : "Other customers can follow you without approval."}</p></div>
       <button type="button" role="switch" aria-label="Private account" aria-checked={people.privateAccount} disabled={privacyBusy} onClick={() => void setAccountPrivacy(!people.privateAccount)} className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-60 ${people.privateAccount ? "bg-[#155F65]" : "bg-stone-300"}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${people.privateAccount ? "left-[22px]" : "left-0.5"}`} /></button>
@@ -88,7 +91,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
     </section>
     <DiscoverCard people={people} onSetLocation={onSetLocation} />
     {myReviews.length > 0 && <section className="space-y-2" aria-label="My reviews"><h2 className="px-1 text-xs font-black uppercase tracking-[.14em] text-stone-400">My reviews</h2>{myReviews.map((r) => { const product = state.products.find((p) => p.id === r.productId); return <div key={r.id} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-stone-200/70"><div className="flex items-center justify-between gap-2"><b className="truncate">{product?.name || "Product"}</b><Stars value={r.rating} /></div><p className="mt-1 text-sm text-stone-600">{r.comment || "No written feedback."}</p></div>; })}</section>}
-    <section className="k-rows" aria-label="Account">
+    <section className="k-rows pf-links" aria-label="Account">
       {links.map(([label, Icon]) => <button key={label} type="button" onClick={() => onNavigate(label)} className="k-row"><Icon className="size-5" /><span className="grow">{label}</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>)}
       <button type="button" onClick={() => onNavigate("Cart")} className="k-row"><ShoppingCart className="size-5" /><span className="grow">Cart</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>
       <button type="button" onClick={onReplayTour} className="k-row"><HelpCircle className="size-5" /><span className="grow">Help · Product tour</span><ChevronRight className="size-5 text-[#5F6F74]" /></button>
@@ -103,40 +106,30 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
 
 /* ---------- Public vendor profile ---------- */
 
-const VENDOR_TABS = ["Menu", "Weekly menu", "New Products", "Schedule", "Food Drops", "About", "Shorts", "Reviews"] as const;
+const VENDOR_TABS = ["Menu", "New Products", "Food Drops", "About", "Shorts", "Reviews", "Weekly menu", "Schedule"] as const;
 type VendorTabKey = (typeof VENDOR_TABS)[number];
 
 function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, isNew, planLabel = "Schedule" }: { product: Product; state: V3State; customerEmail: string; onAdd?: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
   const isWishlisted = state.wishlist.some((item) => item.customerEmail === customerEmail && item.productId === product.id);
   const [descExpanded, setDescExpanded] = useState(false);
   const hasDesc = Boolean(product.description?.trim());
-  return <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-3xl bg-[#EEF2F2] p-3.5">
-    <PhotoTile imageUrl={product.imageUrl} category={product.category} className="size-16 shrink-0 rounded-2xl" emojiSize={28}>{isNew && <span className="absolute left-0 top-0 rounded-br-lg bg-[#155F65] px-1.5 py-0.5 text-[8px] font-black uppercase text-white">New</span>}</PhotoTile>
-    <div className="min-w-0 flex-1">
-      <div className="text-[16px] font-semibold leading-snug break-words [overflow-wrap:anywhere]"><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</div>
-      {hasDesc && (
-        <div className="mt-1 text-xs text-stone-600">
-          <p className={descExpanded ? "whitespace-pre-wrap break-words" : "line-clamp-2 break-words"}>{product.description!.trim()}</p>
-          {product.description!.trim().length > 70 && (
-            <button
-              type="button"
-              onClick={() => setDescExpanded(!descExpanded)}
-              className="mt-0.5 text-[11px] font-bold text-[#155F65] hover:underline"
-            >
-              {descExpanded ? "less" : "more"}
-            </button>
-          )}
-        </div>
-      )}
-      <div className="text-xs text-[#55656A] mt-0.5">{product.baseUnit}{product.calories > 0 ? ` · ${product.calories} kcal` : ""}</div>
-      {product.dietaryTags[0] && <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#eaf5ec] px-3 py-1 text-xs font-semibold text-[#21683b]"><span className="size-2 rounded-full bg-[#26834a]" />{product.dietaryTags[0]}</span>}
+  return <article className="sv-card">
+    <div className="sv-img">
+      <PhotoTile imageUrl={product.imageUrl} category={product.category} className="h-full w-full" emojiSize={36}>{isNew && <span className="sv-new">New</span>}</PhotoTile>
+      <button type="button" onClick={() => onToggleWishlist(product)} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"} className={`sv-heart${isWishlisted ? " on" : ""}`}><Heart className="size-5" /></button>
     </div>
-    <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
-      <b className="text-xl tabular-nums">{money(priceOf(product, state))}</b>
-      <div className="flex items-center gap-1.5"><button type="button" onClick={() => onPlan(product)} className="h-9 rounded-full bg-[#155F65] px-5 text-sm font-bold text-white">{planLabel}</button>
-        <button type="button" onClick={() => onToggleWishlist(product)} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"} className={`grid size-9 place-items-center rounded-full bg-white transition ${isWishlisted ? "text-[#155F65]" : "text-[#5F6F74]"}`}><Heart className={`size-[18px] ${isWishlisted ? "fill-current" : ""}`} /></button></div>
+    <div className="sv-body">
+      <div className="sv-name"><h4><span>{product.name}</span><FoodTypeMark type={product.foodType} hideLabel /></h4></div>
+      <p className="sv-unit">{product.baseUnit}{product.calories > 0 ? ` · ${product.calories} kcal` : ""}</p>
+      {hasDesc && <div className="sv-desc">
+        <p className={descExpanded ? "whitespace-pre-wrap break-words" : "line-clamp-2 break-words"}>{product.description!.trim()}</p>
+        {product.description!.trim().length > 70 && <button type="button" onClick={() => setDescExpanded(!descExpanded)}>{descExpanded ? "less" : "more"}</button>}
+      </div>}
+      {product.dietaryTags[0] && <span className="sv-tag">{product.dietaryTags[0]}</span>}
+      <p className="sv-price">{money(priceOf(product, state))}</p>
+      <button type="button" onClick={() => onPlan(product)} className="sv-btn"><CalendarDays className="size-4" />{planLabel}</button>
     </div>
-  </div>;
+  </article>;
 }
 
 function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; product?: Product; vendor: V3State["vendors"][number]; onPreorder: (d: FoodDrop) => void }) {
@@ -251,52 +244,49 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   const productIds = new Set(products.map((p) => p.id)); const reviews = state.reviews.filter((r) => productIds.has(r.productId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor); const following = social.followed.includes(vendor.id);
   const photo = vendorPhoto(state, vendor);
-  return <Dialog open onOpenChange={(v) => !v && onClose()}><DialogContent className="max-h-[94vh] gap-0 overflow-y-auto overflow-x-hidden rounded-[28px] p-0 sm:max-w-5xl [&>*]:min-w-0">
+  return <Dialog open onOpenChange={(v) => !v && onClose()}><DialogContent className="st-page max-h-[94vh] gap-0 overflow-y-auto overflow-x-hidden rounded-[28px] p-0 sm:max-w-5xl [&>*]:min-w-0">
     <DialogHeader className="sr-only"><DialogDescription>{vendor.businessName} — public vendor profile</DialogDescription></DialogHeader>
-    <div className="relative h-40 sm:h-52">
-      <PhotoTile imageUrl={vendor.bannerUrl} category={vendor.category} className="h-full w-full" emojiSize={90} />
-    </div>
-    <div className="px-5 pb-5"><div className="-mt-10 flex items-end justify-between gap-3">
-      <div className="relative group">
-        <PhotoTile imageUrl={vendor.logoUrl || photo} category={vendor.category} initial={vendor.businessName?.[0]} className="size-20 shrink-0 rounded-2xl border-4 border-white shadow-lg bg-[#EAF4F2]" emojiSize={34} />
-        <button
-          type="button"
-          onClick={() => setQrOpen(true)}
-          title="Kitchen QR code"
-          aria-label="Scan kitchen QR code"
-          data-testid="kitchen-profile-qr-button"
-          className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow hover:bg-[#0F4A4F] transition cursor-pointer"
-        >
-          <QrCode className="size-3.5" />
-        </button>
+    <div className="st-banner"><PhotoTile imageUrl={vendor.bannerUrl} category={vendor.category} className="h-full w-full" emojiSize={90} /></div>
+    <div className="st-band"><div className="st-band-in">
+      <div className="st-logo">
+        <PhotoTile imageUrl={vendor.logoUrl || photo} category={vendor.category} initial={vendor.businessName?.[0]} className="h-full w-full" emojiSize={64} />
+        <button type="button" onClick={() => setQrOpen(true)} title="Kitchen QR code" aria-label="Scan kitchen QR code" data-testid="kitchen-profile-qr-button" className="st-qr"><QrCode className="size-4" /></button>
       </div>
-    </div>
-      <div className="mt-3 flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><DialogTitle asChild><h2 className="flex items-center gap-1.5 text-xl font-black leading-tight tracking-[-.02em]">{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-5 text-sky-500" aria-label="Verified" />}</h2></DialogTitle>
-        <div className="mt-0.5 text-sm font-bold text-stone-500">{vendor.category} · {shortArea(vendor.address)}{distance !== null ? ` · ${distance.toFixed(1)} km` : ""}</div>
-        <div className="mt-1 flex items-center gap-1.5 text-sm font-black">{rating ? <><Stars value={rating.average} /><span>{rating.average.toFixed(1)}</span><span className="font-bold text-stone-400">({rating.count} reviews)</span></> : <span className="text-stone-400">No reviews yet</span>}</div></div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
-          <ShopStatusBoard vendorId={vendor.id} openToday={vendor.openToday} deliverySlots={state.deliverySlots || []} />
-          <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#155F65] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
-        </div></div>
-      <div className="mt-3 flex flex-wrap gap-2">{vendor.verification === "Verified" && <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">FSSAI Verified</span>}{vendor.category === "Home food" && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-black text-amber-700">Home Food</span>}{isFoodBrandVendor(vendor.category) && <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-black text-[#155F65]">Food Brands · Chennai{vendor.fixedDeliveryCharge != null ? ` (₹${vendor.fixedDeliveryCharge} Fixed Delivery)` : ""}</span>}{vendor.delivery && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Delivery</span>}{vendor.pickup && !isFoodBrandVendor(vendor.category) && !isFoodBrandVendor(vendor.vendorType) && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Pickup</span>}<span className={`rounded-full px-3 py-1 text-xs font-black ${vendor.openToday ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{vendor.openToday ? "Open now" : "Closed today"}</span></div>
-      {vendor.bio && <p className="mt-2.5 text-sm leading-relaxed text-stone-600">{vendor.bio}</p>}
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl bg-[#F4F9F8] px-4 py-2.5 text-xs text-stone-700">
-        <span className="font-bold text-[#155F65]">{vendor.ownerRole || "Proprietor"}: <span className="font-black text-[#202827]">{vendor.ownerName}</span></span>
-        {vendor.fssaiNumber && <span className="text-stone-500">FSSAI Lic: <span className="font-semibold text-stone-700">{vendor.fssaiNumber}</span></span>}
-        {vendor.phone && <span className="text-stone-500">Phone: <span className="font-semibold text-stone-700">{vendor.phone}</span></span>}
-        <span className="text-stone-500">{isFoodBrandVendor(vendor.category) ? "Service Area:" : "Radius:"} <span className="font-semibold text-stone-700">{isFoodBrandVendor(vendor.category) ? "Chennai-wide" : `${vendor.radiusKm} km`}</span></span>
-        {isFoodBrandVendor(vendor.category) && vendor.fixedDeliveryCharge != null && (
-          <span className="text-stone-500">Fixed Delivery: <span className="font-semibold text-[#155F65]">₹{Number(vendor.fixedDeliveryCharge).toFixed(2)}</span></span>
-        )}
+      <div className="st-info">
+        <DialogTitle asChild><h2 className="st-name">{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="st-tick" aria-label="Verified" />}</h2></DialogTitle>
+        <p className="st-meta"><span>{vendor.category}</span>{isFoodBrandVendor(vendor.category) ? <span>Chennai-wide{vendor.fixedDeliveryCharge != null ? ` · ₹${Number(vendor.fixedDeliveryCharge).toFixed(2)} Fixed Delivery` : ""}</span> : distance !== null && <span><DesignIcon name="delivery-location" className="st-ico" />{distance.toFixed(1)} km away</span>}{rating ? <span><b className="st-star" aria-hidden="true">★</b><b>{rating.average.toFixed(1)}</b><i>({rating.count})</i></span> : <span className="st-quiet">No reviews yet</span>}</p>
+        <div className="st-chips">
+          {vendor.verification === "Verified" && <span className="st-chip st-chip-g"><DesignIcon name="fssi-verified" className="st-ico" />FSSAI Verified</span>}
+          {isFoodBrandVendor(vendor.category) && <span className="st-chip st-chip-p">Food Brands · Chennai{vendor.fixedDeliveryCharge != null ? ` (₹${vendor.fixedDeliveryCharge} Fixed Delivery)` : ""}</span>}
+          {(vendor.delivery || (!isFoodBrandVendor(vendor.category) && !isFoodBrandVendor(vendor.vendorType) && vendor.pickup)) && (
+            <span className="st-chip st-chip-p">
+              <DesignIcon name="delivery" className="st-ico" />
+              {vendor.delivery && !isFoodBrandVendor(vendor.category) && !isFoodBrandVendor(vendor.vendorType) && vendor.pickup
+                ? "Delivery & pickup"
+                : !isFoodBrandVendor(vendor.category) && !isFoodBrandVendor(vendor.vendorType) && vendor.pickup
+                  ? "Pickup"
+                  : "Delivery"}
+            </span>
+          )}
+          <span className="st-chip">{vendor.openToday ? "Open Now" : "Closed Today"}</span>
+          <span className="st-chip">{vendor.ownerRole || "Proprietor"}: {vendor.ownerName || "Verified Vendor"}</span>
+        </div>
       </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <ShopStatusBoard vendorId={vendor.id} openToday={vendor.openToday} deliverySlots={state.deliverySlots || []} />
+        <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`st-follow ${following ? "on" : ""} h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#155F65] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
+      </div>
+    </div></div>
+    <div className="st-wrap">
+      {vendor.bio && tab !== "About" && <p className="st-bio">{vendor.bio}</p>}
       {!vendor.openToday && (
-        <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+        <div className="mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
           This shop is currently closed for same-day orders. You can still schedule orders for tomorrow or eligible future dates.
         </div>
       )}
-      <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"><div className="min-w-0">
-        <SegTabs tabs={VENDOR_TABS.filter((t) => (t !== "Shorts" || shorts.length > 0) && (t !== "Weekly menu" || plansOffered(state.weeklyMenus || [], vendor.id).length > 0)) as readonly VendorTabKey[]} value={tab} onChange={setTab} className="mt-4" />
-        <div className="mt-4 space-y-2.5">
+      <div className="st-main"><div className="min-w-0">
+        <SegTabs tabs={VENDOR_TABS.filter((t) => (t !== "Shorts" || shorts.length > 0) && (t !== "Weekly menu" || plansOffered(state.weeklyMenus || [], vendor.id).length > 0)) as readonly VendorTabKey[]} value={tab} onChange={setTab} className="st-tabs" />
+        <div className="st-content">
           {tab === "Menu" && (products.length ? <div className="space-y-3">
             <StoreMenuFilterBar
               mealCategories={availableFilters.mealCategories}
@@ -311,7 +301,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
               {hasActiveMenuFilter && <button type="button" onClick={resetMenuFilters} className="text-xs font-bold text-[#155F65] hover:underline">Reset filters</button>}
             </div>
             {filteredProducts.length ? (
-              <div className="space-y-2.5">
+              <div className="sv-grid">
                 {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
               </div>
             ) : (
@@ -323,7 +313,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             )}
           </div> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
           {tab === "Weekly menu" && <WeeklyMenuTab vendor={vendor} state={state} tomorrow={tomorrow} onPlan={handlePlan} />}
-          {tab === "New Products" && (products.length ? products.slice(0, 4).map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} isNew />) : <EmptyState emoji="✨" title="No new products" body="Newly added items appear here first." />)}
+          {tab === "New Products" && (products.length ? <div className="sv-grid">{products.slice(0, 10).map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} isNew />)}</div> : <EmptyState emoji="✨" title="No new products" body="Newly added items appear here first." />)}
           {tab === "Schedule" && (products.length ? <div className="space-y-3">
             <p className="text-xs font-bold text-stone-500">Pick any item and set how often you want it — daily, weekly or on custom days.</p>
             <StoreMenuFilterBar
@@ -335,7 +325,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
               onSelectPref={selectPrefFilter}
             />
             {filteredProducts.length ? (
-              <div className="space-y-2.5">
+              <div className="sv-grid">
                 {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
               </div>
             ) : (
@@ -347,30 +337,21 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           </div> : <EmptyState emoji="🔁" title="No scheduled items" body="Items you can schedule appear here." />)}
           {tab === "Food Drops" && (drops.length ? drops.map((d) => <VendorDropRow key={d.id} drop={d} product={products.find((p) => p.id === d.productId)} vendor={vendor} onPreorder={handlePreorderDrop} />) : <EmptyState emoji="⚡" title="No discounted offers" body="Follow this vendor to see their discounted Food Drop offers here." />)}
           {tab === "About" && (
-            <div className="space-y-4 rounded-3xl border border-stone-200/70 bg-[#FBFDFD] p-5 sm:p-6 text-sm">
-              <h3 className="text-base font-black text-[#202827]">About {vendor.businessName}</h3>
-              {vendor.bio ? <p className="leading-relaxed text-stone-600">{vendor.bio}</p> : <p className="text-xs italic text-stone-400">No kitchen description added yet.</p>}
-              <div className="grid gap-3 sm:grid-cols-2 pt-2">
-                <div className="rounded-2xl border border-stone-200/70 bg-white p-3.5"><div className="text-[11px] font-black uppercase tracking-wider text-[#155F65]">Designated Representative</div><div className="mt-1 font-bold text-stone-800">{vendor.ownerName}</div><div className="text-xs text-stone-500">{vendor.ownerRole || "Proprietor"}</div></div>
-                <div className="rounded-2xl border border-stone-200/70 bg-white p-3.5"><div className="text-[11px] font-black uppercase tracking-wider text-[#155F65]">Food Safety &amp; Compliance</div><div className="mt-1 font-bold text-stone-800">{vendor.fssaiNumber ? `FSSAI: ${vendor.fssaiNumber}` : "Licence pending"}</div><div className="text-xs text-stone-500">Status: <span className="font-bold text-emerald-700">{vendor.verification}</span>{vendor.expiryDate ? ` · Exp: ${vendor.expiryDate}` : ""}</div></div>
-                <div className="rounded-2xl border border-stone-200/70 bg-white p-3.5"><div className="text-[11px] font-black uppercase tracking-wider text-[#155F65]">Kitchen Address &amp; Reach</div><div className="mt-1 font-medium text-stone-800">{vendor.address}</div><div className="mt-1 text-xs text-stone-500">Service radius: {vendor.radiusKm} km · {vendor.openToday ? "Open Today" : "Closed Today"}</div></div>
-                <div className="rounded-2xl border border-stone-200/70 bg-white p-3.5">
-                  <div className="text-[11px] font-black uppercase tracking-wider text-[#155F65]">Contact &amp; Fulfilment</div>
-                  {vendor.phone && !vendor.phone.includes("@") ? (
-                    <>
-                      <div className="mt-1 font-bold text-stone-800">{vendor.phone}</div>
-                      <div className="mt-1 text-xs text-stone-500">{[vendor.delivery && "Delivery", vendor.pickup && "Pickup"].filter(Boolean).join(" · ") || "Standard service"}</div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="mt-1 font-bold text-stone-800">{[vendor.delivery && "Delivery", vendor.pickup && "Pickup"].filter(Boolean).join(" · ") || "Standard service"}</div>
-                      <div className="mt-1 text-xs text-stone-500">Fulfilment available</div>
-                    </>
-                  )}
-                </div>
+            <div className="st-about text-sm">
+              <section className="st-about-bio"><h3>Bio</h3>{vendor.bio ? <p>{vendor.bio}</p> : <p className="st-quiet">No kitchen description added yet.</p>}</section>
+              <div className="st-about-cols">
+                <section><h3>Designated Representative</h3><dl><dt>{vendor.ownerRole || "Proprietor"} Name</dt><dd>{vendor.ownerName}</dd></dl>{vendor.verification === "Verified" && <span className="st-chip st-chip-g">Verified vendor</span>}</section>
+                <section><h3>Food Safety &amp; Compliance</h3><dl><dt>Status</dt><dd>{vendor.fssaiNumber ? `FSSAI: ${vendor.fssaiNumber}` : "Licence pending"}</dd></dl>{vendor.verification === "Verified" && <span className="st-chip st-chip-g">FSSAI Verified</span>}</section>
+                <section><h3>Kitchen Address &amp; Contact</h3><dl><dt>Address</dt><dd>{vendor.address}</dd>{vendor.phone && !vendor.phone.includes("@") && <><dt>Contact</dt><dd>{vendor.phone}</dd></>}</dl></section>
+              </div>
+              <div className="st-about-reach">
+                <section><h3>Reach</h3>{vendor.latitude != null && vendor.longitude != null && profile.latitude != null && profile.longitude != null
+                  ? <div className="st-map"><LazyMap customerLat={profile.latitude} customerLng={profile.longitude} vendors={[{ id: vendor.id, name: vendor.businessName, lat: vendor.latitude, lng: vendor.longitude, distanceKm: distance ?? 0, verified: vendor.verification === "Verified", emoji: "🍽️", photoUrl: vendorPhoto(state, vendor), kind: "vendor", shortCount: 0 }]} radiusKm={vendor.radiusKm || 5} onRadiusChange={() => {}} height={220} photoPins selectedId={vendor.id} onPinClick={() => {}} /></div>
+                  : <p className="st-quiet">The kitchen has not shared a map location yet.</p>}</section>
+                <section><h3>Service</h3><dl><dt>Service Radius</dt><dd>{vendor.radiusKm} km</dd><dt>Delivery Options</dt><dd>{[vendor.pickup && "Store pickup", vendor.delivery && "Vendor delivery"].filter(Boolean).join(", ") || "Standard service"}</dd><dt>Today</dt><dd>{vendor.openToday ? "Open Today" : "Closed Today"}</dd></dl></section>
               </div>
               {vendor.outlets && vendor.outlets.length > 0 && (
-                <div className="pt-3"><h4 className="font-black text-sm text-[#202827] mb-2">POS / Physical Outlets</h4><div className="space-y-2">{vendor.outlets.map((outlet) => <div key={outlet.id} className="rounded-2xl border border-stone-200/70 bg-white p-3 text-xs"><div className="font-bold text-stone-800">{outlet.name}</div><div className="text-stone-500">{outlet.address}</div>{outlet.certificateNumber && <div className="mt-1 text-stone-400">Licence: {outlet.certificateNumber}</div>}</div>)}</div></div>
+                <section className="st-about-out"><h3>POS / Physical Outlets</h3><div className="space-y-2">{vendor.outlets.map((outlet) => <div key={outlet.id} className="st-outlet"><b>{outlet.name}</b><span>{outlet.address}</span>{outlet.certificateNumber && <span>FSSAI: {outlet.certificateNumber}</span>}</div>)}</div></section>
               )}
             </div>
           )}
@@ -378,7 +359,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           {tab === "Reviews" && (reviews.length ? reviews.slice(0, 20).map((r) => { const product = state.products.find((p) => p.id === r.productId); const verified = !/^demo\d+@sheplates\.demo$/.test(r.customerEmail); return <div key={r.id} className="rounded-2xl border border-stone-200/70 bg-white p-3.5"><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2"><Avatar name={r.customerName} size={30} /><div><div className="text-sm font-black">{r.customerName}</div><div className="text-[11px] font-bold text-stone-400">{product?.name || "Product"} · {r.createdAt}</div></div></div><Stars value={r.rating} /></div>{verified && <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-700"><BadgeCheck className="size-3" />Verified Purchase</span>}<p className="mt-1.5 text-sm text-stone-600">{r.comment || "No written feedback."}</p></div>; }) : <EmptyState emoji="⭐" title="No reviews yet" body="Reviews appear after customers receive an order." />)}
         </div>
       </div>
-        <aside className="h-fit rounded-3xl bg-[#EEF2F2] p-5 lg:sticky lg:top-4" aria-label="Your cart"><h3 className="text-lg font-semibold">Your cart</h3>
+        <aside className="st-cart" aria-label="Your cart"><h3 className="text-lg font-semibold">Your cart</h3>
           {cartLines.length ? <div className="mt-3 space-y-2 text-sm">{cartLines.map((line) => <div key={line.id} className="flex justify-between gap-3"><span className="min-w-0 truncate">{line.quantity} × {line.name}</span><b className="tabular-nums">{money(line.total)}</b></div>)}</div> : <p className="mt-2 text-sm text-[#55656A]">Nothing yet. Add something from the menu.</p>}
           <div className="mt-3 flex items-start gap-2 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]"><span className="mt-0.5 shrink-0">ⓘ</span>One kitchen per order. Adding from another kitchen clears this cart.</div>
           <button type="button" disabled={!cartLines.length} onClick={handleViewCart} className="mt-3 h-12 w-full rounded-full bg-[#155F65] text-[15px] font-bold text-white disabled:opacity-50">View cart{cartLines.length ? ` · ${cartLines.reduce((sum, line) => sum + line.quantity, 0)} items · ${money(cartLines.reduce((sum, line) => sum + line.total, 0))}` : ""}</button></aside>

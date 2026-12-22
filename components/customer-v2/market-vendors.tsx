@@ -2,6 +2,7 @@
 // Vendor-first Marketplace: a category banner, sub-category chips taken from the SKU groups
 // vendors listed (Milk, Curd, Paneer ...), and one card per vendor who supplies what was picked.
 import type * as React from "react";
+import { Fragment } from "react";
 import { BadgeCheck, MapPin, Star, Truck, Store } from "@/components/icons";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
@@ -96,6 +97,7 @@ export function VendorResultCard({ state, result, onOpen }: { state: V3State; re
   </article>;
 }
 
-export function VendorResultList({ state, results, onOpen }: { state: V3State; results: VendorResult[]; onOpen: (vendorId: string) => void }): React.ReactNode {
+export function VendorResultList({ state, results, onOpen, renderRow }: { state: V3State; results: VendorResult[]; onOpen: (vendorId: string) => void; renderRow?: (result: VendorResult) => React.ReactNode }): React.ReactNode {
+  if (renderRow) return <div className="mk-vlist" data-testid="vendor-results">{results.map((result) => <Fragment key={result.vendor.id}>{renderRow(result)}</Fragment>)}</div>;
   return <div className="k-vlist" data-testid="vendor-results">{results.map((result) => <VendorResultCard key={result.vendor.id} state={state} result={result} onOpen={onOpen} />)}</div>;
 }

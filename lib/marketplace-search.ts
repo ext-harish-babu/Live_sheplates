@@ -2,7 +2,7 @@
 // Used by both the top search bar (dropdown) and the full results page (/ ?view=Search).
 
 import type { Product, Vendor } from "@/components/sheplates-v3";
-import { isCityWideBrandsVendor, isWithinChennaiServiceArea } from "@/lib/city-wide-brands";
+import { isCityWideBrandsVendor, isWithinChennaiServiceArea } from "./city-wide-brands.ts";
 
 export interface CustomerLocationProfile {
   latitude?: number;

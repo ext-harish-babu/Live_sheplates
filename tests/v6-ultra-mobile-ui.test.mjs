@@ -20,7 +20,7 @@ test('customer portal exposes the 2.0 navigation: top bar and menu row on the we
   assert.match(css, /\.k-pill, \.k-fab \{ display: none; \}/); // bottom pill is phones only
   assert.match(shell, /account-mobile/);
   assert.match(shell, /Open She Agent/);
-  assert.match(shell, /Terms and Conditions/);
+  assert.match(shell, /Terms (and|&amp;) Conditions/); // the design writes it with an ampersand
   assert.match(shell, /9600037836/);
 });
 

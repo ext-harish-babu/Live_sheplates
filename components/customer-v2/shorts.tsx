@@ -12,13 +12,14 @@ import { VIEW_RADIUS_OPTIONS_KM, formatDistanceKm, formatDuration } from "@/lib/
 import { Avatar, EmptyState, PhotoTile, categoryEmoji } from "./kit";
 
 export function ShortThumb({ short, onOpen, className = "" }: { short: FoodShort; onOpen: () => void; className?: string }) {
-  return <button type="button" onClick={onOpen} data-testid="short-thumb" aria-label={`Watch ${short.title} from ${short.vendorName}`} className={`group relative block aspect-[9/16] overflow-hidden rounded-[22px] bg-stone-900 text-left shadow-sm ring-1 ring-black/5 transition hover:shadow-lg ${className}`}>
+  return <button type="button" onClick={onOpen} data-testid="short-thumb" aria-label={`Watch ${short.title} from ${short.vendorName}`} className={`sh st-thumb group relative block aspect-[9/16] overflow-hidden bg-stone-900 text-left transition ${className}`}>
     <span className="absolute inset-0 block"><PhotoTile imageUrl={short.thumbUrl} category={short.vendorCategory} className="h-full w-full" emojiSize={56} /></span>
-    <span className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
-    {short.distanceKm != null && <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-1 text-[10px] font-black text-stone-800 shadow"><MapPin className="size-3 text-[#155F65]" />{formatDistanceKm(short.distanceKm)}</span>}
-    <span className="absolute right-2 top-2 rounded-full bg-black/55 px-2 py-1 text-[10px] font-black text-white">{formatDuration(short.durationS)}</span>
-    <span className="absolute bottom-[3.4rem] right-2.5 grid size-9 place-items-center rounded-full bg-white/90 text-[#155F65] shadow-lg transition group-hover:scale-110"><Play className="ml-0.5 size-4 fill-current" /></span>
-    <span className="absolute inset-x-2.5 bottom-2.5 text-white"><span className="line-clamp-2 text-[13px] font-black leading-tight drop-shadow">{short.title}</span><span className="mt-0.5 block truncate text-[11px] font-bold text-white/85">{short.vendorName}{short.sample ? " · Sample" : ""}</span></span>
+    <span className="st-thumb-shade" />
+    <img className="st-thumb-reel" src="/design/icons/play-shorts.svg" alt="" width={26} height={26} />
+    <span className="st-thumb-text">
+      <span className="st-thumb-row"><b>{short.vendorName}{short.sample ? " · Sample" : ""}</b>{short.distanceKm != null && <i>{formatDistanceKm(short.distanceKm)}</i>}</span>
+      <span className="st-thumb-title">{short.title}</span>
+    </span>
   </button>;
 }
 
