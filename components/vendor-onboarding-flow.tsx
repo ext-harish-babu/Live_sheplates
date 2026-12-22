@@ -24,11 +24,18 @@ import {
   VendorAgreementSection,
   type SavedAgreementRecord,
 } from "@/components/vendor-agreement-modal";
-import type { PlanCode } from "@/lib/plans";
+import {
+  BILLING_CYCLES,
+  getBillingCycleMeta,
+  normalizeBillingCycle,
+  type BillingCycle,
+  type PlanCode,
+} from "@/lib/plans";
 
 export function VendorPlanAndPaymentFlow({
   details,
   initialPlanCode,
+  initialBillingCycle,
   initialAgreement,
   documentsReady = true,
   onBackToDetails,
@@ -36,10 +43,15 @@ export function VendorPlanAndPaymentFlow({
 }: {
   details: VendorOnboardingDetails;
   initialPlanCode?: PlanCode | null;
+  initialBillingCycle?: BillingCycle | string | null;
   initialAgreement?: SavedAgreementRecord | null;
   documentsReady?: boolean;
   onBackToDetails: () => void;
-  onComplete: (result: { planCode: PlanCode; agreementRecordId?: string }) => Promise<void> | void;
+  onComplete: (result: {
+    planCode: PlanCode;
+    billingCycle: BillingCycle;
+    agreementRecordId?: string;
+  }) => Promise<void> | void;
 }) {
   const isFoodBrand = isFoodBrandVendor(details.vendorType) || isFoodBrandVendor(details.category);
   const [stage, setStage] = useState<"plan" | "agreement" | "submitted">(
@@ -48,6 +60,9 @@ export function VendorPlanAndPaymentFlow({
   const [plans, setPlans] = useState<PlanOffering[]>(() => getConfigurablePlans());
   const [selectedPlan, setSelectedPlan] = useState<PlanCode>(
     isFoodBrand ? "crown" : (initialPlanCode || "crave"),
+  );
+  const [selectedCycle, setSelectedCycle] = useState<BillingCycle>(() =>
+    normalizeBillingCycle(initialBillingCycle),
   );
   const [agreementRecord, setAgreementRecord] = useState<SavedAgreementRecord | null>(
     initialAgreement || null,
@@ -70,7 +85,8 @@ export function VendorPlanAndPaymentFlow({
       if (!res.ok) return;
       const json = (await res.json().catch(() => ({}))) as {
         plans?: PlanOffering[];
-        draft?: { selected_plan_code?: PlanCode };
+        draft?: { selected_plan_code?: PlanCode; billing_cycle?: string | null };
+        subscriptionSummary?: { billingCycle?: string | null } | null;
         activeAgreement?: SavedAgreementRecord | null;
       };
       if (json.plans?.length) setPlans(json.plans);
@@ -79,12 +95,15 @@ export function VendorPlanAndPaymentFlow({
       } else if (json.draft?.selected_plan_code) {
         setSelectedPlan(json.draft.selected_plan_code);
       }
+      const loadedCycle = json.draft?.billing_cycle || json.subscriptionSummary?.billingCycle;
+      if (loadedCycle) setSelectedCycle(normalizeBillingCycle(loadedCycle));
       if (json.activeAgreement) setAgreementRecord(json.activeAgreement);
     }).catch(() => null);
   }, [isFoodBrand]);
 
   const effectiveSelectedPlan: PlanCode = isFoodBrand ? "crown" : selectedPlan;
-  const billing = calculatePlanBilling(effectiveSelectedPlan);
+  const billing = calculatePlanBilling(effectiveSelectedPlan, undefined, selectedCycle, plans);
+  const cycleMeta = getBillingCycleMeta(selectedCycle);
 
   async function handleSelectPlan(code: PlanCode) {
     if (isFoodBrand && code !== "crown") {
@@ -106,7 +125,11 @@ export function VendorPlanAndPaymentFlow({
             "Content-Type": "application/json",
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({ action: "select_plan", planCode: targetPlan }),
+          body: JSON.stringify({
+            action: "select_plan",
+            planCode: targetPlan,
+            billingCycle: selectedCycle,
+          }),
         });
         const json = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) throw new Error(json.error || "Could not select plan.");
@@ -132,7 +155,11 @@ export function VendorPlanAndPaymentFlow({
     }
     setBusy(true);
     try {
-      await onComplete({ planCode: effectiveSelectedPlan, agreementRecordId: agreementRecord.id });
+      await onComplete({
+        planCode: effectiveSelectedPlan,
+        billingCycle: selectedCycle,
+        agreementRecordId: agreementRecord.id,
+      });
       setStage("submitted");
     } catch (err) {
       toast.error(errorMessage(err, "Could not submit application for verification."));
@@ -163,14 +190,40 @@ export function VendorPlanAndPaymentFlow({
 
       {stage === "plan" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-black text-[#1E1F1A]">Choose your subscription plan</h2>
-              <p className="text-xs text-stone-500">Nothing is charged yet. You will review the agreement first.</p>
+              <p className="text-xs text-stone-500">Select your preferred billing cycle and plan. Nothing is charged until verification.</p>
             </div>
             <Button type="button" variant="outline" onClick={onBackToDetails} className="rounded-xl">
               <ArrowLeft className="size-4 mr-1" /> Edit details
             </Button>
+          </div>
+          <div className="rounded-2xl border border-stone-200 bg-white p-3">
+            <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-stone-500">Billing Cycle</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {BILLING_CYCLES.map((cycle) => {
+                const active = selectedCycle === cycle.code;
+                return (
+                  <button
+                    key={cycle.code}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCycle(cycle.code);
+                      if (agreementRecord) setAgreementRecord(null);
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? "border-[#004D4D] bg-[#004D4D] text-white"
+                        : "border-stone-200 bg-stone-50 text-[#1E1F1A] hover:border-stone-300"
+                    }`}
+                  >
+                    <div className="text-xs font-black">{cycle.label}</div>
+                    <div className={`text-[10px] ${active ? "text-teal-100" : "text-stone-500"}`}>{cycle.durationLabel}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           {isFoodBrand && (
             <div className="rounded-2xl border border-[#EBD596] bg-[#FCF1C8]/70 px-4 py-3 text-xs font-semibold text-[#A33F27]">
@@ -180,6 +233,7 @@ export function VendorPlanAndPaymentFlow({
           <div className="grid gap-4 md:grid-cols-2">
             {plans.map((plan) => {
               const lockedOut = isFoodBrand && plan.code !== "crown";
+              const cycleBilling = calculatePlanBilling(plan.code, plan.gstPercent, selectedCycle, plans);
               return (
               <div
                 key={plan.code}
@@ -192,15 +246,27 @@ export function VendorPlanAndPaymentFlow({
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-lg font-black">{plan.name}</h3>
-                    {isFoodBrand && plan.code === "crown" && (
-                      <span className="rounded-full bg-[#202923] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">Default · Required</span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {cycleBilling.savingsInr > 0 && (
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-black text-emerald-800">
+                          Save ₹{cycleBilling.savingsInr.toFixed(0)} ({cycleBilling.savingsPercent}% vs monthly)
+                        </span>
+                      )}
+                      {isFoodBrand && plan.code === "crown" && (
+                        <span className="rounded-full bg-[#202923] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">Default · Required</span>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-3">
-                    <span className="text-2xl font-black">₹{plan.monthlyFeeInr}</span>
-                    <span className="text-xs text-stone-500"> / month + {plan.gstPercent}% GST (₹{plan.totalAmountInr} total)</span>
+                    <span className="text-2xl font-black">₹{cycleBilling.baseInr.toLocaleString("en-IN")}</span>
+                    <span className="text-xs text-stone-500"> / {cycleMeta.durationLabel} + {cycleBilling.gstPercent}% GST (₹{cycleBilling.totalInr.toFixed(2)} total)</span>
+                    {selectedCycle !== "monthly" && cycleBilling.savingsInr > 0 && (
+                      <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                        Equivalent to ₹{Math.round(cycleBilling.baseInr / cycleMeta.months).toLocaleString("en-IN")}/mo instead of ₹{cycleBilling.monthlyBaseInr.toLocaleString("en-IN")}/mo
+                      </p>
+                    )}
                   </div>
                   <ul className="mt-4 space-y-1.5 text-xs text-stone-600">
                     {plan.highlights.map((item) => (
@@ -217,7 +283,7 @@ export function VendorPlanAndPaymentFlow({
                   onClick={() => void handleSelectPlan(plan.code)}
                   className="mt-5 h-11 w-full rounded-xl bg-[#CC3A1E] font-black text-white disabled:bg-stone-300 disabled:text-stone-600"
                 >
-                  {lockedOut ? "Crown Plan Required" : `Select ${plan.name}`}
+                  {lockedOut ? "Crown Plan Required" : `Select ${plan.name} (${cycleMeta.label})`}
                   {!lockedOut && <ArrowRight className="size-4 ml-1" />}
                 </Button>
               </div>
@@ -231,15 +297,17 @@ export function VendorPlanAndPaymentFlow({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button type="button" variant="outline" onClick={() => setStage("plan")} className="rounded-xl">
-              <ArrowLeft className="size-4 mr-1" /> Change plan
+              <ArrowLeft className="size-4 mr-1" /> Change plan / cycle
             </Button>
             <div className="rounded-full bg-[#FCF1C8] px-3 py-1 text-xs font-bold text-[#A33F27]">
-              Selected plan: {billing.planName} (₹{billing.baseInr} + {billing.gstPercent}% GST = ₹{billing.totalInr.toFixed(2)}/mo · billed after verification)
+              Selected: {billing.planName} · {cycleMeta.label} (₹{billing.baseInr} + {billing.gstPercent}% GST = ₹{billing.totalInr.toFixed(2)} · billed after verification)
             </div>
           </div>
           <VendorAgreementSection
             details={details}
             planCode={effectiveSelectedPlan}
+            billingCycle={selectedCycle}
+            planPrices={plans}
             existingRecord={agreementRecord}
             onMissingDetails={onBackToDetails}
             onAgreed={(rec) => {

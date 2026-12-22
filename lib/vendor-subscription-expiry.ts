@@ -5,13 +5,16 @@ import {
   addBillingCycleMonth,
   computeRemainingSubscriptionDays,
   formatSubscriptionDateDisplay,
+  getBillingCycleMeta,
   getIstDateKeyFromValue as getIstDateKey,
   getPlanLimits,
   isPaidVendorPlan,
+  normalizeBillingCycle,
   normalizePlanCode,
 } from "./plans.ts";
+import { computePaymentLinkExpiry } from "./payment-link-expiry.ts";
 import { normalizeIndianMobile } from "./vendor-compliance.ts";
-import { calculatePlanBilling } from "./vendor-onboarding-config.ts";
+import { calculatePlanBilling, getGstRatePercent, type PlanPriceRowInput } from "./vendor-onboarding-config.ts";
 import { confirmVendorSubscriptionPayment } from "./vendor-subscription-server.ts";
 
 export const SUBSCRIPTION_REMINDER_DAYS_BEFORE = 3;
@@ -26,6 +29,7 @@ export {
 export function buildSubscriptionReminderCopy(input: {
   vendorName: string;
   planName: string;
+  billingCycleLabel?: string;
   expiryDateLabel: string;
   remainingDays: number;
   baseInr: number;
@@ -39,11 +43,12 @@ export function buildSubscriptionReminderCopy(input: {
       : input.remainingDays <= 0
         ? "today"
         : `in ${input.remainingDays} days`;
+  const cycleText = input.billingCycleLabel ? ` (${input.billingCycleLabel})` : "";
   const amountDisplay = `₹${input.totalInr.toFixed(2)} (₹${input.baseInr.toFixed(2)} + ${input.gstPercent}% GST)`;
   return {
     subject: "Upcoming Subscription Renewal – Sheplates",
     title: "Upcoming Subscription Renewal – Sheplates",
-    body: `Dear ${input.vendorName}, your Sheplates ${input.planName} subscription is due to expire on ${input.expiryDateLabel}, ${daysWord}. Renewal amount: ${amountDisplay}. Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services.`,
+    body: `Dear ${input.vendorName}, your Sheplates ${input.planName}${cycleText} subscription is due to expire on ${input.expiryDateLabel}, ${daysWord}. Renewal amount: ${amountDisplay}. You can keep the same cycle or choose another billing cycle (Monthly, Quarterly, Half-Yearly, Yearly) during renewal.`,
     amountDisplay,
   };
 }
@@ -164,6 +169,8 @@ export async function ensureVendorRenewalPaymentLink(
     ownerId: string;
     vendorName: string;
     planCode: string;
+    billingCycle?: string | null;
+    planPrices?: PlanPriceRowInput | PlanPriceRowInput[] | null;
     expiresAtIso?: string | null;
     startedAtIso?: string | null;
     customerEmail?: string;
@@ -178,7 +185,8 @@ export async function ensureVendorRenewalPaymentLink(
   testMode?: boolean;
 }> {
   const planCode = normalizePlanCode(input.planCode);
-  const billing = calculatePlanBilling(planCode);
+  const billingCycle = normalizeBillingCycle(input.billingCycle);
+  const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, input.planPrices);
   const now = new Date();
   const nowIso = now.toISOString();
 
@@ -189,7 +197,7 @@ export async function ensureVendorRenewalPaymentLink(
     }
   }
 
-  // Reuse an open unexpired renewal link for the exact same plan and amount
+  // Reuse an open unexpired renewal link for the exact same plan, billing cycle and amount
   const { data: openLinks } = await admin
     .from("vendor_subscription_payments")
     .select("*")
@@ -198,9 +206,11 @@ export async function ensureVendorRenewalPaymentLink(
     .eq("plan_code", planCode)
     .in("status", ["created", "pending"])
     .order("created_at", { ascending: false })
-    .limit(3);
+    .limit(5);
 
   const reusable = (openLinks || []).find((link) => {
+    const linkCycle = normalizeBillingCycle(link.billing_cycle ? String(link.billing_cycle) : null);
+    if (linkCycle !== billingCycle) return false;
     if (!link.payment_link_url || Number(link.amount_paise) !== billing.totalPaise) return false;
     if (link.expires_at && new Date(String(link.expires_at)).getTime() <= now.getTime()) return false;
     if (input.expiresAtIso && link.renewal_for_expires_at) {
@@ -227,13 +237,12 @@ export async function ensureVendorRenewalPaymentLink(
     .in("status", ["created", "pending"]);
 
   const paymentReference = `SHP-REN-${input.vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
-  const expiryMs = input.expiresAtIso ? new Date(input.expiresAtIso).getTime() : now.getTime();
-  const linkExpiresAt = new Date(Math.max(now.getTime() + 7 * 86_400_000, expiryMs + 7 * 86_400_000));
+  const linkExpiresAt = computePaymentLinkExpiry(now.getTime());
 
   const link = await createRazorpayPaymentLinkOnServer({
     amountPaise: billing.totalPaise,
     paymentReference,
-    description: `Sheplates ${billing.planName} Subscription Renewal (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
+    description: `Sheplates ${billing.planName} (${billing.billingCycleLabel}) Subscription Renewal (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
     customerName: input.customerName || input.vendorName || "Sheplates Vendor",
     customerEmail: input.customerEmail || "",
     customerPhone: normalizeIndianMobile(input.customerPhone || "") || "",
@@ -242,6 +251,7 @@ export async function ensureVendorRenewalPaymentLink(
       vendorId: input.vendorId,
       userId: input.ownerId,
       planCode,
+      billingCycle,
       paymentReference,
       changeType: "renewal",
       renewalForExpiresAt: input.expiresAtIso || "",
@@ -255,6 +265,7 @@ export async function ensureVendorRenewalPaymentLink(
       user_id: input.ownerId,
       plan_code: planCode,
       previous_plan_code: planCode,
+      billing_cycle: billingCycle,
       change_type: "renewal",
       razorpay_order_id: link.id,
       payment_link_id: link.id,
@@ -291,10 +302,16 @@ export type ReminderVendorRow = {
   id: string;
   owner_id: string | null;
   name: string;
+  billing_cycle?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
   subscription_started_at?: string | null;
   subscription_expires_at?: string | null;
   subscription_reminder_sent_for_expiry?: string | null;
-  vendor_plans?: { code?: string | null; name?: string | null } | Array<{ code?: string | null; name?: string | null }> | null;
+  vendor_plans?:
+    | PlanPriceRowInput
+    | PlanPriceRowInput[]
+    | null;
 };
 
 async function resolveVendorContact(admin: SupabaseClient, vendor: ReminderVendorRow) {
@@ -320,7 +337,9 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
   options: { now?: Date; flushOutbox?: boolean } = {},
 ): Promise<{ status: "sent" | "skipped_not_due" | "skipped_already_reminded" | "skipped_already_renewed" | "skipped_invalid"; reason?: string }> {
   const now = options.now || new Date();
-  if (!vendor.owner_id || !vendor.subscription_expires_at) {
+  const effectiveExpiryIso = vendor.period_end || vendor.subscription_expires_at || null;
+  const effectiveStartIso = vendor.period_start || vendor.subscription_started_at || null;
+  if (!vendor.owner_id || !effectiveExpiryIso) {
     return { status: "skipped_invalid", reason: "missing_owner_or_expiry" };
   }
 
@@ -331,9 +350,11 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
   }
 
   const planCode = normalizePlanCode(rawPlanCode);
+  const billingCycle = normalizeBillingCycle(vendor.billing_cycle);
+  const cycleMeta = getBillingCycleMeta(billingCycle);
   const limits = getPlanLimits(planCode);
-  const billing = calculatePlanBilling(planCode);
-  const expiryIso = String(vendor.subscription_expires_at);
+  const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, embeddedPlan || null);
+  const expiryIso = String(effectiveExpiryIso);
   const expiryDateKey = getIstDateKey(expiryIso);
   const remainingDays = computeRemainingSubscriptionDays(expiryIso, now);
 
@@ -359,7 +380,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
     return { status: "skipped_already_reminded" };
   }
 
-  const alreadyRenewed = await hasPaidRenewalForCycle(admin, vendor.id, expiryIso, vendor.subscription_started_at);
+  const alreadyRenewed = await hasPaidRenewalForCycle(admin, vendor.id, expiryIso, effectiveStartIso);
   if (alreadyRenewed) {
     return { status: "skipped_already_renewed" };
   }
@@ -370,8 +391,10 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
     ownerId: vendor.owner_id,
     vendorName: vendor.name,
     planCode,
+    billingCycle,
+    planPrices: embeddedPlan || null,
     expiresAtIso: expiryIso,
-    startedAtIso: vendor.subscription_started_at,
+    startedAtIso: effectiveStartIso,
     customerEmail: contact.email,
     customerPhone: contact.phone,
     customerName: contact.contactName,
@@ -393,6 +416,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
       vendor_id: vendor.id,
       user_id: vendor.owner_id,
       plan_code: planCode,
+      billing_cycle: billingCycle,
       expiry_at: expiryIso,
       expiry_date: expiryDateKey,
       days_remaining: remainingDays,
@@ -420,6 +444,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
   const copy = buildSubscriptionReminderCopy({
     vendorName: vendor.name || contact.contactName,
     planName: limits.name,
+    billingCycleLabel: cycleMeta.label,
     expiryDateLabel,
     remainingDays,
     baseInr: billing.baseInr,
@@ -446,6 +471,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
       data: {
         vendorName: vendor.name || contact.contactName,
         planName: limits.name,
+        billingCycle: `${cycleMeta.label} (${cycleMeta.durationLabel})`,
         expiryDate: expiryDateLabel,
         remainingDays,
         renewalAmount: billing.totalInr,
@@ -471,6 +497,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
     entity_id: vendor.id,
     after_data: {
       planCode,
+      billingCycle,
       expiryDate: expiryDateKey,
       daysRemaining: remainingDays,
       renewalAmountInr: billing.totalInr,
@@ -534,7 +561,7 @@ export async function runVendorSubscriptionExpiryReminders(
 
   let query = admin
     .from("vendors")
-    .select("id,owner_id,name,subscription_started_at,subscription_expires_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name)")
+    .select("id,owner_id,name,billing_cycle,period_start,period_end,subscription_started_at,subscription_expires_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,gst_percent)")
     .eq("vendor_kind", "subscription")
     .eq("operational_status", "active")
     .not("subscription_expires_at", "is", null)
@@ -544,7 +571,20 @@ export async function runVendorSubscriptionExpiryReminders(
     query = query.eq("id", options.vendorId);
   }
 
-  const { data: vendors, error } = await query;
+  let { data: vendors, error } = await query;
+  if (error && /billing_cycle|period_|quarterly_price|half_yearly_price|yearly_price/i.test(error.message || "")) {
+    let fbQuery = admin
+      .from("vendors")
+      .select("id,owner_id,name,subscription_started_at,subscription_expires_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name)")
+      .eq("vendor_kind", "subscription")
+      .eq("operational_status", "active")
+      .not("subscription_expires_at", "is", null)
+      .not("plan_id", "is", null);
+    if (options.vendorId) fbQuery = fbQuery.eq("id", options.vendorId);
+    const fb = await fbQuery;
+    vendors = fb.data as unknown as typeof vendors;
+    error = fb.error;
+  }
   if (error) throw new Error(error.message);
 
   const summary = {

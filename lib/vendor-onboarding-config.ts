@@ -1,4 +1,12 @@
-import { PLAN_LIMITS, normalizePlanCode, type PlanCode } from "./plans.ts";
+import {
+  BILLING_CYCLES,
+  getBillingCycleMeta,
+  normalizeBillingCycle,
+  PLAN_LIMITS,
+  normalizePlanCode,
+  type BillingCycle,
+  type PlanCode,
+} from "./plans.ts";
 import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "./city-wide-brands.ts";
 
 export type VendorOnboardingStatus =
@@ -219,24 +227,146 @@ export function getAgreementVersion(env: Record<string, string | undefined> = pr
   return (env.SHEPLATES_AGREEMENT_VERSION || "1.0").trim() || "1.0";
 }
 
+export type PlanCyclePricing = {
+  billingCycle: BillingCycle;
+  label: string;
+  durationLabel: string;
+  months: number;
+  baseInr: number;
+  gstPercent: number;
+  gstInr: number;
+  totalInr: number;
+  totalPaise: number;
+  monthlyEquivalentInr: number;
+  savingsInr: number;
+  savingsPercent: number;
+};
+
+export type PlanPriceRowInput = {
+  code?: string | null;
+  name?: string | null;
+  monthly_price?: number | string | null;
+  quarterly_price?: number | string | null;
+  half_yearly_price?: number | string | null;
+  yearly_price?: number | string | null;
+  annual_price?: number | string | null;
+  gst_percent?: number | string | null;
+  monthlyPrice?: number | null;
+  quarterlyPrice?: number | null;
+  halfYearlyPrice?: number | null;
+  yearlyPrice?: number | null;
+  gstPercent?: number | null;
+};
+
 export type PlanOffering = {
   code: PlanCode;
   name: string;
   monthlyFeeInr: number;
+  monthlyPrice: number;
+  quarterlyPrice: number;
+  halfYearlyPrice: number;
+  yearlyPrice: number;
   gstPercent: number;
   gstAmountInr: number;
   totalAmountInr: number;
   commissionPercent: number;
   moduleName: string;
   highlights: string[];
+  cycles: Record<BillingCycle, PlanCyclePricing>;
 };
 
-export function getConfigurablePlans(gstPercent = getGstRatePercent()): PlanOffering[] {
+function positiveNumberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
+export function resolvePlanCyclePrices(
+  planCode: string,
+  row?: PlanPriceRowInput | PlanPriceRowInput[] | null,
+): { monthly: number; quarterly: number; half_yearly: number; yearly: number; gstPercent?: number } {
+  const code = normalizePlanCode(planCode);
+  const plan = PLAN_LIMITS[code];
+  const matched = Array.isArray(row)
+    ? row.find((r) => normalizePlanCode(r.code) === code)
+    : row && (!row.code || normalizePlanCode(row.code) === code)
+      ? row
+      : undefined;
+
+  const monthly =
+    positiveNumberOrNull(matched?.monthly_price ?? matched?.monthlyPrice) ??
+    plan.monthlyPrice;
+  const quarterly =
+    positiveNumberOrNull(matched?.quarterly_price ?? matched?.quarterlyPrice) ??
+    Math.round(monthly * 3 * 100) / 100;
+  const half_yearly =
+    positiveNumberOrNull(matched?.half_yearly_price ?? matched?.halfYearlyPrice) ??
+    Math.round(monthly * 6 * 100) / 100;
+  const yearly =
+    positiveNumberOrNull(matched?.yearly_price ?? matched?.annual_price ?? matched?.yearlyPrice) ??
+    Math.round(monthly * 12 * 100) / 100;
+  const gstPercent = positiveNumberOrNull(matched?.gst_percent ?? matched?.gstPercent) ?? undefined;
+
+  return { monthly, quarterly, half_yearly, yearly, gstPercent };
+}
+
+export function computeCyclePricing(
+  planCode: string,
+  billingCycle?: string | null,
+  gstPercent = getGstRatePercent(),
+  priceRow?: PlanPriceRowInput | PlanPriceRowInput[] | null,
+): PlanCyclePricing {
+  const code = normalizePlanCode(planCode);
+  const meta = getBillingCycleMeta(billingCycle);
+  const resolved = resolvePlanCyclePrices(code, priceRow);
+  const effectiveGst = resolved.gstPercent ?? gstPercent;
+  const baseInr =
+    meta.code === "quarterly"
+      ? resolved.quarterly
+      : meta.code === "half_yearly"
+        ? resolved.half_yearly
+        : meta.code === "yearly"
+          ? resolved.yearly
+          : resolved.monthly;
+  const gstInr = Math.round(baseInr * (effectiveGst / 100) * 100) / 100;
+  const totalInr = Math.round((baseInr + gstInr) * 100) / 100;
+  const monthlyEquivalentInr = Math.round(resolved.monthly * meta.months * 100) / 100;
+  const savingsInr = Math.max(0, Math.round((monthlyEquivalentInr - baseInr) * 100) / 100);
+  const savingsPercent = monthlyEquivalentInr > 0 && savingsInr > 0
+    ? Math.round((savingsInr / monthlyEquivalentInr) * 100)
+    : 0;
+
+  return {
+    billingCycle: meta.code,
+    label: meta.label,
+    durationLabel: meta.durationLabel,
+    months: meta.months,
+    baseInr,
+    gstPercent: effectiveGst,
+    gstInr,
+    totalInr,
+    totalPaise: Math.round(totalInr * 100),
+    monthlyEquivalentInr,
+    savingsInr,
+    savingsPercent,
+  };
+}
+
+export function getConfigurablePlans(
+  gstPercent = getGstRatePercent(),
+  priceRows?: PlanPriceRowInput[] | null,
+): PlanOffering[] {
   const codes: PlanCode[] = ["taster", "crave", "thrive", "crown"];
   return codes.map((code) => {
     const p = PLAN_LIMITS[code];
-    const gstAmountInr = Math.round(p.monthlyPrice * (gstPercent / 100) * 100) / 100;
-    const totalAmountInr = Math.round((p.monthlyPrice + gstAmountInr) * 100) / 100;
+    const matched = (priceRows || []).find((r) => normalizePlanCode(r.code) === code);
+    const resolved = resolvePlanCyclePrices(code, matched);
+    const effectiveGst = resolved.gstPercent ?? gstPercent;
+    const monthlyCycle = computeCyclePricing(code, "monthly", effectiveGst, matched);
+    const quarterlyCycle = computeCyclePricing(code, "quarterly", effectiveGst, matched);
+    const halfYearlyCycle = computeCyclePricing(code, "half_yearly", effectiveGst, matched);
+    const yearlyCycle = computeCyclePricing(code, "yearly", effectiveGst, matched);
+
     const highlights: string[] = [
       p.maxProducts === Infinity ? "Unlimited catalogue products" : `Up to ${p.maxProducts} catalogue products`,
       "She Agent assistant included (fair use)",
@@ -248,33 +378,55 @@ export function getConfigurablePlans(gstPercent = getGstRatePercent()): PlanOffe
     ];
     return {
       code,
-      name: p.name,
-      monthlyFeeInr: p.monthlyPrice,
-      gstPercent,
-      gstAmountInr,
-      totalAmountInr,
+      name: String(matched?.name || p.name),
+      monthlyFeeInr: resolved.monthly,
+      monthlyPrice: resolved.monthly,
+      quarterlyPrice: resolved.quarterly,
+      halfYearlyPrice: resolved.half_yearly,
+      yearlyPrice: resolved.yearly,
+      gstPercent: effectiveGst,
+      gstAmountInr: monthlyCycle.gstInr,
+      totalAmountInr: monthlyCycle.totalInr,
       commissionPercent: p.defaultCommissionPercent,
       moduleName: code === "taster" ? "Listing Module — Taster Plan" : `Ordering Module — ${p.name} Plan`,
       highlights,
+      cycles: {
+        monthly: monthlyCycle,
+        quarterly: quarterlyCycle,
+        half_yearly: halfYearlyCycle,
+        yearly: yearlyCycle,
+      },
     };
   });
 }
 
-export function calculatePlanBilling(planCode: string, gstPercent = getGstRatePercent()) {
+export function calculatePlanBilling(
+  planCode: string,
+  gstPercent = getGstRatePercent(),
+  billingCycle?: string | null,
+  priceRows?: PlanPriceRowInput | PlanPriceRowInput[] | null,
+) {
   const code = normalizePlanCode(planCode);
   const plan = PLAN_LIMITS[code];
-  const baseInr = plan.monthlyPrice;
-  const gstInr = Math.round(baseInr * (gstPercent / 100) * 100) / 100;
-  const totalInr = Math.round((baseInr + gstInr) * 100) / 100;
+  const cyclePricing = computeCyclePricing(code, billingCycle, gstPercent, priceRows);
+  const monthlyResolved = resolvePlanCyclePrices(code, priceRows);
   return {
     planCode: code,
     planName: plan.name,
-    baseInr,
-    gstPercent,
-    gstInr,
-    totalInr,
-    totalPaise: Math.round(totalInr * 100),
+    billingCycle: cyclePricing.billingCycle,
+    billingCycleLabel: cyclePricing.label,
+    durationLabel: cyclePricing.durationLabel,
+    months: cyclePricing.months,
+    baseInr: cyclePricing.baseInr,
+    gstPercent: cyclePricing.gstPercent,
+    gstInr: cyclePricing.gstInr,
+    totalInr: cyclePricing.totalInr,
+    totalPaise: cyclePricing.totalPaise,
     commissionPercent: plan.defaultCommissionPercent,
+    monthlyBaseInr: monthlyResolved.monthly,
+    monthlyEquivalentInr: cyclePricing.monthlyEquivalentInr,
+    savingsInr: cyclePricing.savingsInr,
+    savingsPercent: cyclePricing.savingsPercent,
   };
 }
 
@@ -386,10 +538,13 @@ export function computeAgreementFingerprint(
   details: Partial<VendorOnboardingDetails>,
   planCode: string,
   agreementVersion = getAgreementVersion(),
+  billingCycle?: string | null,
 ): string {
+  const cycle = normalizeBillingCycle(billingCycle);
   const payload = {
     agreementVersion,
     planCode: normalizePlanCode(planCode),
+    ...(cycle !== "monthly" ? { billingCycle: cycle } : {}),
     ownerName: (details.ownerName || "").trim(),
     businessName: (details.businessName || "").trim(),
     legalBusinessName: (details.legalBusinessName || "").trim(),
@@ -415,6 +570,8 @@ export function buildFilledAgreement(
     startDate?: string;
     agreementVersion?: string;
     gstPercent?: number;
+    billingCycle?: string | null;
+    planPrices?: PlanPriceRowInput[] | PlanPriceRowInput | null;
   },
 ): {
   title: string;
@@ -427,22 +584,25 @@ export function buildFilledAgreement(
   const startDate = options?.startDate || todayDate;
   const version = options?.agreementVersion || getAgreementVersion();
   const gstPercent = options?.gstPercent ?? getGstRatePercent();
-  const billing = calculatePlanBilling(planCode, gstPercent);
+  const billingCycle = normalizeBillingCycle(options?.billingCycle);
+  const billing = calculatePlanBilling(planCode, gstPercent, billingCycle, options?.planPrices);
   const cityPincode = deriveCityAndPincode(details);
+  const cyclePhrase = `${billing.billingCycleLabel} (${billing.durationLabel})`;
 
   const fields: AgreementFieldSource[] = [
-    { key: "ownerName", label: "Vendor's Full Name", value: details.ownerName.trim(), source: "Details Step 1 (Representative / Owner Name)" },
-    { key: "businessName", label: "Business Name", value: details.businessName.trim(), source: "Details Step 1 (Business Name)" },
-    { key: "category", label: "Vendor Category", value: details.category.trim(), source: "Details Step 1 (Category)" },
-    { key: "address", label: "Business Address", value: details.address.trim(), source: "Details Step 2 (Store Address)" },
+    { key: "ownerName", label: "Vendor's Full Name", value: (details.ownerName || "").trim(), source: "Details Step 1 (Representative / Owner Name)" },
+    { key: "businessName", label: "Business Name", value: (details.businessName || "").trim(), source: "Details Step 1 (Business Name)" },
+    { key: "category", label: "Vendor Category", value: (details.category || "").trim(), source: "Details Step 1 (Category)" },
+    { key: "address", label: "Business Address", value: (details.address || "").trim(), source: "Details Step 2 (Store Address)" },
     { key: "cityPincode", label: "City & Pincode", value: cityPincode, source: "Details Step 2 (Derived from Store Address / City & PIN)" },
-    { key: "phone", label: "Phone Number", value: details.phone.trim(), source: "Details Step 1 (Contact Phone / WhatsApp)" },
-    { key: "email", label: "Email Address", value: details.email.trim(), source: "Step 1 Account Sign-Up Email" },
-    { key: "fssaiNumber", label: "FSSAI Licence Number", value: details.fssaiNumber.trim(), source: "Details Step 4 (FSSAI Licence Number)" },
-    { key: "fssaiExpiry", label: "FSSAI Expiry Date", value: details.fssaiExpiry.trim(), source: "Details Step 4 (FSSAI Expiry Date)" },
+    { key: "phone", label: "Phone Number", value: (details.phone || "").trim(), source: "Details Step 1 (Contact Phone / WhatsApp)" },
+    { key: "email", label: "Email Address", value: (details.email || "").trim(), source: "Step 1 Account Sign-Up Email" },
+    { key: "fssaiNumber", label: "FSSAI Licence Number", value: (details.fssaiNumber || "").trim(), source: "Details Step 4 (FSSAI Licence Number)" },
+    { key: "fssaiExpiry", label: "FSSAI Expiry Date", value: (details.fssaiExpiry || "").trim(), source: "Details Step 4 (FSSAI Expiry Date)" },
     { key: "planName", label: "Selected Plan", value: billing.planName, source: "Step 5 Plan Selection" },
-    { key: "monthlyFee", label: "Monthly Fee (excl. GST)", value: `₹${billing.baseInr.toFixed(2)}`, source: "Plan Configuration (lib/plans.ts)" },
-    { key: "gst", label: `GST (${billing.gstPercent}%)`, value: `₹${billing.gstInr.toFixed(2)} (Total ₹${billing.totalInr.toFixed(2)}/month)`, source: "GST Configuration" },
+    { key: "billingCycle", label: "Billing Cycle", value: cyclePhrase, source: "Step 5 Billing Cycle Selection" },
+    { key: "monthlyFee", label: `${billing.billingCycleLabel} Fee (excl. GST)`, value: `₹${billing.baseInr.toFixed(2)}`, source: "Plan Configuration" },
+    { key: "gst", label: `GST (${billing.gstPercent}%)`, value: `₹${billing.gstInr.toFixed(2)} (Total ₹${billing.totalInr.toFixed(2)} / ${billing.durationLabel})`, source: "GST Configuration" },
     { key: "startDate", label: "Plan Start Date", value: startDate, source: "Selected Effective Start Date" },
     { key: "todayDate", label: "Agreement Date", value: todayDate, source: "Server Current Date" },
     { key: "agreementVersion", label: "Agreement Version", value: `v${version}`, source: "Agreement Configuration" },
@@ -452,23 +612,24 @@ export function buildFilledAgreement(
 
 This Vendor Partnership Agreement ("Agreement") and Terms & Conditions are entered into on ${todayDate} ("Effective Date"), with subscription start date ${startDate}, between Sheplates Private Limited, a company having its registered office at No.1/4, Vijayalakshmi Nagar, 7th Street, Kattuppakkam, Chennai, Tamil Nadu - 600056, India ("Platform" / "Sheplates"), and the Vendor identified below:
 
-Vendor Full Name: ${details.ownerName.trim()}
-Business Name: ${details.businessName.trim()}${details.legalBusinessName ? `\nLegal Business Name: ${details.legalBusinessName.trim()}` : ""}${details.businessEntity ? `\nBusiness Entity: ${details.businessEntity.trim()}` : ""}${details.vendorType ? `\nVendor Type: ${details.vendorType.trim()}` : ""}
-Vendor Category: ${details.category.trim()}
-Business Address: ${details.address.trim()}${details.registeredAddress && details.registeredAddress !== details.address ? `\nRegistered / Communication Address: ${details.registeredAddress.trim()}` : ""}
+Vendor Full Name: ${(details.ownerName || "").trim()}
+Business Name: ${(details.businessName || "").trim()}${details.legalBusinessName ? `\nLegal Business Name: ${details.legalBusinessName.trim()}` : ""}${details.businessEntity ? `\nBusiness Entity: ${details.businessEntity.trim()}` : ""}${details.vendorType ? `\nVendor Type: ${details.vendorType.trim()}` : ""}
+Vendor Category: ${(details.category || "").trim()}
+Business Address: ${(details.address || "").trim()}${details.registeredAddress && details.registeredAddress !== details.address ? `\nRegistered / Communication Address: ${details.registeredAddress.trim()}` : ""}
 City & Pincode: ${cityPincode}
-Phone: ${details.phone.trim()}
-Email: ${details.email.trim()}
-FSSAI Licence Number: ${details.fssaiNumber.trim()}${details.fssaiLicenceType ? ` (${details.fssaiLicenceType})` : ""} (Valid until: ${details.fssaiExpiry.trim()})${details.gstRegistered && details.gstin ? `\nGSTIN: ${details.gstin.trim().toUpperCase()}` : ""}
+Phone: ${(details.phone || "").trim()}
+Email: ${(details.email || "").trim()}
+FSSAI Licence Number: ${(details.fssaiNumber || "").trim()}${details.fssaiLicenceType ? ` (${details.fssaiLicenceType})` : ""} (Valid until: ${(details.fssaiExpiry || "").trim()})${details.gstRegistered && details.gstin ? `\nGSTIN: ${details.gstin.trim().toUpperCase()}` : ""}
 
 1. Definitions & Purpose
 "Platform" means the Sheplates digital platform operated by Sheplates Private Limited. "Vendor" means the business identified above offering food products through the Platform. This Agreement governs listing, ordering, commercial terms, compliance, and mutual obligations.
 
 2. Selected Plan & Commercial Terms
 Selected Subscription Plan: ${billing.planName} (${billing.planCode === "taster" ? "Listing Module" : "Ordering Module"})
-Monthly Subscription Fee: ₹${billing.baseInr.toFixed(2)} per month (exclusive of GST)
+Billing Cycle: ${cyclePhrase}
+${billing.billingCycleLabel} Subscription Fee: ₹${billing.baseInr.toFixed(2)} per ${billing.durationLabel} (exclusive of GST)${billing.savingsInr > 0 ? ` (Saves ₹${billing.savingsInr.toFixed(2)} / ${billing.savingsPercent}% vs Monthly)` : ""}
 Applicable GST (${billing.gstPercent}%): ₹${billing.gstInr.toFixed(2)}
-Total Monthly Payable: ₹${billing.totalInr.toFixed(2)}
+Total ${billing.billingCycleLabel} Payable: ₹${billing.totalInr.toFixed(2)}
 Platform Commission: ${billing.commissionPercent}%${billing.planCode === "taster" ? " (Listing only via WhatsApp leads)" : " on completed online orders"}
 She Agent assistant: included under fair use
 Subscription Start Date: ${startDate}
@@ -483,7 +644,7 @@ Orders placed via Sheplates must be fulfilled within committed time slots using 
 Customer information is used solely for order fulfilment in compliance with applicable Indian laws. Platform software and branding remain the property of Sheplates.
 
 6. Term, Plan Changes & Termination
-This Agreement takes effect on ${todayDate} and applies to the ${billing.planName} plan from ${startDate}. Upgrades take effect immediately upon payment confirmation; downgrades take effect from the 1st of the following calendar month. Either party may terminate subject to applicable notice and settlement of outstanding dues.
+This Agreement takes effect on ${todayDate} and applies to the ${billing.planName} (${cyclePhrase}) plan from ${startDate}. Upgrades take effect immediately upon payment confirmation; downgrades take effect from the 1st of the following calendar month. Either party may terminate subject to applicable notice and settlement of outstanding dues.
 
 7. Governing Law & Jurisdiction
 Governed by the laws of India, with exclusive jurisdiction of the courts in Chennai, Tamil Nadu.
@@ -496,7 +657,7 @@ I, ${details.ownerName.trim()} (${details.ownerRole || "Authorised Representativ
     version,
     text,
     fields,
-    fingerprint: computeAgreementFingerprint(details, planCode, version),
+    fingerprint: computeAgreementFingerprint(details, planCode, version, billingCycle),
   };
 }
 

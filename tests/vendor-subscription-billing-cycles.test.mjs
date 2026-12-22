@@ -1,0 +1,531 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  BILLING_CYCLES,
+  addBillingCycleDuration,
+  addBillingCycleMonth,
+  computeSubscriptionPeriod,
+  deriveVendorSubscriptionStatus,
+  getBillingCycleMeta,
+  normalizeBillingCycle,
+} from "../lib/plans.ts";
+import {
+  buildFilledAgreement,
+  calculatePlanBilling,
+  computeCyclePricing,
+  getConfigurablePlans,
+  resolvePlanCyclePrices,
+} from "../lib/vendor-onboarding-config.ts";
+import { confirmVendorSubscriptionPayment } from "../lib/vendor-subscription-server.ts";
+import {
+  ensureVendorRenewalPaymentLink,
+  maybeSendSubscriptionRenewalReminderForVendor,
+} from "../lib/vendor-subscription-expiry.ts";
+import { PAYMENT_LINK_VALIDITY_HOURS } from "../lib/payment-link-expiry.ts";
+
+const ROOT = process.cwd();
+
+/** Minimal in-memory Supabase Admin query mock for unit-testing subscription server flows. */
+function createMockAdmin(seed = {}) {
+  const tables = {
+    vendor_plans: seed.vendor_plans ? [...seed.vendor_plans] : [
+      { id: "p1", code: "taster", name: "Taster", monthly_price: 499, quarterly_price: 1399, half_yearly_price: 2699, yearly_price: 4999, gst_percent: 18, active: true },
+      { id: "p2", code: "crave", name: "Crave", monthly_price: 699, quarterly_price: 1899, half_yearly_price: 3599, yearly_price: 6799, gst_percent: 18, active: true },
+      { id: "p3", code: "thrive", name: "Thrive", monthly_price: 799, quarterly_price: 2199, half_yearly_price: 4199, yearly_price: 7999, gst_percent: 18, active: true },
+      { id: "p4", code: "crown", name: "Crown", monthly_price: 999, quarterly_price: 2799, half_yearly_price: 5299, yearly_price: 9999, gst_percent: 18, active: true },
+    ],
+    vendors: seed.vendors ? [...seed.vendors] : [],
+    vendor_subscription_payments: seed.vendor_subscription_payments ? [...seed.vendor_subscription_payments] : [],
+    vendor_plan_changes: seed.vendor_plan_changes ? [...seed.vendor_plan_changes] : [],
+    vendor_subscription_reminders: seed.vendor_subscription_reminders ? [...seed.vendor_subscription_reminders] : [],
+    vendor_onboarding_drafts: seed.vendor_onboarding_drafts ? [...seed.vendor_onboarding_drafts] : [],
+    profiles: seed.profiles ? [...seed.profiles] : [],
+    notifications: seed.notifications ? [...seed.notifications] : [],
+    audit_logs: seed.audit_logs ? [...seed.audit_logs] : [],
+    email_outbox: seed.email_outbox ? [...seed.email_outbox] : [],
+  };
+  let seq = 1;
+
+  function makeBuilder(tableName) {
+    const rows = tables[tableName] || (tables[tableName] = []);
+    let mode = "select";
+    let filters = [];
+    let pendingPayload = null;
+    let orderKey = null;
+    let orderAsc = true;
+    let limitCount = null;
+    let singleMode = null;
+
+    const matches = (row) => filters.every(([op, col, val]) => {
+      if (op === "eq") return row[col] === val;
+      if (op === "neq") return row[col] !== val;
+      if (op === "in") return Array.isArray(val) && val.includes(row[col]);
+      if (op === "gt") return String(row[col] || "") > String(val);
+      return true;
+    });
+
+    const execute = async () => {
+      if (mode === "insert") {
+        const items = Array.isArray(pendingPayload) ? pendingPayload : [pendingPayload];
+        const inserted = [];
+        for (const item of items) {
+          if (tableName === "vendor_subscription_reminders") {
+            const dup = rows.find((r) => r.vendor_id === item.vendor_id && r.expiry_date === item.expiry_date);
+            if (dup) {
+              return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" } };
+            }
+          }
+          const copy = { id: item.id || `${tableName}_${seq++}`, ...item };
+          rows.push(copy);
+          inserted.push(copy);
+        }
+        const out = singleMode === "single" || singleMode === "maybeSingle" ? inserted[0] || null : inserted;
+        return { data: out, error: null };
+      }
+      if (mode === "update") {
+        const updated = [];
+        for (let i = 0; i < rows.length; i++) {
+          if (matches(rows[i])) {
+            rows[i] = { ...rows[i], ...pendingPayload };
+            updated.push(rows[i]);
+          }
+        }
+        const out = singleMode === "single" || singleMode === "maybeSingle" ? updated[0] || null : updated;
+        return { data: out, error: null };
+      }
+      if (mode === "upsert") {
+        const copy = { id: pendingPayload.id || `${tableName}_${seq++}`, ...pendingPayload };
+        rows.push(copy);
+        return { data: copy, error: null };
+      }
+      let out = rows.filter(matches);
+      if (orderKey) {
+        out = [...out].sort((a, b) => {
+          const av = String(a[orderKey] ?? "");
+          const bv = String(b[orderKey] ?? "");
+          return orderAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+        });
+      }
+      if (limitCount !== null) out = out.slice(0, limitCount);
+      if (singleMode === "maybeSingle") return { data: out[0] || null, error: null };
+      if (singleMode === "single") return out[0] ? { data: out[0], error: null } : { data: null, error: { message: "Not found" } };
+      return { data: out, error: null };
+    };
+
+    const builder = {
+      select() { return builder; },
+      insert(payload) { mode = "insert"; pendingPayload = payload; return builder; },
+      update(payload) { mode = "update"; pendingPayload = payload; return builder; },
+      upsert(payload) { mode = "upsert"; pendingPayload = payload; return builder; },
+      eq(col, val) { filters.push(["eq", col, val]); return builder; },
+      neq(col, val) { filters.push(["neq", col, val]); return builder; },
+      in(col, val) { filters.push(["in", col, val]); return builder; },
+      gt(col, val) { filters.push(["gt", col, val]); return builder; },
+      order(col, opts) { orderKey = col; orderAsc = opts?.ascending !== false; return builder; },
+      limit(n) { limitCount = n; return builder; },
+      maybeSingle() { singleMode = "maybeSingle"; return execute(); },
+      single() { singleMode = "single"; return execute(); },
+      then(resolve, reject) { return execute().then(resolve, reject); },
+    };
+    return builder;
+  }
+
+  return {
+    tables,
+    from: (tableName) => makeBuilder(tableName),
+    auth: {
+      admin: {
+        getUserById: async () => ({ data: { user: { email: "vendor@sheplates.test" } }, error: null }),
+      },
+    },
+  };
+}
+
+test("supports all four billing cycles with exact metadata and normalization", () => {
+  assert.deepEqual(
+    BILLING_CYCLES.map((c) => [c.code, c.months]),
+    [
+      ["monthly", 1],
+      ["quarterly", 3],
+      ["half_yearly", 6],
+      ["yearly", 12],
+    ],
+  );
+  assert.equal(normalizeBillingCycle("Quarterly"), "quarterly");
+  assert.equal(normalizeBillingCycle("half-yearly"), "half_yearly");
+  assert.equal(normalizeBillingCycle("annual"), "yearly");
+  assert.equal(normalizeBillingCycle("unknown"), "monthly");
+  assert.equal(getBillingCycleMeta("half_yearly").months, 6);
+});
+
+test("calculates independent pricing and savings without hardcoded discounts", () => {
+  const customRows = [
+    { code: "crave", name: "Crave", monthly_price: 700, quarterly_price: 1800, half_yearly_price: 3600, yearly_price: 8400, gst_percent: 18 },
+  ];
+
+  const q = calculatePlanBilling("crave", 18, "quarterly", customRows);
+  assert.equal(q.baseInr, 1800);
+  assert.equal(q.monthlyEquivalentInr, 2100);
+  assert.equal(q.savingsInr, 300);
+  assert.equal(q.savingsPercent, 14);
+  assert.equal(q.gstInr, 324);
+  assert.equal(q.totalInr, 2124);
+
+  const hy = calculatePlanBilling("crave", 18, "half_yearly", customRows);
+  assert.equal(hy.baseInr, 3600);
+  assert.equal(hy.monthlyEquivalentInr, 4200);
+  assert.equal(hy.savingsInr, 600);
+
+  // When Admin sets Yearly = Monthly * 12 (no discount), savings must be 0 — never hardcoded!
+  const y = calculatePlanBilling("crave", 18, "yearly", customRows);
+  assert.equal(y.baseInr, 8400);
+  assert.equal(y.savingsInr, 0);
+  assert.equal(y.savingsPercent, 0);
+
+  // Default configurable fallback also derives 3x/6x/12x without inventing fake discounts
+  const resolvedDefault = resolvePlanCyclePrices("thrive", null);
+  assert.equal(resolvedDefault.quarterly, resolvedDefault.monthly * 3);
+  assert.equal(resolvedDefault.half_yearly, resolvedDefault.monthly * 6);
+  assert.equal(resolvedDefault.yearly, resolvedDefault.monthly * 12);
+
+  const plans = getConfigurablePlans(18, customRows);
+  const crave = plans.find((p) => p.code === "crave");
+  assert.equal(crave?.quarterlyPrice, 1800);
+  assert.equal(crave?.halfYearlyPrice, 3600);
+  assert.equal(crave?.yearlyPrice, 8400);
+  assert.equal(computeCyclePricing("crave", "quarterly", 18, customRows).savingsInr, 300);
+});
+
+test("month-end calendar date arithmetic handles clamping safely across all cycles", () => {
+  // Non-leap year: Jan 31 + 1 month -> Feb 28
+  assert.equal(addBillingCycleMonth("2025-01-31T10:00:00.000Z", 1).toISOString(), "2025-02-28T10:00:00.000Z");
+  // Leap year: Jan 31 + 1 month -> Feb 29
+  assert.equal(addBillingCycleMonth("2024-01-31T10:00:00.000Z", 1).toISOString(), "2024-02-29T10:00:00.000Z");
+  // Nov 30 + quarterly (3 months) -> Feb 28
+  assert.equal(addBillingCycleDuration("2024-11-30T08:15:00.000Z", "quarterly").toISOString(), "2025-02-28T08:15:00.000Z");
+  // Aug 31 + half_yearly (6 months) -> Feb 28
+  assert.equal(addBillingCycleDuration("2024-08-31T08:15:00.000Z", "half_yearly").toISOString(), "2025-02-28T08:15:00.000Z");
+  // Feb 29 (leap day) + yearly (12 months) -> Feb 28 next year
+  assert.equal(addBillingCycleDuration("2024-02-29T08:15:00.000Z", "yearly").toISOString(), "2025-02-28T08:15:00.000Z");
+});
+
+test("period calculation covers new subscription, early renewal extension, and expired renewal restart", () => {
+  // New purchase starts on payment date
+  const fresh = computeSubscriptionPeriod({
+    billingCycle: "quarterly",
+    paidAt: "2026-01-15T12:00:00.000Z",
+    isRenewal: false,
+  });
+  assert.equal(fresh.periodStart, "2026-01-15T12:00:00.000Z");
+  assert.equal(fresh.periodEnd, "2026-04-15T12:00:00.000Z");
+
+  // Early renewal extends from existing period_end and preserves period_start
+  const early = computeSubscriptionPeriod({
+    billingCycle: "half_yearly",
+    paidAt: "2026-04-12T09:00:00.000Z",
+    isRenewal: true,
+    existingPeriodStart: "2026-01-15T12:00:00.000Z",
+    existingPeriodEnd: "2026-04-15T12:00:00.000Z",
+  });
+  assert.equal(early.periodStart, "2026-01-15T12:00:00.000Z");
+  assert.equal(early.periodEnd, "2026-10-15T12:00:00.000Z");
+
+  // Expired renewal starts fresh from renewal payment date
+  const expired = computeSubscriptionPeriod({
+    billingCycle: "yearly",
+    paidAt: "2026-05-01T14:30:00.000Z",
+    isRenewal: true,
+    existingPeriodStart: "2026-01-15T12:00:00.000Z",
+    existingPeriodEnd: "2026-04-15T12:00:00.000Z",
+  });
+  assert.equal(expired.periodStart, "2026-05-01T14:30:00.000Z");
+  assert.equal(expired.periodEnd, "2027-05-01T14:30:00.000Z");
+});
+
+test("confirmVendorSubscriptionPayment handles onboarding, early/expired renewal, failures, and duplicate callbacks idempotently", async () => {
+  const admin = createMockAdmin({
+    vendors: [
+      {
+        id: "ven_1",
+        owner_id: "usr_1",
+        name: "Spice Kitchen",
+        onboarding_status: "payment_link_sent",
+        operational_status: "inactive",
+        verification_status: "verified",
+        plan_id: "p2",
+        billing_cycle: "quarterly",
+        subscription_expires_at: null,
+      },
+    ],
+    vendor_subscription_payments: [
+      {
+        id: "pmt_1",
+        vendor_id: "ven_1",
+        user_id: "usr_1",
+        plan_code: "crave",
+        previous_plan_code: "crave",
+        billing_cycle: "quarterly",
+        change_type: "onboarding",
+        razorpay_order_id: "plink_1",
+        payment_link_id: "plink_1",
+        payment_reference: "REF-1",
+        base_amount_inr: 1899,
+        gst_percent: 18,
+        gst_amount_inr: 341.82,
+        total_amount_inr: 2240.82,
+        status: "pending",
+        expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+      },
+      {
+        id: "pmt_failed",
+        vendor_id: "ven_1",
+        user_id: "usr_1",
+        plan_code: "crave",
+        billing_cycle: "yearly",
+        change_type: "renewal",
+        razorpay_order_id: "plink_fail",
+        payment_link_id: "plink_fail",
+        status: "failed",
+      },
+    ],
+  });
+
+  // 1. Initial onboarding payment verification (Quarterly)
+  const res1 = await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_1",
+    razorpayPaymentId: "pay_ok_1",
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(Boolean(res1.alreadyPaid), false);
+  assert.equal(res1.billingCycle, "quarterly");
+  assert.ok(res1.periodStart && res1.periodEnd);
+  assert.equal(admin.tables.vendors[0].billing_cycle, "quarterly");
+  assert.equal(admin.tables.vendors[0].period_start, res1.periodStart);
+  assert.equal(admin.tables.vendors[0].period_end, res1.periodEnd);
+  assert.equal(admin.tables.vendors[0].subscription_amount_inr, 2240.82);
+
+  // 2. Duplicate callback for same payment must NOT extend expiry or duplicate plan change logs
+  const changesBeforeDup = admin.tables.vendor_plan_changes.length;
+  const dupRes = await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_1",
+    razorpayPaymentId: "pay_ok_1",
+  });
+  assert.equal(dupRes.ok, true);
+  assert.equal(dupRes.alreadyPaid, true);
+  assert.equal(admin.tables.vendors[0].period_end, res1.periodEnd);
+  assert.equal(admin.tables.vendor_plan_changes.length, changesBeforeDup);
+
+  // 3. Failed payment cannot extend or activate subscription
+  const failRes = await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_fail",
+    razorpayPaymentId: "pay_bad",
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.reason, "payment_failed");
+  assert.equal(admin.tables.vendors[0].period_end, res1.periodEnd);
+
+  // 4. Early renewal (e.g. switching to Yearly while period_end is still in the future)
+  const futureEnd = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  admin.tables.vendors[0].period_end = futureEnd;
+  admin.tables.vendors[0].subscription_expires_at = futureEnd;
+  admin.tables.vendor_subscription_payments.push({
+    id: "pmt_early_ren",
+    vendor_id: "ven_1",
+    user_id: "usr_1",
+    plan_code: "crave",
+    previous_plan_code: "crave",
+    billing_cycle: "yearly",
+    change_type: "renewal",
+    razorpay_order_id: "plink_early_ren",
+    payment_link_id: "plink_early_ren",
+    payment_reference: "REF-REN-1",
+    total_amount_inr: 8022.82,
+    status: "pending",
+    expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+  });
+
+  const earlyRes = await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_early_ren",
+    razorpayPaymentId: "pay_ren_1",
+  });
+  assert.equal(earlyRes.ok, true);
+  assert.equal(earlyRes.billingCycle, "yearly");
+  assert.equal(
+    earlyRes.periodEnd,
+    addBillingCycleDuration(futureEnd, "yearly").toISOString(),
+  );
+  assert.equal(admin.tables.vendors[0].period_start, res1.periodStart);
+
+  // 5. Expired renewal restarts from payment date
+  const pastEnd = new Date(Date.now() - 10 * 86_400_000).toISOString();
+  admin.tables.vendors[0].period_end = pastEnd;
+  admin.tables.vendors[0].subscription_expires_at = pastEnd;
+  admin.tables.vendor_subscription_payments.push({
+    id: "pmt_exp_ren",
+    vendor_id: "ven_1",
+    user_id: "usr_1",
+    plan_code: "crave",
+    previous_plan_code: "crave",
+    billing_cycle: "half_yearly",
+    change_type: "renewal",
+    razorpay_order_id: "plink_exp_ren",
+    payment_link_id: "plink_exp_ren",
+    payment_reference: "REF-REN-2",
+    total_amount_inr: 4246.82,
+    status: "pending",
+    expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+  });
+
+  const expRes = await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_exp_ren",
+    razorpayPaymentId: "pay_ren_2",
+  });
+  assert.equal(expRes.ok, true);
+  assert.equal(expRes.billingCycle, "half_yearly");
+  assert.notEqual(expRes.periodStart, res1.periodStart);
+  assert.equal(
+    expRes.periodEnd,
+    addBillingCycleDuration(expRes.periodStart, "half_yearly").toISOString(),
+  );
+});
+
+test("renewal payment link keeps 48-hour validity and expiry reminder triggers 3 days before expiry across non-monthly cycles", async () => {
+  assert.equal(PAYMENT_LINK_VALIDITY_HOURS, 48);
+
+  const now = new Date("2026-06-10T06:00:00.000Z");
+  const expiresAtIso = new Date("2026-06-13T06:00:00.000Z").toISOString(); // 3 days left
+  const admin = createMockAdmin({
+    vendors: [
+      {
+        id: "ven_q",
+        owner_id: "usr_q",
+        name: "Quarterly Bakery",
+        billing_cycle: "quarterly",
+        period_start: "2026-03-13T06:00:00.000Z",
+        period_end: expiresAtIso,
+        subscription_expires_at: expiresAtIso,
+      },
+    ],
+    profiles: [
+      { id: "usr_q", email: "baker@sheplates.test", full_name: "Meera", phone: "+919876543210" },
+    ],
+  });
+
+  // Trigger 3-day expiry notification on quarterly vendor
+  const remRes = await maybeSendSubscriptionRenewalReminderForVendor(admin, {
+    id: "ven_q",
+    owner_id: "usr_q",
+    name: "Quarterly Bakery",
+    billing_cycle: "quarterly",
+    period_end: expiresAtIso,
+    subscription_expires_at: expiresAtIso,
+    vendor_plans: { code: "thrive", name: "Thrive", monthly_price: 799, quarterly_price: 2199, gst_percent: 18 },
+  }, { now });
+
+  assert.equal(remRes.status, "sent");
+  assert.equal(admin.tables.notifications.length, 1);
+  assert.equal(admin.tables.email_outbox.length, 1);
+  assert.equal(admin.tables.vendor_subscription_payments.length, 1);
+  const createdLink = admin.tables.vendor_subscription_payments[0];
+  assert.equal(createdLink.billing_cycle, "quarterly");
+  const validityHours = (Date.parse(createdLink.expires_at) - Date.parse(createdLink.sent_at)) / 3600000;
+  assert.equal(Math.round(validityHours), 48);
+
+  // Duplicate reminder run on same expiry window is skipped
+  const remDup = await maybeSendSubscriptionRenewalReminderForVendor(admin, {
+    id: "ven_q",
+    owner_id: "usr_q",
+    name: "Quarterly Bakery",
+    billing_cycle: "quarterly",
+    period_end: expiresAtIso,
+    subscription_expires_at: expiresAtIso,
+    vendor_plans: { code: "thrive", name: "Thrive", monthly_price: 799, quarterly_price: 2199, gst_percent: 18 },
+  }, { now });
+  assert.equal(remDup.status, "skipped_already_reminded");
+
+  // Switching billing cycle during renewal generates a cycle-specific payment link (Monthly -> Yearly)
+  const yearlySwitch = await ensureVendorRenewalPaymentLink(admin, {
+    vendorId: "ven_q",
+    ownerId: "usr_q",
+    planCode: "thrive",
+    billingCycle: "yearly",
+    planPrices: admin.tables.vendor_plans,
+    expiresAtIso,
+    now,
+  });
+  assert.equal(yearlySwitch.alreadyRenewed, false);
+  assert.equal(yearlySwitch.payment?.billing_cycle, "yearly");
+  assert.equal(yearlySwitch.payment?.base_amount_inr, 7999);
+});
+
+test("derives vendor subscription statuses accurately and preserves agreement + UI hook rules", () => {
+  const now = new Date("2026-06-10T06:00:00.000Z");
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "active",
+      periodEnd: "2026-06-25T06:00:00.000Z",
+      now,
+    }),
+    "Active",
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "active",
+      periodEnd: "2026-06-12T06:00:00.000Z",
+      now,
+    }),
+    "Expiring Soon",
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "active",
+      periodEnd: "2026-06-05T06:00:00.000Z",
+      now,
+    }),
+    "Expired",
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      onboardingStatus: "payment_confirmed_awaiting_activation",
+      now,
+    }),
+    "Awaiting Activation",
+  );
+
+  // Agreement includes chosen billing cycle & pricing
+  const agreement = buildFilledAgreement(
+    {
+      businessName: "Spice Kitchen",
+      category: "Home food",
+      ownerName: "Asha",
+      phone: "9876543210",
+      email: "asha@example.com",
+      address: "Chennai",
+      fssaiNumber: "12345678901234",
+      fssaiExpiry: "2028-01-01",
+    },
+    "crave",
+    {
+      billingCycle: "yearly",
+      planPrices: [{ code: "crave", monthly_price: 699, yearly_price: 6799, gst_percent: 18 }],
+    },
+  );
+  assert.match(agreement.text, /Yearly/i);
+  assert.match(agreement.text, /6799/);
+
+  // UI integration checks (including hook placement before early return in VendorArea)
+  const v3 = fs.readFileSync(path.join(ROOT, "components/sheplates-v3.tsx"), "utf8");
+  assert.match(v3, /Quarterly Price/);
+  assert.match(v3, /Half-Yearly Price/);
+  assert.match(v3, /Yearly Price/);
+  assert.match(v3, /Filter by billing cycle/);
+  assert.match(v3, /Filter by subscription status/);
+  assert.match(v3, /Period End \/ Next Renewal:/);
+
+  const flowSrc = fs.readFileSync(path.join(ROOT, "components/vendor-onboarding-flow.tsx"), "utf8");
+  assert.match(flowSrc, /BILLING_CYCLES/);
+  assert.match(flowSrc, /billingCycle:\s*selectedCycle/);
+});

@@ -23,6 +23,8 @@ export type SavedAgreementRecord = {
 export function VendorAgreementSection({
   details,
   planCode,
+  billingCycle = "monthly",
+  planPrices,
   existingRecord,
   isPlanChange = false,
   onMissingDetails,
@@ -30,6 +32,21 @@ export function VendorAgreementSection({
 }: {
   details: Partial<VendorOnboardingDetails>;
   planCode: string;
+  billingCycle?: string;
+  planPrices?: Array<{
+    code: string;
+    name?: string;
+    monthly_price?: number;
+    monthlyPrice?: number;
+    quarterly_price?: number | null;
+    quarterlyPrice?: number | null;
+    half_yearly_price?: number | null;
+    halfYearlyPrice?: number | null;
+    yearly_price?: number | null;
+    yearlyPrice?: number | null;
+    gst_percent?: number;
+    gstPercent?: number;
+  }>;
   existingRecord?: SavedAgreementRecord | null;
   isPlanChange?: boolean;
   onMissingDetails?: () => void;
@@ -42,7 +59,10 @@ export function VendorAgreementSection({
 
   const check = validateAgreementDetails(details);
   const filled = check.ok
-    ? buildFilledAgreement(details as VendorOnboardingDetails, planCode)
+    ? buildFilledAgreement(details as VendorOnboardingDetails, planCode, {
+        billingCycle,
+        planPrices,
+      })
     : null;
 
   const alreadyAgreedForCurrent = Boolean(
@@ -83,6 +103,7 @@ export function VendorAgreementSection({
           body: JSON.stringify({
             action: "agree",
             planCode,
+            billingCycle,
             details,
             scrolledToEnd: true,
             consent: true,

@@ -3,7 +3,14 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fssaiFieldProblem, maskNumber, normalizeIndianMobile, phoneFieldProblem } from "@/lib/vendor-compliance";
 import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "@/lib/city-wide-brands";
-import { normalizePlanCode, getPlanLimits, type PlanCode } from "@/lib/plans";
+import {
+  deriveVendorSubscriptionStatus,
+  getBillingCycleMeta,
+  normalizeBillingCycle,
+  normalizePlanCode,
+  getPlanLimits,
+  type PlanCode,
+} from "@/lib/plans";
 import {
   buildFilledAgreement,
   calculatePlanBilling,
@@ -14,6 +21,7 @@ import {
   getConfigurablePlans,
   getGstRatePercent,
   validateAgreementDetails,
+  type PlanPriceRowInput,
   type VendorOnboardingDetails,
   type VendorOnboardingStatus,
 } from "@/lib/vendor-onboarding-config";
@@ -43,6 +51,21 @@ import {
 } from "@/lib/vendor-subscription-expiry";
 
 export const dynamic = "force-dynamic";
+
+async function loadLivePlanPriceRows(
+  admin: NonNullable<Awaited<ReturnType<typeof getAuthContext>>>["admin"],
+): Promise<PlanPriceRowInput[]> {
+  const full = await admin
+    .from("vendor_plans")
+    .select("id,code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,annual_price,gst_percent,active")
+    .eq("active", true);
+  if (!full.error && full.data) return full.data as PlanPriceRowInput[];
+  const fb = await admin
+    .from("vendor_plans")
+    .select("id,code,name,monthly_price,annual_price,gst_percent,active")
+    .eq("active", true);
+  return (fb.data || []) as PlanPriceRowInput[];
+}
 
 function clientIp(request: Request): string {
   const fwd = request.headers.get("x-forwarded-for");
@@ -304,7 +327,8 @@ export async function GET(request: Request) {
     : ctx.profile.vendor_id || "";
 
   const gstPercent = getGstRatePercent();
-  const [draftRes, agreementsRes, paymentsRes, vendorRes, complianceProfileRes, docsRes, sigsRes, manualUploadsRes] = await Promise.all([
+  const [livePlanRows, draftRes, agreementsRes, paymentsRes, vendorRes, complianceProfileRes, docsRes, sigsRes, manualUploadsRes] = await Promise.all([
+    loadLivePlanPriceRows(ctx.admin),
     ctx.admin.from("vendor_onboarding_drafts").select("*").eq("user_id", ctx.user.id).maybeSingle(),
     targetVendorId
       ? ctx.admin
@@ -336,10 +360,10 @@ export async function GET(request: Request) {
       ? (async () => {
           const full = await ctx.admin
             .from("vendors")
-            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name)")
+            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,billing_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,gst_percent)")
             .eq("id", targetVendorId)
             .maybeSingle();
-          if (!full.error || !/subscription_/i.test(full.error.message || "")) return full;
+          if (!full.error || !/subscription_|billing_cycle|period_|quarterly_price|half_yearly_price|yearly_price/i.test(full.error.message || "")) return full;
           return ctx.admin
             .from("vendors")
             .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)")
@@ -385,11 +409,11 @@ export async function GET(request: Request) {
       targetVendorId
         ? (async () => {
             const full = await ctx.admin
-              .from("vendors")
-              .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name)")
-              .eq("id", targetVendorId)
-              .maybeSingle();
-            if (!full.error || !/subscription_/i.test(full.error.message || "")) return full;
+            .from("vendors")
+            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,billing_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,gst_percent)")
+            .eq("id", targetVendorId)
+            .maybeSingle();
+          if (!full.error || !/subscription_|billing_cycle|period_|quarterly_price|half_yearly_price|yearly_price/i.test(full.error.message || "")) return full;
             return ctx.admin
               .from("vendors")
               .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)")
@@ -450,7 +474,7 @@ export async function GET(request: Request) {
   if (
     vendorData &&
     vendorData.operational_status === "active" &&
-    vendorData.subscription_expires_at &&
+    (vendorData.period_end || vendorData.subscription_expires_at) &&
     planCodeFromVendor
   ) {
     try {
@@ -474,9 +498,33 @@ export async function GET(request: Request) {
   }
 
   const effectivePlanCode = planCodeFromVendor ? normalizePlanCode(planCodeFromVendor) : "crave";
-  const subscriptionBilling = calculatePlanBilling(effectivePlanCode, gstPercent);
-  const expiresAtIso = vendorData?.subscription_expires_at ? String(vendorData.subscription_expires_at) : null;
+  const effectiveBillingCycle = normalizeBillingCycle(
+    (vendorData?.billing_cycle as string | null | undefined) ||
+      (paidPayment?.billing_cycle as string | null | undefined) ||
+      (draftRes.data?.billing_cycle as string | null | undefined) ||
+      "monthly",
+  );
+  const subscriptionBilling = calculatePlanBilling(effectivePlanCode, gstPercent, effectiveBillingCycle, livePlanRows);
+  const periodStartIso = vendorData?.period_start
+    ? String(vendorData.period_start)
+    : vendorData?.subscription_started_at
+      ? String(vendorData.subscription_started_at)
+      : null;
+  const expiresAtIso = vendorData?.period_end
+    ? String(vendorData.period_end)
+    : vendorData?.subscription_expires_at
+      ? String(vendorData.subscription_expires_at)
+      : null;
   const remainingDays = computeRemainingSubscriptionDays(expiresAtIso);
+  const subscriptionStatus = vendorData
+    ? deriveVendorSubscriptionStatus({
+        periodEnd: expiresAtIso,
+        operationalStatus: vendorData.operational_status as string | null,
+        verificationStatus: vendorData.verification_status as string | null,
+        onboardingStatus: vendorData.onboarding_status as string | null,
+        billingStatus: (vendorData.billing_status as string | null) || (paidPayment ? "paid" : null),
+      })
+    : "Pending Payment";
   const activeRenewalLink = isVerified
     ? paymentsList.find(
         (p) =>
@@ -495,6 +543,7 @@ export async function GET(request: Request) {
       current_step: 1,
       details_json: { ownerName: ctx.profile.full_name, email: ctx.user.email || "" },
       selected_plan_code: null,
+      billing_cycle: "monthly",
     },
     vendor: vendorData,
     complianceProfile: complianceProfileRes.data || null,
@@ -519,22 +568,39 @@ export async function GET(request: Request) {
       paymentConfirmed,
       canActivate,
     },
-    plans: getConfigurablePlans(gstPercent),
+    plans: getConfigurablePlans(gstPercent, livePlanRows),
     gstPercent,
     agreementVersion: getAgreementVersion(),
     subscriptionSummary: vendorData
       ? {
           planCode: effectivePlanCode,
           planName: subscriptionBilling.planName,
-          startedAt: vendorData.subscription_started_at ? String(vendorData.subscription_started_at) : null,
+          billingCycle: effectiveBillingCycle,
+          billingCycleLabel: subscriptionBilling.billingCycleLabel,
+          durationLabel: subscriptionBilling.durationLabel,
+          startedAt: periodStartIso,
+          periodStart: periodStartIso,
+          periodStartLabel: periodStartIso ? formatSubscriptionDateDisplay(periodStartIso) : null,
           expiresAt: expiresAtIso,
+          periodEnd: expiresAtIso,
+          nextRenewalDate: expiresAtIso,
+          nextRenewalDateLabel: expiresAtIso ? formatSubscriptionDateDisplay(expiresAtIso) : null,
           expiryDateLabel: expiresAtIso ? formatSubscriptionDateDisplay(expiresAtIso) : null,
           remainingDays,
           renewedAt: vendorData.subscription_renewed_at ? String(vendorData.subscription_renewed_at) : null,
+          subscriptionAmountInr: vendorData.subscription_amount_inr != null
+            ? Number(vendorData.subscription_amount_inr)
+            : paidPayment?.total_amount_inr != null
+              ? Number(paidPayment.total_amount_inr)
+              : subscriptionBilling.totalInr,
+          subscriptionStatus,
+          paymentStatus: paidPayment ? "Paid" : activePaymentLink ? "Pending" : expiredPaymentLink ? "Expired" : "Pending",
           baseInr: subscriptionBilling.baseInr,
           gstPercent: subscriptionBilling.gstPercent,
           gstInr: subscriptionBilling.gstInr,
           totalInr: subscriptionBilling.totalInr,
+          savingsInr: subscriptionBilling.savingsInr,
+          savingsPercent: subscriptionBilling.savingsPercent,
           activeRenewalLink,
           latestRenewalPaid,
           reminderActive: remainingDays !== null && remainingDays <= 3,
@@ -662,9 +728,17 @@ export async function POST(request: Request) {
 
     const { data: vRec } = await ctx.admin
       .from("vendors")
-      .select("id,owner_id,name,verification_status,onboarding_status,terms_accepted,admin_review_required,admin_review_status,plan_id,vendor_plans(code,name)")
+      .select("id,owner_id,name,verification_status,onboarding_status,terms_accepted,admin_review_required,admin_review_status,plan_id,billing_cycle,vendor_plans(code,name)")
       .eq("id", vendorId)
-      .maybeSingle();
+      .maybeSingle()
+      .then(async (res) => {
+        if (!res.error || !/billing_cycle/i.test(res.error.message || "")) return res;
+        return ctx.admin
+          .from("vendors")
+          .select("id,owner_id,name,verification_status,onboarding_status,terms_accepted,admin_review_required,admin_review_status,plan_id,vendor_plans(code,name)")
+          .eq("id", vendorId)
+          .maybeSingle();
+      });
 
     if (!vRec) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
     if (vRec.verification_status !== "verified") {
@@ -700,9 +774,16 @@ export async function POST(request: Request) {
       .eq("vendor_id", vendorId)
       .in("status", ["created", "pending"]);
 
+    const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
     const planEmbed = Array.isArray(vRec.vendor_plans) ? vRec.vendor_plans[0] : vRec.vendor_plans;
     const planCode = normalizePlanCode(String(body.planCode || (planEmbed as { code?: string } | undefined)?.code || "crave"));
-    const billing = calculatePlanBilling(planCode);
+    const draftForVendor = vRec.owner_id
+      ? (await ctx.admin.from("vendor_onboarding_drafts").select("billing_cycle").eq("user_id", vRec.owner_id).maybeSingle()).data
+      : null;
+    const billingCycle = normalizeBillingCycle(
+      String(body.billingCycle || (vRec as { billing_cycle?: string | null }).billing_cycle || draftForVendor?.billing_cycle || "monthly"),
+    );
+    const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows);
     const paymentReference = `SHP-SUB-${vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
     const expiresAt = computePaymentLinkExpiry(new Date(nowIso).getTime());
 
@@ -719,7 +800,7 @@ export async function POST(request: Request) {
     const link = await createRazorpayPaymentLinkOnServer({
       amountPaise: billing.totalPaise,
       paymentReference,
-      description: `Sheplates ${billing.planName} Subscription (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
+      description: `Sheplates ${billing.planName} (${billing.billingCycleLabel}) Subscription (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
       customerName,
       customerEmail,
       customerPhone,
@@ -728,6 +809,7 @@ export async function POST(request: Request) {
         vendorId,
         userId: String(vRec.owner_id || ctx.user.id),
         planCode,
+        billingCycle,
         paymentReference,
         changeType: "onboarding",
       },
@@ -748,6 +830,7 @@ export async function POST(request: Request) {
         vendor_id: vendorId,
         user_id: String(vRec.owner_id || ctx.user.id),
         plan_code: planCode,
+        billing_cycle: billingCycle,
         change_type: "onboarding",
         agreement_record_id: activeAg?.id || null,
         razorpay_order_id: link.id,
@@ -1066,6 +1149,7 @@ export async function POST(request: Request) {
       );
     }
     const planCode = normalizePlanCode(String(body.planCode || ""));
+    const billingCycle = normalizeBillingCycle(String(body.billingCycle || existingDraft?.billing_cycle || "monthly"));
     const details = (existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     if ((isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category)) && planCode !== "crown") {
       return NextResponse.json(
@@ -1073,7 +1157,7 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    const newFp = computeAgreementFingerprint(details, planCode);
+    const newFp = computeAgreementFingerprint(details, planCode, getAgreementVersion(), billingCycle);
 
     let nextStatus: VendorOnboardingStatus = "plan_selected";
     if (existingDraft?.agreement_fingerprint && existingDraft.agreement_fingerprint !== newFp) {
@@ -1082,7 +1166,11 @@ export async function POST(request: Request) {
         .update({ invalidated_at: nowIso, invalidated_reason: "plan_changed" })
         .eq("user_id", ctx.user.id)
         .is("invalidated_at", null);
-    } else if (canReachOnboardingStatus(currentStatus, "agreement_signed") && existingDraft?.selected_plan_code === planCode) {
+    } else if (
+      canReachOnboardingStatus(currentStatus, "agreement_signed") &&
+      existingDraft?.selected_plan_code === planCode &&
+      normalizeBillingCycle(existingDraft?.billing_cycle as string | null) === billingCycle
+    ) {
       nextStatus = currentStatus;
     }
 
@@ -1090,22 +1178,39 @@ export async function POST(request: Request) {
       .from("vendor_onboarding_drafts")
       .update({
         selected_plan_code: planCode,
+        billing_cycle: billingCycle,
         onboarding_status: nextStatus,
         current_step: 5,
         updated_at: nowIso,
       })
       .eq("user_id", ctx.user.id)
       .select("*")
-      .single();
+      .single()
+      .then(async (res) => {
+        if (!res.error || !/billing_cycle/i.test(res.error.message || "")) return res;
+        return ctx.admin
+          .from("vendor_onboarding_drafts")
+          .update({
+            selected_plan_code: planCode,
+            onboarding_status: nextStatus,
+            current_step: 5,
+            updated_at: nowIso,
+          })
+          .eq("user_id", ctx.user.id)
+          .select("*")
+          .single();
+      });
 
     if (err) return NextResponse.json({ error: err.message }, { status: 500 });
-    return NextResponse.json({ ok: true, draft: savedDraft, billing: calculatePlanBilling(planCode) });
+    const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
+    return NextResponse.json({ ok: true, draft: savedDraft, billing: calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows) });
   }
 
   if (action === "preview_agreement") {
     const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     const isFoodBrand = isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category);
     const planCode = isFoodBrand ? "crown" : normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
+    const billingCycle = normalizeBillingCycle(String(body.billingCycle || existingDraft?.billing_cycle || "monthly"));
     if (!body.isPlanChange && !canReachOnboardingStatus(currentStatus, "plan_selected")) {
       return NextResponse.json(
         { error: "Please complete your details and select a plan first.", redirectStep: "details" },
@@ -1123,10 +1228,13 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
     const filled = buildFilledAgreement(details as VendorOnboardingDetails, planCode, {
       startDate: typeof body.startDate === "string" ? body.startDate : undefined,
+      billingCycle,
+      planPrices: livePlanRows,
     });
-    return NextResponse.json({ ok: true, agreement: filled, billing: calculatePlanBilling(planCode) });
+    return NextResponse.json({ ok: true, agreement: filled, billing: calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows) });
   }
 
   if (action === "agree") {
@@ -1134,6 +1242,7 @@ export async function POST(request: Request) {
     const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     const isFoodBrand = isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category);
     const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || (isFoodBrand ? "crown" : "")));
+    const billingCycle = normalizeBillingCycle(String(body.billingCycle || existingDraft?.billing_cycle || "monthly"));
     if (isFoodBrand && planCode !== "crown") {
       return NextResponse.json({ error: "Food Brand vendors must remain on the Crown plan." }, { status: 400 });
     }
@@ -1155,8 +1264,11 @@ export async function POST(request: Request) {
       );
     }
 
+    const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
     const filled = buildFilledAgreement(details as VendorOnboardingDetails, planCode, {
       startDate: typeof body.startDate === "string" ? body.startDate : undefined,
+      billingCycle,
+      planPrices: livePlanRows,
     });
     const ip = clientIp(request);
     const ua = (request.headers.get("user-agent") || "").slice(0, 300);
@@ -1216,9 +1328,17 @@ export async function POST(request: Request) {
     }
     const { data: vRec } = await ctx.admin
       .from("vendors")
-      .select("id,owner_id,name,vendor_kind,operational_status,subscription_started_at,subscription_expires_at,vendor_plans(code,name)")
+      .select("id,owner_id,name,vendor_kind,operational_status,billing_cycle,period_start,period_end,subscription_started_at,subscription_expires_at,vendor_plans(code,name)")
       .eq("id", targetVendorId)
-      .maybeSingle();
+      .maybeSingle()
+      .then(async (res) => {
+        if (!res.error || !/billing_cycle|period_/i.test(res.error.message || "")) return res;
+        return ctx.admin
+          .from("vendors")
+          .select("id,owner_id,name,vendor_kind,operational_status,subscription_started_at,subscription_expires_at,vendor_plans(code,name)")
+          .eq("id", targetVendorId)
+          .maybeSingle();
+      });
 
     if (!vRec) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
     const isOwner = vRec.owner_id === ctx.user.id;
@@ -1230,9 +1350,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Renewal is only applicable to subscription vendor plans." }, { status: 400 });
     }
 
+    const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
     const vPlanEmbed = Array.isArray(vRec.vendor_plans) ? vRec.vendor_plans[0] : vRec.vendor_plans;
     const planCode = normalizePlanCode(String(body.planCode || (vPlanEmbed as { code?: string } | undefined)?.code || "crave"));
-    const billing = calculatePlanBilling(planCode);
+    const billingCycle = normalizeBillingCycle(
+      String(body.billingCycle || (vRec as { billing_cycle?: string | null }).billing_cycle || "monthly"),
+    );
+    const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows);
+    const effectiveExpiresIso = (vRec as { period_end?: string | null; subscription_expires_at?: string | null }).period_end
+      || vRec.subscription_expires_at
+      || null;
+    const effectiveStartsIso = (vRec as { period_start?: string | null; subscription_started_at?: string | null }).period_start
+      || vRec.subscription_started_at
+      || null;
     const [{ data: ownerProf }, ownerAuthRes, { data: compProf }] = await Promise.all([
       vRec.owner_id ? ctx.admin.from("profiles").select("full_name,phone").eq("id", vRec.owner_id).maybeSingle() : Promise.resolve({ data: null }),
       vRec.owner_id ? ctx.admin.auth.admin.getUserById(vRec.owner_id).catch(() => ({ data: { user: null } })) : Promise.resolve({ data: { user: null } }),
@@ -1244,8 +1374,10 @@ export async function POST(request: Request) {
       ownerId: String(vRec.owner_id || ctx.user.id),
       vendorName: String(vRec.name || "Sheplates Vendor"),
       planCode,
-      expiresAtIso: vRec.subscription_expires_at ? String(vRec.subscription_expires_at) : null,
-      startedAtIso: vRec.subscription_started_at ? String(vRec.subscription_started_at) : null,
+      billingCycle,
+      planPrices: livePlanRows,
+      expiresAtIso: effectiveExpiresIso ? String(effectiveExpiresIso) : null,
+      startedAtIso: effectiveStartsIso ? String(effectiveStartsIso) : null,
       customerEmail: String(compProf?.business_email || ownerAuthRes.data?.user?.email || ctx.user.email || ""),
       customerPhone: String(compProf?.contact_phone || ownerProf?.phone || ""),
       customerName: String(compProf?.authorised_rep_name || ownerProf?.full_name || vRec.name || "Sheplates Vendor"),
@@ -1276,6 +1408,7 @@ export async function POST(request: Request) {
   if (action === "create_payment_order") {
     const changeType = (body.changeType === "upgrade" || body.changeType === "downgrade") ? body.changeType : "onboarding";
     const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
+    const billingCycle = normalizeBillingCycle(String(body.billingCycle || existingDraft?.billing_cycle || "monthly"));
 
     if (changeType === "onboarding") {
       const targetVendorId = ctx.profile.vendor_id || existingDraft?.vendor_id;
@@ -1315,7 +1448,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Selected plan changed after agreeing. Please review and agree again." }, { status: 400 });
     }
 
-    // Idempotent check: reuse open 'created' order for the same agreement & plan
+    const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
+    const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows);
+
+    // Idempotent check: reuse open 'created' order for the same agreement, plan & billing cycle
     const { data: openOrder } = await ctx.admin
       .from("vendor_subscription_payments")
       .select("*")
@@ -1323,6 +1459,7 @@ export async function POST(request: Request) {
       .eq("agreement_record_id", activeAg.id)
       .eq("plan_code", planCode)
       .eq("status", "created")
+      .eq("amount_paise", billing.totalPaise)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -1339,11 +1476,10 @@ export async function POST(request: Request) {
       });
     }
 
-    const billing = calculatePlanBilling(planCode);
     const rzp = await createRazorpayOrderOnServer({
       amountPaise: billing.totalPaise,
       receipt: `sub_${ctx.user.id.slice(0, 8)}_${Date.now()}`,
-      notes: { userId: ctx.user.id, planCode, changeType, agreementRecordId: String(activeAg.id) },
+      notes: { userId: ctx.user.id, planCode, billingCycle, changeType, agreementRecordId: String(activeAg.id) },
     });
 
     const { data: pmt, error: pmtErr } = await ctx.admin
@@ -1352,6 +1488,7 @@ export async function POST(request: Request) {
         vendor_id: ctx.profile.vendor_id || existingDraft?.vendor_id || null,
         user_id: ctx.user.id,
         plan_code: planCode,
+        billing_cycle: billingCycle,
         previous_plan_code: typeof body.previousPlanCode === "string" ? normalizePlanCode(body.previousPlanCode) : null,
         change_type: changeType,
         agreement_record_id: activeAg.id,
@@ -1445,6 +1582,9 @@ export async function POST(request: Request) {
       ok: true,
       alreadyPaid: confirmed.alreadyPaid,
       changeType: confirmed.changeType || "onboarding",
+      billingCycle: confirmed.billingCycle || "monthly",
+      periodStart: confirmed.periodStart || null,
+      periodEnd: confirmed.periodEnd || null,
       subscriptionExpiresAt: confirmed.subscriptionExpiresAt || null,
       payment: confirmed.payment,
       onboardingStatus: "payment_confirmed_awaiting_activation",

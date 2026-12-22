@@ -129,11 +129,13 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
             table(
               row("Order ID", escapeHtml(s(d.orderId))) +
                 row("Payment ID", escapeHtml(s(d.paymentId))) +
+                (d.billingCycle ? row("Billing Cycle", escapeHtml(s(d.billingCycle))) : "") +
                 row("Plan fee", escapeHtml(s(d.baseAmount))) +
                 row("GST", escapeHtml(s(d.gstAmount))) +
                 row("Total paid", escapeHtml(s(d.totalAmount))) +
                 row("Date", escapeHtml(s(d.paidAt))) +
-                (d.validUntil ? row("Valid until", escapeHtml(s(d.validUntil))) : ""),
+                (d.periodStart ? row("Period Start", escapeHtml(s(d.periodStart))) : "") +
+                (d.validUntil ? row(d.isRenewal ? "Period End / Next Renewal Date" : "Valid until", escapeHtml(s(d.validUntil))) : ""),
             ),
           `Questions? Write to ${BRAND.partnerSupport}.`,
         ),
@@ -151,6 +153,7 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
       const renewalUrl = s(d.paymentLinkUrl);
       const summaryRows = [
         row("Current Plan", escapeHtml(planName)),
+        ...(d.billingCycle ? [row("Billing Cycle", escapeHtml(s(d.billingCycle)))] : []),
         row("Subscription Expiry Date", escapeHtml(expiryDate)),
         row("Remaining Days", escapeHtml(`${Math.max(0, remainingDays)} ${remainingDays === 1 ? "day" : "days"}`)),
         row("Renewal Amount", escapeHtml(s(d.renewalAmountDisplay || rupees(d.renewalAmount)))),
@@ -163,7 +166,7 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
           p(`Dear ${escapeHtml(vendorName)},`) +
             p(`Your Sheplates <b>${escapeHtml(planName)}</b> subscription is due to expire on <b>${escapeHtml(expiryDate)}</b>, ${escapeHtml(remainingText)}.`) +
             table(summaryRows) +
-            p("Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services.") +
+            p("Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services. You may also choose another billing cycle (Monthly, Quarterly, Half-Yearly, or Yearly) in your Vendor Dashboard.") +
             (renewalUrl ? button("Renew Subscription", renewalUrl) : "") +
             p("Thank you for being a valued Sheplates partner.") +
             p("Regards,<br><b>Team Sheplates</b>"),
@@ -174,11 +177,12 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
           "",
           `Your Sheplates ${planName} subscription is due to expire on ${expiryDate}, ${remainingText}.`,
           `Current Plan: ${planName}`,
+          ...(d.billingCycle ? [`Billing Cycle: ${s(d.billingCycle)}`] : []),
           `Subscription Expiry Date: ${expiryDate}`,
           `Remaining Days: ${Math.max(0, remainingDays)}`,
           `Renewal Amount: ${s(d.renewalAmountDisplay || rupees(d.renewalAmount))}`,
           "",
-          "Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services.",
+          "Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services. You can also select a different billing cycle during renewal.",
           ...(renewalUrl ? ["", `Renew Subscription: ${renewalUrl}`] : []),
           "",
           "Thank you for being a valued Sheplates partner.",
