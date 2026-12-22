@@ -44,8 +44,8 @@ test("Food Shorts monitor cards wrap content and keep moderation controls in one
   assert.match(page, /surface-card flex flex-col overflow-hidden rounded-3xl/);
   assert.match(page, /style=\{\{ height: "11rem", flex: "0 0 11rem"/);
   assert.match(page, /relative z-10 min-w-0 flex-1 space-y-2 bg-white p-4 pt-5/);
-  assert.match(page, /WebkitTextFillColor: "#A33F27"/, "the shop name has explicit Safari-safe text color");
-  assert.match(page, /<p className="m-0 min-w-0 break-words \[overflow-wrap:anywhere\] text-sm font-bold leading-5 text-\[#A33F27\]"/);
+  assert.match(page, /WebkitTextFillColor: "#174C3C"/, "the shop name has explicit Safari-safe text color");
+  assert.match(page, /<p className="m-0 min-w-0 break-words \[overflow-wrap:anywhere\] text-sm font-bold leading-5 text-\[#174C3C\]"/);
   assert.match(page, /whitespace-pre-wrap break-words \[overflow-wrap:anywhere\]/);
   assert.match(page, /grid min-w-0 grid-cols-3 gap-2/);
   assert.match(page, /h-11 min-w-0 whitespace-nowrap/);

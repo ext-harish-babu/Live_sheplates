@@ -520,7 +520,7 @@ html .sp-auth-dialog.lp-login form [data-slot="button"], html .sp-auth-dialog.lp
 html .sp-auth-dialog.lp-login [data-slot="button"]:hover { filter: brightness(1.07); }
 html .sp-auth-dialog.lp-login fieldset, html .sp-auth-dialog.lp-login label.flex { border-color: #cfcab8; background: var(--lp-field); }
 html .sp-auth-dialog.lp-login fieldset button[aria-pressed="true"] { border-color: var(--lp-ink) !important; background: #FBEBB8 !important; }
-html .sp-auth-dialog.lp-login :is(.text-\[\#A33F27\]) { color: var(--lp-orange) !important; }
+html .sp-auth-dialog.lp-login :is(.text-\[\#174C3C\]) { color: var(--lp-orange) !important; }
 html .sp-auth-dialog.lp-login input[type="checkbox"] { accent-color: var(--lp-orange); }
 html .sp-auth-dialog.lp-login .k-auth-form p > button { min-height: 0; font-size: inherit !important; line-height: inherit; }
 html .sp-auth-dialog.lp-login label > div:first-child > button { min-height: 0; font-size: 13px !important; }

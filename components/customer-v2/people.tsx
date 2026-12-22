@@ -12,7 +12,7 @@ import { Avatar, EmptyState } from "./kit";
 
 export function PeopleDistanceChips({ value, onChange }: { value: number; onChange: (km: number) => void }) {
   return <div role="tablist" aria-label="People distance" className="flex gap-2 overflow-x-auto pb-1 hide-scrollbar">
-    {PEOPLE_RADIUS_OPTIONS_KM.map((km) => <button key={km} role="tab" type="button" aria-selected={km === value} onClick={() => onChange(km)} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-bold transition ${km === value ? "border-[#202923] bg-[#202923] text-white shadow-none" : "border-stone-200 bg-white text-stone-600 hover:border-[#EBD596]"}`}>{km} km</button>)}
+    {PEOPLE_RADIUS_OPTIONS_KM.map((km) => <button key={km} role="tab" type="button" aria-selected={km === value} onClick={() => onChange(km)} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-bold transition ${km === value ? "border-[#174C3C] bg-[#174C3C] text-white shadow-none" : "border-stone-200 bg-white text-stone-600 hover:border-[#E8EDE8]"}`}>{km} km</button>)}
   </div>;
 }
 
@@ -32,14 +32,14 @@ export function PersonRow({ person, onFollow, onUnfollow, selected, onSelect, hi
     }
     catch (e) { toast.error(errorMessage(e, "Could not update")); } finally { setBusy(false); }
   }
-  return <div data-testid="person-row" data-handle={person.handle} className={`flex items-center gap-3 rounded-2xl border bg-white p-3 shadow-sm ${selected ? "border-[#202923]" : "border-stone-200/70"}`}>
+  return <div data-testid="person-row" data-handle={person.handle} className={`flex items-center gap-3 rounded-2xl border bg-white p-3 shadow-sm ${selected ? "border-[#174C3C]" : "border-stone-200/70"}`}>
     <button type="button" onClick={onSelect} disabled={!onSelect} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={`@${person.handle}`}>
       <span className="relative shrink-0"><Avatar name={person.handle} size={46} ring={Boolean(person.hasStatus)} />{person.sample && <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-stone-800 px-1.5 text-[8px] font-black text-white">Sample</span>}</span>
       <span className="min-w-0"><span className="block truncate text-sm font-black">@{person.handle}</span>
         <span className="block truncate text-xs font-bold text-stone-500">{person.bio || "Food lover"}</span>
         <span className="mt-0.5 flex items-center gap-2 text-[11px] font-bold text-stone-400"><span>{person.followerCount} follower{person.followerCount === 1 ? "" : "s"}</span>{!hideDistance && person.distanceKm != null && <span className="inline-flex items-center gap-0.5"><MapPin className="size-3" />{formatPeopleDistance(person.distanceKm)}</span>}</span></span>
     </button>
-    <button type="button" disabled={busy} onClick={() => void toggle()} aria-label={person.following ? `Unfollow @${person.handle}` : person.requested ? `Cancel request to @${person.handle}` : `Follow @${person.handle}`} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black transition disabled:opacity-50 ${person.following || person.requested ? "border border-stone-300 bg-white text-stone-700" : "bg-[#202923] text-white shadow-none"}`}>{person.following ? <><UserCheck className="size-3.5" />Following</> : person.requested ? <><UserCheck className="size-3.5" />Requested</> : <><UserPlus className="size-3.5" />{person.privateAccount ? "Request" : "Follow"}</>}</button>
+    <button type="button" disabled={busy} onClick={() => void toggle()} aria-label={person.following ? `Unfollow @${person.handle}` : person.requested ? `Cancel request to @${person.handle}` : `Follow @${person.handle}`} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black transition disabled:opacity-50 ${person.following || person.requested ? "border border-stone-300 bg-white text-stone-700" : "bg-[#174C3C] text-white shadow-none"}`}>{person.following ? <><UserCheck className="size-3.5" />Following</> : person.requested ? <><UserCheck className="size-3.5" />Requested</> : <><UserPlus className="size-3.5" />{person.privateAccount ? "Request" : "Follow"}</>}</button>
   </div>;
 }
 
@@ -73,7 +73,7 @@ export function FollowRequestsPanel({ people }: { people: PeopleApi }) {
     <h2 className="text-sm font-black">Follow requests ({people.requests.length})</h2>
     {people.requests.map((request) => <div key={request.id} className="flex items-center gap-3 rounded-xl bg-stone-50 p-3">
       <div className="min-w-0 flex-1"><b className="block truncate text-sm">@{request.handle}</b><span className="block truncate text-xs text-stone-500">{request.bio || "Wants to follow your account"}</span></div>
-      <button type="button" disabled={busy === request.id} onClick={() => void resolve(request.id, true)} aria-label={`Approve @${request.handle}`} className="grid size-9 place-items-center rounded-full bg-[#CC3A1E] text-white disabled:opacity-50"><Check className="size-4" /></button>
+      <button type="button" disabled={busy === request.id} onClick={() => void resolve(request.id, true)} aria-label={`Approve @${request.handle}`} className="grid size-9 place-items-center rounded-full bg-[#174C3C] text-white disabled:opacity-50"><Check className="size-4" /></button>
       <button type="button" disabled={busy === request.id} onClick={() => void resolve(request.id, false)} aria-label={`Decline @${request.handle}`} className="grid size-9 place-items-center rounded-full border border-stone-300 text-stone-600 disabled:opacity-50"><X className="size-4" /></button>
     </div>)}
   </section>;
@@ -108,12 +108,12 @@ export function PeoplePanel({ people, radius, onRadius, onSetLocation, initialSc
   const withFollow = active.rows.map((p) => ({ ...p, following: people.followingIds.has(p.id), requested: people.requestedIds.has(p.id) }));
   return <div className="space-y-3">
     <div role="tablist" aria-label="People" className="grid grid-cols-2 gap-1 rounded-full bg-stone-100 p-1">
-      {(["Find", "Nearby"] as const).map((s) => <button key={s} role="tab" type="button" aria-selected={scope === s} onClick={() => setScope(s)} className={`rounded-full py-2 text-sm font-black transition ${scope === s ? "bg-white text-[#A33F27] shadow" : "text-stone-500"}`}>{s === "Find" ? "Search by handle" : "People nearby"}</button>)}
+      {(["Find", "Nearby"] as const).map((s) => <button key={s} role="tab" type="button" aria-selected={scope === s} onClick={() => setScope(s)} className={`rounded-full py-2 text-sm font-black transition ${scope === s ? "bg-white text-[#174C3C] shadow" : "text-stone-500"}`}>{s === "Find" ? "Search by handle" : "People nearby"}</button>)}
     </div>
     <div className="flex items-center gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-sm"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={scope === "Find" ? "Search a handle, e.g. priya" : "Filter nearby people by handle"} aria-label="Search people" autoCapitalize="none" className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
     {scope === "Nearby" && (people.hasPin ? <PeopleDistanceChips value={radius} onChange={onRadius} /> : null)}
     {scope === "Find" && !searchReady(query) && <p className="px-1 text-xs font-bold text-stone-400">Type at least two letters of someone&apos;s handle. Anyone can be found this way, even if they are not on the map.</p>}
-    {scope === "Nearby" && !people.hasPin && <EmptyState emoji="📍" title="Set your location to see people nearby" body="People who chose to appear on the map are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[#CC3A1E] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />}
+    {scope === "Nearby" && !people.hasPin && <EmptyState emoji="📍" title="Set your location to see people nearby" body="People who chose to appear on the map are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[#174C3C] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />}
     {active.error && <p role="alert" className="text-sm font-bold text-red-600">{active.error}</p>}
     {withFollow.length > 0 && <div className="space-y-2" data-testid="people-results">{withFollow.map((p) => <PersonRow key={p.id} person={p} hideDistance={scope === "Find"} onFollow={people.follow} onUnfollow={people.unfollow} />)}</div>}
     {!active.loading && !active.error && !withFollow.length && ((scope === "Find" && searchReady(query)) || (scope === "Nearby" && people.hasPin)) && <EmptyState emoji={scope === "Find" ? "🔎" : "🧭"} title={scope === "Find" ? `Nobody found for “${query.trim().replace(/^@+/, "")}”` : `Nobody on the map within ${radius} km`} body={scope === "Find" ? "Check the spelling. Handles start with the letters you type." : radius < 30 ? "Try a wider distance. People appear here only when they choose to be on the map." : "People appear here only when they choose to be on the map."} />}
@@ -133,9 +133,9 @@ export function DiscoverCard({ people, onSetLocation }: { people: PeopleApi; onS
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0"><h3 className="text-sm font-black">Let people nearby find me</h3>
         <p className="mt-1 text-xs font-bold leading-5 text-stone-500">Off by default. When on, customers within their chosen distance can see your handle on the map, and watch your statuses. We share only an area about half a kilometre wide, never your delivery pin.</p></div>
-      <button type="button" role="switch" aria-checked={people.discoverable} aria-label="Show me on the map" disabled={busy} onClick={() => void toggle(!people.discoverable)} className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-60 ${people.discoverable ? "bg-[#CC3A1E]" : "bg-stone-300"}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${people.discoverable ? "left-[22px]" : "left-0.5"}`} /></button>
+      <button type="button" role="switch" aria-checked={people.discoverable} aria-label="Show me on the map" disabled={busy} onClick={() => void toggle(!people.discoverable)} className={`relative h-7 w-12 shrink-0 rounded-full transition disabled:opacity-60 ${people.discoverable ? "bg-[#174C3C]" : "bg-stone-300"}`}><span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${people.discoverable ? "left-[22px]" : "left-0.5"}`} /></button>
     </div>
-    {!people.hasPin && onSetLocation && <button type="button" onClick={onSetLocation} className="mt-3 text-xs font-black text-[#A33F27]">Set my location first</button>}
+    {!people.hasPin && onSetLocation && <button type="button" onClick={onSetLocation} className="mt-3 text-xs font-black text-[#174C3C]">Set my location first</button>}
   </section>;
 }
 

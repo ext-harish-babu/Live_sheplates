@@ -11,7 +11,7 @@ type Terms = { commissionPercent?: number; gstMode?: GstMode; deliveryFeeOverrid
 type Props = { vendor: { id: string; category: string; plan?: string } & Terms; live: boolean; onSaved: (terms: Terms) => void };
 
 const GST_LABELS: Record<GstMode, string> = { none: "No GST (Bill of Supply)", vendor: "Vendor issues a Tax Invoice", platform: "Sheplates pays GST under Section 9(5)" };
-const input = "h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm outline-none focus:border-[#202923] focus:ring-2 focus:ring-[#CC3A1E]/10";
+const input = "h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm outline-none focus:border-[#174C3C] focus:ring-2 focus:ring-[#174C3C]/10";
 
 export function CommercialTermsPanel({ vendor, live, onSaved }: Props) {
   const [commission, setCommission] = useState(vendor.commissionPercent != null ? String(vendor.commissionPercent) : "");
@@ -43,7 +43,7 @@ export function CommercialTermsPanel({ vendor, live, onSaved }: Props) {
   }
 
   return <section aria-label="Commercial terms" data-testid="commercial-terms" className="space-y-3 rounded-2xl bg-white p-4">
-    <div><h4 className="text-sm font-black text-[#1E1F1A]">Commercial terms <span className="font-semibold text-stone-500">(set by Operations, not by the vendor)</span></h4>
+    <div><h4 className="text-sm font-black text-[#202923]">Commercial terms <span className="font-semibold text-stone-500">(set by Operations, not by the vendor)</span></h4>
       <p className="text-xs text-stone-500">Leave a field empty to use the default for this vendor&apos;s category.</p></div>
     <div className="grid gap-3 sm:grid-cols-3">
       <label className="block text-xs font-black uppercase tracking-wider text-stone-500">Commission %
@@ -60,6 +60,6 @@ export function CommercialTermsPanel({ vendor, live, onSaved }: Props) {
         <input aria-label="Delivery fee" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value)} placeholder="Distance slabs (min ₹20)" className={`${input} mt-1.5 normal-case tracking-normal`} />
       </label>
     </div>
-    <Button type="button" onClick={() => void save()} disabled={busy} className="rounded-xl bg-[#CC3A1E] hover:bg-[#A8301A]">{busy ? "Saving…" : "Save commercial terms"}</Button>
+    <Button type="button" onClick={() => void save()} disabled={busy} className="rounded-xl bg-[#174C3C] hover:bg-[#174C3C]">{busy ? "Saving…" : "Save commercial terms"}</Button>
   </section>;
 }

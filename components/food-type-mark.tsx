@@ -23,7 +23,7 @@ export function FoodTypeMark({ type, className = "", hideLabel = false }: { type
     return (
       <span data-testid="egg-mark" className={`inline-flex items-center gap-1 align-[-2px] ${className}`}>
         {markSvg}
-        <span aria-hidden="true" className="rounded bg-[#F5EDE0] px-1 py-0.5 text-[10px] font-bold leading-none text-[#8A3B12] ring-1 ring-[#8A3B12]/20">
+        <span aria-hidden="true" className="rounded bg-[#F6EDE8] px-1 py-0.5 text-[10px] font-bold leading-none text-[#8A3B12] ring-1 ring-[#8A3B12]/20">
           Egg
         </span>
       </span>

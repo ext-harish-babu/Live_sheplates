@@ -39,10 +39,10 @@ export function ProductImageBackfill() {
   if (!gap) return null;
   return <section aria-label="Product pictures" className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5">
     <div className="flex min-w-0 items-start gap-3">
-      <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#FCF1C8] text-[#A33F27]"><ImageUp /></div>
+      <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#EAEAEA] text-[#174C3C]"><ImageUp /></div>
       <div className="min-w-0"><h3 className="font-black">Product pictures</h3>
-        <p className="text-sm text-[#565B50]">{gap.products === 0 ? "Every product has a picture." : `${gap.products} product${gap.products === 1 ? " has" : "s have"} no photo (${gap.kinds} kind${gap.kinds === 1 ? "" : "s"} of item). Sample images are drawn once per kind and shared.`}</p>
-        {note && <p role="status" className="mt-1 text-sm font-semibold text-[#1E1F1A]">{note}</p>}</div>
+        <p className="text-sm text-[#69756E]">{gap.products === 0 ? "Every product has a picture." : `${gap.products} product${gap.products === 1 ? " has" : "s have"} no photo (${gap.kinds} kind${gap.kinds === 1 ? "" : "s"} of item). Sample images are drawn once per kind and shared.`}</p>
+        {note && <p role="status" className="mt-1 text-sm font-semibold text-[#202923]">{note}</p>}</div>
     </div>
     {gap.products > 0 && <Button onClick={() => void run()} disabled={busy}>{busy ? "Creating pictures…" : "Create sample pictures"}</Button>}
   </section>;

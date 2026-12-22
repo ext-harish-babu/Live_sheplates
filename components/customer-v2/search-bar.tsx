@@ -228,7 +228,7 @@ export function CustomerSearchBar({
       {/* Top Search Bar */}
       <div
         data-tour="search"
-        className="k-search flex items-center gap-2.5 h-12 px-4 rounded-full bg-stone-100/90 border border-stone-200/80 focus-within:border-[#202923] focus-within:ring-2 focus-within:ring-[#CC3A1E]/15 focus-within:bg-white transition-all duration-150"
+        className="k-search flex items-center gap-2.5 h-12 px-4 rounded-full bg-stone-100/90 border border-stone-200/80 focus-within:border-[#174C3C] focus-within:ring-2 focus-within:ring-[#174C3C]/15 focus-within:bg-white transition-all duration-150"
       >
         <DesignIcon name="search" className="k-sico shrink-0 text-stone-500" />
 
@@ -249,7 +249,7 @@ export function CustomerSearchBar({
           aria-expanded={isOpen}
           aria-controls={dropdownId}
           aria-autocomplete="list"
-          className="min-w-0 flex-1 bg-transparent text-sm font-medium text-[#1E1F1A] placeholder:text-stone-400 outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm font-medium text-[#202923] placeholder:text-stone-400 outline-none"
         />
 
         {localQuery && (
@@ -272,11 +272,11 @@ export function CustomerSearchBar({
           }}
           aria-label={`Open filters${activeFilterCount > 0 ? ` (${activeFilterCount} active)` : ""}`}
           data-tour="filters"
-          className="relative flex items-center justify-center p-1.5 rounded-full text-stone-600 hover:text-[#A33F27] hover:bg-stone-200/60 transition"
+          className="relative flex items-center justify-center p-1.5 rounded-full text-stone-600 hover:text-[#174C3C] hover:bg-stone-200/60 transition"
         >
           <DesignIcon name="search-filters" className="k-sico shrink-0" />
           {activeFilterCount > 0 && (
-            <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-[#CC3A1E] text-[10px] font-black text-white shadow-sm">
+            <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-[#174C3C] text-[10px] font-black text-white shadow-sm">
               {activeFilterCount}
             </span>
           )}
@@ -292,7 +292,7 @@ export function CustomerSearchBar({
         >
           {loading && (
             <div className="flex items-center gap-3 p-4 text-sm text-stone-500">
-              <RefreshCcw className="size-4 animate-spin text-[#A33F27]" />
+              <RefreshCcw className="size-4 animate-spin text-[#174C3C]" />
               <span className="font-medium">Searching milk, meals, bakes, kitchens…</span>
             </div>
           )}
@@ -304,7 +304,7 @@ export function CustomerSearchBar({
               <button
                 type="button"
                 onClick={handleRetry}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#CC3A1E] px-4 py-1.5 text-xs font-black text-white hover:bg-[#A8301A] transition"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#174C3C] px-4 py-1.5 text-xs font-black text-white hover:bg-[#174C3C] transition"
               >
                 <RefreshCcw className="size-3" />
                 Try again
@@ -346,7 +346,7 @@ export function CustomerSearchBar({
                             handleSelectDropdownItem({ type: "product", product, key: `p-${product.id}` });
                           }}
                           onMouseEnter={() => setActiveIndex(itemIdx)}
-                          className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${isSelected ? "bg-[#FCF1C8] text-[#A33F27]" : "hover:bg-stone-50"
+                          className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${isSelected ? "bg-[#EAEAEA] text-[#174C3C]" : "hover:bg-stone-50"
                             }`}
                         >
                           <div
@@ -360,13 +360,13 @@ export function CustomerSearchBar({
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="truncate font-bold text-sm text-[#1E1F1A]">{product.name}</div>
+                            <div className="truncate font-bold text-sm text-[#202923]">{product.name}</div>
                             <div className="truncate text-xs text-stone-500">
                               {vendor?.businessName || "Verified kitchen"} · {product.baseUnit}
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <span className="font-black text-sm text-[#1E1F1A]">₹{price}</span>
+                            <span className="font-black text-sm text-[#202923]">₹{price}</span>
                           </div>
                         </div>
                       );
@@ -396,10 +396,10 @@ export function CustomerSearchBar({
                             handleSelectDropdownItem({ type: "vendor", vendor, key: `v-${vendor.id}` });
                           }}
                           onMouseEnter={() => setActiveIndex(itemIdx)}
-                          className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${isSelected ? "bg-[#FCF1C8] text-[#A33F27]" : "hover:bg-stone-50"
+                          className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${isSelected ? "bg-[#EAEAEA] text-[#174C3C]" : "hover:bg-stone-50"
                             }`}
                         >
-                          <div className="size-10 rounded-full bg-stone-100 grid place-items-center shrink-0 text-[#A33F27] border border-stone-200/60">
+                          <div className="size-10 rounded-full bg-stone-100 grid place-items-center shrink-0 text-[#174C3C] border border-stone-200/60">
                             {vendor.logoUrl ? (
                               <img src={vendor.logoUrl} alt={vendor.businessName} className="h-full w-full rounded-full object-cover" />
                             ) : (
@@ -407,7 +407,7 @@ export function CustomerSearchBar({
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="truncate font-bold text-sm text-[#1E1F1A]">{vendor.businessName}</div>
+                            <div className="truncate font-bold text-sm text-[#202923]">{vendor.businessName}</div>
                             <div className="truncate text-xs text-stone-500">
                               {vendor.category} · {vendor.radiusKm} km delivery radius
                             </div>
@@ -441,11 +441,11 @@ export function CustomerSearchBar({
                             handleSelectDropdownItem({ type: "category", categoryName: cat.name, key: `c-${cat.name}` });
                           }}
                           onMouseEnter={() => setActiveIndex(itemIdx)}
-                          className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${isSelected ? "bg-[#FCF1C8] text-[#A33F27]" : "hover:bg-stone-50"
+                          className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${isSelected ? "bg-[#EAEAEA] text-[#174C3C]" : "hover:bg-stone-50"
                             }`}
                         >
                           <span className="text-xl shrink-0">{cat.emoji}</span>
-                          <div className="min-w-0 flex-1 font-bold text-sm text-[#1E1F1A]">{cat.name}</div>
+                          <div className="min-w-0 flex-1 font-bold text-sm text-[#202923]">{cat.name}</div>
                           <span className="text-xs text-stone-400">{cat.count} items</span>
                         </div>
                       );
@@ -464,8 +464,8 @@ export function CustomerSearchBar({
                     onNavigateToSearch(localQuery);
                   }}
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-sm font-black transition ${activeIndex === dropdownItems.length - 1
-                      ? "bg-[#202923] text-white"
-                      : "text-[#A33F27] hover:bg-[#FCF1C8]"
+                      ? "bg-[#174C3C] text-white"
+                      : "text-[#174C3C] hover:bg-[#EAEAEA]"
                     }`}
                 >
                   <span className="truncate">See all results for &ldquo;{localQuery}&rdquo;</span>

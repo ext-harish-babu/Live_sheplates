@@ -246,7 +246,7 @@ setPageState("success");
   }
 
   return (
-    <div className="min-h-screen bg-[#F3EBDA] text-[#1E1F1A]">
+    <div className="min-h-screen bg-[#EEF2F2] text-[#202827]">
       <Toaster position="top-center" richColors />
 
       {/* Header */}
@@ -271,7 +271,7 @@ setPageState("success");
       <main className="mx-auto flex max-w-lg flex-col px-4 pb-16 pt-6 sm:pt-12">
         <div className="overflow-hidden rounded-3xl border border-stone-200/70 bg-white shadow-xl shadow-stone-200/40">
           {/* Card Hero Header */}
-          <div className="bg-linear-to-r from-[#202923] via-[#202923] to-[#202923] p-6 text-white sm:p-7">
+          <div className="bg-linear-to-r from-[#174C3C] via-[#174C3C] to-[#174C3C] p-6 text-white sm:p-7">
             <div className="flex items-center gap-2.5 text-xs font-black uppercase tracking-wider text-white/80">
               <KeyRound className="size-4" />
               <span>Security</span>
@@ -296,7 +296,7 @@ setPageState("success");
             {/* Loading State */}
             {pageState === "loading" && (
               <div className="flex flex-col items-center justify-center py-10 text-center">
-                <RefreshCcw className="size-8 animate-spin text-[#A33F27]" />
+                <RefreshCcw className="size-8 animate-spin text-[#174C3C]" />
                 <p className="mt-4 text-sm font-bold text-stone-600">
                   Verifying your reset link…
                 </p>
@@ -327,7 +327,7 @@ setPageState("success");
                 <div className="flex flex-col gap-3">
                   <Button
                     onClick={() => router.push("/?forgot=true")}
-                    className="h-12 w-full rounded-xl bg-[#CC3A1E] text-sm font-black text-white hover:bg-black"
+                    className="h-12 w-full rounded-xl bg-[#174C3C] text-sm font-black text-white hover:bg-black"
                   >
                     Request a new reset link <ArrowRight className="size-4" />
                   </Button>
@@ -361,7 +361,7 @@ setPageState("success");
   onClick={() =>
     router.push(`/?login=${resetAudience}`)
   }
-  className="h-12 w-full rounded-xl bg-[#CC3A1E] text-sm font-black text-white hover:bg-[#A8301A]"
+  className="h-12 w-full rounded-xl bg-[#174C3C] text-sm font-black text-white hover:bg-[#123C2F]"
 >
   {resetAudience === "team" ? "Go to Vendor / Team sign in" : "Go to customer sign in"}
   <ArrowRight className="size-4" />
@@ -383,7 +383,7 @@ setPageState("success");
                         {userEmail}
                       </div>
                     </div>
-                    <BadgeCheck className="size-5 shrink-0 text-[#A33F27]" />
+                    <BadgeCheck className="size-5 shrink-0 text-[#174C3C]" />
                   </div>
                 )}
 
@@ -489,7 +489,7 @@ setPageState("success");
 
                 <Button
                   disabled={busy}
-                  className="h-12 w-full rounded-xl bg-[#CC3A1E] text-base font-black text-white hover:bg-black"
+                  className="h-12 w-full rounded-xl bg-[#174C3C] text-base font-black text-white hover:bg-black"
                 >
                   {busy ? "Updating password…" : "Update password"}
                   <ArrowRight />
@@ -501,7 +501,7 @@ setPageState("success");
 
         {/* Security badge footer */}
         <div className="mt-6 flex items-center justify-center gap-2 text-xs font-bold text-stone-400">
-          <ShieldCheck className="size-4 text-[#A33F27]" />
+          <ShieldCheck className="size-4 text-[#174C3C]" />
           <span>Secured with Sheplates Authentication</span>
         </div>
       </main>

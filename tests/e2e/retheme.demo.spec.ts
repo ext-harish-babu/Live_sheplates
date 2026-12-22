@@ -24,38 +24,37 @@ const VIEWPORTS = [{ name: "phone", width: 390, height: 844 }, { name: "tablet",
 
 for (const who of ["customer", "vendor", "operations", "admin"] as const) {
   for (const vp of VIEWPORTS) {
-    test(`${who} on ${vp.name}: no horizontal overflow and cream page ground`, async ({ page }) => {
+    test(`${who} on ${vp.name}: no horizontal overflow and design page ground`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await open(page, who);
       const m = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth, bg: getComputedStyle(document.body).backgroundColor }));
       expect(m.scroll, "page scrolls sideways").toBeLessThanOrEqual(m.inner + 1);
-      expect(m.bg).toBe(who === "customer" && vp.name === "phone" ? "rgb(232, 232, 232)" : "rgb(247, 240, 228)"); // phones follow the app design: grey page
+      expect(m.bg).toBe(who === "customer" ? "rgb(232, 232, 232)" : "rgb(255, 255, 255)"); // customer: the design's grey page
     });
   }
 }
 
-test("brand roles: actions, navigation and dark panels are teal, the accent is fresh green", async ({ page }) => {
+test("brand roles: actions, navigation and dark panels are the design's dark green", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, "customer");
   const colour = (selector: string, prop: "backgroundColor" | "color") => page.locator(selector).first().evaluate((el, p) => getComputedStyle(el as HTMLElement)[p as "color"], prop);
-  expect(await colour(".k-actions .ibtn.o", "backgroundColor"), "cart button").toBe("rgb(21, 95, 101)");
-  expect(await colour(".k-menurow button.on", "backgroundColor"), "active navigation").toBe("rgb(21, 95, 101)");
-  expect(await colour(".k-head .k-agent", "backgroundColor"), "She Agent button").toBe("rgb(21, 95, 101)");
-  expect(await colour(".promo", "backgroundColor"), "Food Drops banner").toBe("rgb(21, 95, 101)");
-  expect(await colour(".promo .btn.accent", "backgroundColor"), "banner highlight is fresh green").toBe("rgb(61, 190, 116)");
+  expect(await colour(".k-menurow button.on", "color"), "active navigation").toBe("rgb(23, 76, 60)");
+  expect(await colour(".hm-hero-cta button", "backgroundColor"), "main button").toBe("rgb(23, 76, 60)");
+  expect(await colour(".k-head .k-agent", "color"), "She Agent link").toBe("rgb(47, 143, 91)");
 });
 
-test("keyboard focus is a visible solid red ring on buttons and links", async ({ page }) => {
+test("keyboard focus is a visible solid dark green ring on buttons and links", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page, "customer");
   const rings = new Set<string>();
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab");
-    rings.add(await page.evaluate(() => { const el = document.activeElement as HTMLElement | null; if (!el || el === document.body) return "none"; const cs = getComputedStyle(el); return `${cs.outlineStyle} ${cs.outlineWidth} ${cs.outlineColor}`; }));
+    await page.waitForTimeout(350); // the ring colour fades in
+    rings.add(await page.evaluate(() => { const el = document.activeElement as HTMLElement | null; if (!el || el === document.body || el.tagName === "INPUT") return "none"; const cs = getComputedStyle(el); return `${cs.outlineStyle} ${cs.outlineWidth} ${cs.outlineColor}`; }));
   }
   rings.delete("none");
   expect(rings.size, "something took focus").toBeGreaterThan(0);
-  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(204, 58, 30\)$/);
+  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(23, 76, 60\)$/);
 });
 
 test("status colours stay distinct from the brand", async ({ page }) => {

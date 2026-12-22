@@ -30,17 +30,17 @@ export type Fulfilment = {
 };
 
 export const categories = [
-  { name: "Milk & dairy", emoji: "🥛", color: "#E9F2F8" },
-  { name: "Home food", emoji: "🍱", color: "#FCF1C8" },
-  { name: "Caterer", emoji: "🍽️", color: "#FCF1C8" },
-  { name: "Meat & fish", emoji: "🍗", color: "#F5EEE1" },
-  { name: "Vegetables", emoji: "🥬", color: "#E4F3EA" },
-  { name: "Groceries", emoji: "🛍️", color: "#ECEEF4" },
-  { name: "Eggs", emoji: "🥚", color: "#EAF5E4" },
-  { name: "Bakery", emoji: "🥖", color: "#F5EDE0" },
-  { name: "Snacks", emoji: "🍿", color: "#E6F4EE" },
-  { name: "Rice & staples", emoji: "🍚", color: "#F5EDE0" },
-  { name: "Other", emoji: "📦", color: "#FCF1C8" },
+  { name: "Milk & dairy", emoji: "🥛", color: "#EAEAEA" },
+  { name: "Home food", emoji: "🍱", color: "#EAEAEA" },
+  { name: "Caterer", emoji: "🍽️", color: "#EAEAEA" },
+  { name: "Meat & fish", emoji: "🍗", color: "#EAEAEA" },
+  { name: "Vegetables", emoji: "🥬", color: "#EAEAEA" },
+  { name: "Groceries", emoji: "🛍️", color: "#EAEAEA" },
+  { name: "Eggs", emoji: "🥚", color: "#EAEAEA" },
+  { name: "Bakery", emoji: "🥖", color: "#EAEAEA" },
+  { name: "Snacks", emoji: "🍿", color: "#EAEAEA" },
+  { name: "Rice & staples", emoji: "🍚", color: "#EAEAEA" },
+  { name: "Other", emoji: "📦", color: "#EAEAEA" },
 ];
 
 // A controlled vector-icon set instead of raw emoji: renders identically across
@@ -52,12 +52,12 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   Groceries: ShoppingBag, Eggs: Egg, Bakery: Croissant, "Rice & staples": Wheat,
 };
 const CATEGORY_TINTS: Record<string, string> = {
-  "Milk & dairy": "#2F6FA8", "Home food": "#B1652F", "Meat & fish": "#B1484A", Vegetables: "#3F8F3F",
-  Groceries: "#7847B8", Eggs: "#A67C00", Bakery: "#8A5A34", "Rice & staples": "#5C6055",
+  "Milk & dairy": "#2f6fa8", "Home food": "#b1652f", "Meat & fish": "#b1484a", Vegetables: "#3f8f3f",
+  Groceries: "#7847b8", Eggs: "#a67c00", Bakery: "#8a5a34", "Rice & staples": "#5f6b63",
 };
 export function categoryVisual(category: string): { bg: string; fg: string; Icon: LucideIcon } {
   const meta = categories.find((item) => item.name === category);
-  return { bg: meta?.color || "#F5EDE0", fg: CATEGORY_TINTS[category] || "#5C6055", Icon: CATEGORY_ICONS[category] || Package };
+  return { bg: meta?.color || "#f1f6e8", fg: CATEGORY_TINTS[category] || "#5f6b63", Icon: CATEGORY_ICONS[category] || Package };
 }
 
 export const plans: Plan[] = [
@@ -94,5 +94,5 @@ export const initialFulfilments: Fulfilment[] = [
 ];
 
 export const tomorrowDemand = [
-  {name:"Milk",value:186,color:"#4F9CF9"},{name:"Meals",value:124,color:"#A33F27"},{name:"Vegetables",value:78,color:"#14966F"},{name:"Meat",value:52,color:"#9B59B6"},{name:"Groceries",value:31,color:"#F3A712"}
+  {name:"Milk",value:186,color:"#4f9cf9"},{name:"Meals",value:124,color:"#174C3C"},{name:"Vegetables",value:78,color:"#14966f"},{name:"Meat",value:52,color:"#9b59b6"},{name:"Groceries",value:31,color:"#f3a712"}
 ];

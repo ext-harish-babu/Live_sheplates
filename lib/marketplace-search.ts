@@ -41,17 +41,17 @@ export interface MarketplaceSearchOptions {
 }
 
 export const MARKETPLACE_CATEGORIES = [
-  { name: "Milk & dairy", emoji: "🥛", color: "#E9F2F8" },
-  { name: "Home food", emoji: "🍱", color: "#FCF1C8" },
-  { name: "Caterer", emoji: "🍽️", color: "#FCF1C8" },
-  { name: "Meat & fish", emoji: "🍗", color: "#F5EEE1" },
-  { name: "Vegetables", emoji: "🥬", color: "#E4F3EA" },
-  { name: "Groceries", emoji: "🛍️", color: "#ECEEF4" },
-  { name: "Eggs", emoji: "🥚", color: "#EAF5E4" },
-  { name: "Bakery", emoji: "🥖", color: "#F5EDE0" },
-  { name: "Snacks", emoji: "🍿", color: "#E6F4EE" },
-  { name: "Rice & staples", emoji: "🍚", color: "#F5EDE0" },
-  { name: "Other", emoji: "📦", color: "#FCF1C8" },
+  { name: "Milk & dairy", emoji: "🥛", color: "#EAEAEA" },
+  { name: "Home food", emoji: "🍱", color: "#EAEAEA" },
+  { name: "Caterer", emoji: "🍽️", color: "#EAEAEA" },
+  { name: "Meat & fish", emoji: "🍗", color: "#EAEAEA" },
+  { name: "Vegetables", emoji: "🥬", color: "#EAEAEA" },
+  { name: "Groceries", emoji: "🛍️", color: "#EAEAEA" },
+  { name: "Eggs", emoji: "🥚", color: "#EAEAEA" },
+  { name: "Bakery", emoji: "🥖", color: "#EAEAEA" },
+  { name: "Snacks", emoji: "🍿", color: "#EAEAEA" },
+  { name: "Rice & staples", emoji: "🍚", color: "#EAEAEA" },
+  { name: "Other", emoji: "📦", color: "#EAEAEA" },
 ];
 
 export function distanceKm(aLat?: number, aLng?: number, bLat?: number, bLng?: number): number | null {

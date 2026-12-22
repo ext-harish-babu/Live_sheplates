@@ -14,32 +14,32 @@
  */
 :root {
   /* Brand */
-  --brand-primary: #CC3A1E;
-  --brand-primary-hover: #A8301A;
-  --brand-secondary: #FFFDF8;
-  --brand-secondary-hover: #F3EBDA;
-  --brand-accent: #F5CA46;
-  --brand-mint: #FDEBA8;
+  --brand-primary: #174C3C;
+  --brand-primary-hover: #123C2F;
+  --brand-secondary: #FFFFFF;
+  --brand-secondary-hover: #EEF2F2;
+  --brand-accent: #3DBE74;
+  --brand-mint: #D9F5E7;
 
   /* Surfaces */
-  --background: #F7F0E4;
-  --card: #FFFDF8;
-  --surface-soft: #F3EBDA;
-  --surface-soft-2: #EADFC8;
-  --border: #E4DAC6;
+  --background: #FFFFFF;
+  --card: #FFFFFF;
+  --surface-soft: #EEF2F2;
+  --surface-soft-2: #E3E9E9;
+  --border: #DDE3E4;
 
   /* Typography */
-  --foreground: #1E1F1A;
-  --text-body: #33362F;
-  --text-secondary: #565B50;
-  --text-muted: #62675B;
+  --foreground: #202827;
+  --text-body: #2F3C3F;
+  --text-secondary: #55656A;
+  --text-muted: #5F6F74;
 
   /* Interaction */
   --action-primary: var(--brand-primary);
   --action-hover: var(--brand-primary-hover);
-  --selected: #202923;
-  --selected-soft: #FCF1C8;
-  --selected-soft-strong: #EBD596;
+  --selected: var(--brand-primary);
+  --selected-soft: #E3EEE9;
+  --selected-soft-strong: #C9DDD4;
   --focus-ring: var(--brand-primary);
 
   /* Status */

@@ -92,24 +92,24 @@ export function P0UpgradeAcceptance({ invitationId: initialInvitationId }: { inv
     }
   }
 
-  return <main className="grid min-h-screen place-items-center bg-[#F3EBDA] p-5">
+  return <main className="grid min-h-screen place-items-center bg-[#EAEAEA] p-5">
     <section className="w-full max-w-lg rounded-3xl border border-stone-200 bg-white p-6 shadow-xl sm:p-8">
-      <p className="text-xs font-black uppercase tracking-[.15em] text-[#A33F27]">Sheplates vendor upgrade</p>
+      <p className="text-xs font-black uppercase tracking-[.15em] text-[#174C3C]">Sheplates vendor upgrade</p>
       <h1 className="mt-2 text-2xl font-black">Confirm account ownership</h1>
       <p className="mt-3 text-sm leading-6 text-stone-600">
         This confirmation upgrades the existing P0 vendor record to the selected subscription plan. It does not create another vendor.
       </p>
-      {ready && signedInAs && <p className="mt-5 text-sm text-stone-700">Signed in as <b>{signedInAs}</b>. This must be the account the invitation was sent to. <button type="button" onClick={() => void useAnotherAccount()} className="font-black text-[#A33F27] underline">Use another account</button></p>}
+      {ready && signedInAs && <p className="mt-5 text-sm text-stone-700">Signed in as <b>{signedInAs}</b>. This must be the account the invitation was sent to. <button type="button" onClick={() => void useAnotherAccount()} className="font-black text-[#174C3C] underline">Use another account</button></p>}
       {!ready && <form onSubmit={(event) => void signIn(event)} className="mt-5 grid gap-3" aria-label="Sign in to accept the invitation">
         <p className="text-sm text-stone-700">Sign in with the vendor account this invitation was sent to. You will return to this page.</p>
         <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Vendor account email" className="h-11 rounded-xl border border-stone-300 px-3 text-sm" />
         <input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className="h-11 rounded-xl border border-stone-300 px-3 text-sm" />
-        <button type="submit" disabled={busy} className="rounded-xl bg-[#CC3A1E] px-5 py-3 text-sm font-black text-white disabled:opacity-50">{busy ? "Signing in…" : "Sign in"}</button>
+        <button type="submit" disabled={busy} className="rounded-xl bg-[#174C3C] px-5 py-3 text-sm font-black text-white disabled:opacity-50">{busy ? "Signing in…" : "Sign in"}</button>
       </form>}
       {message && <p role="status" className="mt-5 rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{message}</p>}
       {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-800">{error}</p>}
       <div className="mt-6 flex flex-wrap gap-3">
-        <button type="button" onClick={() => void accept()} disabled={!ready || busy || Boolean(message)} className="rounded-xl bg-[#CC3A1E] px-5 py-3 text-sm font-black text-white disabled:opacity-50">
+        <button type="button" onClick={() => void accept()} disabled={!ready || busy || Boolean(message)} className="rounded-xl bg-[#174C3C] px-5 py-3 text-sm font-black text-white disabled:opacity-50">
           {busy ? "Validating invitation…" : "Confirm and upgrade"}
         </button>
         <Link href="/" className="rounded-xl border border-stone-200 px-5 py-3 text-sm font-black text-stone-700">Back to Sheplates</Link>

@@ -34,12 +34,12 @@ test("Compliance Step: dropdown selector for compliance documents", () => {
   assert.ok(compliance.includes("Next:"));
 });
 
-test("Food Drops: the disabled claim button is a muted grey, not orange or pink", () => {
+test("Food Drops: the disabled claim button is a muted olive grey, not orange or pink", () => {
   const discover = fs.readFileSync("components/customer-v2/discover.tsx", "utf8");
   const profile = fs.readFileSync("components/customer-v2/profile.tsx", "utf8");
 
-  assert.match(discover, /bg-\[#62675B\]/);
-  assert.match(profile, /bg-\[#62675B\]/);
+  assert.match(discover, /bg-\[#69756E\]/);
+  assert.match(profile, /bg-\[#69756E\]/);
   assert.doesNotMatch(discover, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.doesNotMatch(profile, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.match(discover, /Upcoming/);

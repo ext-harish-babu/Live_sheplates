@@ -57,7 +57,7 @@ function fillPartnershipAgreementText(rawText: string, v?: VendorAgreementDetail
 
 export type SigningTab = "online" | "manual";
 type Props = { open: boolean; initialTab?: SigningTab; onChanged?: () => void; onClose: () => void; vendorId: string; vendorName: string; defaultName?: string; defaultRole?: string; vendorDetails?: VendorAgreementDetails; live: boolean; onSigned: () => void };
-const input = "h-11 w-full rounded-2xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#202923] focus:ring-2 focus:ring-[#CC3A1E]/10";
+const input = "h-11 w-full rounded-2xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#174C3C] focus:ring-2 focus:ring-[#174C3C]/10";
 
 async function call(method: "GET" | "POST", query: string, body?: unknown) {
   const token = await getAccessToken();
@@ -95,17 +95,17 @@ async function uploadSigned(vendorId: string, documentId: string, file: File) {
     const json = await response.json().catch(() => ({})) as { error?: string };
   if (!response.ok) throw new Error(json.error || "The upload failed. Please try again.");
 }
-const stateChip = (state: DocState) => state === "signed_online" || state === "upload_accepted" ? "bg-[#FDEBA8] text-[#21683B]" : state === "upload_pending" ? "bg-[#E4EEFB] text-[#1D4F91]" : state === "upload_rejected" ? "bg-[#FDE4E4] text-[#8A1F1F]" : "bg-[#FFF4CF] text-[#795900]";
+const stateChip = (state: DocState) => state === "signed_online" || state === "upload_accepted" ? "bg-[#EAEAEA] text-[#174C3C]" : state === "upload_pending" ? "bg-[#EAEAEA] text-[#1d4f91]" : state === "upload_rejected" ? "bg-[#EAEAEA] text-[#8a1f1f]" : "bg-[#FFF4CF] text-[#795900]";
 
 export function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false), strokes = useRef(0);
   function pos(e: React.PointerEvent) { const r = canvas.current!.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * canvas.current!.width, y: ((e.clientY - r.top) / r.height) * canvas.current!.height }; }
-  function down(e: React.PointerEvent) { const c = canvas.current!.getContext("2d")!; canvas.current!.setPointerCapture(e.pointerId); drawing.current = true; const p = pos(e); c.beginPath(); c.moveTo(p.x, p.y); c.lineWidth = 3; c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = "#1A1B16"; }
+  function down(e: React.PointerEvent) { const c = canvas.current!.getContext("2d")!; canvas.current!.setPointerCapture(e.pointerId); drawing.current = true; const p = pos(e); c.beginPath(); c.moveTo(p.x, p.y); c.lineWidth = 3; c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = "#69756E"; }
   function move(e: React.PointerEvent) { if (!drawing.current) return; const c = canvas.current!.getContext("2d")!, p = pos(e); c.lineTo(p.x, p.y); c.stroke(); strokes.current += 1; }
   function up() { if (!drawing.current) return; drawing.current = false; onChange(strokes.current > 12 ? canvas.current!.toDataURL("image/png") : null); }
   function clear() { canvas.current!.getContext("2d")!.clearRect(0, 0, 600, 200); strokes.current = 0; onChange(null); }
-  return <div><canvas ref={canvas} width={600} height={200} aria-label="Draw your signature here" data-testid="signature-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} className="h-36 w-full touch-none select-none rounded-2xl border border-dashed border-[#202923] bg-white" /><button type="button" onClick={clear} className="mt-1 text-xs font-bold text-[#A33F27] underline">Clear and redraw</button></div>;
+  return <div><canvas ref={canvas} width={600} height={200} aria-label="Draw your signature here" data-testid="signature-pad" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} className="h-36 w-full touch-none select-none rounded-2xl border border-dashed border-[#174C3C] bg-white" /><button type="button" onClick={clear} className="mt-1 text-xs font-bold text-[#174C3C] underline">Clear and redraw</button></div>;
 }
 
 /** Mounted only while open, so every opening starts clean with the vendor's own name filled in. */
@@ -148,17 +148,17 @@ useEffect(() => {
 }
 
   return createPortal(<div role="dialog" aria-modal="true" aria-label="Sign your agreements" className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-3">
-    <div className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-[#FBF7EE] p-5 shadow-2xl sm:p-7">
-      <div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-black text-[#1E1F1A]">Sign your agreements</h2><p className="mt-1 text-sm text-[#565B50]">{vendorName} · sign the agreement online or by hand.</p></div><button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-2 hover:bg-white"><X className="size-5" /></button></div>
+    <div className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-[#EAEAEA] p-5 shadow-2xl sm:p-7">
+      <div className="flex items-start justify-between gap-3"><div><h2 className="text-xl font-black text-[#202923]">Sign your agreements</h2><p className="mt-1 text-sm text-[#69756E]">{vendorName} · sign the agreement online or by hand.</p></div><button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-2 hover:bg-white"><X className="size-5" /></button></div>
 
       <div role="tablist" aria-label="How to sign" className="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-white p-1">
-        {([["online", "Sign online"], ["manual", "Sign by hand and upload"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`h-10 rounded-xl text-sm font-bold ${tab === key ? "bg-[#202923] text-white" : "text-[#1E1F1A] hover:bg-stone-50"}`}>{label}</button>)}</div>
+        {([["online", "Sign online"], ["manual", "Sign by hand and upload"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`h-10 rounded-xl text-sm font-bold ${tab === key ? "bg-[#174C3C] text-white" : "text-[#202923] hover:bg-stone-50"}`}>{label}</button>)}</div>
       {tab === "manual" && <ManualUpload vendorId={vendorId} live={live} onChanged={() => { onChanged?.(); }} />}
       {tab === "online" && <>
-      <h3 className="mt-5 text-sm font-black uppercase tracking-wide text-[#A33F27]">1. Read the agreement</h3>
-      <ul className="mt-2 space-y-2">{AGREEMENT_DOCUMENTS.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 text-sm"><FileText className="size-4 text-[#A33F27]" /><b className="flex-1">{d.title} <span className="font-normal text-[#565B50]">v{d.version}</span></b>
+      <h3 className="mt-5 text-sm font-black uppercase tracking-wide text-[#174C3C]">1. Read the agreement</h3>
+      <ul className="mt-2 space-y-2">{AGREEMENT_DOCUMENTS.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-2xl bg-white p-3 text-sm"><FileText className="size-4 text-[#174C3C]" /><b className="flex-1">{d.title} <span className="font-normal text-[#69756E]">v{d.version}</span></b>
         <Button type="button" size="sm" variant="outline" className="rounded-xl" onClick={() => { setPreview(preview === d.id ? null : d.id); setOpened((o) => o.includes(d.id) ? o : [...o, d.id]); }}>{preview === d.id ? "Hide" : "Read here"}</Button>
-        <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${opened.includes(d.id) ? "bg-[#FDEBA8] text-[#21683B]" : "bg-[#FFF4CF] text-[#795900]"}`}>{opened.includes(d.id) ? "Opened" : "Not opened yet"}</span>
+        <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${opened.includes(d.id) ? "bg-[#EAEAEA] text-[#174C3C]" : "bg-[#FFF4CF] text-[#795900]"}`}>{opened.includes(d.id) ? "Opened" : "Not opened yet"}</span>
         {preview === d.id && (previewUrl
           ? <iframe src={`${previewUrl}#toolbar=0&navpanes=0`} title={`${d.title} with your details`} data-testid="agreement-preview" className="mt-3 h-[55vh] w-full rounded-xl border border-stone-200 bg-white" />
           : previewError
@@ -166,19 +166,19 @@ useEffect(() => {
 : <p className="mt-3 w-full text-sm text-stone-500">Preparing your agreement…</p
 >)}</li>)}</ul>
 
-      <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#A33F27]">2. Your details and signature</h3>
+      <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#174C3C]">2. Your details and signature</h3>
       <div className="mt-2 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Full name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" className={`${input} mt-1`} /></label><label className="text-sm font-semibold">Your role<input value={role} onChange={(e) => setRole(e.target.value)} maxLength={60} className={`${input} mt-1`} /></label></div>
       <div className="mt-3"><p className="mb-1 text-sm font-semibold">Draw your signature <PenLine className="inline size-4" /></p><SignaturePad onChange={setPng} /></div>
-      <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} disabled={!allRead} className="mt-1 size-5 shrink-0 accent-[#202923]" /><span>{CONSENT_TEXT}{!allRead && <i className="block text-xs text-[#795900]">Open the agreement first.</i>}</span></label>
+      <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm leading-6"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} disabled={!allRead} className="mt-1 size-5 shrink-0 accent-[#174C3C]" /><span>{CONSENT_TEXT}{!allRead && <i className="block text-xs text-[#795900]">Open the agreement first.</i>}</span></label>
 
-      <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#A33F27]">3. Confirm with the code from your email</h3>
+      <h3 className="mt-6 text-sm font-black uppercase tracking-wide text-[#174C3C]">3. Confirm with the code from your email</h3>
       <div className="mt-2 flex flex-wrap items-end gap-2">
-        {!sentTo ? <Button type="button" disabled={!ready || busy} onClick={() => void sendCode()} className="rounded-xl bg-[#CC3A1E]">{busy ? "Sending…" : "Email me a code"}</Button> : <>
+        {!sentTo ? <Button type="button" disabled={!ready || busy} onClick={() => void sendCode()} className="rounded-xl bg-[#174C3C]">{busy ? "Sending…" : "Email me a code"}</Button> : <>
           <label className="text-sm font-semibold">6 digit code sent to {sentTo}<input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" data-testid="signing-code" className={`${input} mt-1 w-40 text-center text-lg tracking-[0.3em]`} /></label>
-          <Button type="button" disabled={code.length !== 6 || busy || !ready} onClick={() => void sign()} className="rounded-xl bg-[#CC3A1E]">{busy ? "Signing…" : "Sign the agreement"}</Button>
-          <button type="button" disabled={busy} onClick={() => void sendCode()} className="text-xs font-bold text-[#A33F27] underline">Send a new code</button></>}
+          <Button type="button" disabled={code.length !== 6 || busy || !ready} onClick={() => void sign()} className="rounded-xl bg-[#174C3C]">{busy ? "Signing…" : "Sign the agreement"}</Button>
+          <button type="button" disabled={busy} onClick={() => void sendCode()} className="text-xs font-bold text-[#174C3C] underline">Send a new code</button></>}
       </div>
-      <p className="mt-4 text-xs leading-5 text-[#565B50]">We record your name, the time, your device and network address, and a fingerprint of the exact documents. Sheplates countersigns automatically. You get a signed copy of each by email.</p>
+      <p className="mt-4 text-xs leading-5 text-[#69756E]">We record your name, the time, your device and network address, and a fingerprint of the exact documents. Sheplates countersigns automatically. You get a signed copy of each by email.</p>
       </>}
     </div></div>, document.body);
 }
@@ -212,21 +212,21 @@ useEffect(() => {
 }
 
   return <div className="mt-5 space-y-3" data-testid="manual-signing">
-    <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-[#33362F]"><li>Download each document and print it.</li><li>Read it, then sign and date it by hand on every place marked for a signature.</li><li>Scan or photograph every page (a single PDF is best) and upload it below.</li></ol>
-    <p className="text-xs text-[#565B50]">PDF, PNG, JPG or WebP, up to 10 MB each. Operations checks that it is signed and complete, usually within one working day. You can still sign online instead.</p>
+    <ol className="list-decimal space-y-1 pl-5 text-sm leading-6 text-[#202923]"><li>Download each document and print it.</li><li>Read it, then sign and date it by hand on every place marked for a signature.</li><li>Scan or photograph every page (a single PDF is best) and upload it below.</li></ol>
+    <p className="text-xs text-[#69756E]">PDF, PNG, JPG or WebP, up to 10 MB each. Operations checks that it is signed and complete, usually within one working day. You can still sign online instead.</p>
     <ul className="space-y-2">{view.map((d) => { const done = d.state === "signed_online" || d.state === "upload_accepted"; return <li key={d.id} className="rounded-2xl bg-white p-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2"><FileText className="size-4 text-[#A33F27]" /><b className="flex-1">{d.title} <span className="font-normal text-[#565B50]">v{d.version}</span></b>
+      <div className="flex flex-wrap items-center gap-2"><FileText className="size-4 text-[#174C3C]" /><b className="flex-1">{d.title} <span className="font-normal text-[#69756E]">v{d.version}</span></b>
         <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span></div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {live
-          ? <button type="button" onClick={() => void downloadFilledAgreement(vendorId).catch((error) => toast.error(errorMessage(error, "The agreement could not be prepared")))} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F3EBDA] px-3 text-xs font-bold text-[#A33F27]"><Download className="size-4" />Download to sign</button>
-          : <a href={d.url} download className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F3EBDA] px-3 text-xs font-bold text-[#A33F27]"><Download className="size-4" />Download to sign</a>}
+          ? <button type="button" onClick={() => void downloadFilledAgreement(vendorId).catch((error) => toast.error(errorMessage(error, "The agreement could not be prepared")))} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EAEAEA] px-3 text-xs font-bold text-[#174C3C]"><Download className="size-4" />Download to sign</button>
+          : <a href={d.url} download className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EAEAEA] px-3 text-xs font-bold text-[#174C3C]"><Download className="size-4" />Download to sign</a>}
         {!done && <>
-          <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-[#202923] bg-white px-3 text-xs font-bold text-[#A33F27]"><Upload className="size-4" />{files[d.id] ? "Change file" : "Choose signed file"}<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" aria-label={`Signed ${d.title}`} className="hidden" onChange={(e) => { const f = e.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { toast.error(`"${f.name}" is empty (0 bytes). Please upload a valid signed copy.`); e.target.value = ""; return; } setFiles((cur) => ({ ...cur, [d.id]: f })); e.target.value = ""; }} /></label>
-          {files[d.id] && <span className="max-w-[12rem] truncate text-xs text-[#565B50]">{files[d.id]!.name}</span>}
-          <Button type="button" size="sm" disabled={!files[d.id] || busy === d.id} onClick={() => void upload(d.id)} className="h-9 rounded-xl bg-[#CC3A1E]">{busy === d.id ? "Uploading…" : "Upload signed copy"}</Button></>}
-        {d.upload?.url && <a href={d.upload.url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#A33F27] underline">View my upload</a>}</div>
-      {d.state === "upload_rejected" && <p className="mt-2 rounded-xl bg-[#FDE4E4] p-2 text-xs text-[#8A1F1F]"><b>Not accepted:</b> {d.note || "Please upload a clear, fully signed copy."} Upload it again above.</p>}</li>; })}</ul></div>;
+          <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-[#174C3C] bg-white px-3 text-xs font-bold text-[#174C3C]"><Upload className="size-4" />{files[d.id] ? "Change file" : "Choose signed file"}<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" aria-label={`Signed ${d.title}`} className="hidden" onChange={(e) => { const f = e.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { toast.error(`"${f.name}" is empty (0 bytes). Please upload a valid signed copy.`); e.target.value = ""; return; } setFiles((cur) => ({ ...cur, [d.id]: f })); e.target.value = ""; }} /></label>
+          {files[d.id] && <span className="max-w-[12rem] truncate text-xs text-[#69756E]">{files[d.id]!.name}</span>}
+          <Button type="button" size="sm" disabled={!files[d.id] || busy === d.id} onClick={() => void upload(d.id)} className="h-9 rounded-xl bg-[#174C3C]">{busy === d.id ? "Uploading…" : "Upload signed copy"}</Button></>}
+        {d.upload?.url && <a href={d.upload.url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#174C3C] underline">View my upload</a>}</div>
+      {d.state === "upload_rejected" && <p className="mt-2 rounded-xl bg-[#EAEAEA] p-2 text-xs text-[#8a1f1f]"><b>Not accepted:</b> {d.note || "Please upload a clear, fully signed copy."} Upload it again above.</p>}</li>; })}</ul></div>;
 }
 
 /** The agreement card on the vendor's Verification page: what is signed, what is waiting, and the two ways to sign. */
@@ -254,16 +254,16 @@ useEffect(() => {
   const dialog = <AgreementSigningDialog open={open !== null} initialTab={open || "online"} vendorId={vendor.id} vendorName={vendor.businessName} defaultName={vendor.ownerName} defaultRole={vendor.ownerRole || "Proprietor"} vendorDetails={vendor} live={live} onClose={() => setOpen(null)} onChanged={() => void refresh()} onSigned={() => { setSignedHere(true); void refresh(); onSigned(); }} />;
   if (loading) return null;
   if (complete && !(live && docs && docs.length)) return dialog;
-  if (complete) return <section aria-label="Signed agreements" className="rounded-[28px] bg-[#EAF5EC] p-5 text-[#21683B]"><h3 className="font-black">Agreements signed</h3><ul className="mt-2 space-y-1 text-sm">{(docs || []).map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.title}</span><span>· {STATE_LABEL[d.state]}</span>{d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}{d.upload?.url && d.state === "upload_accepted" && <a href={d.upload.url} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}</li>)}</ul>{dialog}</section>;
+  if (complete) return <section aria-label="Signed agreements" className="rounded-[28px] bg-[#EAEAEA] p-5 text-[#174C3C]"><h3 className="font-black">Agreements signed</h3><ul className="mt-2 space-y-1 text-sm">{(docs || []).map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.title}</span><span>· {STATE_LABEL[d.state]}</span>{d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}{d.upload?.url && d.state === "upload_accepted" && <a href={d.upload.url} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}</li>)}</ul>{dialog}</section>;
   const waiting = (docs || []).some((d) => d.state === "upload_pending");
   return <section aria-label="Vendor Partnership Agreement" className="rounded-[28px] bg-[#FFF4CF] p-6 text-[#795900]">
     <h3 className="flex items-center gap-2 font-black"><FileText className="size-5" />Sign your Partnership Agreement</h3>
     <p className="mt-2 text-sm leading-6">Operations cannot approve your store until the agreement is signed. Sign online in two minutes, or download it, sign by hand and upload a scan or photo.{waiting ? " Your uploaded copy is waiting for Operations to review it." : ""}</p>
-    {live && docs && docs.length > 0 && <ul className="mt-3 space-y-1.5 text-sm">{docs.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>{d.state === "upload_rejected" && <span className="text-xs text-[#8A1F1F]">{d.note || "Please upload it again."}</span>}</li>)}</ul>}
-    {live && missing.length > 0 && <p role="alert" data-testid="agreement-missing" className="mt-3 rounded-2xl bg-white p-3 text-sm font-semibold text-[#8A1F1F]">The agreement is filled in from your profile, so it cannot be signed yet. Please complete: {missing.join(", ")}.</p>}
+    {live && docs && docs.length > 0 && <ul className="mt-3 space-y-1.5 text-sm">{docs.map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>{d.state === "upload_rejected" && <span className="text-xs text-[#8a1f1f]">{d.note || "Please upload it again."}</span>}</li>)}</ul>}
+    {live && missing.length > 0 && <p role="alert" data-testid="agreement-missing" className="mt-3 rounded-2xl bg-white p-3 text-sm font-semibold text-[#8a1f1f]">The agreement is filled in from your profile, so it cannot be signed yet. Please complete: {missing.join(", ")}.</p>}
     <div className="mt-4 flex flex-wrap gap-2">
-      <Button onClick={() => setOpen("online")} disabled={live && missing.length > 0} className="rounded-xl bg-[#CC3A1E]"><PenLine className="size-4" />Review and sign</Button>
-      <Button type="button" variant="outline" onClick={() => setOpen("manual")} disabled={live && missing.length > 0} className="rounded-xl bg-white text-[#1E1F1A]"><Upload className="size-4" />Sign by hand and upload</Button></div>
+      <Button onClick={() => setOpen("online")} disabled={live && missing.length > 0} className="rounded-xl bg-[#174C3C]"><PenLine className="size-4" />Review and sign</Button>
+      <Button type="button" variant="outline" onClick={() => setOpen("manual")} disabled={live && missing.length > 0} className="rounded-xl bg-white text-[#202923]"><Upload className="size-4" />Sign by hand and upload</Button></div>
     {dialog}</section>;
 }
 
@@ -291,14 +291,14 @@ useEffect(() => {
     } catch (error) { toast.error(errorMessage(error, "The review could not be saved")); } finally { setBusy(false); }
 }
 
-  return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#A33F27]">Partnership Agreement</h3>
-    {docs === null ? <p className="mt-2 text-sm text-[#565B50]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => <li key={d.id} className="text-sm">
+  return <section aria-label="Signed agreements" className="rounded-3xl bg-white p-4"><h3 className="text-sm font-black uppercase tracking-wide text-[#174C3C]">Partnership Agreement</h3>
+    {docs === null ? <p className="mt-2 text-sm text-[#69756E]">Loading…</p> : <ul className="mt-2 space-y-3">{docs.map((d) => <li key={d.id} className="text-sm">
       <div className="flex flex-wrap items-center gap-2"><b>{d.title}</b><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${stateChip(d.state)}`}>{STATE_LABEL[d.state]}</span>
-        {d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#A33F27] underline">Open signed copy</a>}
-        {d.upload?.url && <a href={d.upload.url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#A33F27] underline">Open uploaded file ({d.upload.fileName})</a>}</div>
+        {d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#174C3C] underline">Open signed copy</a>}
+        {d.upload?.url && <a href={d.upload.url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#174C3C] underline">Open uploaded file ({d.upload.fileName})</a>}</div>
       {d.state === "upload_pending" && d.upload && <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={busy} onClick={() => void review(d.upload!.id, "accepted")} className="rounded-xl bg-[#CC3A1E]">Accept signed copy</Button>
+        <Button type="button" size="sm" disabled={busy} onClick={() => void review(d.upload!.id, "accepted")} className="rounded-xl bg-[#174C3C]">Accept signed copy</Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRejecting(rejecting === d.upload!.id ? null : d.upload!.id)} className="rounded-xl">Reject</Button>
-        {rejecting === d.upload.id && <div className="flex w-full flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-xs font-semibold">What should the vendor fix?<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="For example: signature missing on the last page" className={`${input} mt-1`} /></label><Button type="button" size="sm" disabled={busy || note.trim().length < 3} onClick={() => void review(d.upload!.id, "rejected")} className="rounded-xl bg-[#B42332] text-white">Send rejection</Button></div>}</div>}
-      {d.state === "upload_rejected" && <p className="mt-1 text-xs text-[#8A1F1F]">Rejected: {d.note}. Waiting for a new upload.</p>}</li>)}</ul>}</section>;
+        {rejecting === d.upload.id && <div className="flex w-full flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-xs font-semibold">What should the vendor fix?<input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="For example: signature missing on the last page" className={`${input} mt-1`} /></label><Button type="button" size="sm" disabled={busy || note.trim().length < 3} onClick={() => void review(d.upload!.id, "rejected")} className="rounded-xl bg-[#b42332] text-white">Send rejection</Button></div>}</div>}
+      {d.state === "upload_rejected" && <p className="mt-1 text-xs text-[#8a1f1f]">Rejected: {d.note}. Waiting for a new upload.</p>}</li>)}</ul>}</section>;
 }
