@@ -1,6 +1,6 @@
-export const SAME_DAY_MIN_LEAD_MINUTES = 4 * 60;
+export const SAME_DAY_MIN_LEAD_MINUTES = 6 * 60;
 export const SAME_DAY_LEAD_ERROR =
-  "Same-day orders must be placed at least 4 hours before the scheduled delivery slot. Please select another available slot.";
+  "Same-day orders must be placed at least 6 hours before the scheduled delivery slot. Please select another available slot.";
 export const SHOP_CLOSED_SAME_DAY_ERROR =
   "This shop is currently closed for same-day orders. Please select a future delivery date.";
 
@@ -82,7 +82,7 @@ export type SlotEligibility = {
 /**
  * Validates whether a delivery slot is bookable for the given date (YYYY-MM-DD) in IST.
  * Future dates (> today IST) are always eligible.
- * Same-day orders require the vendor shop to be open today and at least 4 hours (240 mins)
+ * Same-day orders require the vendor shop to be open today and at least 6 hours (360 mins)
  * before the scheduled delivery slot start time in IST.
  */
 export function isSlotEligibleForDate(
@@ -145,7 +145,7 @@ function addOneDayIso(dateIso: string): string {
 
 /**
  * Computes the dynamic order acceptance status based on shop open/closed status,
- * active delivery slots, and the 4-hour same-day ordering cutoff in IST.
+ * active delivery slots, and the 6-hour same-day ordering cutoff in IST.
  */
 export function getVendorOrderAcceptanceStatus(
   vendor: { id: string; openToday?: boolean },

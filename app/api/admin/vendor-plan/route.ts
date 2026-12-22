@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
 import { getPlanLimits } from "@/lib/plans";
+import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 
 type VendorPlanBody = {
   vendorId?: string;
@@ -111,12 +112,15 @@ export async function POST(request: Request) {
   // 2. Fetch target vendor
   const { data: vendor, error: vendorErr } = await admin
     .from("vendors")
-    .select("id, name, plan_id, operational_status, verification_status, billing_status, created_at")
+    .select("id, name, category, vendor_type, plan_id, operational_status, verification_status, billing_status, created_at")
     .eq("id", vendorId)
     .maybeSingle();
 
   if (vendorErr || !vendor) {
     return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+  }
+  if ((isFoodBrandVendor(vendor.category) || isFoodBrandVendor((vendor as { vendor_type?: string | null }).vendor_type)) && planCode !== "crown") {
+    return NextResponse.json({ error: "Food Brand vendors must remain on the Crown plan." }, { status: 400 });
   }
 
   const vendorName = vendor.name || "Vendor";

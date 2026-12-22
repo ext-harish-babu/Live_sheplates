@@ -17,6 +17,7 @@ import {
   shouldShowAddressProofRef,
   validateGstPanConsistency,
 } from "@/lib/vendor-compliance";
+import { validateStorageDocumentWithAi } from "@/lib/document-validation-server";
 import {
   isCityWideBrandsVendor,
   validateFixedDeliveryCharge,
@@ -158,6 +159,9 @@ export async function POST(request: Request) {
       fixedDeliveryCharge = chargeCheck.value;
     }
     const serviceArea = isCityWideBrand ? "chennai" : null;
+    if (isCityWideBrand && body.delivery === false) {
+      return NextResponse.json({ error: "Vendor delivery must be enabled for Food Brand vendors." }, { status: 400 });
+    }
     const address = String(body.principalAddress || body.address || body.locality || "").trim();
     const registeredAddress = String(body.registeredAddress || address).trim();
     const sameAsRegisteredAddress = body.sameAsRegisteredAddress === true;
@@ -165,7 +169,11 @@ export async function POST(request: Request) {
     const fssaiNumber = String(body.fssaiNumber || "").trim();
     const expiryDate = String(body.expiryDate || "").trim();
     const certificateStoragePath = String(body.certificateStoragePath || "").trim();
-    const selectedPlanCode = body.selectedPlanCode ? normalizePlanCode(String(body.selectedPlanCode)) : null;
+    const requestedPlanCode = body.selectedPlanCode ? normalizePlanCode(String(body.selectedPlanCode)) : null;
+    if (isCityWideBrand && requestedPlanCode && requestedPlanCode !== "crown") {
+      return NextResponse.json({ error: "Food Brand vendors must be on the Crown plan." }, { status: 400 });
+    }
+    const selectedPlanCode = isCityWideBrand ? "crown" : requestedPlanCode;
 
     if (vendorType && businessEntity) {
       const allowed = allowedBusinessEntitiesForVendorType(vendorType);
@@ -319,6 +327,52 @@ export async function POST(request: Request) {
       }
     }
 
+    const validationByKey = new Map<string, { status: string; statusLabel: string; detectedLabel: string; evaluatedAt: string }>();
+
+    if (certificateStoragePath && certificateStoragePath !== "pending-upload") {
+      const fssaiCheck = await validateStorageDocumentWithAi({
+        admin: c.admin,
+        bucket: "vendor-certificates",
+        storagePath: certificateStoragePath,
+        expectedType: "food_certificate",
+        expectedSubType: body.fssaiLicenceType ? String(body.fssaiLicenceType) : null,
+      });
+      if (fssaiCheck.status === "invalid_document") {
+        return NextResponse.json({ error: fssaiCheck.reason, validation: fssaiCheck, invalidDocumentType: "food_certificate" }, { status: 422 });
+      }
+      validationByKey.set(certificateStoragePath, {
+        status: fssaiCheck.status,
+        statusLabel: fssaiCheck.statusLabel,
+        detectedLabel: fssaiCheck.detectedLabel,
+        evaluatedAt: serverTimestamp,
+      });
+    }
+
+    for (const doc of rawDocuments) {
+      const docType = String(doc.documentType || "document");
+      const sp = String(doc.storagePath || "");
+      if (!sp || sp === "pending-upload") continue;
+      const meta = (doc.metadata as Record<string, unknown>) || {};
+      const expectedSubType = String(meta.idType || meta.proofType || meta.regType || "") || null;
+      const check = await validateStorageDocumentWithAi({
+        admin: c.admin,
+        bucket: "vendor-certificates",
+        storagePath: sp,
+        expectedType: docType,
+        expectedSubType,
+        fileName: doc.fileName ? String(doc.fileName) : null,
+      });
+      if (check.status === "invalid_document") {
+        return NextResponse.json({ error: check.reason, validation: check, invalidDocumentType: docType }, { status: 422 });
+      }
+      validationByKey.set(sp, {
+        status: check.status,
+        statusLabel: check.statusLabel,
+        detectedLabel: check.detectedLabel,
+        evaluatedAt: serverTimestamp,
+      });
+    }
+
     const adminReviewNeeded = requiresAdminSpecialReview(vendorType, premisesOwnership);
     let planId: string | null = null;
     if (selectedPlanCode) {
@@ -336,8 +390,8 @@ export async function POST(request: Request) {
       latitude: body.latitude != null ? Number(body.latitude) : null,
       longitude: body.longitude != null ? Number(body.longitude) : null,
       service_radius_km: body.radiusKm != null ? Number(body.radiusKm) : 5,
-      delivery_enabled: body.delivery !== false,
-      pickup_enabled: body.pickup !== false,
+      delivery_enabled: isCityWideBrand ? true : body.delivery !== false,
+      pickup_enabled: isCityWideBrand ? false : body.pickup !== false,
       store_open_today: false,
       verification_status: "submitted",
       operational_status: "inactive",
@@ -444,18 +498,23 @@ export async function POST(request: Request) {
       const hideAddressRef = docType === "address_proof" && !shouldShowAddressProofRef(premisesOwnership || undefined, typeof meta.proofType === "string" ? meta.proofType : undefined);
       const rawDocNum = hideAddressRef ? null : (doc.documentNumber ? String(doc.documentNumber).trim() : null);
       const safeDocNum = rawDocNum && isAadhaarDoc ? maskAadhaarForStorage(rawDocNum) : rawDocNum;
+      const sp = String(doc.storagePath || "pending-upload");
+      const aiVal = validationByKey.get(sp);
       const docPayload: Record<string, unknown> = {
         vendor_id: vendorId,
         document_type: docType,
         document_number: safeDocNum,
-        storage_path: String(doc.storagePath || "pending-upload"),
+        storage_path: sp,
         file_name: doc.fileName ? String(doc.fileName) : null,
         file_size: typeof doc.fileSize === "number" ? doc.fileSize : null,
         mime_type: "application/pdf",
         expiry_date: doc.expiryDate ? String(doc.expiryDate) : null,
         verification_status: "submitted",
         document_status: "uploaded",
-        metadata: isAadhaarDoc ? { ...meta, maskedAadhaar: true } : meta,
+        metadata: {
+          ...(isAadhaarDoc ? { ...meta, maskedAadhaar: true } : meta),
+          ...(aiVal ? { ai_validation: aiVal } : {}),
+        },
       };
       const ins = await c.admin.from("vendor_documents").insert(docPayload);
       if (ins.error && /document_status/i.test(ins.error.message || "")) {
@@ -481,6 +540,7 @@ export async function POST(request: Request) {
           businessName: body.fssaiBusinessName ? String(body.fssaiBusinessName).trim() : null,
           premisesAddress: body.fssaiPremisesAddress ? String(body.fssaiPremisesAddress).trim() : null,
           foodActivity: body.fssaiFoodActivity ? String(body.fssaiFoodActivity).trim() : null,
+          ...(validationByKey.get(certificateStoragePath) ? { ai_validation: validationByKey.get(certificateStoragePath) } : {}),
         },
       };
       const ins = await c.admin.from("vendor_documents").insert(fssaiPayload);

@@ -26,7 +26,7 @@ export type AccessLevel = "none" | "read" | "limited" | "custom" | "full";
 
 /** The name of each module in the navigation. */
 export const MODULE_LABEL: Record<StaffModule, string> = {
-  command_centre: "Command centre", ai_insights: "AI insights", p0_connect: "P0 Connect vendors", vendor_onboarding: "Vendor onboarding",
+  command_centre: "Command centre", ai_insights: "AI insights", p0_connect: "Taster Vendors", vendor_onboarding: "Vendor onboarding",
   vendor_verification: "Vendor verification", store_radius: "Store & radius", item_pricing: "Item pricing", rfq_desk: "RFQ desk",
   orders: "Orders", cancellations: "Cancellations", vendor_payments: "Vendor payments", reports: "Reports",
   stories_monitor: "Stories monitor", ticket_centre: "Ticket centre",

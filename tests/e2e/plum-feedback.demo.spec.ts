@@ -72,7 +72,7 @@ test("the Connect vendor form stacks every label above its field", async ({ page
   await page.waitForSelector(".k-app", { timeout: 30_000 });
   const toggle = page.getByRole("button", { name: "Toggle navigation" });
   if ((await toggle.isVisible().catch(() => false)) && !(await page.locator(".k-app.menu-open").count())) await toggle.click();
-  await page.locator("aside.k-side nav").getByRole("button", { name: /^P0 Connect vendors\s*\d*$/ }).click();
+  await page.locator("aside.k-side nav").getByRole("button", { name: /^Taster Vendors\s*\d*$/ }).click();
   const field = page.locator("label", { hasText: "Business name" }).first();
   await expect(field).toBeVisible();
   const [label, input] = await Promise.all([field.boundingBox(), field.locator("input").boundingBox()]);

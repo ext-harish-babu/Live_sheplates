@@ -13,7 +13,7 @@ export const MARKET_GROUPS = [
   { key: "Beverages & Dairy", emoji: "🥛", tint: "#e8f3ff", match: ["Milk & dairy", "Beverages"] },
   { key: "Snacks", emoji: "🍿", tint: "#fff6d6", match: ["Snacks"] },
   { key: "Premium & Artisan", emoji: "✨", tint: "#f4ecff", match: ["Premium & artisan"] },
-  { key: "City-wide Brands", emoji: "🏙️", tint: "#EAF4F2", match: ["City-wide Brands"] },
+  { key: "Food Brands", emoji: "🏙️", tint: "#EAF4F2", match: ["Food Brands", "Food Brand", "City-wide Brands"] },
 ] as const;
 
 /** True when a product category belongs to the selected group, or equals a plain category name. */

@@ -16,7 +16,7 @@ test("IST same-day 4-hour scheduling rules parse slots and enforce exact lead ti
 
   assert.equal(
     SAME_DAY_LEAD_ERROR,
-    "Same-day orders must be placed at least 4 hours before the scheduled delivery slot. Please select another available slot.",
+    "Same-day orders must be placed at least 6 hours before the scheduled delivery slot. Please select another available slot.",
   );
 
   // Slot parsing across all formats
@@ -33,15 +33,20 @@ test("IST same-day 4-hour scheduling rules parse slots and enforce exact lead ti
   assert.equal(ist.dateIso, "2026-12-17");
   assert.equal(ist.minutesOfDay, 10 * 60);
 
-  // 12:00 PM slot is 2 hours away (< 4h) -> blocked with exact message
+  // 12:00 PM slot is 2 hours away (< 6h) -> blocked with exact message
   const tooSoon = isSlotEligibleForDate("12:00–01:00 PM", "2026-12-17", tenAmIst, true);
   assert.equal(tooSoon.eligible, false);
   assert.equal(tooSoon.reason, "lead_time");
   assert.equal(tooSoon.message, SAME_DAY_LEAD_ERROR);
 
-  // 02:00 PM slot is exactly 4 hours away -> eligible
-  const exactFourHours = isSlotEligibleForDate("Afternoon (02:00 PM - 03:00 PM)", "2026-12-17", tenAmIst, true);
-  assert.equal(exactFourHours.eligible, true);
+  // 02:00 PM slot is 4 hours away (< 6h) -> blocked under 6-hour rule
+  const fourHours = isSlotEligibleForDate("Afternoon (02:00 PM - 03:00 PM)", "2026-12-17", tenAmIst, true);
+  assert.equal(fourHours.eligible, false);
+  assert.equal(fourHours.reason, "lead_time");
+
+  // 04:00 PM slot is exactly 6 hours away -> eligible
+  const exactSixHours = isSlotEligibleForDate("Evening (04:00 PM - 05:00 PM)", "2026-12-17", tenAmIst, true);
+  assert.equal(exactSixHours.eligible, true);
 
   // 05:00 PM slot is 7 hours away -> eligible
   const sevenHours = isSlotEligibleForDate("05:00–06:00 PM", "2026-12-17", tenAmIst, true);
@@ -69,13 +74,15 @@ test("Customer UI, View Store hanging board, and commerce API enforce same-day r
   assert.match(v3Ui, /min=\{minScheduleDate\}/);
   assert.match(v3Ui, /min=\{minCartDeliveryDate\}/);
 
-  // Hanging Shop Open / Closed status board in View Store
-  assert.match(profileUi, /data-testid="shop-status-board"/);
-  assert.match(profileUi, /SHOP OPEN/);
-  assert.match(profileUi, /SHOP CLOSED/);
-  assert.match(profileUi, /bg-emerald-600/);
-  assert.match(profileUi, /bg-rose-600/);
+  // Hanging Shop Open / Closed status board in View Store (ShopStatusBoard component rendered in profile.tsx)
+  const kitUi = read("components/customer-v2/kit.tsx");
+  assert.match(profileUi, /ShopStatusBoard/);
   assert.match(profileUi, /vendor\.openToday/);
+  assert.match(kitUi, /data-testid="shop-status-board"/);
+  assert.match(kitUi, /SHOP OPEN/);
+  assert.match(kitUi, /SHOP CLOSED/);
+  assert.match(kitUi, /bg-emerald-600/);
+  assert.match(kitUi, /bg-rose-600/);
 
   // Backend commerce route
   assert.match(commerceRoute, /store_open_today/);

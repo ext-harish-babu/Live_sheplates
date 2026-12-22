@@ -23,14 +23,21 @@ export async function getOrCreateInvoice(admin: SupabaseClient, orderId: string)
   if (!order) return { error: "Order not found.", status: 404 };
   if (NOT_INVOICEABLE.includes(String(order.status))) return { error: "An invoice is available once the order is paid.", status: 409 };
 
-  const [items, vendorRes, docs, profile] = await Promise.all([
+  const [items, vendorRes, docs, profile, menuItemsRes] = await Promise.all([
     admin.from("order_items").select("product_name,quantity,unit,customer_price").eq("order_id", orderId).order("created_at"),
     admin.from("vendors").select("id,name,category,address,locality,gst_mode").eq("id", String(order.vendor_id)).maybeSingle(),
     admin.from("vendor_documents").select("document_number,document_type").eq("vendor_id", String(order.vendor_id)).eq("document_type", "business_details"),
     admin.from("profiles").select("full_name").eq("id", String(order.customer_id)).maybeSingle(),
+    admin.from("vendor_menu_items").select("name,hsn_code").eq("vendor_id", String(order.vendor_id)),
   ]);
   const vendor = vendorRes.data as { id: string; name: string; category: string | null; address: string | null; locality: string | null; gst_mode: string | null } | null;
   if (!vendor) return { error: "The vendor for this order was not found.", status: 404 };
+  const hsnByName = new Map<string, string>();
+  for (const m of (menuItemsRes.data || []) as Array<{ name?: string | null; hsn_code?: string | null }>) {
+    const key = String(m.name || "").trim().toLowerCase();
+    const hsn = String(m.hsn_code || "").trim();
+    if (key && hsn && !hsnByName.has(key)) hsnByName.set(key, hsn);
+  }
   const gstin = ((docs.data || []) as Array<{ document_number: string | null }>).map((d) => String(d.document_number || "").trim().toUpperCase()).find((n) => GSTIN.test(n)) || "";
   const issuedOn = istDate();
   const seller = sellerFromEnv();
@@ -40,7 +47,13 @@ export async function getOrCreateInvoice(admin: SupabaseClient, orderId: string)
   const invoice = buildCustomerInvoice({
     invoiceNo: String(number.data), issuedOn, seller,
     order: { id: String(order.id), orderNumber: String(order.order_number), scheduledDate: order.scheduled_date as string | null, createdAt: order.created_at as string | null, subtotal: Number(order.subtotal || 0), gstRate: Number(order.gst_rate || 0), gstAmount: Number(order.gst_amount || 0), deliveryFee: Number(order.delivery_fee || 0), discountAmount: Number(order.discount_amount || 0), totalAmount: Number(order.total_amount || 0), gstMode: mode, deliveryAddress: order.delivery_address as string | null, fulfilmentMode: order.fulfilment_mode as string | null },
-    items: ((items.data || []) as Array<{ product_name: string; quantity: number; unit: string | null; customer_price: number }>).map((i) => ({ name: i.product_name, quantity: Number(i.quantity), unit: i.unit || undefined, price: Number(i.customer_price) })),
+    items: ((items.data || []) as Array<{ product_name: string; quantity: number; unit: string | null; customer_price: number }>).map((i) => ({
+      name: i.product_name,
+      quantity: Number(i.quantity),
+      unit: i.unit || undefined,
+      price: Number(i.customer_price),
+      hsnCode: hsnByName.get(String(i.product_name || "").trim().toLowerCase()) || null,
+    })),
     vendor: { id: vendor.id, name: vendor.name, category: vendor.category || undefined, address: vendor.address || vendor.locality, gstin },
     customer: { name: (profile.data as { full_name?: string } | null)?.full_name || "Customer", address: order.delivery_address as string | null },
   });

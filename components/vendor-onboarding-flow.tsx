@@ -19,6 +19,7 @@ import {
   type PlanOffering,
   type VendorOnboardingDetails,
 } from "@/lib/vendor-onboarding-config";
+import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 import {
   VendorAgreementSection,
   type SavedAgreementRecord,
@@ -40,15 +41,24 @@ export function VendorPlanAndPaymentFlow({
   onBackToDetails: () => void;
   onComplete: (result: { planCode: PlanCode; agreementRecordId?: string }) => Promise<void> | void;
 }) {
+  const isFoodBrand = isFoodBrandVendor(details.vendorType) || isFoodBrandVendor(details.category);
   const [stage, setStage] = useState<"plan" | "agreement" | "submitted">(
     initialAgreement ? "agreement" : initialPlanCode ? "agreement" : "plan",
   );
   const [plans, setPlans] = useState<PlanOffering[]>(() => getConfigurablePlans());
-  const [selectedPlan, setSelectedPlan] = useState<PlanCode>(initialPlanCode || "crave");
+  const [selectedPlan, setSelectedPlan] = useState<PlanCode>(
+    isFoodBrand ? "crown" : (initialPlanCode || "crave"),
+  );
   const [agreementRecord, setAgreementRecord] = useState<SavedAgreementRecord | null>(
     initialAgreement || null,
   );
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (isFoodBrand && selectedPlan !== "crown") {
+      setSelectedPlan("crown");
+    }
+  }, [isFoodBrand, selectedPlan]);
 
   useEffect(() => {
     if (!isLiveSupabaseMode()) return;
@@ -64,16 +74,26 @@ export function VendorPlanAndPaymentFlow({
         activeAgreement?: SavedAgreementRecord | null;
       };
       if (json.plans?.length) setPlans(json.plans);
-      if (json.draft?.selected_plan_code) setSelectedPlan(json.draft.selected_plan_code);
+      if (isFoodBrand) {
+        setSelectedPlan("crown");
+      } else if (json.draft?.selected_plan_code) {
+        setSelectedPlan(json.draft.selected_plan_code);
+      }
       if (json.activeAgreement) setAgreementRecord(json.activeAgreement);
     }).catch(() => null);
-  }, []);
+  }, [isFoodBrand]);
 
-  const billing = calculatePlanBilling(selectedPlan);
+  const effectiveSelectedPlan: PlanCode = isFoodBrand ? "crown" : selectedPlan;
+  const billing = calculatePlanBilling(effectiveSelectedPlan);
 
   async function handleSelectPlan(code: PlanCode) {
-    setSelectedPlan(code);
-    if (agreementRecord && agreementRecord.plan_code !== code) {
+    if (isFoodBrand && code !== "crown") {
+      toast.error("Food Brand vendors must be on the Crown plan.");
+      return;
+    }
+    const targetPlan: PlanCode = isFoodBrand ? "crown" : code;
+    setSelectedPlan(targetPlan);
+    if (agreementRecord && agreementRecord.plan_code !== targetPlan) {
       setAgreementRecord(null);
     }
     if (isLiveSupabaseMode()) {
@@ -86,7 +106,7 @@ export function VendorPlanAndPaymentFlow({
             "Content-Type": "application/json",
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({ action: "select_plan", planCode: code }),
+          body: JSON.stringify({ action: "select_plan", planCode: targetPlan }),
         });
         const json = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) throw new Error(json.error || "Could not select plan.");
@@ -112,7 +132,7 @@ export function VendorPlanAndPaymentFlow({
     }
     setBusy(true);
     try {
-      await onComplete({ planCode: selectedPlan, agreementRecordId: agreementRecord.id });
+      await onComplete({ planCode: effectiveSelectedPlan, agreementRecordId: agreementRecord.id });
       setStage("submitted");
     } catch (err) {
       toast.error(errorMessage(err, "Could not submit application for verification."));
@@ -152,20 +172,31 @@ export function VendorPlanAndPaymentFlow({
               <ArrowLeft className="size-4 mr-1" /> Edit details
             </Button>
           </div>
+          {isFoodBrand && (
+            <div className="rounded-2xl border border-[#C5E3E4] bg-[#EAF4F2]/70 px-4 py-3 text-xs font-semibold text-[#155F65]">
+              Food Brand vendors are enrolled in the <b>Crown</b> plan by default. Other plans are disabled for this category.
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-2">
-            {plans.map((plan) => (
+            {plans.map((plan) => {
+              const lockedOut = isFoodBrand && plan.code !== "crown";
+              return (
               <div
                 key={plan.code}
                 className={`flex flex-col justify-between rounded-3xl border p-5 ${
-                  selectedPlan === plan.code
-                    ? "border-[#155F65] bg-[#EAF4F2]/60 ring-2 ring-[#155F65]/20"
-                    : "border-stone-200 bg-white"
+                  lockedOut
+                    ? "border-stone-200 bg-stone-50 opacity-60"
+                    : effectiveSelectedPlan === plan.code
+                      ? "border-[#155F65] bg-[#EAF4F2]/60 ring-2 ring-[#155F65]/20"
+                      : "border-stone-200 bg-white"
                 }`}
               >
                 <div>
                   <div className="flex items-center justify-between">
                     <h3 className="text-lg font-black">{plan.name}</h3>
-
+                    {isFoodBrand && plan.code === "crown" && (
+                      <span className="rounded-full bg-[#155F65] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">Default · Required</span>
+                    )}
                   </div>
                   <div className="mt-3">
                     <span className="text-2xl font-black">₹{plan.monthlyFeeInr}</span>
@@ -182,15 +213,16 @@ export function VendorPlanAndPaymentFlow({
                 </div>
                 <Button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || lockedOut}
                   onClick={() => void handleSelectPlan(plan.code)}
-                  className="mt-5 h-11 w-full rounded-xl bg-[#155F65] font-black text-white"
+                  className="mt-5 h-11 w-full rounded-xl bg-[#155F65] font-black text-white disabled:bg-stone-300 disabled:text-stone-600"
                 >
-                  Select {plan.name}
-                  <ArrowRight className="size-4 ml-1" />
+                  {lockedOut ? "Crown Plan Required" : `Select ${plan.name}`}
+                  {!lockedOut && <ArrowRight className="size-4 ml-1" />}
                 </Button>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -207,7 +239,7 @@ export function VendorPlanAndPaymentFlow({
           </div>
           <VendorAgreementSection
             details={details}
-            planCode={selectedPlan}
+            planCode={effectiveSelectedPlan}
             existingRecord={agreementRecord}
             onMissingDetails={onBackToDetails}
             onAgreed={(rec) => {

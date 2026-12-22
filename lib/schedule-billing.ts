@@ -52,13 +52,23 @@ export async function priceSchedule(admin: SupabaseClient, input: {
 
 /** Same, for a schedule that already exists (used when paying, and when creating the later deliveries). */
 export async function priceExistingSchedule(admin: SupabaseClient, scheduleId: string, dates: string[]): Promise<SchedulePrice | null> {
-  const schedule = await admin.from("product_schedules").select("menu_item_id,customer_id,vendor_id,quantity,fulfilment_mode").eq("id", scheduleId).maybeSingle();
-  const s = schedule.data as { menu_item_id?: string; customer_id?: string; vendor_id?: string; quantity?: number; fulfilment_mode?: string } | null;
+  let schedule = await admin.from("product_schedules").select("menu_item_id,customer_id,vendor_id,quantity,fulfilment_mode,food_drop_id").eq("id", scheduleId).maybeSingle();
+  if (schedule.error && missingColumn(schedule.error)) {
+    schedule = await admin.from("product_schedules").select("menu_item_id,customer_id,vendor_id,quantity,fulfilment_mode").eq("id", scheduleId).maybeSingle() as typeof schedule;
+  }
+  const s = schedule.data as { menu_item_id?: string; customer_id?: string; vendor_id?: string; quantity?: number; fulfilment_mode?: string; food_drop_id?: string | null } | null;
   if (!s?.menu_item_id || !s.customer_id || !s.vendor_id) return null;
   const item = await admin.from("vendor_menu_items").select("id,name,vendor_base_price").eq("id", s.menu_item_id).maybeSingle();
   const m = item.data as { id: string; name: string; vendor_base_price: number } | null;
   if (!m) return null;
-  return priceSchedule(admin, { customerId: s.customer_id, vendorId: s.vendor_id, menuItem: m, quantity: Number(s.quantity || 1), fulfilmentMode: s.fulfilment_mode || "vendor_delivery", dates });
+  let overrideUnitPrice: number | undefined;
+  if (s.food_drop_id) {
+    const { data: dropRow } = await admin.from("food_drops").select("drop_price").eq("id", String(s.food_drop_id)).maybeSingle();
+    if (dropRow?.drop_price != null && Number(dropRow.drop_price) > 0) {
+      overrideUnitPrice = Number(dropRow.drop_price);
+    }
+  }
+  return priceSchedule(admin, { customerId: s.customer_id, vendorId: s.vendor_id, menuItem: m, quantity: Number(s.quantity || 1), fulfilmentMode: s.fulfilment_mode || "vendor_delivery", dates, overrideUnitPrice });
 }
 
 /** The order columns for one delivery. The detailed breakdown columns are only written when the database has them (V9_22). */

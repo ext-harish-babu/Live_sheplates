@@ -71,7 +71,7 @@ For a new project, run in this order:
 6. Apply ticket migrations `20261208000100_sensitive_ticket_approval.sql` through `20261208000600_timestamp_ticket_numbers.sql` in order.
 7. Apply `20261208000700_vendor_order_slas.sql`, then `20261209000100_order_sla_escalations_and_resolution.sql` and `20261209000200_p0_vendor_cover_image.sql`.
 8. Apply `20261210000100_vendor_onboarding_enhancements.sql` followed by `20261210000200_vendor_onboarding_brief_extras.sql`, after the vendor onboarding flow and email outbox migrations.
-9. Apply `20261211000100_ticket_two_way_chat.sql`, `20261211000150_weekly_plan_cuisine_health_tags.sql` (after `20261108000100_home_weekly_menu.sql`), `20261211000200_p0_email_payment_activation_images.sql`, `20261211000300_fail_closed_staff_rpc_authorization.sql`, `20261217000100_same_day_order_scheduling.sql`, and `20261217000200_city_wide_brands.sql`.
+9. Apply `20261211000100_ticket_two_way_chat.sql`, `20261211000150_weekly_plan_cuisine_health_tags.sql` (after `20261108000100_home_weekly_menu.sql`), `20261211000200_p0_email_payment_activation_images.sql`, `20261211000300_fail_closed_staff_rpc_authorization.sql`, `20261217000100_same_day_order_scheduling.sql`, `20261217000200_city_wide_brands.sql`, `20261217000100_food_drop_limits_and_payment_stock.sql`, and `20261218000100_food_brand_updates.sql`.
 10. `npm run supabase:create-users`
 
 ## Environment

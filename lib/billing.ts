@@ -147,7 +147,7 @@ export const COMMISSION_BY_CATEGORY: Record<string, number> = {
   "Home food": 10, "Caterer": 10, "Bakery": 10, "Snacks": 10, "Ready to cook": 10, "Beverages": 10,
   "Vegetables": 5, "Fruits": 5, "Meat & fish": 5, "Milk & dairy": 5, "Eggs": 5,
   "Groceries": 3, "Rice & staples": 3,
-  "City-wide Brands": 10,
+  "Food Brands": 10, "Food Brand": 10, "City-wide Brands": 10,
   "Other": 10,
 };
 /** Categories the feedback document did not give a rate for. These use the value above until the client confirms. */
@@ -165,11 +165,11 @@ export function commissionPercentFor(category: string | undefined, override?: nu
 export const CATEGORY_GST_RATES: Record<string, number> = {
   "Home food": 5, "Caterer": 5, "Bakery": 5, "Snacks": 5, "Ready to cook": 5, "Beverages": 5,
   "Vegetables": 0, "Fruits": 0, "Eggs": 0, "Meat & fish": 0, "Milk & dairy": 0, "Rice & staples": 0,
-  "Groceries": 5, "City-wide Brands": 5, "Other": 5,
+  "Groceries": 5, "Food Brands": 5, "Food Brand": 5, "City-wide Brands": 5, "Other": 5,
 };
 export const DEFAULT_GST_RATE = 5;
 /** Categories whose products differ in GST rate (dairy, meat, groceries, bakery, snacks): the default is only a starting point. */
-export const GST_MIXED_CATEGORIES = ["Milk & dairy", "Meat & fish", "Groceries", "Bakery", "Snacks", "Ready to cook", "Beverages", "Rice & staples", "City-wide Brands", "Other"];
+export const GST_MIXED_CATEGORIES = ["Milk & dairy", "Meat & fish", "Groceries", "Bakery", "Snacks", "Ready to cook", "Beverages", "Rice & staples", "Food Brands", "Food Brand", "City-wide Brands", "Other"];
 
 /**
  * none     = the vendor does not charge GST (not registered, or exempt goods): the customer gets a Bill of Supply.

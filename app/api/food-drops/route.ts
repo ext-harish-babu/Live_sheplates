@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { validateFoodDropUnits, validateFoodDropEditUnits } from "@/lib/food-drops";
+import { validateFoodDropUnits, validateFoodDropEditUnits, validateFoodDropMaxPerCustomer } from "@/lib/food-drops";
 import { canCreateFoodDrop, extractPlanCode, getIstMidnightDate } from "@/lib/plans";
 import { callerFromRequest } from "@/lib/product-image-server";
 
@@ -22,8 +22,8 @@ function getAdminClient() {
   });
 }
 
-const isMissingImageCol = (err: { message?: string } | null | undefined) =>
-  Boolean(err && /image_url/i.test(err.message || ""));
+const isMissingOptionalDropCol = (err: { message?: string } | null | undefined) =>
+  Boolean(err && /image_url|max_quantity_per_customer/i.test(err.message || ""));
 
 export async function GET(request: Request) {
   try {
@@ -32,8 +32,8 @@ export async function GET(request: Request) {
     const admin = getAdminClient();
     if (!admin) return NextResponse.json({ drops: [] });
 
-    const columns = "id,vendor_id,product_id,title,description,image_url,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
     const baseColumns = "id,vendor_id,product_id,title,description,drop_price,original_price,total_quantity,remaining_quantity,starts_at,ends_at,status";
+    const columns = `${baseColumns},image_url,max_quantity_per_customer`;
 
     const runQuery = async (cols: string) => {
       let query = admin.from("food_drops").select(cols);
@@ -46,7 +46,10 @@ export async function GET(request: Request) {
     };
 
     let res = await runQuery(columns);
-    if (isMissingImageCol(res.error)) res = await runQuery(baseColumns);
+    if (isMissingOptionalDropCol(res.error)) {
+      res = await runQuery(`${baseColumns},image_url`);
+      if (isMissingOptionalDropCol(res.error)) res = await runQuery(baseColumns);
+    }
     if (res.error) return NextResponse.json({ error: res.error.message }, { status: 500 });
     return NextResponse.json({ drops: res.data ?? [] });
   } catch (error) {
@@ -58,7 +61,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { vendorId, productId, title, description, imageUrl, dropPrice, originalPrice, totalQuantity, startsAt, endsAt } = body;
+    const { vendorId, productId, title, description, imageUrl, dropPrice, originalPrice, totalQuantity, maxQuantityPerCustomer, startsAt, endsAt } = body;
 
     if (!vendorId || !productId) {
       return NextResponse.json({ error: "Vendor ID and Product ID are required." }, { status: 400 });
@@ -78,6 +81,10 @@ export async function POST(request: Request) {
       if (!validation.valid) {
         return NextResponse.json({ error: validation.error }, { status: 400 });
       }
+      const limitValidation = validateFoodDropMaxPerCustomer(maxQuantityPerCustomer, validation.quantity!);
+      if (!limitValidation.valid) {
+        return NextResponse.json({ error: limitValidation.error }, { status: 400 });
+      }
       return NextResponse.json({
         success: true,
         drop: {
@@ -90,6 +97,7 @@ export async function POST(request: Request) {
           originalPrice: Number(originalPrice || 0),
           totalQuantity: validation.quantity,
           remainingQuantity: validation.quantity,
+          maxQuantityPerCustomer: limitValidation.maxPerCustomer,
           startsAt: startDate.toISOString(),
           endsAt: endDate.toISOString(),
           status: "active",
@@ -141,6 +149,11 @@ export async function POST(request: Request) {
     }
 
     const validQty = validation.quantity!;
+    const limitValidation = validateFoodDropMaxPerCustomer(maxQuantityPerCustomer, validQty);
+    if (!limitValidation.valid) {
+      return NextResponse.json({ error: limitValidation.error }, { status: 400 });
+    }
+    const validMaxPerCustomer = limitValidation.maxPerCustomer!;
     const { data: updatedProd, error: stockErr } = await admin
       .from("vendor_menu_items")
       .update({ stock_quantity: stock - validQty, updated_at: new Date().toISOString() })
@@ -168,11 +181,18 @@ export async function POST(request: Request) {
     };
     let created = await admin
       .from("food_drops")
-      .insert({ ...basePayload, ...(imageUrl ? { image_url: String(imageUrl) } : {}) })
+      .insert({ ...basePayload, max_quantity_per_customer: validMaxPerCustomer, ...(imageUrl ? { image_url: String(imageUrl) } : {}) })
       .select("*")
       .single();
-    if (isMissingImageCol(created.error)) {
-      created = await admin.from("food_drops").insert(basePayload).select("*").single();
+    if (isMissingOptionalDropCol(created.error)) {
+      created = await admin
+        .from("food_drops")
+        .insert({ ...basePayload, ...(imageUrl ? { image_url: String(imageUrl) } : {}) })
+        .select("*")
+        .single();
+      if (isMissingOptionalDropCol(created.error)) {
+        created = await admin.from("food_drops").insert(basePayload).select("*").single();
+      }
     }
 
     if (created.error || !created.data) {
@@ -190,7 +210,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const body = await request.json();
-    const { dropId, title, imageUrl, dropPrice, totalQuantity, startsAt, endsAt } = body;
+    const { dropId, title, imageUrl, dropPrice, totalQuantity, maxQuantityPerCustomer, startsAt, endsAt } = body;
     if (!dropId) return NextResponse.json({ error: "Drop ID is required." }, { status: 400 });
 
     const admin = getAdminClient();
@@ -221,9 +241,16 @@ export async function PATCH(request: Request) {
       newRemaining = drop.remaining_quantity + diff;
     }
 
+    const effectiveLimitInput = maxQuantityPerCustomer !== undefined
+      ? maxQuantityPerCustomer
+      : (drop.max_quantity_per_customer ?? newQty);
+    const limitCheck = validateFoodDropMaxPerCustomer(effectiveLimitInput, newQty);
+    if (!limitCheck.valid) return NextResponse.json({ error: limitCheck.error }, { status: 400 });
+
     const updates: Record<string, unknown> = {
       total_quantity: newQty,
       remaining_quantity: newRemaining,
+      max_quantity_per_customer: limitCheck.maxPerCustomer!,
       updated_at: new Date().toISOString(),
     };
     if (title) updates.title = String(title).trim();
@@ -233,9 +260,10 @@ export async function PATCH(request: Request) {
     if (imageUrl !== undefined) updates.image_url = imageUrl || null;
 
     let updated = await admin.from("food_drops").update(updates).eq("id", dropId).select("*").single();
-    if (isMissingImageCol(updated.error)) {
+    if (isMissingOptionalDropCol(updated.error)) {
       const rest = { ...updates };
-      delete rest.image_url;
+      if (/max_quantity_per_customer/i.test(updated.error?.message || "")) delete rest.max_quantity_per_customer;
+      if (/image_url/i.test(updated.error?.message || "")) delete rest.image_url;
       updated = await admin.from("food_drops").update(rest).eq("id", dropId).select("*").single();
     }
     if (updated.error) return NextResponse.json({ error: updated.error.message }, { status: 500 });

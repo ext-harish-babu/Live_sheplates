@@ -7,12 +7,14 @@ import {
   CUISINE_TAGS,
   HEALTH_TAGS,
   allVendorPlanTags,
+  buildWeeklyPlanDraft,
   hasSensitiveMedicalHealthTag,
   normalizeCuisineTags,
   normalizeHealthTags,
   planTagsFor,
   requiresHealthTagVerification,
   visibleCustomerHealthTags,
+  weeklyPlanSyncSignature,
 } from "../lib/weekly-menu.ts";
 
 const ROOT = process.cwd();
@@ -129,3 +131,42 @@ test("database migration, Vendor multi-select dropdowns, Ops verification and Cu
   assert.match(v3Ui, /ops-weekly-health-tag-review/);
   assert.match(v3Ui, /reviewLiveWeeklyPlanHealthTags/);
 });
+
+test("Home chef weekly menu supports editing saved plans and deleting individual days or full plans", () => {
+  const weeklyUi = read("components/weekly-menu.tsx");
+  assert.match(weeklyUi, /saved-weekly-plans/);
+  assert.match(weeklyUi, /deleteLiveWeeklyMenuPlan/);
+  assert.match(weeklyUi, /deleteLiveWeeklyMenuDay/);
+  assert.match(weeklyUi, /Delete plan/);
+  assert.match(weeklyUi, /Delete day/);
+
+  const lib = read("lib/supabase.ts");
+  assert.match(lib, /export async function deleteLiveWeeklyMenuDay/);
+  assert.match(lib, /export async function deleteLiveWeeklyMenuPlan/);
+});
+
+test("WeeklyPlan editor syncs when saved weekly menus hydrate and responds to saved-card Edit clicks", () => {
+  const emptySig = weeklyPlanSyncSignature([], "hc-1", "lunch", "veg", { id: "p-1", vendorPrice: 100 });
+  const hydratedMenus = [
+    { vendorId: "hc-1", weekday: "Mon", meal: "lunch", diet: "veg", dishes: ["Sambar Rice", "Poriyal"], open: true, price: 100, cuisineTags: ["South Indian"], healthTags: ["High Protein"], healthTagsStatus: "verified" },
+    { vendorId: "hc-1", weekday: "Tue", meal: "lunch", diet: "veg", dishes: ["Curd Rice"], open: true, price: 100 },
+  ];
+  const hydratedSig = weeklyPlanSyncSignature(hydratedMenus, "hc-1", "lunch", "veg", { id: "p-1", vendorPrice: 100 });
+  assert.notEqual(emptySig, hydratedSig);
+
+  const emptyDraft = buildWeeklyPlanDraft([], "hc-1", "lunch", "veg", { id: "p-1", vendorPrice: 100 });
+  assert.equal(emptyDraft.Mon.text, "");
+
+  const hydratedDraft = buildWeeklyPlanDraft(hydratedMenus, "hc-1", "lunch", "veg", { id: "p-1", vendorPrice: 100 });
+  assert.equal(hydratedDraft.Mon.text, "Sambar Rice\nPoriyal");
+  assert.equal(hydratedDraft.Mon.price, "100");
+  assert.equal(hydratedDraft.Mon.open, true);
+  assert.equal(hydratedDraft.Tue.text, "Curd Rice");
+
+  const weeklyUi = read("components/weekly-menu.tsx");
+  assert.match(weeklyUi, /openPlanInEditor/);
+  assert.match(weeklyUi, /setEditorRevision\(\(r\) => r \+ 1\)/);
+  assert.match(weeklyUi, /scrollIntoView/);
+  assert.match(weeklyUi, /Edit plan/);
+});
+

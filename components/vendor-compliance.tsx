@@ -4,10 +4,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AGREEMENT_DOCUMENTS } from "@/lib/agreements";
 import { toast } from "sonner";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Eye, FileText, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, FileText, Lock, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { DocumentPreviewModal, type PreviewDocumentInput } from "@/components/document-preview-modal";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
+import {
+  RESTRICTED_VERIFIED_DOC_MESSAGE,
+  canRoleInspectVendorDocument,
+} from "@/lib/document-privacy";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, GOV_ID_TYPES, GSTIN_PATTERN,
@@ -20,6 +25,14 @@ import {
   type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
 import { FSSAI_LICENCE_TYPES, GST_SUPPLY_TYPES, type GstSupplyType } from "@/lib/vendor-onboarding-config";
+import {
+  requestDocumentValidation,
+  type DocumentValidationResult,
+} from "@/lib/document-validation";
+import {
+  DocumentValidationBadge,
+  type DocumentValidationEntry,
+} from "@/components/document-validation-badge";
 
 const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
@@ -27,19 +40,9 @@ function Labelled({ label, htmlFor, children }: { label: string; htmlFor?: strin
   return <div className="min-w-0"><label htmlFor={htmlFor} className="mb-1.5 block text-xs font-black uppercase tracking-[.12em] text-stone-500">{label}</label>{children}</div>;
 }
 
-/** Shows a PDF held in the browser (an upload the vendor just chose) or one with a web address. */
-export function PdfPreviewDialog({ doc, onClose }: { doc: { title: string; fileName: string; url: string } | null; onClose: () => void }) {
-  return <Dialog open={Boolean(doc)} onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[94vh] w-[95vw] max-w-4xl overflow-hidden rounded-[28px] p-0 sm:max-w-4xl">
-      <div className="flex h-[85vh] flex-col">
-<div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
-          <div className="min-w-0"><DialogTitle className="truncate text-lg font-black text-[#202827]">{doc?.title || "Document preview"}</DialogTitle><DialogDescription className="truncate font-mono text-xs text-stone-500">{doc?.fileName || "document.pdf"}</DialogDescription></div>
-          {doc?.url && <a href={doc.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-bold text-[#202827] hover:bg-stone-50"><ExternalLink className="size-3.5 text-[#155F65]" />Open in new tab</a>}
-        </div>
-        <div className="min-h-0 flex-1 bg-stone-100">{doc?.url ? <iframe src={`${doc.url}#toolbar=1&navpanes=0`} title={doc.title || "PDF document"} className="h-full w-full border-0" /> : <div className="grid h-full place-items-center p-8 text-center"><div><FileText className="mx-auto size-14 text-red-500" /><p className="mt-3 font-black text-[#202827]">{doc?.title}</p><p className="mx-auto mt-2 max-w-sm text-sm text-stone-600">Uploaded files are kept on the live site only. In the live app this opens the vendor’s PDF here.</p></div></div>}</div>
-        </div>
-    </DialogContent>
-  </Dialog>;
+/** Shows an uploaded document (PDF or image) in the custom in-app preview modal without browser PDF toolbars or external links. */
+export function PdfPreviewDialog({ doc, onClose }: { doc: PreviewDocumentInput; onClose: () => void }) {
+  return <DocumentPreviewModal doc={doc} onClose={onClose} />;
 }
 
 /** Document viewer dialog for Terms & Conditions or Privacy Policy. `onAccept` adds an "Accept & close" button. */
@@ -119,24 +122,60 @@ export function PrivacyPolicyDialog({ open, onClose, onAccept }: { open: boolean
   );
 }
 
-type UploadProps = { inputId: string; label: string; file: File | null; setFile: (file: File | null) => void; uploadLabel: string; onPreview: (file: File, title: string) => void; previewTitle: string };
+type UploadProps = {
+  inputId: string;
+  label: string;
+  file: File | null;
+  setFile: (file: File | null) => void;
+  uploadLabel: string;
+  onPreview: (file: File, title: string) => void;
+  previewTitle: string;
+  validation?: DocumentValidationEntry | null;
+  onValidateFile?: (file: File | null) => Promise<DocumentValidationResult | null>;
+};
 
-function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, previewTitle }: UploadProps) {
+function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, previewTitle, validation, onValidateFile }: UploadProps) {
   async function choose(next: File | null) {
     if (!next) return;
     const problem = await validatePdfDocument(next, label);
     if (problem) return void toast.error(problem);
+    if (onValidateFile) {
+      // Do not store or display the file as uploaded until AI validation accepts or flags it for manual review.
+      setFile(null);
+      const res = await onValidateFile(next);
+      if (res?.status === "invalid_document") {
+        return;
+      }
+    }
     setFile(next);
-    toast.success(`${label} attached in PDF format`);
-}
-  if (file) return <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E3E4] bg-[#EAF4F2] p-3">
-    <div className="flex min-w-0 items-center gap-2"><span className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-red-700">PDF</span><span className="truncate text-xs font-bold text-[#202827]">{file.name}</span><span className="shrink-0 font-mono text-[10px] text-stone-500">({(file.size / 1024).toFixed(1)} KB)</span></div>
-    <div className="flex shrink-0 items-center gap-1"><button type="button" aria-label={`Preview ${file.name}`} onClick={() => onPreview(file, previewTitle)} className="grid size-8 place-items-center rounded-lg text-stone-600 hover:bg-white"><Eye className="size-4" /></button><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setFile(null)} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-white"><Trash2 className="size-4" /></button></div>
+    toast.success(`${label} uploaded in PDF format`);
+  }
+  const isInvalid = validation?.status === "invalid_document";
+  const isValidating = validation?.status === "validating";
+  if (file) return <div className="space-y-1.5">
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C5E3E4] bg-[#EAF4F2] p-3">
+      <div className="flex min-w-0 items-center gap-2"><span className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-red-700">PDF</span><span className="truncate text-xs font-bold text-[#202827]">{file.name}</span><span className="shrink-0 font-mono text-[10px] text-stone-500">({(file.size / 1024).toFixed(1)} KB)</span></div>
+      <div className="flex shrink-0 items-center gap-1">
+        <label htmlFor={`${inputId}-replace`} className="cursor-pointer rounded-lg border border-stone-200 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+          Replace
+          <input id={`${inputId}-replace`} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] || null); event.target.value = ""; }} />
+        </label>
+        <button type="button" aria-label={`Preview ${file.name}`} onClick={() => onPreview(file, previewTitle)} className="grid size-8 place-items-center rounded-lg text-stone-600 hover:bg-white"><Eye className="size-4" /></button>
+        <button type="button" aria-label={`Remove ${file.name}`} onClick={() => { setFile(null); void onValidateFile?.(null); }} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-white"><Trash2 className="size-4" /></button>
+      </div>
+    </div>
+    <DocumentValidationBadge entry={validation} />
   </div>;
-  return <label htmlFor={inputId} className="grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed border-stone-300 bg-white p-3 text-center transition hover:border-[#155F65]">
-    <input id={inputId} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] || null); event.target.value = ""; }} />
-    <span className="flex items-center gap-1.5 text-xs font-bold text-stone-700"><Upload className="size-3.5 text-stone-400" />{uploadLabel}</span>
-  </label>;
+  return <div className="space-y-1.5">
+    <label htmlFor={inputId} className={`grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed p-3 text-center transition ${isInvalid ? "border-rose-300 bg-rose-50/40 hover:border-rose-400" : isValidating ? "border-sky-300 bg-sky-50/40" : "border-stone-300 bg-white hover:border-[#155F65]"}`}>
+      <input id={inputId} type="file" accept=".pdf,application/pdf" disabled={isValidating} className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] || null); event.target.value = ""; }} />
+      <span className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
+        <Upload className="size-3.5 text-stone-400" />
+        {isValidating ? `Validating ${label}…` : isInvalid ? `Upload rejected · Re-upload ${label}` : uploadLabel}
+      </span>
+    </label>
+    <DocumentValidationBadge entry={validation} />
+  </div>;
 }
 
 export type ComplianceStepProps = {
@@ -168,6 +207,8 @@ export type ComplianceStepProps = {
   /** Open this document (used when a required one is missing). `at` changes each time so the same document can be asked for again. */
   openDoc?: { key: OptionalComplianceKey; at: number } | null;
   docProblem?: { key: OptionalComplianceKey; message: string } | null;
+  validationStates?: Record<string, DocumentValidationEntry>;
+  onValidationChange?: (key: string, entry: DocumentValidationEntry | null) => void;
     };
 
 export function ComplianceStep(p: ComplianceStepProps) {
@@ -189,6 +230,67 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const [localSupplyType, setLocalSupplyType] = useState<GstSupplyType>("goods");
   const gstSupplyType = p.gstSupplyType ?? localSupplyType;
   const setGstSupplyType = p.setGstSupplyType ?? setLocalSupplyType;
+  const [localValidations, setLocalValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const validationStates = p.validationStates ?? localValidations;
+  const updateValidation = (key: string, entry: DocumentValidationEntry | null) => {
+    if (p.onValidationChange) {
+      p.onValidationChange(key, entry);
+      return;
+    }
+    setLocalValidations((prev) => {
+      if (!entry) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: entry };
+    });
+  };
+
+  function subTypeForDocKey(key: string): string | null {
+    if (key === "food_certificate") return p.fssaiLicenceType || null;
+    if (key === "government_id") return p.fields.govIdType || null;
+    if (key === "address_proof") return p.fields.addressProofType || null;
+    if (key === "premises_supporting_proof") return p.fields.premisesSupportingType || null;
+    if (key === "business_details") return p.fields.businessRegType || "GSTIN Certificate";
+    if (key === "entity_proof") return p.fields.entityProofType || null;
+    if (key === "entity_incorporation") {
+      return p.businessEntity === "LLP" ? "LLP Agreement" : "Certificate of Incorporation";
+    }
+    return null;
+  }
+
+  async function runAiValidation(key: string, file: File | null, title: string): Promise<DocumentValidationResult | null> {
+    if (!file) {
+      updateValidation(key, null);
+      return null;
+    }
+    updateValidation(key, { status: "validating" });
+    try {
+      const res: DocumentValidationResult = await requestDocumentValidation({
+        file,
+        expectedType: key,
+        expectedSubType: subTypeForDocKey(key),
+      });
+      if (res.status === "invalid_document") {
+        const reasonWithPrompt = /re-?upload|upload again/i.test(res.reason)
+          ? res.reason
+          : `${res.reason} Please re-upload a valid ${title}.`;
+        const updated = { ...res, reason: reasonWithPrompt };
+        updateValidation(key, { status: "invalid_document", result: updated });
+        toast.error(reasonWithPrompt);
+        return updated;
+      }
+      updateValidation(key, { status: res.status, result: res });
+      if (res.status === "manual_verification_required") {
+        toast.info(`${title}: flagged for Manual Verification Required.`);
+      }
+      return res;
+    } catch {
+      updateValidation(key, { status: "manual_verification_required" });
+      return null;
+    }
+  }
 
   const gstPanCheck = validateGstPanConsistency({
     gstRegistered,
@@ -542,7 +644,17 @@ export function ComplianceStep(p: ComplianceStepProps) {
           </div>
         )}
         <div className="md:col-span-2">
-          <PdfUpload inputId="fssai-file-input" label="Food Safety Certificate" file={p.certificate} setFile={p.setCertificate} uploadLabel="Upload FSSAI certificate PDF" onPreview={openPreview} previewTitle="Food Safety Certificate (FSSAI)" />
+          <PdfUpload
+            inputId="fssai-file-input"
+            label="Food Safety Certificate"
+            file={p.certificate}
+            setFile={p.setCertificate}
+            uploadLabel="Upload FSSAI certificate PDF"
+            onPreview={openPreview}
+            previewTitle="Food Safety Certificate (FSSAI)"
+            validation={validationStates.food_certificate}
+            onValidateFile={(nextFile) => runAiValidation("food_certificate", nextFile, "Food Safety Certificate (FSSAI)")}
+          />
           {err(p.certificateError)}
         </div>
         <div className="md:col-span-2 space-y-3 border-t border-stone-200 pt-4">
@@ -624,6 +736,8 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   uploadLabel="Upload GST certificate PDF"
                   onPreview={openPreview}
                   previewTitle="GST Certificate"
+                  validation={validationStates.business_details}
+                  onValidateFile={(nextFile) => runAiValidation("business_details", nextFile, "GST Certificate")}
                 />
               </div>
             </div>
@@ -802,6 +916,8 @@ export function ComplianceStep(p: ComplianceStepProps) {
                     uploadLabel={doc.uploadLabel}
                     onPreview={openPreview}
                     previewTitle={doc.title}
+                    validation={validationStates[doc.key]}
+                    onValidateFile={(nextFile) => runAiValidation(doc.key, nextFile, doc.title)}
                   />
         </div>
 
@@ -861,17 +977,22 @@ export function ComplianceStep(p: ComplianceStepProps) {
   </div>;
 }
 
-/** Operations / Super Admin: the documents a vendor submitted, each openable as a real PDF (a short-lived private link). */
-export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selectable = false, onReviewDoc, maskSensitive = false }: {
-  vendor: { documents?: VendorComplianceDocument[]; certificateName?: string; fssaiNumber?: string; expiryDate?: string };
+/** Operations / Super Admin: the documents a vendor submitted, each openable as a real PDF (verified docs restricted for Operations). */
+export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selectable = false, onReviewDoc, maskSensitive = false, resolveDocumentUrl, verifiedCountByStatus = false, viewerRole = "operations", vendorId }: {
+  vendor: { id?: string; documents?: VendorComplianceDocument[]; certificateName?: string; fssaiNumber?: string; expiryDate?: string };
   checkedKeys?: Set<string>;
   onToggleDoc?: (key: string) => void;
   selectable?: boolean;
   onReviewDoc?: (doc: VendorComplianceDocument, status: "uploaded" | "under_review" | "verified" | "rejected") => void;
   maskSensitive?: boolean;
+  resolveDocumentUrl?: (doc: VendorComplianceDocument) => Promise<string>;
+  verifiedCountByStatus?: boolean;
+  viewerRole?: "operations" | "admin" | "vendor";
+  vendorId?: string;
 }) {
   const [open, setOpen] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [busyId, setBusyId] = useState("");
+  const effectiveVendorId = vendorId || vendor.id;
   // A vendor saved before documents were listed (or in the demo) still has its certificate details on the vendor row.
   const certificateOnly: VendorComplianceDocument[] = vendor.fssaiNumber || vendor.certificateName
     ? [{ documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: vendor.fssaiNumber && !/^(verified|submitted)$/i.test(vendor.fssaiNumber) ? vendor.fssaiNumber : undefined, fileName: vendor.certificateName && !/^private/i.test(vendor.certificateName) ? vendor.certificateName : "fssai-certificate.pdf", expiryDate: vendor.expiryDate && vendor.expiryDate !== "—" ? vendor.expiryDate : undefined }]
@@ -880,29 +1001,63 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
   const activeDocs = docs.filter((d) => !d.isHistory);
   const historyDocs = docs.filter((d) => d.isHistory);
   async function inspect(doc: VendorComplianceDocument, key: string) {
-    if (!doc.storagePath) return void setOpen({ title: doc.title, fileName: doc.fileName || "document.pdf", url: "" });
+    const decision = canRoleInspectVendorDocument({
+      role: viewerRole,
+      documentStatus: doc.documentStatus,
+      verificationStatus: doc.verificationStatus,
+      isHistory: doc.isHistory,
+      accessRevokedAt: doc.accessRevokedAt,
+    });
+    if (!decision.allowed) {
+      toast.error(decision.reason);
+      return;
+    }
+    if (!doc.storagePath && !doc.id) {
+      return void setOpen({ title: doc.title, fileName: doc.fileName || "document.pdf", url: "" });
+    }
     setBusyId(key);
-    try { setOpen({ title: doc.title, fileName: doc.fileName || doc.storagePath.split("/").pop() || "document.pdf", url: await signedVendorDocumentUrl(doc.storagePath) }); }
+    try {
+      const url = resolveDocumentUrl
+        ? await resolveDocumentUrl(doc)
+        : await signedVendorDocumentUrl(doc.storagePath || "", 600, { documentId: doc.id, vendorId: effectiveVendorId });
+      setOpen({ title: doc.title, fileName: doc.fileName || doc.storagePath?.split("/").pop() || "document.pdf", url });
+    }
     catch (error) { toast.error(errorMessage(error, "The document could not be opened")); }
     finally { setBusyId(""); }
-}
+  }
+  const verifiedDocCount = activeDocs.filter((d, idx) => {
+    const key = d.id || `${d.documentType}-${idx}`;
+    if (verifiedCountByStatus) {
+      return (d.documentStatus || (d.verificationStatus === "verified" ? "verified" : "uploaded")) === "verified";
+    }
+    return Boolean(checkedKeys?.has(key));
+  }).length;
   return <section aria-label="Submitted compliance documents" data-testid="compliance-documents" className="rounded-2xl bg-white p-4">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
       <div className="flex items-center gap-2"><FileText className="size-4 text-[#155F65]" /><span className="text-xs font-black uppercase tracking-wider text-[#202827]">Submitted Compliance Documents (PDF) · {activeDocs.length}</span></div>
-      {selectable && activeDocs.length > 0 && (
+      {(selectable || verifiedCountByStatus) && activeDocs.length > 0 && (
         <span className="text-xs font-bold text-[#155F65]">
-          {activeDocs.filter((_, idx) => checkedKeys?.has(activeDocs[idx].id || `${activeDocs[idx].documentType}-${idx}`)).length} of {activeDocs.length} verified
-          </span>
-                        )}
-        </div>
+          {verifiedDocCount} of {activeDocs.length} verified
+        </span>
+      )}
+    </div>
     {activeDocs.length ? <div className="grid gap-2 sm:grid-cols-2">{activeDocs.map((doc, index) => {
       const key = doc.id || `${doc.documentType}-${index}`;
       const isChecked = checkedKeys?.has(key) ?? false;
       const docStatus = doc.documentStatus || (doc.verificationStatus === "verified" ? "verified" : doc.verificationStatus === "rejected" ? "rejected" : doc.verificationStatus === "under_review" ? "under_review" : "uploaded");
+      const accessDecision = canRoleInspectVendorDocument({
+        role: viewerRole,
+        documentStatus: docStatus,
+        verificationStatus: doc.verificationStatus,
+        isHistory: false,
+        accessRevokedAt: doc.accessRevokedAt,
+      });
+      const isPrivacyRestricted = !accessDecision.allowed;
       const statusPill = docStatus === "verified" ? "bg-emerald-100 text-emerald-800" : docStatus === "rejected" ? "bg-rose-100 text-rose-800" : docStatus === "under_review" ? "bg-sky-100 text-sky-800" : "bg-stone-200 text-stone-700";
       const statusText = docStatus === "under_review" ? "Under Review" : docStatus === "verified" ? "Verified" : docStatus === "rejected" ? "Rejected" : "Uploaded";
-      const shownNum = doc.documentNumber ? (maskSensitive && ["pan", "government_id", "bank_details"].includes(doc.documentType) ? maskNumber(doc.documentNumber) : doc.documentNumber) : undefined;
-      return <div key={key} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[#155F65] bg-[#EAF4F2]/50" : "border-stone-200 bg-[#F7FAFA]"}`}>
+      const shownNum = !isPrivacyRestricted && doc.documentNumber ? (maskSensitive && ["pan", "government_id", "bank_details"].includes(doc.documentType) ? maskNumber(doc.documentNumber) : doc.documentNumber) : undefined;
+      const verifiedDateText = doc.reviewedAt ? new Date(doc.reviewedAt).toLocaleString("en-IN") : undefined;
+      return <div key={key} data-testid={`compliance-doc-card-${doc.documentType}`} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[#155F65] bg-[#EAF4F2]/50" : "border-stone-200 bg-[#F7FAFA]"}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-start gap-2">
             {selectable && (
@@ -911,25 +1066,52 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
                 id={`check-doc-${key}`}
                 aria-label={`Verify ${doc.title}`}
                 checked={isChecked || docStatus === "verified"}
+                disabled={isPrivacyRestricted}
                 onChange={() => onToggleDoc?.(key)}
-                className="mt-0.5 size-4 rounded border-stone-300 text-[#155F65] accent-[#155F65] cursor-pointer"
+                className="mt-0.5 size-4 rounded border-stone-300 text-[#155F65] accent-[#155F65] cursor-pointer disabled:cursor-not-allowed"
               />
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded bg-red-100 px-1 font-mono text-[10px] font-black text-red-700">PDF</span>
-                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202827] ${selectable ? "cursor-pointer" : ""}`}>{doc.title}</label>
+                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202827] ${selectable && !isPrivacyRestricted ? "cursor-pointer" : ""}`}>{doc.title}</label>
                 <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusPill}`}>{statusText}</span>
               </div>
               {shownNum && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-600">{shownNum}</div>}
-              {doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}
-              {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
-              {doc.reviewRemark && <div className="mt-1 rounded bg-rose-100/80 px-2 py-1 text-[10px] font-semibold text-rose-800">Remark: {doc.reviewRemark}</div>}
+              {!isPrivacyRestricted && doc.expiryDate && <div className="text-[10px] text-stone-500">Expires {doc.expiryDate}</div>}
+              {doc.fileName && <div className="truncate text-[10px] text-stone-500">{doc.fileName}</div>}
+              {docStatus === "verified" && verifiedDateText && (
+                <div className="mt-0.5 text-[10px] font-semibold text-emerald-800">Verified: {verifiedDateText}</div>
+              )}
+              {!isPrivacyRestricted && Boolean((doc.metadata as { ai_validation?: { statusLabel?: string } } | undefined)?.ai_validation?.statusLabel) && (
+                <div className="mt-1 text-[10px] font-semibold text-stone-600">
+                  AI Screen: {String((doc.metadata as { ai_validation?: { statusLabel?: string; detectedLabel?: string } }).ai_validation?.statusLabel)}
+                </div>
+              )}
+              {doc.reviewRemark && (
+                <div className={`mt-1 rounded px-2 py-1 text-[10px] font-semibold ${docStatus === "rejected" ? "bg-rose-100/80 text-rose-800" : "bg-stone-100 text-stone-700"}`}>
+                  Remarks: {doc.reviewRemark}
+                </div>
+              )}
             </div>
           </div>
-          <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold"><Eye className="size-3.5 text-[#155F65]" />{busyId === key ? "Opening…" : "Inspect"}</Button>
+          {isPrivacyRestricted ? (
+            <Button type="button" variant="ghost" size="sm" disabled aria-label={`Inspect ${doc.title} restricted`} className="h-8 shrink-0 cursor-not-allowed rounded-lg px-2 text-xs font-bold text-stone-400 opacity-60">
+              <Lock className="size-3.5" />Inspect
+            </Button>
+          ) : (
+            <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold">
+              <Eye className="size-3.5 text-[#155F65]" />{busyId === key ? "Opening…" : "Inspect"}
+            </Button>
+          )}
         </div>
-        {onReviewDoc && doc.id && (
+        {isPrivacyRestricted && (
+          <div role="status" className="flex items-start gap-1.5 rounded-lg border border-emerald-200 bg-white/90 px-2.5 py-1.5 text-[10px] font-semibold text-emerald-950">
+            <Lock className="mt-0.5 size-3 shrink-0 text-[#155F65]" />
+            <span>{RESTRICTED_VERIFIED_DOC_MESSAGE}</span>
+          </div>
+        )}
+        {onReviewDoc && doc.id && !isPrivacyRestricted && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-stone-200/70 pt-2">
             <button type="button" onClick={() => onReviewDoc(doc, "under_review")} className="rounded-lg bg-white px-2 py-1 text-[10px] font-bold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-50">Under Review</button>
             <button type="button" onClick={() => onReviewDoc(doc, "verified")} className="rounded-lg bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-700">Verify</button>
@@ -947,26 +1129,44 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
             <span className="text-[10px] text-stone-400 group-open:rotate-180 transition-transform">▼</span>
           </summary>
           <div className="mt-2 space-y-1.5">
-            {historyDocs.map((doc, index) => (
-              <div key={doc.id || `hist-${index}`} className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 p-2 text-xs">
-                    <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-stone-200 px-1 font-mono text-[9px] font-bold text-stone-600">PREVIOUS</span>
-                    <span className="truncate font-semibold text-stone-700">{doc.title}</span>
-        </div>
-                  {doc.documentNumber && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-500">No. {doc.documentNumber}</div>}
-                  {doc.expiryDate && <div className="text-[10px] text-stone-400">Expires {doc.expiryDate}</div>}
-                  {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
-        </div>
-                <Button type="button" variant="ghost" size="sm" disabled={busyId === (doc.id || `hist-${index}`)} onClick={() => void inspect(doc, doc.id || `hist-${index}`)} className="h-7 shrink-0 rounded-lg px-2 text-[11px]">
-                  <Eye className="size-3 text-stone-500 mr-1" />Inspect
-                </Button>
-        </div>
-            ))}
-        </div>
+            {historyDocs.map((doc, index) => {
+              const histKey = doc.id || `hist-${index}`;
+              const histDecision = canRoleInspectVendorDocument({
+                role: viewerRole,
+                documentStatus: doc.documentStatus,
+                verificationStatus: doc.verificationStatus,
+                isHistory: true,
+                accessRevokedAt: doc.accessRevokedAt,
+              });
+              return (
+                <div key={histKey} className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 p-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-stone-200 px-1 font-mono text-[9px] font-bold text-stone-600">PREVIOUS</span>
+                      <span className="truncate font-semibold text-stone-700">{doc.title}</span>
+                    </div>
+                    {histDecision.allowed && doc.documentNumber && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-500">No. {doc.documentNumber}</div>}
+                    {histDecision.allowed && doc.expiryDate && <div className="text-[10px] text-stone-400">Expires {doc.expiryDate}</div>}
+                    {doc.fileName && <div className="truncate text-[10px] text-stone-400">{doc.fileName}</div>}
+                    {doc.reviewedAt && <div className="text-[10px] text-stone-500">Reviewed: {new Date(doc.reviewedAt).toLocaleString("en-IN")}</div>}
+                    {doc.reviewRemark && <div className="text-[10px] text-stone-500">Remarks: {doc.reviewRemark}</div>}
+                  </div>
+                  {histDecision.allowed ? (
+                    <Button type="button" variant="ghost" size="sm" disabled={busyId === histKey} onClick={() => void inspect(doc, histKey)} className="h-7 shrink-0 rounded-lg px-2 text-[11px]">
+                      <Eye className="size-3 text-stone-500 mr-1" />Inspect
+                    </Button>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-stone-100 px-2 py-1 text-[10px] font-semibold text-stone-500">
+                      <Lock className="size-3" />Restricted
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </details>
-        </div>
-                        )}
+      </div>
+    )}
     <PdfPreviewDialog doc={open} onClose={() => setOpen(null)} />
   </section>;
 }

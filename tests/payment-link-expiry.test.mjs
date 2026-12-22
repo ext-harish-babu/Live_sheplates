@@ -51,6 +51,7 @@ test("vendor_payment_link email template displays expiry date/time and required 
 
 test("both regular Vendor and P0 Vendor routes enforce 48-hour validity, gateway expire_by, auto-expiry, and resend", () => {
   const onboardingFlow = read("app/api/vendor/onboarding-flow/route.ts");
+  const subExpiry = read("lib/vendor-subscription-expiry.ts");
   const p0Vendors = read("app/api/p0/vendors/route.ts");
   const p0Status = read("app/api/p0/payment-status/route.ts");
   const p0Server = read("lib/p0-payment-server.ts");
@@ -65,7 +66,7 @@ test("both regular Vendor and P0 Vendor routes enforce 48-hour validity, gateway
 
   // Both use computePaymentLinkExpiry and pass expire_by to Razorpay
   assert.match(onboardingFlow, /computePaymentLinkExpiry/);
-  assert.match(onboardingFlow, /expire_by:\s*input\.expiresAtUnix/);
+  assert.match(subExpiry, /expire_by:\s*input\.expiresAtUnix/);
   assert.match(p0Vendors, /computePaymentLinkExpiry/);
   assert.match(p0Server, /expire_by:\s*input\.expiresAtUnix/);
 

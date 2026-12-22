@@ -6,8 +6,10 @@ import type * as React from "react";
 import type { ComponentType } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLiveSupabaseMode, loadConnectVendorsNearby, normalizeWhatsAppNumber, trackLiveVendorWhatsAppClick, type ConnectVendor, type WhatsAppClickSource } from "@/lib/supabase";
-import { mergeMarketplaceAndConnectPins, uniqueById } from "@/lib/connect-map";
+import { mergeMarketplaceAndConnectPins, tasterVendorPublicUploads, uniqueById } from "@/lib/connect-map";
 import { BadgeCheck, InfoIcon as Info, List, MapPin, Search, Timer, Zap, MessageCircle, Soup, BowlFood, Fish, Carrot, Basket, Croissant, ChefHat, Drop, Cookie, Sparkles, Star } from "@/components/icons";
+import { ChevronLeft, ChevronRight, Eye, Image as ImageIcon } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import { isCityWideBrandsVendor } from "@/lib/city-wide-brands";
@@ -41,7 +43,7 @@ export function vendorDistanceKm(profile: Coords, vendor: Vendor) {
 
 const GROUP_ICON: Record<string, ComponentType<{ className?: string }>> = {
   "Ready to Cook": Soup, "Home Meals": BowlFood, "Cloud Kitchens": ChefHat, "Meat & Seafood": Fish, "Vegetables & Fruits": Carrot, "Grocery & Staples": Basket,
-  "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles, "City-wide Brands": Sparkles,
+  "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles, "Food Brands": Sparkles,
 };
 
 export function CategoryGrid({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
@@ -129,6 +131,13 @@ function ConnectVendorDetails({ vendor, onContact, contactPending, source }: {
   contactPending: boolean;
   source: WhatsAppClickSource;
 }) {
+  const [uploadsOpen, setUploadsOpen] = useState(false);
+  const [previewUploadKey, setPreviewUploadKey] = useState<string | null>(null);
+  const publicUploads = useMemo(() => tasterVendorPublicUploads(vendor), [vendor]);
+  const activePreviewIndex = previewUploadKey
+    ? publicUploads.findIndex((item) => item.key === previewUploadKey)
+    : -1;
+  const activePreview = activePreviewIndex >= 0 ? publicUploads[activePreviewIndex] : null;
   const whatsappNumber = vendor.whatsapp_number
     ? normalizeWhatsAppNumber(vendor.whatsapp_number)
     : null;
@@ -149,8 +158,134 @@ function ConnectVendorDetails({ vendor, onContact, contactPending, source }: {
     <div className="mt-3 flex flex-wrap gap-2"><span className="inline-flex items-center gap-1.5 rounded-full bg-[#eaf5ec] px-3 py-1 text-xs font-semibold text-[#21683b]"><BadgeCheck className="size-4" />Verified by Sheplates</span>{typeof durationHours === "number" && Number.isFinite(durationHours) && <span className="rounded-full bg-[#EEF2F2] px-3 py-1 text-xs font-semibold">Open about {durationHours} hours a day</span>}</div>
     {vendor.description && <p className="mt-3 text-sm leading-6 text-stone-600">{vendor.description}</p>}
     {typeof durationHours === "number" && Number.isFinite(durationHours) && <p className="mt-2 text-xs text-stone-500">Operating duration: {durationHours} hours (schedule not specified)</p>}
-    {whatsappUrl && <button type="button" disabled={contactPending} onClick={() => onContact(vendor, source)} className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[15px] font-bold text-[#202827] transition hover:bg-[#1fb957] disabled:cursor-wait disabled:opacity-70"><MessageCircle className="size-5" />{contactPending ? "Opening WhatsApp…" : "Contact on WhatsApp"}</button>}
+    <button
+      type="button"
+      data-testid="taster-view-uploads-button"
+      onClick={() => {
+        setPreviewUploadKey(null);
+        setUploadsOpen(true);
+      }}
+      className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[#155F65] bg-[#EAF4F2] px-4 py-2.5 text-sm font-bold text-[#155F65] transition hover:bg-[#dceeed]"
+    >
+      <ImageIcon className="size-4" />
+      View Uploads{publicUploads.length > 0 ? ` (${publicUploads.length})` : ""}
+    </button>
+    {whatsappUrl && <button type="button" disabled={contactPending} onClick={() => onContact(vendor, source)} className="mt-2.5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[15px] font-bold text-[#202827] transition hover:bg-[#1fb957] disabled:cursor-wait disabled:opacity-70"><MessageCircle className="size-5" />{contactPending ? "Opening WhatsApp…" : "Contact on WhatsApp"}</button>}
     <p className="mt-3 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">This kitchen takes orders directly on WhatsApp. These orders are arranged with the kitchen and are not paid through Sheplates.</p>
+
+    <Dialog open={uploadsOpen} onOpenChange={(open) => { setUploadsOpen(open); if (!open) setPreviewUploadKey(null); }}>
+      <DialogContent data-testid="taster-view-uploads-modal" className="max-h-[90vh] max-w-2xl overflow-hidden rounded-3xl p-0">
+        <DialogHeader className="border-b border-stone-200 px-5 py-4 pr-12">
+          <DialogTitle className="text-lg font-black text-[#202827]">{vendor.vendor_name} — Public Uploads</DialogTitle>
+          <DialogDescription className="text-xs text-stone-500">
+            Public storefront and product images uploaded by this Taster vendor.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="max-h-[72vh] overflow-y-auto p-5">
+          {publicUploads.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500">
+              No public images uploaded by this Taster vendor yet.
+            </div>
+          ) : activePreview ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewUploadKey(null)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-50"
+                >
+                  <ChevronLeft className="size-3.5" />
+                  All images
+                </button>
+                <span className="text-sm font-black text-[#155F65]">{activePreview.heading}</span>
+                {publicUploads.length > 1 ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="Previous image"
+                      onClick={() => {
+                        const prevIdx = (activePreviewIndex - 1 + publicUploads.length) % publicUploads.length;
+                        setPreviewUploadKey(publicUploads[prevIdx].key);
+                      }}
+                      className="rounded-lg border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-50"
+                    >
+                      <ChevronLeft className="size-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next image"
+                      onClick={() => {
+                        const nextIdx = (activePreviewIndex + 1) % publicUploads.length;
+                        setPreviewUploadKey(publicUploads[nextIdx].key);
+                      }}
+                      className="rounded-lg border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-50"
+                    >
+                      <ChevronRight className="size-4" />
+                    </button>
+                  </div>
+                ) : <span />}
+              </div>
+              <div className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-50">
+                <img
+                  src={activePreview.url}
+                  alt={`${vendor.vendor_name} ${activePreview.heading}`}
+                  className="max-h-[52vh] w-full object-contain"
+                />
+              </div>
+              {publicUploads.length > 1 && (
+                <div className="flex flex-wrap gap-2">
+                  {publicUploads.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setPreviewUploadKey(item.key)}
+                      className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                        item.key === activePreview.key
+                          ? "border-[#155F65] bg-[#EAF4F2] text-[#155F65]"
+                          : "border-stone-200 bg-white text-stone-600 hover:border-stone-300"
+                      }`}
+                    >
+                      <img src={item.url} alt="" className="size-7 rounded-md object-cover" />
+                      <span>{item.heading}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {publicUploads.map((item) => (
+                <div key={item.key} className="overflow-hidden rounded-2xl border border-stone-200 bg-[#F9FBFB]">
+                  <div className="flex items-center justify-between border-b border-stone-200/70 px-3.5 py-2.5">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-[#202827]">{item.heading}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewUploadKey(item.key)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#155F65] ring-1 ring-[#C5E3E4] hover:bg-[#EAF4F2]"
+                    >
+                      <Eye className="size-3.5" />
+                      Preview
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewUploadKey(item.key)}
+                    aria-label={`Preview ${item.heading}`}
+                    className="block w-full bg-white text-left"
+                  >
+                    <img
+                      src={item.url}
+                      alt={`${vendor.vendor_name} ${item.heading}`}
+                      className="h-44 w-full object-cover transition hover:opacity-95"
+                    />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   </section>;
 }
 
@@ -222,11 +357,11 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
         }
       } catch (error) {
         if (!cancelled) {
-          console.error("Unable to load Connect vendors:", error);
+          console.error("Unable to load Taster vendors:", error);
           setConnectLoad({
             locationKey: requestLocationKey,
             status: "error",
-            error: "Connect vendors are temporarily unavailable.",
+            error: "Taster vendors are temporarily unavailable.",
           });
         }
       }
@@ -410,7 +545,7 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
         return <VendorCard key={r.vendor.id} state={state} vendor={r.vendor} profile={profile} onOpen={onOpenVendor} connectVendor={connectVendor} onContact={contactConnectVendor} contactPending={pendingWhatsAppVendorId === r.vendor.id} contactSource="search" />;
       })}{connectRows.filter((vendor) => !rows.some((row) => row.vendor.id === vendor.vendor_id)).map((vendor) => <ConnectVendorCard key={vendor.vendor_id} vendor={vendor} selected={vendor.vendor_id === selectedId} onSelect={() => setSelectedId(vendor.vendor_id)} />)}</div>)}
     {!onPeople && view === "list" && selectedConnectVendor && <ConnectVendorDetails vendor={selectedConnectVendor} onContact={contactConnectVendor} contactPending={pendingWhatsAppVendorId === selectedConnectVendor.vendor_id} source="search" />}
-    {!onPeople && connectLoading && <p role="status" className="text-sm font-bold text-stone-500">Loading nearby direct-contact vendors…</p>}
+    {!onPeople && connectLoading && <p role="status" className="text-sm font-bold text-stone-500">Loading nearby Taster vendors…</p>}
     {!onPeople && connectError && <p role="alert" className="text-sm font-bold text-red-600">{connectError}</p>}
     {onPeople ? (view === "map" && (selectedPerson ? <PersonRow person={selectedPerson} onFollow={people.follow} onUnfollow={people.unfollow} />
       : peopleQuery.error ? <p role="alert" className="text-sm font-bold text-red-600">{peopleQuery.error}</p>
@@ -511,7 +646,15 @@ function DiscountDropCard({
                 : "0% GST"}
             </div>
             <div className="mt-0.5 text-xs font-bold text-stone-500">
-              {left} pack{left === 1 ? "" : "s"} left
+              {left <= 0 ? (
+                <span className="text-red-600">Sold Out</span>
+              ) : (
+                <>
+                  {left} pack{left === 1 ? "" : "s"} left
+                </>
+              )}
+              {" · "}
+              Max {Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1)} per customer
             </div>
           </div>
           <button
@@ -520,10 +663,14 @@ function DiscountDropCard({
             disabled={left <= 0 || status !== "live"}
             onClick={() => onPreorder(drop)}
             className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
-              status === "live" ? "bg-[#155F65] hover:bg-[#0F4A4F]" : "bg-[#5F6F74]"
+              left <= 0
+                ? "bg-stone-400"
+                : status === "live"
+                  ? "bg-[#155F65] hover:bg-[#0F4A4F]"
+                  : "bg-[#5F6F74]"
             }`}
           >
-            {status === "live" ? "Preorder" : "Upcoming"}
+            {left <= 0 ? "Sold Out" : status === "live" ? "Preorder" : "Upcoming"}
           </button>
         </div>
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
@@ -560,7 +707,12 @@ export function FoodDropsTab({
       if (!v || !canCreateFoodDrop(v.plan).allowed) return null;
       return v;
     };
-    const active = state.foodDrops.filter((d) => ["live", "scheduled"].includes(dropDisplayStatus(d)) && Boolean(known(d)));
+    const nowMs = Date.now();
+    const active = state.foodDrops.filter((d) => {
+      const ds = dropDisplayStatus(d, new Date(nowMs));
+      const soldOutStillInWindow = ds === "sold_out" && new Date(d.endsAt).getTime() > nowMs;
+      return (ds === "live" || ds === "scheduled" || soldOutStillInWindow) && Boolean(known(d));
+    });
     const km = (d: FoodDrop) => {
       const v = known(d);
       return v ? vendorDistanceKm(profile, v) ?? 99 : 99;

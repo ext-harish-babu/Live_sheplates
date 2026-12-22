@@ -5,8 +5,14 @@ import { toast } from "sonner";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken, normalizeWhatsAppNumber, uploadLiveCertificate } from "@/lib/supabase";
 import { emailFieldProblem, fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
+import { requestDocumentValidation } from "@/lib/document-validation";
+import { DocumentValidationBadge, type DocumentValidationEntry } from "@/components/document-validation-badge";
 import { formatPaymentLinkExpiryIst, isPaymentLinkExpired } from "@/lib/payment-link-expiry";
 import { P0VendorLocationPicker } from "@/components/p0-vendor-location-picker";
+import { ComplianceDocumentList } from "@/components/vendor-compliance";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { VendorComplianceDocument } from "@/lib/vendor-compliance";
 import {
   Select,
   SelectContent,
@@ -32,8 +38,8 @@ export const VENDOR_ONBOARDING_CATEGORIES = [
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 /** One document upload. The file row wraps on a narrow screen, so a long file name never runs into the buttons next to it. */
-function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
-  label: string; kind: "pdf" | "image"; file: File | null; error: string; onPick: (file: File) => void; onClear: () => void; inputRef?: React.RefObject<HTMLInputElement | null>;
+function UploadField({ label, kind, file, error, onPick, onClear, inputRef, validation }: {
+  label: string; kind: "pdf" | "image"; file: File | null; error: string; onPick: (file: File) => void; onClear: () => void; inputRef?: React.RefObject<HTMLInputElement | null>; validation?: DocumentValidationEntry | null;
 }) {
   const accept = kind === "pdf" ? "application/pdf,.pdf" : "image/png,image/jpeg,image/webp";
   const [localError, setLocalError] = useState("");
@@ -65,7 +71,7 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
   const shown = error || localError;
   return <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
     <span>{label}</span>
-    {file ? <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
+    {file ? <div className="space-y-1.5"><div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
       {kind === "image" && previewUrl && (
         <img src={previewUrl} alt={`${label} preview`} className="h-24 w-full rounded-lg border border-emerald-200 bg-white object-cover" />
       )}
@@ -78,12 +84,18 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
           <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
         </span>
       </div>
-    </div>
-    : <label className="mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
+    </div><DocumentValidationBadge entry={validation} compact /></div>
+    : <div className="space-y-1.5"><label className={`mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed px-3 py-2.5 transition ${validation?.status === "invalid_document" ? "border-rose-300 bg-rose-50/40" : validation?.status === "validating" ? "border-sky-300 bg-sky-50/40" : "border-stone-300 bg-white hover:border-[#155F65]"}`}>
       <span className="text-stone-400">↑</span>
-      <span className="min-w-0 font-normal text-stone-600">{kind === "pdf" ? "PDF only" : "PNG, JPG or WebP"} · max 10 MB</span>
-      <input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} />
-    </label>}
+      <span className="min-w-0 font-normal text-stone-600">
+        {validation?.status === "validating"
+          ? `Validating ${label}…`
+          : validation?.status === "invalid_document"
+            ? `Rejected · Re-upload ${label}`
+            : `${kind === "pdf" ? "PDF only" : "PNG, JPG or WebP"} · max 10 MB`}
+      </span>
+      <input ref={ref} type="file" accept={accept} disabled={validation?.status === "validating"} className="sr-only" onChange={choose} />
+    </label><DocumentValidationBadge entry={validation} compact /></div>}
     {shown && <p role="alert" className="text-xs font-semibold text-red-600">{shown}</p>}
   </div>;
 }
@@ -154,12 +166,64 @@ const P0_IMAGE_FIELDS: Array<{
 ];
 
 type VendorDocument = {
+  id: string;
   vendor_id: string;
+  document_type: string;
   document_number: string | null;
+  file_name?: string | null;
   expiry_date: string | null;
   verification_status: string;
-  storage_path: string;
+  document_status?: string | null;
+  review_remark?: string | null;
+  reviewed_at?: string | null;
+  access_revoked_at?: string | null;
+  access_restricted?: boolean;
+  metadata?: Record<string, unknown> | null;
+  storage_path?: string;
+  created_at?: string;
 };
+
+const TASTER_DOC_TITLE: Record<string, string> = {
+  food_certificate: "Food Safety Certificate (FSSAI)",
+  government_id: "Government ID (Owner Proof)",
+  bank_details: "Bank Details (Cheque / Passbook)",
+  address_proof: "Address Proof",
+};
+
+function toTasterComplianceDocs(docs: VendorDocument[]): VendorComplianceDocument[] {
+  const seenTypes = new Set<string>();
+  return docs.map((d) => {
+    const isHistory = seenTypes.has(d.document_type);
+    seenTypes.add(d.document_type);
+    const effectiveStatus = (
+      d.document_status ||
+      (d.verification_status === "verified"
+        ? "verified"
+        : d.verification_status === "rejected"
+          ? "rejected"
+          : d.verification_status === "under_review"
+            ? "under_review"
+            : "uploaded")
+    ) as VendorComplianceDocument["documentStatus"];
+    return {
+      id: d.id,
+      documentType: d.document_type as VendorComplianceDocument["documentType"],
+      title: TASTER_DOC_TITLE[d.document_type] || d.document_type.replace(/_/g, " "),
+      documentNumber: d.document_number ?? undefined,
+      fileName: d.file_name || d.storage_path?.split("/").pop() || "document.pdf",
+      expiryDate: d.expiry_date ?? undefined,
+      storagePath: d.storage_path,
+      verificationStatus: d.verification_status,
+      documentStatus: effectiveStatus,
+      reviewRemark: d.review_remark ?? undefined,
+      reviewedAt: d.reviewed_at ?? undefined,
+      accessRevokedAt: d.access_revoked_at ?? undefined,
+      accessRestricted: d.access_restricted === true,
+      metadata: d.metadata ?? undefined,
+      isHistory,
+    };
+  });
+}
 
 type UpgradeInvitation = {
   id: string;
@@ -202,7 +266,7 @@ const inputClass = "mt-1 block w-full min-w-0 font-normal rounded-xl border bord
 
 async function p0Request<T>(action: string, body?: Record<string, unknown> | FormData, method = "POST"): Promise<T> {
   const token = await getAccessToken();
-  if (!token) throw new Error("Sign in again before managing P0 vendors.");
+  if (!token) throw new Error("Sign in again before managing Taster vendors.");
   const isFormData = body instanceof FormData;
   const response = await fetch("/api/p0/vendors", {
     method,
@@ -225,8 +289,8 @@ async function p0Request<T>(action: string, body?: Record<string, unknown> | For
     const fallback = response.status === 413
       ? "Uploaded files exceed the server limit. Keep each image under 10 MB."
       : response.status === 403
-        ? "Your account or Operations team is not authorized to create/edit P0 vendors."
-        : rawText || response.statusText || `P0 vendor request failed (HTTP ${response.status}).`;
+        ? "Your account or Operations team is not authorized to create/edit Taster vendors."
+        : rawText || response.statusText || `Taster vendor request failed (HTTP ${response.status}).`;
     const err = new Error(result?.error || fallback) as Error & { status?: number };
     err.status = response.status;
     throw err;
@@ -284,6 +348,11 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [lastPaymentLinkByVendor, setLastPaymentLinkByVendor] = useState<Record<string, { landingUrl: string; paymentLinkUrl: string; emailMessage: string }>>({});
   const [upgrade, setUpgrade] = useState<Record<string, { email: string; planCode: string }>>({});
   const [certificateInputs, setCertificateInputs] = useState<Record<string, { number: string; expiry: string; file: File | null }>>({});
+  const [certCardValidations, setCertCardValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const [ownerDocUploading, setOwnerDocUploading] = useState<string | null>(null);
+  const [docRejectTarget, setDocRejectTarget] = useState<VendorComplianceDocument | null>(null);
+  const [docRejectRemark, setDocRejectRemark] = useState("");
+  const [docValidations, setDocValidations] = useState<Record<string, DocumentValidationEntry>>({});
   const [permissionDrafts, setPermissionDrafts] = useState<Record<string, Permissions>>({});
   const [claimLink, setClaimLink] = useState("");
   const [p0Tab, setP0Tab] = useState<"All" | "Pending approval" | "Verified · Payment" | "Live" | "Cancelled">("All");
@@ -301,7 +370,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       setOperationsUsers(result.operationsUsers || []);
       setPermissionDrafts(Object.fromEntries((result.operationsUsers || []).map((user) => [user.id, user.permissions])));
     } catch (caught) {
-      setError(errorMessage(caught, "P0 vendor records could not be loaded."));
+      setError(errorMessage(caught, "Taster vendor records could not be loaded."));
     } finally {
       setLoading(false);
     }
@@ -312,9 +381,13 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     return () => window.clearTimeout(timer);
   }, [reload]);
 
-  const latestDocuments = useMemo(() => {
-    const map = new Map<string, VendorDocument>();
-    for (const document of documents) if (!map.has(document.vendor_id)) map.set(document.vendor_id, document);
+  const documentsByVendor = useMemo(() => {
+    const map = new Map<string, VendorDocument[]>();
+    for (const document of documents) {
+      const list = map.get(document.vendor_id) || [];
+      list.push(document);
+      map.set(document.vendor_id, list);
+    }
     return map;
   }, [documents]);
 
@@ -328,9 +401,34 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  async function validateP0Doc(key: string, expectedType: string, file: File | null, onAccepted?: (validFile: File | null) => void) {
+    if (!file) {
+      setDocValidations((prev) => { const next = { ...prev }; delete next[key]; return next; });
+      onAccepted?.(null);
+      return;
+    }
+    onAccepted?.(null);
+    setDocValidations((prev) => ({ ...prev, [key]: { status: "validating" } }));
+    const res = await requestDocumentValidation({ file, expectedType });
+    if (res.status === "invalid_document") {
+      const reason = /re-?upload|upload again/i.test(res.reason)
+        ? res.reason
+        : `${res.reason} Please re-upload a valid ${res.expectedLabel}.`;
+      setDocValidations((prev) => ({ ...prev, [key]: { status: "invalid_document", result: { ...res, reason } } }));
+      onAccepted?.(null);
+      toast.error(reason);
+      return;
+    }
+    setDocValidations((prev) => ({ ...prev, [key]: { status: res.status, result: res } }));
+    onAccepted?.(file);
+    if (res.status === "manual_verification_required") {
+      toast.info(`${res.expectedLabel}: flagged for Manual Verification Required.`);
+    }
+  }
+
   async function createVendor(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!permissions.can_create && !isAdmin) return setError("Your account is not authorized to create P0 vendors.");
+    if (!permissions.can_create && !isAdmin) return setError("Your account is not authorized to create Taster vendors.");
 
     // --- client-side field validation (values are kept on error) ---
     const emailProblem = emailFieldProblem(form.businessEmail, "business email address", true);
@@ -354,6 +452,28 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setProofError(proofMissing);
 
     if (emailProblem || phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || proofMissing) return;
+
+    const activeDocKeys = [
+      ...(form.fssaiRequired && certificate ? ["food_certificate"] : []),
+      ...(proofs.government_id ? ["government_id"] : []),
+      ...(proofs.bank_details ? ["bank_details"] : []),
+      ...(proofs.address_proof ? ["address_proof"] : []),
+    ];
+    for (const k of activeDocKeys) {
+      const v = docValidations[k];
+      if (v?.status === "validating") {
+        const msg = "Please wait for AI document validation to complete before creating the vendor.";
+        setError(msg);
+        toast.info(msg);
+        return;
+      }
+      if (v?.status === "invalid_document") {
+        const msg = v.result?.reason || "Replace the invalid document before creating the Taster vendor.";
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
+    }
 
     // Certificate file type / size checks
     if (certificate) {
@@ -510,7 +630,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         const proof = proofs[documentType];
         if (proof) await uploadLiveCertificate({ vendorId: result.vendorId, file: proof, documentType });
       }
-      const successMsg = "P0 vendor saved as pending, inactive and hidden until verification, payment and activation.";
+      const successMsg = "Taster vendor saved as pending, inactive and hidden until verification, payment and activation.";
       setNotice(successMsg);
       toast.success(successMsg);
       setProofs({ government_id: null, bank_details: null, address_proof: null }); setProofError("");
@@ -526,6 +646,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       if (certInputRef.current) certInputRef.current.value = "";
       setOtherCategory("");
       setEmailError(""); setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError("");
+      setDocValidations({});
       setShopImageError(""); setCoverImageError(""); setBusinessImageError(""); setProductImageError("");
       setForm({
         name: "", category: "", description: "", locality: "", address: "",
@@ -534,9 +655,9 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       });
       await reload();
     } catch (caught) {
-      const rawMessage = errorMessage(caught, "P0 vendor could not be created.");
+      const rawMessage = errorMessage(caught, "Taster vendor could not be created.");
       const message = createdVendorId
-        ? `P0 vendor ${createdVendorId} was created, but a follow-up step failed: ${rawMessage}. Do not create it again; use its listing below to retry.`
+        ? `Taster vendor ${createdVendorId} was created, but a follow-up step failed: ${rawMessage}. Do not create it again; use its listing below to retry.`
         : rawMessage;
       setError(message);
       toast.error(message);
@@ -547,8 +668,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   }
   async function review(vendorId: string, decision: "verified" | "rejected") {
     const question = decision === "verified"
-      ? "Verify and approve this P0 vendor? The vendor will remain inactive and hidden until payment is confirmed and you click Activate Vendor."
-      : "Reject this P0 vendor application?";
+      ? "Verify and approve this Taster vendor? The vendor will remain inactive and hidden until payment is confirmed and you click Activate Vendor."
+      : "Reject this Taster vendor application?";
     if (!window.confirm(question)) return;
     setBusy(true);
     setError("");
@@ -556,17 +677,88 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     try {
       await p0Request("review", { vendorId, decision });
       const msg = decision === "verified"
-        ? "P0 vendor verified. Send the payment link to collect the fee before activating."
-        : "P0 vendor rejected.";
+        ? "Taster vendor verified. Send the payment link to collect the fee before activating."
+        : "Taster vendor rejected.";
       setNotice(msg);
       toast.success(msg);
       await reload();
     } catch (caught) {
-      const message = errorMessage(caught, "P0 review could not be saved.");
+      const message = errorMessage(caught, "Taster vendor review could not be saved.");
       setError(message);
       toast.error(message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function resolveTasterDocumentUrl(doc: VendorComplianceDocument): Promise<string> {
+    if (!doc.id) throw new Error("Document ID missing.");
+    const token = await getAccessToken();
+    if (!token) throw new Error("Sign in again before inspecting documents.");
+    const res = await fetch(`/api/p0/vendors?inspectDocumentId=${encodeURIComponent(doc.id)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const json = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (!res.ok || !json.url) throw new Error(json.error || "Could not load document preview.");
+    return json.url;
+  }
+
+  async function handleTasterDocReview(
+    doc: VendorComplianceDocument,
+    status: "uploaded" | "under_review" | "verified" | "rejected",
+    remark?: string,
+  ) {
+    if (!doc.id) return;
+    if (status === "rejected" && (!remark || remark.trim().length < 3)) {
+      setDocRejectTarget(doc);
+      setDocRejectRemark("");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await p0Request("review_document", { documentId: doc.id, status, remark });
+      const msg = `${doc.title} marked ${status.replace("_", " ")}.`;
+      setNotice(msg);
+      toast.success(msg);
+      await reload();
+    } catch (caught) {
+      const msg = errorMessage(caught, "Document review could not be saved.");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadMandatoryOwnerDoc(vendorId: string, docType: "government_id" | "bank_details" | "address_proof", file: File) {
+    if (file.size <= 0) return toast.error("The selected file is empty (0 bytes).");
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      return toast.error("Only PDF files are accepted for compliance documents.");
+    }
+    if (file.size > 15 * 1024 * 1024) return toast.error("Document must be under 15 MB.");
+    const key = `${vendorId}:${docType}`;
+    setOwnerDocUploading(key);
+    setError("");
+    try {
+      const aiRes = await requestDocumentValidation({ file, expectedType: docType });
+      if (aiRes.status === "invalid_document") {
+        toast.error(aiRes.reason || `Please re-upload a valid ${TASTER_DOC_TITLE[docType]}.`);
+        return;
+      }
+      await uploadLiveCertificate({ vendorId, file, documentType: docType });
+      const msg = `${TASTER_DOC_TITLE[docType]} uploaded and queued for inspection.`;
+      setNotice(msg);
+      toast.success(msg);
+      await reload();
+    } catch (caught) {
+      const msg = errorMessage(caught, "Document upload failed.");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setOwnerDocUploading(null);
     }
   }
 
@@ -656,7 +848,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       toast.success(msg);
       await reload();
     } catch (caught) {
-      setError(errorMessage(caught, "P0 vendor could not be activated."));
+      setError(errorMessage(caught, "Taster vendor could not be activated."));
     } finally {
       setBusy(false);
     }
@@ -669,10 +861,10 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setNotice("");
     try {
       await p0Request("cancel", { vendorId: vendor.id });
-      setNotice("P0 vendor deactivated and hidden. Existing data and analytics were retained.");
+      setNotice("Taster vendor deactivated and hidden. Existing data and analytics were retained.");
       await reload();
     } catch (caught) {
-      setError(errorMessage(caught, "P0 vendor could not be cancelled."));
+      setError(errorMessage(caught, "Taster vendor could not be cancelled."));
     } finally {
       setBusy(false);
     }
@@ -685,10 +877,10 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setNotice("");
     try {
       await p0Request("reactivate", { vendorId: vendor.id });
-      setNotice("P0 vendor reactivated. A prior upgrade invitation was not restored.");
+      setNotice("Taster vendor reactivated. A prior upgrade invitation was not restored.");
       await reload();
     } catch (caught) {
-      setError(errorMessage(caught, "P0 vendor could not be reactivated."));
+      setError(errorMessage(caught, "Taster vendor could not be reactivated."));
     } finally {
       setBusy(false);
     }
@@ -725,6 +917,14 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     const value = certificateInputs[vendorId];
     if (!value?.file || !value.number.trim() || !value.expiry) return setError("Enter the certificate number, expiry and file.");
     if (value.file.size <= 0 || /^blank[._-]/i.test(value.file.name)) return setError("The selected certificate file is empty (0 bytes). Please upload a valid document.");
+    const vCheck = certCardValidations[vendorId];
+    if (vCheck?.status === "validating") return setError("Please wait for AI document validation to complete.");
+    if (vCheck?.status === "invalid_document") {
+      const msg = vCheck.result?.reason || "Replace the invalid FSSAI certificate before uploading.";
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -735,7 +935,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         documentNumber: value.number,
         expiryDate: value.expiry,
       });
-      setNotice("Certificate uploaded for P0 review.");
+      setNotice("Certificate uploaded for Taster vendor review.");
       await reload();
     } catch (caught) {
       setError(errorMessage(caught, "Certificate upload failed."));
@@ -750,10 +950,10 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setNotice("");
     try {
       await p0Request("permissions", { profileId, permissions: permissionDrafts[profileId] || EMPTY_PERMISSIONS });
-      setNotice("P0 permissions updated and audited.");
+      setNotice("Taster Vendor permissions updated and audited.");
       await reload();
     } catch (caught) {
-      setError(errorMessage(caught, "P0 permissions could not be updated."));
+      setError(errorMessage(caught, "Taster Vendor permissions could not be updated."));
     } finally {
       setBusy(false);
     }
@@ -811,10 +1011,10 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const shownVendors = (tabs.find(([name]) => name === p0Tab) || tabs[0])[1];
   return <div className="space-y-5">
     <header>
-      <h1 className="text-[28px] font-bold leading-tight">P0 Connect vendors</h1>
-      <p className="mt-1 text-sm text-[#55656A]">{isAdmin ? "Decide which Operations team members can create, approve, cancel and upgrade directory vendors." : "Directory listings you manage for vendors who connect with customers on WhatsApp. They have no login."} P0 is independent of the Taster, Crave, Thrive and Crown plans.</p>
+      <h1 className="text-[28px] font-bold leading-tight">Taster Vendors</h1>
+      <p className="mt-1 text-sm text-[#55656A]">{isAdmin ? "Decide which Operations team members can create, inspect documents, approve, cancel and upgrade Taster Vendors." : "Directory listings you manage for Taster Vendors who connect with customers on WhatsApp. They have no login."} Taster Vendors is independent of the Crave, Thrive and Crown ordering plans.</p>
     </header>
-    <div className="grid gap-4 sm:grid-cols-3"><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#55656A]">Connect vendors live</div><div className="mt-1 text-[28px] font-bold">{livePlanless.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#55656A]">Waiting for approval</div><div className="mt-1 text-[28px] font-bold">{waiting.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#55656A]">Upgrade invitations</div><div className="mt-1 text-[28px] font-bold">{pendingInvites.length}</div></div></div>
+    <div className="grid gap-4 sm:grid-cols-3"><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#55656A]">Taster vendors live</div><div className="mt-1 text-[28px] font-bold">{livePlanless.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#55656A]">Waiting for approval</div><div className="mt-1 text-[28px] font-bold">{waiting.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#55656A]">Upgrade invitations</div><div className="mt-1 text-[28px] font-bold">{pendingInvites.length}</div></div></div>
 
     {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{notice}</p>}
@@ -822,7 +1022,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
     {isAdmin && <section className="surface-card rounded-3xl p-5">
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Operations permissions</h2><span className="text-xs text-[#55656A]">Every change is recorded in the audit log</span></div>
-      <p className="mt-3 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">An Operations team member can never approve a Connect vendor they created themselves; it needs a different team member with the Review right. The Super Admin can approve any Connect vendor, and the audit log records when it was their own. Operations users have no P0 permissions until you assign them.</p>
+      <p className="mt-3 rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">An Operations team member can never approve a Taster vendor they created themselves; it needs a different team member with the Review right. The Super Admin can approve any Taster vendor, and the audit log records when it was their own. Operations users have no Taster permissions until you assign them.</p>
       <div className="mt-4 space-y-4">
         {operationsUsers.map((user) => <div key={user.id} className="rounded-[18px] bg-[#EEF2F2] p-4">
           <div className="font-semibold">{user.full_name || "Operations user"}</div>
@@ -842,13 +1042,34 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
     <section className="space-y-3 xl:order-1">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="P0 status">{tabs.map(([name, list]) => <button key={name} type="button" role="tab" aria-selected={p0Tab === name} onClick={() => setP0Tab(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${p0Tab === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {list.length}</button>)}</div>
-      {loading ? <p role="status" className="text-sm text-stone-500">Loading P0 vendor records…</p>
-        : shownVendors.length === 0 ? <p className="rounded-2xl border border-dashed border-stone-300 p-6 text-sm text-stone-500">No P0 vendors have been created.</p>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Taster vendor status">{tabs.map(([name, list]) => <button key={name} type="button" role="tab" aria-selected={p0Tab === name} onClick={() => setP0Tab(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${p0Tab === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {list.length}</button>)}</div>
+      {loading ? <p role="status" className="text-sm text-stone-500">Loading Taster vendor records…</p>
+        : shownVendors.length === 0 ? <p className="rounded-2xl border border-dashed border-stone-300 p-6 text-sm text-stone-500">No Taster vendors have been created.</p>
           : shownVendors.map((vendor) => {
-            const document = latestDocuments.get(vendor.id);
+            const vendorDocs = documentsByVendor.get(vendor.id) || [];
+            const complianceDocs = toTasterComplianceDocs(vendorDocs);
+            const activeDocs = complianceDocs.filter((d) => !d.isHistory);
+            const fssaiDoc = activeDocs.find((d) => d.documentType === "food_certificate");
             const invitation = latestInvitations.get(vendor.id);
-            const certificateValid = Boolean(document?.document_number && document.expiry_date && document.expiry_date >= new Date().toISOString().slice(0, 10));
+            const todayIso = new Date().toISOString().slice(0, 10);
+            const certificateValid = Boolean(fssaiDoc?.documentNumber && fssaiDoc.expiryDate && fssaiDoc.expiryDate >= todayIso);
+            const mandatoryTypes = [
+              "government_id",
+              "bank_details",
+              "address_proof",
+              ...(vendor.p0_fssai_required ? ["food_certificate"] : []),
+            ] as const;
+            const verifiedMandatoryCount = mandatoryTypes.filter((docType) => {
+              const doc = activeDocs.find((d) => d.documentType === docType);
+              if (!doc || !doc.storagePath || doc.documentStatus !== "verified") return false;
+              if (docType === "food_certificate" && (!doc.documentNumber || !doc.expiryDate || doc.expiryDate < todayIso)) return false;
+              return true;
+            }).length;
+            const allMandatoryDocsVerified = verifiedMandatoryCount === mandatoryTypes.length;
+            const missingOrRejectedOwnerTypes = (["government_id", "bank_details", "address_proof"] as const).filter((docType) => {
+              const doc = activeDocs.find((d) => d.documentType === docType);
+              return !doc || doc.documentStatus === "rejected";
+            });
             const cancelled = Boolean(vendor.p0_cancelled_at);
             const approvalPending = ["submitted", "under_review", "changes_required"].includes(vendor.verification_status);
             const upgradeValue = upgrade[vendor.id] || { email: "", planCode: "crave" };
@@ -917,9 +1138,67 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 </div>
               </div>
               {vendor.p0_fssai_required && <p className={`mt-3 text-xs font-semibold ${certificateValid ? "text-[#21683b]" : "text-[#795900]"}`}>
-                FSSAI {certificateValid ? `on file · expires ${document?.expiry_date}` : "required · certificate not current"}
+                FSSAI {certificateValid ? `on file · expires ${fssaiDoc?.expiryDate}` : "required · certificate not current"}
               </p>}
               {invitation && <p className="mt-2 text-xs text-stone-600">Upgrade invite: {invitation.invited_email} · {invitation.status} · expires {new Date(invitation.expires_at).toLocaleDateString()}</p>}
+
+              <div className="mt-4 space-y-2.5 rounded-2xl border border-stone-200 bg-[#F7FAFA] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-[#202827]">
+                    Document Verification Checklist
+                  </span>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${allMandatoryDocsVerified ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#FFF4CF] text-[#795900]"}`}>
+                    Mandatory: {verifiedMandatoryCount} of {mandatoryTypes.length} verified
+                  </span>
+                </div>
+                <ComplianceDocumentList
+                  vendor={{
+                    id: vendor.id,
+                    documents: complianceDocs,
+                    fssaiNumber: fssaiDoc?.documentNumber,
+                    expiryDate: fssaiDoc?.expiryDate,
+                    certificateName: fssaiDoc?.fileName,
+                  }}
+                  vendorId={vendor.id}
+                  viewerRole={role}
+                  verifiedCountByStatus
+                  maskSensitive
+                  resolveDocumentUrl={resolveTasterDocumentUrl}
+                  onReviewDoc={hasPermission("can_review") && !cancelled ? (doc, status) => void handleTasterDocReview(doc, status) : undefined}
+                />
+                {!cancelled && hasPermission("can_upload") && missingOrRejectedOwnerTypes.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-[#FFF4CF]/70 p-2.5 text-xs">
+                    <p className="font-bold text-[#795900]">
+                      Upload missing or rejected owner documents (PDF):
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {missingOrRejectedOwnerTypes.map((docType) => {
+                        const uploadKey = `${vendor.id}:${docType}`;
+                        const isUploadingThis = ownerDocUploading === uploadKey;
+                        return (
+                          <label
+                            key={docType}
+                            className="cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#202827] hover:bg-amber-50"
+                          >
+                            {isUploadingThis ? `Uploading ${TASTER_DOC_TITLE[docType]}…` : `Upload ${TASTER_DOC_TITLE[docType]}`}
+                            <input
+                              type="file"
+                              accept=".pdf,application/pdf"
+                              disabled={Boolean(ownerDocUploading) || busy}
+                              className="sr-only"
+                              onChange={(event) => {
+                                const picked = event.target.files?.[0] || null;
+                                event.target.value = "";
+                                if (picked) void uploadMandatoryOwnerDoc(vendor.id, docType, picked);
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {P0_IMAGE_FIELDS.map(({ kind, title, fieldKey, emptyText }) => {
@@ -967,11 +1246,38 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 })}
               </div>
 
-              {vendor.p0_fssai_required && !certificateValid && hasPermission("can_upload") && !cancelled && <div className="mt-4 grid gap-2 rounded-xl bg-[#FFF4CF] p-3 sm:grid-cols-4">
-                <input aria-label="FSSAI number" placeholder="FSSAI number" value={certificateValue.number} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, number: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <input aria-label="Certificate expiry" type="date" value={certificateValue.expiry} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, expiry: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <input aria-label="Certificate file" type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(event) => { const f = event.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { setError(`"${f.name}" is empty (0 bytes). Please upload a valid document.`); event.target.value = ""; return; } setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: f } })); }} className="min-w-0 rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
+              {vendor.p0_fssai_required && (!certificateValid || fssaiDoc?.documentStatus === "rejected") && hasPermission("can_upload") && !cancelled && <div className="mt-4 space-y-2 rounded-xl bg-[#FFF4CF] p-3">
+                <div className="grid gap-2 sm:grid-cols-4">
+                  <input aria-label="FSSAI number" placeholder="FSSAI number" value={certificateValue.number} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, number: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
+                  <input aria-label="Certificate expiry" type="date" value={certificateValue.expiry} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, expiry: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
+                  <input aria-label="Certificate file" type="file" accept=".pdf,application/pdf" onChange={(event) => {
+                    const f = event.target.files?.[0] || null;
+                    if (!f) return;
+                    if (f.size <= 0 || /^blank[._-]/i.test(f.name)) {
+                      setError(`"${f.name}" is empty (0 bytes). Please re-upload a valid document.`);
+                      event.target.value = "";
+                      return;
+                    }
+                    event.target.value = "";
+                    setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: null } }));
+                    setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: "validating" } }));
+                    void requestDocumentValidation({ file: f, expectedType: "food_certificate" }).then((res) => {
+                      if (res.status === "invalid_document") {
+                        const reason = /re-?upload|upload again/i.test(res.reason)
+                          ? res.reason
+                          : `${res.reason} Please re-upload a valid FSSAI certificate.`;
+                        setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: "invalid_document", result: { ...res, reason } } }));
+                        setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: null } }));
+                        toast.error(reason);
+                        return;
+                      }
+                      setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: res.status, result: res } }));
+                      setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: f } }));
+                    });
+                  }} className="min-w-0 rounded-lg border border-amber-200 px-3 py-2 text-xs" />
+                  <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy || certCardValidations[vendor.id]?.status === "validating" || certCardValidations[vendor.id]?.status === "invalid_document"} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
+                </div>
+                <DocumentValidationBadge entry={certCardValidations[vendor.id]} compact />
               </div>}
 
               {!cancelled && vendor.verification_status === "verified" && vendor.operational_status !== "active" && (
@@ -1047,7 +1353,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                       {paymentStatus !== "paid" && (
                         <>
                           <select
-                            aria-label={`P0 fee tier for ${vendor.name}`}
+                            aria-label={`Taster fee tier for ${vendor.name}`}
                             value={selectedPayPlan}
                             onChange={(event) => setPaymentPlanDrafts((c) => ({ ...c, [vendor.id]: event.target.value }))}
                             className="rounded-lg border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold"
@@ -1101,12 +1407,17 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
               <div className="mt-4 flex flex-wrap gap-2">
                 {approvalPending && !cancelled && hasPermission("can_review") && <>
-                  <button type="button" onClick={() => void review(vendor.id, "verified")} disabled={busy} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                  <button type="button" onClick={() => void review(vendor.id, "verified")} disabled={busy || !allMandatoryDocsVerified} className="rounded-full bg-[#155F65] px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-45">Approve</button>
                   <button type="button" onClick={() => void review(vendor.id, "rejected")} disabled={busy} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-black text-red-700 disabled:opacity-50">Reject</button>
                 </>}
                 {cancelled && hasPermission("can_reactivate") && <button type="button" onClick={() => void reactivate(vendor)} disabled={busy} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-black text-emerald-800 disabled:opacity-50">Reactivate</button>}
                 {!cancelled && vendor.operational_status === "active" && hasPermission("can_cancel") && <button type="button" onClick={() => void cancel(vendor)} disabled={busy} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-black text-red-700 disabled:opacity-50">Cancel</button>}
               </div>
+              {approvalPending && !cancelled && hasPermission("can_review") && !allMandatoryDocsVerified && (
+                <p className="mt-2 text-[11px] font-semibold text-[#795900]">
+                  Inspect and verify all {mandatoryTypes.length} mandatory compliance documents ({verifiedMandatoryCount} of {mandatoryTypes.length} verified) before approving this Taster vendor.
+                </p>
+              )}
 
               {!cancelled && vendor.operational_status === "active" && hasPermission("can_upgrade") && <div className="mt-4 grid gap-2 border-t border-stone-100 pt-4 sm:grid-cols-[1fr_180px_auto]">
                 <input type="email" placeholder="Vendor account email" value={upgradeValue.email} onChange={(event) => setUpgrade((current) => ({ ...current, [vendor.id]: { ...upgradeValue, email: event.target.value } }))} className="rounded-lg border border-stone-200 px-3 py-2 text-sm" />
@@ -1119,8 +1430,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           })}
     </section>
     {hasPermission("can_create") && <form onSubmit={(event) => void createVendor(event)} className="surface-card h-fit rounded-3xl p-5 xl:order-2">
-      <h2 className="text-lg font-semibold">Add a Connect vendor</h2>
-      <p className="mt-1 text-xs text-stone-500">Creates one unowned vendor record; it starts pending, inactive and hidden. Coordinates and WhatsApp are required for later discovery.</p>
+      <h2 className="text-lg font-semibold">Add a Taster Vendor</h2>
+      <p className="mt-1 text-xs text-stone-500">Creates one unowned Taster vendor record; it starts pending, inactive and hidden. Coordinates and WhatsApp are required for later discovery.</p>
       {!teamCanWrite && teamWriteMessage && (
         <p role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
           {teamWriteMessage}
@@ -1341,15 +1652,15 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           />
           {expiryError && <p role="alert" className="text-xs font-semibold text-red-600">{expiryError}</p>}
         </div>
-        <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} onPick={(f) => { setCertificate(f); setCertError(""); }} onClear={() => { setCertificate(null); setCertError(""); if (certInputRef.current) certInputRef.current.value = ""; }} />
+        <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} validation={docValidations.food_certificate} onPick={(f) => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", f, (accepted) => setCertificate(accepted)); }} onClear={() => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", null, () => setCertificate(null)); if (certInputRef.current) certInputRef.current.value = ""; }} />
       </div>}
       <fieldset className="mt-4 rounded-2xl border border-stone-200 p-4">
         <legend className="px-1 text-sm font-bold">Owner documents <span className="text-red-600">*</span></legend>
-        <p className="mb-3 text-xs text-stone-600">Required for every Connect vendor. They are kept on the vendor record and are not shown to customers. The bank proof is visible only to staff with bank access.</p>
+        <p className="mb-3 text-xs text-stone-600">Required for every Taster vendor. They are kept on the vendor record and are not shown to customers. The bank proof is visible only to authorized staff.</p>
         <div className="grid gap-3 sm:grid-cols-3">
-          <UploadField label="ID proof (PDF)" kind="pdf" file={proofs.government_id} error="" onPick={(f) => { setProofs((c) => ({ ...c, government_id: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, government_id: null }))} />
-          <UploadField label="Bank proof (PDF)" kind="pdf" file={proofs.bank_details} error="" onPick={(f) => { setProofs((c) => ({ ...c, bank_details: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, bank_details: null }))} />
-          <UploadField label="Address proof (PDF)" kind="pdf" file={proofs.address_proof} error="" onPick={(f) => { setProofs((c) => ({ ...c, address_proof: f })); setProofError(""); }} onClear={() => setProofs((c) => ({ ...c, address_proof: null }))} />
+          <UploadField label="ID proof (PDF)" kind="pdf" file={proofs.government_id} error="" validation={docValidations.government_id} onPick={(f) => { setProofError(""); void validateP0Doc("government_id", "government_id", f, (accepted) => setProofs((c) => ({ ...c, government_id: accepted }))); }} onClear={() => { void validateP0Doc("government_id", "government_id", null, () => setProofs((c) => ({ ...c, government_id: null }))); }} />
+          <UploadField label="Bank proof (PDF)" kind="pdf" file={proofs.bank_details} error="" validation={docValidations.bank_details} onPick={(f) => { setProofError(""); void validateP0Doc("bank_details", "bank_details", f, (accepted) => setProofs((c) => ({ ...c, bank_details: accepted }))); }} onClear={() => { void validateP0Doc("bank_details", "bank_details", null, () => setProofs((c) => ({ ...c, bank_details: null }))); }} />
+          <UploadField label="Address proof (PDF)" kind="pdf" file={proofs.address_proof} error="" validation={docValidations.address_proof} onPick={(f) => { setProofError(""); void validateP0Doc("address_proof", "address_proof", f, (accepted) => setProofs((c) => ({ ...c, address_proof: accepted }))); }} onClear={() => { void validateP0Doc("address_proof", "address_proof", null, () => setProofs((c) => ({ ...c, address_proof: null }))); }} />
         </div>
         {proofError && <p role="alert" className="mt-2 text-xs font-semibold text-red-600">{proofError}</p>}
       </fieldset>
@@ -1364,12 +1675,47 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         </p>
       )}
       <button
-        disabled={busy || !teamCanWrite || Boolean(phoneError || waError || fssaiError || expiryError || certError || emailError)}
+        disabled={busy || !teamCanWrite || Object.values(docValidations).some((v) => v.status === "validating" || v.status === "invalid_document") || Boolean(phoneError || waError || fssaiError || expiryError || certError || emailError)}
         className="mt-4 h-12 w-full rounded-full bg-[#155F65] px-5 text-sm font-bold text-white disabled:opacity-50"
       >
-        {busy ? "Saving…" : "Create pending P0 vendor"}
+        {busy ? "Saving…" : "Create pending Taster vendor"}
       </button>
     </form>}
     </div>
+
+    <Dialog open={Boolean(docRejectTarget)} onOpenChange={(v) => { if (!v) { setDocRejectTarget(null); setDocRejectRemark(""); } }}>
+      <DialogContent className="max-w-md rounded-3xl p-6">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-black">Reject Compliance Document</DialogTitle>
+          <DialogDescription className="text-xs text-stone-500">
+            Enter clear remarks explaining what {docRejectTarget?.title} requires before this Taster vendor can be approved.
+          </DialogDescription>
+        </DialogHeader>
+        <textarea
+          value={docRejectRemark}
+          onChange={(event) => setDocRejectRemark(event.target.value)}
+          rows={3}
+          maxLength={500}
+          placeholder="e.g. Uploaded PDF is blurred / signature or address mismatch..."
+          className="w-full rounded-xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-[#155F65]"
+        />
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" onClick={() => setDocRejectTarget(null)}>Cancel</Button>
+          <Button
+            type="button"
+            disabled={busy || docRejectRemark.trim().length < 3}
+            onClick={() => {
+              const target = docRejectTarget;
+              const remark = docRejectRemark.trim();
+              setDocRejectTarget(null);
+              if (target) void handleTasterDocReview(target, "rejected", remark);
+            }}
+            className="bg-[#b42332] text-white"
+          >
+            Confirm Reject
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }

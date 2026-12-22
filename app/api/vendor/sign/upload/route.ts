@@ -4,6 +4,7 @@ import { AGREEMENT_DOCUMENTS } from "@/lib/agreements";
 import { UPLOAD_TYPES, documentStatuses, isDone, safeFileName, sniffType, validateUpload } from "@/lib/agreement-status";
 import { ownVendor, signContext } from "@/lib/sign-auth";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { validateVendorDocumentWithAi } from "@/lib/document-validation-server";
 
 /**
  * A vendor who prefers paper signs by hand and uploads a scan or photo of the signed document.
@@ -39,6 +40,16 @@ export async function POST(request: Request) {
   if ((ups.data || []).filter((u) => new Date((u as { uploaded_at: string }).uploaded_at).getTime() > dayAgo).length >= MAX_UPLOADS_PER_DAY) return NextResponse.json({ error: "Too many uploads today. Please try again tomorrow." }, { status: 429 });
 
   const real = sniffType(bytes)!;
+  const aiValidation = await validateVendorDocumentWithAi({
+    bytes,
+    mimeType: real,
+    fileName: safeFileName(file.name),
+    expectedType: "vendor_partnership_agreement",
+    expectedSubType: doc.title,
+  });
+  if (aiValidation.status === "invalid_document") {
+    return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
+  }
   const hash = createHash("sha256").update(bytes).digest("hex");
   const path = `${vendor.id}/manual/${doc.id}-v${doc.version}-${crypto.randomUUID()}.${UPLOAD_TYPES[real]}`;
   const stored = await ctx.admin.storage.from(BUCKET).upload(path, bytes, { contentType: real, upsert: false });
@@ -47,5 +58,5 @@ export async function POST(request: Request) {
   if (saved.error) { await ctx.admin.storage.from(BUCKET).remove([path]); return NextResponse.json({ error: "The upload could not be recorded. Please try again." }, { status: 500 }); }
 
   await enqueueEmail(ctx.admin, { to: process.env.AGREEMENT_COPY_TO || "partnersupport@sheplates.com", template: "agreement_uploaded", dedupeKey: `agreement_uploaded:${saved.data.id}`, data: { vendorName: vendor.name, documentTitle: doc.title, fileName: safeFileName(file.name), link: `${process.env.NEXT_PUBLIC_APP_URL || "https://app.sheplates.com"}/` } });
-  return NextResponse.json({ ok: true, uploadId: saved.data.id });
+  return NextResponse.json({ ok: true, uploadId: saved.data.id, validation: aiValidation });
 }

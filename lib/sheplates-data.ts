@@ -40,6 +40,7 @@ export const categories = [
   { name: "Bakery", emoji: "🥖", color: "#EDF1F1" },
   { name: "Snacks", emoji: "🍿", color: "#E6F4EE" },
   { name: "Rice & staples", emoji: "🍚", color: "#EEF0EF" },
+  { name: "Food Brands", emoji: "🏙️", color: "#EAF4F2" },
   { name: "Other", emoji: "📦", color: "#EAF4F2" },
 ];
 

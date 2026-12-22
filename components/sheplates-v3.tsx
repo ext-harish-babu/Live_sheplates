@@ -35,6 +35,8 @@ import { FoodTypeMark } from "@/components/food-type-mark";
 import { FOOD_TYPES, normalizeFoodType, type FoodType } from "@/lib/food-type";
 import { fetchWithDeadline } from "@/lib/fetch-deadline";
 import { ComplianceStep, ComplianceDocumentList, TermsViewerDialog } from "@/components/vendor-compliance";
+import { DocumentValidationBadge, type DocumentValidationEntry } from "@/components/document-validation-badge";
+import { requestDocumentValidation } from "@/lib/document-validation";
 import { CommercialTermsPanel } from "@/components/vendor-commercial";
 import { DownloadInvoiceButton, WeeklyStatements } from "@/components/invoice-button";
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
@@ -48,6 +50,7 @@ import {
   VENDOR_LIFECYCLE_STAGES,
   VENDOR_TYPES,
   allowedBusinessEntitiesForVendorType,
+  calculatePlanBilling,
   defaultSupplyTypeForVendorType,
   formatLifecycleStage,
   isVendorActivatedForOperations,
@@ -56,6 +59,7 @@ import {
   type GstSupplyType,
 } from "@/lib/vendor-onboarding-config";
 import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, parseGstRateInput, readCatalogueText, rowProblems, validateProductGstFields, type CatalogueDraftRow } from "@/lib/catalogue-import";
+import { enrichCatalogueItemsWithHsn, lookupHsnDirectory, searchHsnDirectory, type HsnDirectoryEntry } from "@/lib/hsn-directory";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -85,6 +89,9 @@ import {
   isScheduledDowngradeDue,
   applyScheduledPlanDowngrade,
   isSameIstDay,
+  addBillingCycleMonth,
+  computeRemainingSubscriptionDays,
+  formatSubscriptionDateDisplay,
 } from "@/lib/plans";
 import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
 import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
@@ -121,7 +128,8 @@ import {
 } from "@/lib/taste-match";
 import {
   dropDisplayStatus, discountPercent, claimedPercent, formatCountdown, foodDropSchedule, nextFoodDropWindow,
-  validateFoodDropUnits, validateFoodDropEditUnits,
+  validateFoodDropUnits, validateFoodDropEditUnits, validateFoodDropMaxPerCustomer,
+  customerFoodDropLimitCheck, effectiveFoodDropPurchasedCount, maxFoodDropPurchaseLimitMessage,
   isFoodDropPickupOrder, isOrderPaidOrFoodDropPickup, isServerFoodDropPickup,
   type FoodDrop, type FoodDropClaim,
 } from "@/lib/food-drops";
@@ -286,6 +294,7 @@ export type Vendor = {
   id: string; ownerEmail: string; ownerName: string; businessName: string; category: string;
   legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
   onboardingStatus?: string; gstRegistered?: boolean; adminReviewRequired?: boolean; adminReviewStatus?: string; activatedAt?: string;
+  subscriptionStartedAt?: string; subscriptionExpiresAt?: string; subscriptionRenewedAt?: string;
   pendingCategory?: string;
   ownerRole?: string;
   phone?: string;
@@ -368,7 +377,7 @@ type Assignment = { id: string; orderId: string; staffId: string; assignedAt: st
 type RequirementItem = { id: string; name: string; quantity: number; unit: string; brand: string };
 type Requirement = { id: string; customerEmail: string; title: string; deliveryDate: string; closingDate?: string; sourceFileName?: string; items: RequirementItem[]; status: "Draft" | "Quoting" | "Quotes received" | "Awarded"; invitedVendorIds?: string[] };
 type Quote = { id: string; requirementId: string; vendorId: string; total: number; deliveryFee: number; note: string; status: "Submitted" | "Selected" | "Not selected" };
-type Notification = { id: string; recipient: string; recipientRole: Role; title: string; body: string; at: string; read: boolean; href?: string; entityType?: string | null; entityId?: string | null; type?: string };
+type Notification = { id: string; recipient: string; recipientRole: Role; title: string; body: string; at: string; read: boolean; href?: string; entityType?: string | null; entityId?: string | null; type?: string; kind?: string };
 type Cancellation = { id: string; orderId: string; customerEmail: string; reason: string; aiDecision: string; confidence: number; status: "Awaiting operations" | "Approved" | "Rejected" | "Refunded"; kind?: "cancellation" | "quality_complaint"; recommendedRefundAmount?: number; attachmentName?: string };
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
@@ -435,7 +444,7 @@ export type V3State = {
   campaigns: Campaign[]; campaignRequests?: CampaignRequest[]; merchandising: MerchandisingConfig; merchandisingError?: string | null;
   wishlist: WishlistItem[]; reviews: Review[];
   tasteProfiles: TasteProfileRow[]; productAttributes: Record<string, TasteWeights>;
-  foodDrops: FoodDrop[]; foodDropClaims: FoodDropClaim[];
+  foodDrops: FoodDrop[]; foodDropClaims: FoodDropClaim[]; foodDropPurchased?: Record<string, number>;
   deliverySlots?: VendorDeliverySlot[];
   /** Home-food weekly menu: dishes per weekday, meal and diet. The plan price lives on the plan product. */
   weeklyMenus?: MenuCell[];
@@ -520,7 +529,7 @@ const EMPTY_STATE: V3State = {
   customers: [], vendors: [], products: [], schedules: [], orders: [], thirdPartyDeliveries: [], thirdPartyDeliveryAvailable: false, staff: [], assignments: [], requirements: [], quotes: [], markups: {}, notifications: [], cancellations: [], audit: [], cart: [], tickets: [],
   transactions: [], staffAccounts: [], campaigns: [], merchandising: { featuredProductIds: [], recommendationPopupEnabled: true, maxFeatured: 6 },
   wishlist: [], reviews: [], tasteProfiles: [], productAttributes: {},
-  foodDrops: [], foodDropClaims: [], deliverySlots: [],
+  foodDrops: [], foodDropClaims: [], foodDropPurchased: {}, deliverySlots: [],
 };
 
 /**
@@ -694,8 +703,8 @@ const roleName: Record<Role, string> = { customer: "Customer", vendor: "Vendor",
 const nav: Record<Role, string[]> = {
   customer: ["Marketplace", "Search", "Maps", "Schedules", "Food Drops", "Stories", "Profile", "Cart", "Wishlist", "My schedule", "Monthly requirement", "My quotations", "Orders", "Profile & food", "Ticket centre", "Notifications"],
   vendor: ["Dashboard", "AI insights", "Campaign request", "Online shop & POS", "Store & radius", "Verification", "Catalog", "Food Drops", "Food Shorts", "Quote opportunities", "Orders", "Delivery team", "People followers", "Settlements", "Ticket centre", "Notifications"],
-  operations: ["Command centre", "Notifications", "AI insights", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Order SLA dashboard", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
-  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
+  operations: ["Command centre", "Notifications", "AI insights", "Taster Vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Order SLA dashboard", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
+  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "Taster Vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
 };
 const navIcons: Record<string, typeof Store> = {
   "Stories monitor": Play,
@@ -704,7 +713,7 @@ const navIcons: Record<string, typeof Store> = {
   Orders: Package, "Profile & food": HeartPulse, Dashboard: LayoutDashboard, "Vendor workspace": LayoutDashboard, "Store & radius": MapPin, "People followers": Users,
   "Weekly menu": CalendarDays, Verification: BadgeCheck, Catalog: ShoppingBag, "Online shop & POS": Building2, "Food Drops": Zap, "Food Shorts": Clapperboard, "Quote opportunities": ClipboardCheck, "Delivery team": Truck,
   "Command centre": LayoutDashboard, "Vendor onboarding": UserPlus, "Vendor verification": FileCheck2,
-  "P0 Connect vendors": MapPinned,
+  "Taster Vendors": MapPinned,
   "Order SLA dashboard": Timer,
   "Item pricing": Percent, "RFQ desk": ClipboardCheck, Cancellations: RefreshCcw, "Executive view": LayoutDashboard,
   Users, "Vendors and Plans": WalletCards, "Pricing policies": Settings, "Audit log": Activity, "Ticket centre": TicketCheck, "AI insights": Sparkles, "Homepage & campaigns": Megaphone,
@@ -938,7 +947,12 @@ function complianceDocumentsFromLive(rows: Array<Record<string, unknown>> | unde
       id: row.id ? String(row.id) : undefined, documentType: docType,
       title: documentTitle(docType, metadata), documentNumber: row.document_number ? String(row.document_number) : undefined,
       fileName: String(row.file_name || path.split("/").pop()?.replace(/^[0-9a-f-]{36}-/, "") || "") || undefined, storagePath: path || undefined,
-      expiryDate: row.expiry_date ? String(row.expiry_date) : undefined, verificationStatus: row.verification_status ? String(row.verification_status) : undefined, metadata,
+      expiryDate: row.expiry_date ? String(row.expiry_date) : undefined, verificationStatus: row.verification_status ? String(row.verification_status) : undefined,
+      documentStatus: row.document_status ? (String(row.document_status) as VendorComplianceDocument["documentStatus"]) : undefined,
+      reviewRemark: row.review_remark ? String(row.review_remark) : undefined,
+      reviewedAt: row.reviewed_at ? String(row.reviewed_at) : undefined,
+      accessRevokedAt: row.access_revoked_at ? String(row.access_revoked_at) : undefined,
+      metadata,
       isHistory,
       createdAt: row.created_at ? String(row.created_at) : undefined,
       updatedAt: row.updated_at ? String(row.updated_at) : undefined,
@@ -967,6 +981,9 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     adminReviewRequired: row.admin_review_required === true,
     adminReviewStatus: row.admin_review_status || undefined,
     activatedAt: row.activated_at || undefined,
+    subscriptionStartedAt: row.subscription_started_at || undefined,
+    subscriptionExpiresAt: row.subscription_expires_at || undefined,
+    subscriptionRenewedAt: row.subscription_renewed_at || undefined,
     pendingCategory: pendingCategoryDoc?.document_number ? String(pendingCategoryDoc.document_number) : undefined,
     address: row.address || row.locality,
     latitude: row.latitude === null ? undefined : Number(row.latitude), longitude: row.longitude === null ? undefined : Number(row.longitude),
@@ -1092,7 +1109,7 @@ export function getOrderTimestamp(o: Order) {
 }
   return 0;
 }
-type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; schedules?: Array<Record<string, unknown>>; staff?: Array<Record<string, unknown>>; assignments?: Array<Record<string, unknown>>; thirdPartyDeliveries?: Array<Record<string, unknown>>; thirdPartyDeliveryAvailable?: boolean; cart?: Record<string, unknown> | null; cartItems?: Array<Record<string, unknown>>; deliverySlots?: Array<Record<string, unknown>>; cancellations?: Array<Record<string, unknown>> }; function mergeLiveCommerce(current: V3State, snapshot: LiveCommerceStateSnapshot, session: DemoSession): V3State {
+type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; schedules?: Array<Record<string, unknown>>; staff?: Array<Record<string, unknown>>; assignments?: Array<Record<string, unknown>>; thirdPartyDeliveries?: Array<Record<string, unknown>>; thirdPartyDeliveryAvailable?: boolean; cart?: Record<string, unknown> | null; cartItems?: Array<Record<string, unknown>>; deliverySlots?: Array<Record<string, unknown>>; cancellations?: Array<Record<string, unknown>>; foodDrops?: Array<Record<string, unknown>>; foodDropPurchased?: Record<string, number> }; function mergeLiveCommerce(current: V3State, snapshot: LiveCommerceStateSnapshot, session: DemoSession): V3State {
   const orderRows = snapshot.orders || [];
   const rawOrders: Order[] = orderRows.map((row) => {
     const items = Array.isArray(row.order_items) ? row.order_items as Array<Record<string, unknown>> : [];
@@ -1142,7 +1159,7 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
     })),
       verificationCode: parsedCode || existing?.verificationCode,
       verificationStatus: existing?.verificationStatus || (parsedCode && liveOrderStatus(row.status) === "Delivered" ? "verified" : "pending"),
-      foodDropId: existing?.foodDropId,
+      foodDropId: row.food_drop_id ? String(row.food_drop_id) : (items.find((it) => it.food_drop_id)?.food_drop_id ? String(items.find((it) => it.food_drop_id)?.food_drop_id) : existing?.foodDropId),
       subtotal: row.subtotal != null ? Number(row.subtotal) : (existing?.subtotal ?? (Number(row.customer_total || 0) - Number(row.tax_amount || 0) - Number(row.delivery_fee || 0))),
       gstRate: row.gst_rate != null ? Number(row.gst_rate) : existing?.gstRate,
       gstAmount: row.gst_amount != null ? Number(row.gst_amount) : (row.tax_amount != null ? Number(row.tax_amount) : existing?.gstAmount),
@@ -1227,8 +1244,29 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
       kind: "cancellation" as const, recommendedRefundAmount: row.recommended_refund == null ? undefined : Number(row.recommended_refund),
     };
   }) : undefined;
+  const nextFoodDrops: FoodDrop[] = Array.isArray(snapshot.foodDrops) && snapshot.foodDrops.length
+    ? snapshot.foodDrops.map((d) => ({
+        id: String(d.id),
+        vendorId: String(d.vendor_id),
+        productId: String(d.product_id),
+        title: String(d.title || ""),
+        description: d.description ? String(d.description) : undefined,
+        imageUrl: d.image_url ? String(d.image_url) : undefined,
+        dropPrice: Number(d.drop_price || 0),
+        originalPrice: Number(d.original_price || 0),
+        totalQuantity: Number(d.total_quantity || 0),
+        remainingQuantity: Number(d.remaining_quantity || 0),
+        maxQuantityPerCustomer: Math.max(1, Number(d.max_quantity_per_customer ?? d.total_quantity ?? 1)),
+        startsAt: String(d.starts_at),
+        endsAt: String(d.ends_at),
+        status: (d.status === "cancelled" ? "cancelled" : "active") as "active" | "cancelled",
+      }))
+    : current.foodDrops;
   return {
-    ...current, orders, schedules: mergedSchedules, staff, assignments, thirdPartyDeliveries, cart, deliverySlots, ...(cancellations ? { cancellations } : {}),
+    ...current, orders, schedules: mergedSchedules, staff, assignments, thirdPartyDeliveries, cart, deliverySlots,
+    foodDrops: nextFoodDrops,
+    ...(snapshot.foodDropPurchased ? { foodDropPurchased: snapshot.foodDropPurchased } : {}),
+    ...(cancellations ? { cancellations } : {}),
     thirdPartyDeliveryAvailable: snapshot.thirdPartyDeliveryAvailable === true,
 };
 }
@@ -1677,14 +1715,26 @@ export function SheplatesV3() {
             razorpay_signature: sig,
           }),
         });
+        const resJson = await res.json().catch(() => ({})) as { ok?: boolean; changeType?: string; subscriptionExpiresAt?: string | null };
         const cleanParams = new URLSearchParams(window.location.search);
         ["razorpay_payment_id", "razorpay_payment_link_id", "razorpay_payment_link_reference_id", "razorpay_payment_link_status", "razorpay_signature", "subscriptionPaymentRef", "paymentLinkId"].forEach((k) => cleanParams.delete(k));
         const nextUrl = `${window.location.pathname}${cleanParams.toString() ? `?${cleanParams.toString()}` : ""}`;
         window.history.replaceState({ page: active }, "", nextUrl);
         if (cancelled) return;
         if (res.ok) {
-          toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
-          if (session.role === "vendor") setActive("Verification");
+          if (resJson.changeType === "renewal") {
+            toast.success("Subscription renewed successfully! Your plan validity has been extended.");
+            if (resJson.subscriptionExpiresAt && session.vendorId) {
+              setState((s) => ({
+                ...s,
+                vendors: s.vendors.map((v) => v.id === session.vendorId ? { ...v, subscriptionExpiresAt: resJson.subscriptionExpiresAt || v.subscriptionExpiresAt, subscriptionRenewedAt: new Date().toISOString() } : v),
+              }));
+            }
+            if (session.role === "vendor") setActive("Dashboard");
+          } else {
+            toast.success("Your payment has been successfully confirmed. Your store is awaiting final activation by the Operations team.");
+            if (session.role === "vendor") setActive("Verification");
+          }
         }
       } catch { /* ignore */ }
     })();
@@ -2240,8 +2290,30 @@ export function SheplatesV3() {
       toast.error("This discounted product is no longer available.");
       return;
     }
-    if (dropDisplayStatus(drop) !== "live" || drop.remainingQuantity <= 0) {
+    if (drop.remainingQuantity <= 0) {
+      toast.error("This Food Drop is Sold Out.");
+      return;
+    }
+    if (dropDisplayStatus(drop) !== "live") {
       toast.error("This discounted offer is not active right now.");
+      return;
+    }
+    const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+      serverCounts: state.foodDropPurchased,
+      orders: state.orders,
+      customerEmail: session?.email,
+    });
+    const inCartQty = state.cart
+      .filter((c) => c.customerEmail === session?.email && c.foodDropId === drop.id)
+      .reduce((sum, c) => sum + c.quantity, 0);
+    const limitCheck = customerFoodDropLimitCheck({
+      drop,
+      priorPurchasedQty: priorPurchased,
+      inCartQty,
+      requestedQty: 1,
+    });
+    if (!limitCheck.allowed) {
+      toast.error(limitCheck.error || "This discounted offer cannot be preordered.");
       return;
     }
     setPlanDrop(drop);
@@ -2724,7 +2796,7 @@ function Review({ label, value }: { label: string; value: string }) { return <di
 function OrderDetail({ label, value }: { label: string; value: React.ReactNode }) { return <div className="flex h-full min-h-20 min-w-0 flex-col items-start gap-2 rounded-2xl border border-stone-100 bg-stone-50/80 px-3.5 py-3"><span className="text-[11px] font-black uppercase tracking-wide text-stone-500">{label}</span><b className="min-w-0 w-full wrap-break-word text-left text-sm leading-5 text-stone-800">{value}</b></div>; }
 
 function VendorOnboarding({ session, setState, onLogout, operationsCreated = false, close, onSubmitted }: { session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void; onSubmitted?: (vendorId: string) => void }) {
-  const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(1), [locatingTarget, setLocatingTarget] = useState<"registered" | "operating" | null>(null), [mapBusyTarget, setMapBusyTarget] = useState<"registered" | "operating" | null>(null), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
   const [termsOk, setTermsOk] = useState(false), [termsViewOpen, setTermsViewOpen] = useState(false); // Terms & Conditions must be accepted before the application can be submitted
   const [phase, setPhase] = useState<"details" | "plan_and_pay">("details");
   const [savedDraftPlan, setSavedDraftPlan] = useState<"taster" | "crave" | "thrive" | "crown" | null>(null);
@@ -2770,9 +2842,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   const [gstRegistered, setGstRegistered] = useState(false), [gstSupplyType, setGstSupplyType] = useState<GstSupplyType>("restaurant_services"), [gstUnregisteredDeclaration, setGstUnregisteredDeclaration] = useState(false), [gstEnrolmentEligible, setGstEnrolmentEligible] = useState(false), [gstEnrolmentNumber, setGstEnrolmentNumber] = useState("");
   const [addressFssaiConfirmed, setAddressFssaiConfirmed] = useState(false);
 
-  const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
+  const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), registeredAddressRef = useRef<HTMLTextAreaElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
   const [docProblem, setDocProblem] = useState<{ key: OptionalComplianceKey; message: string } | null>(null), [openDoc, setOpenDoc] = useState<{ key: OptionalComplianceKey; at: number } | null>(null);
-  const [businessNameError, setBusinessNameError] = useState(""), [phoneError, setPhoneError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
+  const [docValidations, setDocValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const [businessNameError, setBusinessNameError] = useState(""), [phoneError, setPhoneError] = useState(""), [registeredAddressError, setRegisteredAddressError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
 
   const allowedEntities = allowedBusinessEntitiesForVendorType(form.vendorType);
   const complianceContext: ComplianceRequirementContext = {
@@ -2794,20 +2867,22 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const category = form.category === "Other" && otherCategory.trim() ? otherCategory.trim() : vendorTypeToMarketplaceCategory(form.vendorType);
       const extraDocKeys: OptionalComplianceKey[] = [...activeDocSpecs.map((doc) => doc.key), ...(gstRegistered && docFiles.business_details ? (["business_details"] as OptionalComplianceKey[]) : [])];
       const extraDocuments = extraDocKeys.filter((key) => docFiles[key]).map((key) => ({ documentType: key, file: docFiles[key]!, ...documentEntry(key, docFields, complianceContext) }));
-      const resolvedPlanCode = selectedPlanCode || savedDraftPlan || "crave";
+      const isFoodBrand = isCityWideBrandsVendor(form.vendorType);
+      const effectivePickup = isFoodBrand ? false : pickup;
+      const resolvedPlanCode = isFoodBrand ? "crown" : (selectedPlanCode || savedDraftPlan || "crave");
       const requiredKeys = activeDocSpecs.filter((s) => s.required !== false).map((s) => s.key);
-      const isCityWide = isCityWideBrandsVendor(form.vendorType);
+      const isCityWide = isFoodBrand;
       const fixedChargeCheck = isCityWide ? validateFixedDeliveryCharge(form.fixedDeliveryCharge) : null;
       const fixedDeliveryCharge = fixedChargeCheck && fixedChargeCheck.ok ? fixedChargeCheck.value : undefined;
       const serviceArea = isCityWide ? "chennai" : undefined;
       if (!operationsCreated && session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) {
         vendorId = await submitLiveVendorApplication({
-          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, fixedDeliveryCharge, serviceArea, additionalDocuments: extraDocuments,
+          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup: effectivePickup, fixedDeliveryCharge, serviceArea, additionalDocuments: extraDocuments,
         });
       }
       let createdForOwner = "";
       if (operationsCreated && isLiveSupabaseMode()) {
-        const made = await createVendorAsOperations({ businessName: form.businessName.trim(), ownerName: form.ownerName.trim(), ownerEmail: form.ownerEmail.trim(), phone: form.phone, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, fssaiNumber: form.fssai, expiryDate: form.expiry, certificate: certFile, documents: extraDocuments, termsConfirmed: true });
+        const made = await createVendorAsOperations({ businessName: form.businessName.trim(), ownerName: form.ownerName.trim(), ownerEmail: form.ownerEmail.trim(), phone: form.phone, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup: effectivePickup, fssaiNumber: form.fssai, expiryDate: form.expiry, certificate: certFile, documents: extraDocuments, termsConfirmed: true });
         vendorId = made.vendorId; createdForOwner = made.email;
       }
       const documents: VendorComplianceDocument[] = [
@@ -2824,7 +2899,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         adminReviewRequired: adminReviewReq, adminReviewStatus: adminReviewReq ? "pending" : "not_required",
         category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius,
         fixedDeliveryCharge, serviceArea,
-        delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry,
+        delivery, pickup: effectivePickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry,
         verification: "Submitted", operational: "Inactive", plan: resolvedPlanName, documents,
       };
       setState((s) => ({
@@ -2875,7 +2950,9 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     if (!form.whatsappSameAsPhone) { const waErr = phoneFieldProblem(form.whatsappNumber, "WhatsApp number", true); if (waErr) { setStep(1); toast.error(waErr); return null; } }
     if (!form.registeredAddress.trim()) { setStep(2); toast.error("Enter your Registered / Business Address in Step 2."); return null; }
     if (!form.address.trim()) { setStep(2); setAddressError("Please enter the Principal Operating Address."); focus(addressRef, "vendor-store-address-input"); toast.error("Please enter your Principal Operating Address in Step 2."); return null; }
-    if (!form.delivery && !form.pickup) { setStep(3); toast.error("Enable delivery or pickup."); return null; }
+    if (isCityWideBrandsVendor(form.vendorType)) {
+      if (!form.delivery) { setStep(3); toast.error("Vendor delivery must be enabled for Food Brand vendors."); return null; }
+    } else if (!form.delivery && !form.pickup) { setStep(3); toast.error("Enable delivery or pickup."); return null; }
     const fssaiErr = fssaiFieldProblem(form.fssai, true);
     if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); focus(fssaiRef, "fssai-number-input"); toast.error(fssaiErr); return null; }
     if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); focus(expiryRef, "fssai-expiry-input"); toast.error("Please choose the FSSAI certificate expiry date in Step 4."); return null; }
@@ -2899,6 +2976,26 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     }
     const fieldProblems = complianceFieldProblems(docFields, docFiles, complianceContext);
     if (fieldProblems.length) { setStep(4); toast.error(fieldProblems[0]); return null; }
+    const checkKeys: Array<{ key: string; label: string; isDocTab?: OptionalComplianceKey }> = [
+      ...(file ? [{ key: "food_certificate", label: "Food Safety Certificate (FSSAI)" }] : []),
+      ...activeDocSpecs.filter((doc) => docFiles[doc.key]).map((doc) => ({ key: doc.key, label: doc.title, isDocTab: doc.key })),
+      ...(gstRegistered && docFiles.business_details ? [{ key: "business_details", label: "GST Certificate" }] : []),
+    ];
+    for (const item of checkKeys) {
+      const v = docValidations[item.key];
+      if (v?.status === "validating") {
+        setStep(4);
+        if (item.isDocTab) setOpenDoc({ key: item.isDocTab, at: Date.now() });
+        toast.info(`Please wait while AI finishes validating ${item.label}.`);
+        return null;
+      }
+      if (v?.status === "invalid_document") {
+        setStep(4);
+        if (item.isDocTab) setOpenDoc({ key: item.isDocTab, at: Date.now() });
+        toast.error(v.result?.reason || `Please replace the invalid ${item.label} before submitting.`);
+        return null;
+      }
+    }
     const lat = Number.isFinite(form.lat) ? form.lat! : 13.0827, lng = Number.isFinite(form.lng) ? form.lng! : 80.2707;
     const delivery = form.delivery || (!form.delivery && !form.pickup), pickup = form.pickup;
     if (operationsCreated && isLiveSupabaseMode()) {
@@ -2937,12 +3034,17 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   function handleVendorTypeChange(nextType: string) {
     const allowed = allowedBusinessEntitiesForVendorType(nextType);
     const mappedCategory = vendorTypeToMarketplaceCategory(nextType);
+    const nextIsFoodBrand = isCityWideBrandsVendor(nextType);
     setGstSupplyType(defaultSupplyTypeForVendorType(nextType));
+    if (nextIsFoodBrand) {
+      setSavedDraftPlan("crown");
+    }
     setForm((f) => ({
       ...f,
       vendorType: nextType,
       category: mappedCategory,
       businessEntity: allowed.includes(f.businessEntity as (typeof allowed)[number]) ? f.businessEntity : allowed[0],
+      ...(nextIsFoodBrand ? { delivery: true, pickup: false } : {}),
     }));
   }
 
@@ -3036,7 +3138,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           fixedDeliveryCharge: isCityWideBrandsVendor(form.vendorType) && form.fixedDeliveryCharge ? Number(form.fixedDeliveryCharge) : undefined,
           serviceArea: isCityWideBrandsVendor(form.vendorType) ? "chennai" : undefined,
           delivery: form.delivery,
-          pickup: form.pickup,
+          pickup: isCityWideBrandsVendor(form.vendorType) ? false : form.pickup,
           gstRegistered,
           gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined,
           fssaiNumber: form.fssai,
@@ -3102,6 +3204,22 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       setDocProblem(null);
       for (const doc of activeDocSpecs) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); return toast.error(bad); } }
       const fieldProblems = complianceFieldProblems(docFields, docFiles, complianceContext); if (fieldProblems.length) { setStep(4); return toast.error(fieldProblems[0]); }
+      const uploadedCheckKeys = [
+        ...(file ? ["food_certificate"] : []),
+        ...activeDocSpecs.filter((d) => docFiles[d.key]).map((d) => d.key),
+        ...(gstRegistered && docFiles.business_details ? ["business_details"] : []),
+      ];
+      for (const k of uploadedCheckKeys) {
+        const v = docValidations[k];
+        if (v?.status === "validating") {
+          setStep(4);
+          return toast.info("Please wait while AI document validation completes.");
+        }
+        if (v?.status === "invalid_document") {
+          setStep(4);
+          return toast.error(v.result?.reason || "Please replace the invalid document before continuing.");
+        }
+      }
     }
     setBusy(true);
     try {
@@ -3136,15 +3254,83 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const fixedCheck = validateFixedDeliveryCharge(form.fixedDeliveryCharge);
       if (!fixedCheck.ok) { document.getElementById("vendor-fixed-delivery-charge-input")?.focus(); return toast.error(fixedCheck.error); }
     }
-    if (step === 2 && !form.registeredAddress.trim()) { return toast.error(`Please enter your ${["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address" : "Registered Office Address"}`); }
+    if (step === 2 && !form.registeredAddress.trim()) {
+      const label = ["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address" : "Registered Office Address";
+      setRegisteredAddressError(`Please enter your ${label}.`);
+      registeredAddressRef.current?.focus();
+      return toast.error(`Please enter your ${label}`);
+    }
     if (step === 2 && !form.address.trim()) { setAddressError("Please enter the Principal Operating Address."); addressRef.current?.focus(); return toast.error("Please enter the Principal Operating Address"); }
     if (step === 3 && !form.delivery && !form.pickup) return toast.error("Enable delivery or pickup.");
     const nextStep = step + 1;
     void persistOnboardingDraft(nextStep, false).catch(() => null);
     setStep(nextStep);
   }
-  function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); if (addressError) setAddressError(""); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
-  async function locateAddress() { const query = (form.address || form.registeredAddress).trim(); if (!query) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: query }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
+  function applyAddressLocation(target: "registered" | "operating", nextAddress: string, point?: { lat: number; lng: number }) {
+    setForm((f) => {
+      const next = { ...f };
+      if (target === "registered") {
+        next.registeredAddress = nextAddress;
+        if (f.sameAsRegisteredAddress) {
+          next.address = nextAddress;
+          if (point) { next.lat = point.lat; next.lng = point.lng; }
+        }
+      } else {
+        next.address = nextAddress;
+        if (point) { next.lat = point.lat; next.lng = point.lng; }
+        if (f.sameAsRegisteredAddress) {
+          next.registeredAddress = nextAddress;
+        }
+      }
+      return next;
+    });
+    if (registeredAddressError && (target === "registered" || form.sameAsRegisteredAddress)) setRegisteredAddressError("");
+    if (addressError && (target === "operating" || form.sameAsRegisteredAddress)) setAddressError("");
+  }
+  function detectLocation(target: "registered" | "operating") {
+    if (!navigator.geolocation) return toast.error("Location is unavailable");
+    setLocatingTarget(target);
+    navigator.geolocation.getCurrentPosition(async (position) => {
+      const point = { lat: position.coords.latitude, lng: position.coords.longitude };
+      const gpsLabel = target === "registered" ? "business" : "store";
+      applyAddressLocation(target, `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add ${gpsLabel} details`, point);
+      try {
+        const place = await findLocation(point);
+        applyAddressLocation(target, place.address, { lat: place.latitude, lng: place.longitude });
+        toast.success(`Actual ${gpsLabel} GPS location detected (±${Math.round(position.coords.accuracy)} m)`);
+      } catch (error) {
+        toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : `The exact GPS pin is saved; add the ${gpsLabel} details.`);
+      } finally {
+        setLocatingTarget(null);
+      }
+    }, () => {
+      setLocatingTarget(null);
+      toast.info(`Allow precise location in Chrome, or search the complete ${target === "registered" ? "business" : "store"} address`);
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+  async function locateAddressFor(target: "registered" | "operating") {
+    const query = (target === "registered" ? form.registeredAddress : form.address).trim();
+    if (!query) {
+      if (target === "registered") {
+        setRegisteredAddressError("Please enter the business / registered address.");
+        registeredAddressRef.current?.focus();
+        return toast.error("Enter the business address first");
+      }
+      setAddressError("Please enter the store address.");
+      addressRef.current?.focus();
+      return toast.error("Enter the store address first");
+    }
+    setMapBusyTarget(target);
+    try {
+      const place = await findLocation({ address: query });
+      applyAddressLocation(target, place.address, { lat: place.latitude, lng: place.longitude });
+      toast.success(target === "registered" && !form.sameAsRegisteredAddress ? "Business address found" : "Store address pinned on the map");
+    } catch (error) {
+      toast.error(errorMessage(error, "Address was not found"));
+    } finally {
+      setMapBusyTarget(null);
+    }
+  }
   const [savingAddress, setSavingAddress] = useState(false);
   async function saveStoreAddress() {
     const trimmed = form.address.trim();
@@ -3194,7 +3380,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         <SelectContent>{VENDOR_TYPES.map((vt) => <SelectItem key={vt} value={vt}>{vt}</SelectItem>)}</SelectContent>
       </Select>
       {form.vendorType === "Other" && <p className="mt-1 text-xs font-semibold text-amber-700">Selected &ldquo;Other&rdquo;: subject to Super Admin review of permitted activity.</p>}
-      {isCityWideBrandsVendor(form.vendorType) && <p className="mt-1 text-xs font-semibold text-[#155F65]">City-wide Brands serve all of Chennai from your office hub using a fixed delivery charge.</p>}
+      {isCityWideBrandsVendor(form.vendorType) && <p className="mt-1 text-xs font-semibold text-[#155F65]">Food Brands serve all of Chennai from your office hub using a fixed delivery charge, with Crown plan by default and no self pickup.</p>}
     </Field>
     {isCityWideBrandsVendor(form.vendorType) && (
       <Field label="Fixed Delivery Charge (₹) *" hint="Flat delivery fee applied across Chennai regardless of distance">
@@ -3271,8 +3457,20 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     )}{operationsCreated && isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2" data-testid="owner-login-note"><p className="font-semibold">The owner gets the login</p><p className="text-sm text-[#55656A]">When you submit, the owner is emailed an invitation to choose their own password. The store and every document you attach are saved with it. You never see or set the password, and the owner still signs the Partnership Agreement before you can verify the store.</p></div>}{operationsCreated && !isLiveSupabaseMode() && <div className="rounded-3xl bg-[#EEF2F2] p-4 md:col-span-2"><div className="flex items-center justify-between gap-4"><div><p className="font-semibold">Send the vendor an invitation email</p><p className="text-sm text-[#55656A]">They get a link to set a password and finish onboarding themselves.</p></div><Switch checked={invite} onCheckedChange={setInvite} aria-label="Send the vendor an invitation email" /></div>{invite && <Field label="Send the invitation to"><input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="owner@theirbusiness.com" className={inputClass} /></Field>}</div>}</div>}
   {step === 2 && <div className="mt-7 grid gap-6 lg:grid-cols-[.85fr_1.15fr]"><div className="space-y-4">
     <Field label={["Individual", "Sole Proprietorship"].includes(form.businessEntity) ? "Business / Communication Address *" : "Registered Office Address *"}>
-      <Textarea id="vendor-registered-address-input" value={form.registeredAddress} onChange={(e) => set("registeredAddress", e.target.value)} className="min-h-20 rounded-xl" placeholder="Official communication / registered address with city and PIN" />
+      <Textarea ref={registeredAddressRef} id="vendor-registered-address-input" value={form.registeredAddress} onChange={(e) => { set("registeredAddress", e.target.value); if (registeredAddressError) setRegisteredAddressError(""); }} className="min-h-20 rounded-xl" placeholder="Official communication / registered address with city and PIN" />
+      {registeredAddressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{registeredAddressError}</p>}
     </Field>
+    <LocationSuggestions query={form.registeredAddress} onSelect={(place) => applyAddressLocation("registered", place.address, { lat: place.latitude, lng: place.longitude })} />
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" onClick={() => detectLocation("registered")} disabled={locatingTarget !== null} variant="outline" className="rounded-xl">
+        <LocateFixed className={locatingTarget === "registered" ? "animate-spin" : ""} />
+        {locatingTarget === "registered" ? "Finding current address…" : "Use current location"}
+      </Button>
+      <Button type="button" onClick={() => void locateAddressFor("registered")} disabled={mapBusyTarget !== null} variant="outline" className="rounded-xl">
+        <Search className={mapBusyTarget === "registered" ? "animate-pulse" : ""} />
+        {mapBusyTarget === "registered" ? "Finding…" : "Find typed address"}
+      </Button>
+    </div>
     <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#155F65]">
       <input type="checkbox" checked={form.sameAsRegisteredAddress} onChange={(e) => set("sameAsRegisteredAddress", e.target.checked)} className="size-4 rounded accent-[#155F65]" />
       Same as Registered / Business Address
@@ -3284,15 +3482,30 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} disabled={form.sameAsRegisteredAddress} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-24 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
       {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
     </Field>
+    {!form.sameAsRegisteredAddress && (
+      <>
+        <LocationSuggestions query={form.address} onSelect={(place) => applyAddressLocation("operating", place.address, { lat: place.latitude, lng: place.longitude })} />
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={() => detectLocation("operating")} disabled={locatingTarget !== null} variant="outline" className="rounded-xl">
+            <LocateFixed className={locatingTarget === "operating" ? "animate-spin" : ""} />
+            {locatingTarget === "operating" ? "Finding current address…" : "Use current location"}
+          </Button>
+          <Button type="button" onClick={() => void locateAddressFor("operating")} disabled={mapBusyTarget !== null} variant="outline" className="rounded-xl">
+            <Search className={mapBusyTarget === "operating" ? "animate-pulse" : ""} />
+            {mapBusyTarget === "operating" ? "Finding…" : "Find typed address"}
+          </Button>
+        </div>
+      </>
+    )}
     <Field label="Premises Ownership *" hint={form.premisesOwnership === "Owned" ? "Requires current utility/tax bill" : form.premisesOwnership === "Rented / Leased" ? "Requires Rent/Lease agreement + supporting utility proof" : "Requires occupancy agreement, owner consent & Admin review"}>
       <Select value={form.premisesOwnership} onValueChange={(v) => set("premisesOwnership", v)}>
         <SelectTrigger id="vendor-premises-ownership-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
         <SelectContent>{PREMISES_OWNERSHIP_OPTIONS.map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}</SelectContent>
       </Select>
     </Field>
-    <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); if (addressError) setAddressError(""); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
-{step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /></div>}
-  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
+    <Button type="button" onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+{step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body={isCityWideBrandsVendor(form.vendorType) ? "Not available for Food Brands (delivery only)" : "Customer collects from your store"} checked={isCityWideBrandsVendor(form.vendorType) ? false : form.pickup} disabled={isCityWideBrandsVendor(form.vendorType)} setChecked={(v) => set("pickup", v)} /></div>}
+  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[#155F65] underline">Vendor Partnership Agreement</button>. The button below stays off until this is ticked.</label></div>}
   <TermsViewerDialog open={termsViewOpen} onClose={() => setTermsViewOpen(false)} title="Sheplates Vendor Partnership Agreement" docUrl="/docs/sheplates-vendor-partnership-agreement-v1.1.txt" version="1.1" effectiveDate="As on signing date" onAccept={() => { setTermsOk(true); setTermsViewOpen(false); toast.success("Vendor Partnership Agreement accepted"); }} />
 <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy || !termsOk} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["Entity documents", form.businessEntity !== "Individual"], ["GST (if registered)", gstRegistered]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until Operations verifies every required document, payment is confirmed, and Operations activates the account.</p></aside>}</div>}
@@ -3321,7 +3534,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
             longitude: form.lng,
             radiusKm: form.radius,
             delivery: form.delivery,
-            pickup: form.pickup,
+            pickup: isCityWideBrandsVendor(form.vendorType) ? false : form.pickup,
             gstRegistered,
             gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined,
             fssaiNumber: form.fssai,
@@ -3333,7 +3546,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
             certificateName: file?.name || "",
             bio: form.bio,
           }}
-          initialPlanCode={savedDraftPlan}
+          initialPlanCode={isCityWideBrandsVendor(form.vendorType) ? "crown" : savedDraftPlan}
           documentsReady={true}
           onBackToDetails={() => setPhase("details")}
           onComplete={async (res) => {
@@ -4111,7 +4324,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={null} />
     <VendorRow title="Nearby Businesses" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
-    <VendorRow title="City-wide Brands" vendors={popularVendors.filter((v) => isCityWideBrandsVendor(v.category) || isCityWideBrandsVendor(v.vendorType))} state={state} profile={profile} onOpen={openVendor} />
+    <VendorRow title="Food Brands" vendors={popularVendors.filter((v) => isCityWideBrandsVendor(v.category) || isCityWideBrandsVendor(v.vendorType))} state={state} profile={profile} onOpen={openVendor} />
     {(() => {
       const homeChefs = popularVendors.filter((v) => v.category === "Home food");
       const allMenuCells = state.weeklyMenus || [];
@@ -4200,8 +4413,10 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const [scheduleNewAddress, setScheduleNewAddress] = useState("");
   const [scheduleUseNew, setScheduleUseNew] = useState(false);
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
-  const supportsVendorDelivery = product ? state.vendors.find((item) => item.id === product.vendorId)?.delivery === true : false;
-  const supportsPickup = product ? state.vendors.find((item) => item.id === product.vendorId)?.pickup === true : false;
+  const targetVendor = product ? state.vendors.find((item) => item.id === product.vendorId) : undefined;
+  const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
+  const supportsVendorDelivery = targetVendor?.delivery === true;
+  const supportsPickup = !isFoodBrandTarget && targetVendor?.pickup === true;
   useEffect(() => { if (product) queueMicrotask(() => { const vendorOpenToday = Boolean(state.vendors.find((v) => v.id === product.vendorId)?.openToday); const minAllowed = vendorOpenToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors]); if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
@@ -4220,7 +4435,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     ? slot
     : (firstEligibleScheduleSlot || (slot && scheduleSlotOptions.includes(slot) ? slot : scheduleSlotOptions[0] || ""));
   const selectedSlotCheck = isSlotEligibleForDate(effectiveSlot, startDate || tomorrow(), new Date(), shopOpenToday);
-  const modes: DeliveryMode[] = ["Vendor delivery", "Self pickup", "Third-party delivery"]; // With no end date a schedule runs 30 days if daily and 4 weeks otherwise: the same default the server uses when it prices and creates the deliveries.
+  const modes: DeliveryMode[] = isFoodBrandTarget ? ["Vendor delivery", "Third-party delivery"] : ["Vendor delivery", "Self pickup", "Third-party delivery"]; // With no end date a schedule runs 30 days if daily and 4 weeks otherwise: the same default the server uses when it prices and creates the deliveries.
   const effectiveEnd = endDate || (recurrence === "Once" ? startDate : addDaysISO(startDate || tomorrow(), recurrence === "Daily" ? 29 : 27));
   const startMs = new Date(`${startDate || tomorrow()}T12:00:00`).getTime();
   const endMs = new Date(`${effectiveEnd}T12:00:00`).getTime();
@@ -4255,6 +4470,30 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const firstDishes = isMenuPlan && deliveryDates[0] ? planCell(deliveryDates[0])?.dishes || [] : [];
   const hasNutrition = scheduledProduct.nutritionStatus !== "Pending review" && scheduledProduct.calories > 0;
   const calories = hasNutrition ? Math.round(scheduledProduct.calories * quantity * occurrences) : 0;
+  const dropPriorPurchased = foodDrop
+    ? effectiveFoodDropPurchasedCount(foodDrop.id, {
+        serverCounts: state.foodDropPurchased,
+        orders: state.orders,
+        customerEmail: session.email,
+      })
+    : 0;
+  const dropInCartQty = foodDrop
+    ? state.cart
+        .filter((c) => c.customerEmail === session.email && c.foodDropId === foodDrop.id)
+        .reduce((sum, c) => sum + c.quantity, 0)
+    : 0;
+  const dropMaxPerCustomer = foodDrop ? Math.max(1, foodDrop.maxQuantityPerCustomer ?? foodDrop.totalQuantity ?? 1) : 99;
+  const dropMaxAllowed = foodDrop
+    ? Math.max(0, Math.min(foodDrop.remainingQuantity, dropMaxPerCustomer - dropPriorPurchased - dropInCartQty))
+    : 99;
+  const dropLimitCheck = foodDrop
+    ? customerFoodDropLimitCheck({
+        drop: foodDrop,
+        priorPurchasedQty: dropPriorPurchased,
+        inCartQty: dropInCartQty,
+        requestedQty: quantity,
+      })
+    : null;
 
   async function save() {
     if (!startDate || startDate < todayISO()) return toast.error("Choose today or a future date");
@@ -4278,7 +4517,9 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
         : `[Partner: ${effectivePartner}] Customer will arrange pickup via ${effectivePartner}. Handover upon verification code.`)
       : deliveryInstructions.trim();
     if (finalInstructions.length > 1000) return toast.error("Delivery instructions must be 1,000 characters or fewer.");
-    if (foodDrop && quantity > foodDrop.remainingQuantity) return toast.error(`Only ${foodDrop.remainingQuantity} discounted unit(s) remaining.`);
+    if (foodDrop && dropLimitCheck && !dropLimitCheck.allowed) {
+      return toast.error(dropLimitCheck.error || maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer));
+    }
     try {
       let scheduleId = id("SCH"); let orderId = id("ORD");
       if (isLiveSupabaseMode()) {
@@ -4321,7 +4562,6 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
         ...s,
         schedules: [schedule, ...s.schedules.filter((x) => x.id !== schedule.id)],
         orders: [order, ...s.orders.filter((x) => x.id !== order.id)],
-        foodDrops: foodDrop ? s.foodDrops.map((d) => d.id === foodDrop.id ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - quantity) } : d) : s.foodDrops,
         notifications: [notice(session.email, "customer", "Schedule ready for payment", `${scheduledProduct.name} has ${occurrences} planned deliver${occurrences === 1 ? "y" : "ies"}. Complete payment to activate it.`), ...s.notifications],
         audit: [audit(session, foodDrop ? "Created discounted preorder" : "Created product schedule", `${scheduledProduct.name} · ${recurrence} · ${occurrences} deliveries`), ...s.audit],
       }));
@@ -4330,7 +4570,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday && <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p>}</Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 4 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && shopOpenToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" onClick={() => setQuantity(quantity + 1)} className="size-11 rounded-xl">+</Button></div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="bg-[#EAF4F2] p-6 text-[#202827]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#2F3C3F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday && <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p>}</Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#155F65] bg-[#EAF4F2] text-[#202827]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#155F65] bg-[#155F65] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && shopOpenToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} className="size-11 rounded-xl">+</Button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[#155F65]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -4446,6 +4686,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   const [selectedSlot, setSelectedSlot] = useState(cartSlotOptions[0] || "07:00–08:00 AM");
   const firstProduct = state.products.find((p) => p.id === items[0]?.productId);
   const cartVendor = state.vendors.find((v) => v.id === firstProduct?.vendorId);
+  const isFoodBrandCart = isCityWideBrandsVendor(cartVendor?.category) || isCityWideBrandsVendor(cartVendor?.vendorType);
   const canOrderToday = containsFoodDrop || Boolean(cartVendor?.openToday);
   const minCartDeliveryDate = canOrderToday ? todayISO() : tomorrow();
   useEffect(() => {
@@ -4453,6 +4694,11 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       setDeliveryDate(tomorrow());
     }
   }, [canOrderToday, deliveryDate]);
+  useEffect(() => {
+    if (isFoodBrandCart && checkoutMode === "Self pickup") {
+      setCheckoutMode("Vendor delivery");
+    }
+  }, [isFoodBrandCart, checkoutMode]);
   const cartSlotStates = cartSlotOptions.map((s) => ({
     label: s,
     ...isSlotEligibleForDate(s, deliveryDate, new Date(), canOrderToday),
@@ -4485,7 +4731,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           category: prod?.category,
 };
     }),
-      mode: containsFoodDrop ? "Self pickup" : checkoutMode,
+      mode: containsFoodDrop && !isFoodBrandCart ? "Self pickup" : checkoutMode,
       customerCoords: { latitude: custLat, longitude: custLng },
       customerAddress: checkoutMode === "Vendor delivery" ? activeDeliveryAddressText : undefined,
       vendorCoords: { latitude: cartVendor?.latitude, longitude: cartVendor?.longitude },
@@ -4514,7 +4760,31 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 }
 
   async function changeQuantity(item: CartItem, delta: number) {
-    const nextOwn = items.map((row) => row.id === item.id ? { ...row, quantity: Math.max(1, row.quantity + delta) } : row);
+    const nextQty = Math.max(1, item.quantity + delta);
+    if (item.foodDropId && delta > 0) {
+      const drop = state.foodDrops.find((d) => d.id === item.foodDropId);
+      if (drop) {
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders,
+          customerEmail: session.email,
+        });
+        const otherCartQty = items
+          .filter((row) => row.id !== item.id && row.foodDropId === item.foodDropId)
+          .reduce((sum, row) => sum + row.quantity, 0);
+        const check = customerFoodDropLimitCheck({
+          drop,
+          priorPurchasedQty: priorPurchased,
+          inCartQty: otherCartQty,
+          requestedQty: nextQty,
+        });
+        if (!check.allowed) {
+          toast.error(check.error || maxFoodDropPurchaseLimitMessage(check.maxPerCustomer));
+          return;
+        }
+      }
+    }
+    const nextOwn = items.map((row) => row.id === item.id ? { ...row, quantity: nextQty } : row);
     try { await persistOwnCart(nextOwn); } catch { /* toast handled above */ }
 }
 
@@ -4557,15 +4827,38 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 
   async function confirm(deliveryAddress: string) {
     if (!items.length || savingCart) return;
-    if (!isLiveSupabaseMode() && items.some((item) => {
-      if (!item.foodDropId) return false;
-      const drop = state.foodDrops.find((entry) => entry.id === item.foodDropId);
-      return !drop || dropDisplayStatus(drop) !== "live" || item.quantity > drop.remainingQuantity;
-    })) {
-      toast.error("A Food Drop in your cart is no longer available.");
-        return;
-}
-    const minDeliveryDate = containsFoodDrop ? todayISO() : (cartVendor?.openToday ? todayISO() : tomorrow());
+    if (containsFoodDrop) {
+      const qtyByDrop = new Map<string, number>();
+      for (const item of items) {
+        if (!item.foodDropId) continue;
+        qtyByDrop.set(item.foodDropId, (qtyByDrop.get(item.foodDropId) || 0) + item.quantity);
+      }
+      for (const [dropId, totalReq] of qtyByDrop.entries()) {
+        const drop = state.foodDrops.find((entry) => entry.id === dropId);
+        if (!drop || dropDisplayStatus(drop) !== "live") {
+          toast.error("A Food Drop in your cart is no longer available.");
+          return;
+        }
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders,
+          customerEmail: session.email,
+        });
+        const check = customerFoodDropLimitCheck({
+          drop,
+          priorPurchasedQty: priorPurchased,
+          requestedQty: totalReq,
+        });
+        if (!check.allowed) {
+          toast.error(check.error || "A Food Drop in your cart is no longer available.");
+          return;
+        }
+      }
+    }
+    if (isFoodBrandCart && checkoutMode === "Self pickup") {
+      toast.error("Self pickup is not available for Food Brand vendors.");
+      return;
+    }
     if (!deliveryDate || deliveryDate < todayISO()) {
       toast.error("Choose today or a future delivery date.");
       return;
@@ -4614,8 +4907,9 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       try {
         // Sync first so carts created on another device / older build are reconciled before checkout.
         await syncLiveCart({ items: items.map((item) => ({ productId: item.productId, quantity: item.quantity, foodDropId: item.foodDropId })) });
-        const effectiveSlot = checkoutMode === "Self pickup" ? "Store pickup" : effectiveSelectedSlot;
-        if (checkoutMode !== "Self pickup" && !effectiveSlot) {
+        const isLivePickupOrder = checkoutMode === "Self pickup" && !isFoodBrandCart;
+        const effectiveSlot = isLivePickupOrder ? "Store pickup" : effectiveSelectedSlot;
+        if (!isLivePickupOrder && !effectiveSlot) {
           toast.error("Please select a delivery time slot.");
         return;
 }
@@ -4634,9 +4928,9 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         setState(next);
         if (items.some((item) => item.foodDropId)) void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
         const ids = Array.isArray(result.orderIds) ? result.orderIds.map(String) : [];
-        const createdOrders = containsFoodDrop ? [] : next.orders.filter((order) => ids.includes(order.id) && order.payment === "Pending");
+        const createdOrders = next.orders.filter((order) => ids.includes(order.id) && order.payment === "Pending");
         if (createdOrders.length === 1) setPaying(createdOrders[0]);
-        toast.success(containsFoodDrop ? "Food Drop order confirmed for pickup! Check Orders for your pickup code." : (createdOrders.length > 1 ? `${createdOrders.length} vendor checkouts are ready for payment.` : "Checkout is ready for payment."));
+        toast.success(createdOrders.length > 1 ? `${createdOrders.length} vendor checkouts are ready for payment.` : "Checkout is ready for payment.");
         setAddressDialogOpen(false);
     } catch (error) {
         if (items.some((item) => item.foodDropId)) void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
@@ -4670,12 +4964,12 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       totalAmount: billingSummary.totalAmount,
       currency: billingSummary.currency,
       date: deliveryDate,
-      slot: (checkoutMode === "Self pickup" || containsFoodDrop) ? "Store pickup" : effectiveSelectedSlot,
-      deliveryAddress: containsFoodDrop ? "Store Self-Pickup" : address,
-      mode: containsFoodDrop ? "Self pickup" : checkoutMode === "Vendor delivery" && !vendor?.delivery ? "Self pickup" : checkoutMode,
-      status: containsFoodDrop ? "Confirmed" : "Awaiting payment",
-      payment: containsFoodDrop ? "Paid" : "Pending",
-      paymentProvider: containsFoodDrop ? "food_drop_pickup" : undefined,
+      slot: ((checkoutMode === "Self pickup" || containsFoodDrop) && !isFoodBrandCart) ? "Store pickup" : effectiveSelectedSlot,
+      deliveryAddress: containsFoodDrop && !isFoodBrandCart ? "Store Self-Pickup" : address,
+      mode: containsFoodDrop && !isFoodBrandCart ? "Self pickup" : checkoutMode === "Vendor delivery" && !vendor?.delivery && !isFoodBrandCart ? "Self pickup" : (checkoutMode === "Self pickup" && isFoodBrandCart ? "Vendor delivery" : checkoutMode),
+      status: "Awaiting payment",
+      payment: "Pending",
+      paymentProvider: "checkout",
       cancellationFee: 0,
       createdAt: new Date().toISOString(),
       items: items.map((item) => {
@@ -4689,12 +4983,10 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
 };
     }),
       verificationCode,
-      verificationStatus: containsFoodDrop ? "pending" : undefined,
+      verificationStatus: undefined,
       foodDropId: items.find((it) => it.foodDropId)?.foodDropId,
 };
-    const orderNotice = containsFoodDrop
-      ? notice(session.email, "customer", "Food Drop Confirmed 🎉", `Your Food Drop order is confirmed for pickup. Pickup Verification Code: ${verificationCode}. No online payment required.`)
-      : notice(session.email, "customer", "Checkout ready", `${order.description} is ready for payment.`);
+    const orderNotice = notice(session.email, "customer", "Checkout ready", `${order.description} is ready for payment.`);
             setState((current) => ({
             ...current,
           orders: [order, ...current.orders],
@@ -4702,12 +4994,8 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       notifications: [orderNotice, ...current.notifications],
   }));
         setAddressDialogOpen(false);
-    if (!containsFoodDrop) {
-      setPaying(order);
-      toast.success("Checkout is ready for payment.");
-    } else {
-      toast.success(`Food Drop order confirmed for pickup! Pickup Code: #${verificationCode}`);
-}
+    setPaying(order);
+    toast.success("Checkout is ready for payment.");
 }
   function continueWithAddress() {
     const chosen = useNewAddress ? newAddress.trim() : savedAddresses.find((address) => address.id === selectedAddressId)?.address || "";
@@ -4771,13 +5059,28 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
                 <b className="text-[15px]">{product ? <FoodTypeMark type={product.foodType} className="mr-1.5" /> : null}{displayName}</b>
                 {product?.description?.trim() ? <div className="text-xs text-stone-600 my-0.5 line-clamp-2">{product.description.trim()}</div> : null}
                 <div className="text-xs text-[#55656A]">{displayUnit} · {money(price)} each</div>
+                {drop && (() => {
+                  const limit = Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1);
+                  const prior = effectiveFoodDropPurchasedCount(drop.id, {
+                    serverCounts: state.foodDropPurchased,
+                    orders: state.orders,
+                    customerEmail: session.email,
+                  });
+                  const rem = Math.max(0, drop.remainingQuantity);
+                  return (
+                    <div className="mt-0.5 text-[11px] font-semibold text-[#155F65]">
+                      {rem <= 0 ? <span className="text-red-600">Sold Out</span> : `${rem} left`} · Max {limit} unit(s) per customer{prior > 0 ? ` (${prior} already purchased)` : ""}
+                      {prior + item.quantity >= limit && <span className="block text-amber-800">{maxFoodDropPurchaseLimitMessage(limit)}</span>}
+                    </div>
+                  );
+                })()}
       </div>
-              <div className="flex items-center gap-1 rounded-full bg-white p-1"><button type="button" aria-label={`Decrease ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, -1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">−</button><b className="min-w-8 text-center tabular-nums">{item.quantity}</b><button type="button" aria-label={`Increase ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, 1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">+</button></div>
+              <div className="flex items-center gap-1 rounded-full bg-white p-1"><button type="button" aria-label={`Decrease ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, -1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">−</button><b className="min-w-8 text-center tabular-nums">{item.quantity}</b><button type="button" aria-label={`Increase ${displayName}`} disabled={savingCart || Boolean(drop && !customerFoodDropLimitCheck({ drop, priorPurchasedQty: effectiveFoodDropPurchasedCount(drop.id, { serverCounts: state.foodDropPurchased, orders: state.orders, customerEmail: session.email }), inCartQty: items.filter((r) => r.id !== item.id && r.foodDropId === drop.id).reduce((s, r) => s + r.quantity, 0), requestedQty: item.quantity + 1 }).allowed)} onClick={() => void changeQuantity(item, 1)} className="grid size-9 place-items-center rounded-full bg-[#EEF2F2] text-lg font-semibold disabled:opacity-50">+</button></div>
               <b className="w-20 text-right tabular-nums">{money(price * item.quantity)}</b>
   </div>;
           })}</div>
         </section>
-        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">{canOrderToday ? "Order for today (at least 4 hours before slot) or plan up to 15 days ahead" : "Shop is closed today — pick any day from tomorrow, up to 15 days away"}</p>
+        <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#55656A]">{canOrderToday ? "Order for today (at least 6 hours before slot) or plan up to 15 days ahead" : "Shop is closed today — pick any day from tomorrow, up to 15 days away"}</p>
           <label className="mt-3 block max-w-sm text-sm font-semibold text-[#2F3C3F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={minCartDeliveryDate} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label>
           {deliveryDate === todayISO() && canOrderToday && checkoutMode !== "Self pickup" && !cartSlotStates.some((s) => s.eligible) && (
             <p role="alert" className="mt-2 text-xs font-semibold text-[#b42332]">{SAME_DAY_LEAD_ERROR}</p>
@@ -4835,16 +5138,16 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         </DialogHeader>
     <div className="space-y-3">
           <Field label="Delivery method">
-            {containsFoodDrop ? (
+            {containsFoodDrop && !isFoodBrandCart ? (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs font-bold text-emerald-900">
-                Self-pickup only — Food Drop items do not require online payment and are collected directly from the vendor.
+                Self-pickup — Food Drop items are collected directly from the vendor after payment confirmation.
       </div>
             ) : (
               <Select value={checkoutMode} onValueChange={(value) => setCheckoutMode(value as DeliveryMode)}>
                 <SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
           <SelectContent>
                   <SelectItem value="Vendor delivery">Vendor delivery</SelectItem>
-                  <SelectItem value="Self pickup">Self-pickup</SelectItem>
+                  {!isFoodBrandCart && <SelectItem value="Self pickup">Self-pickup</SelectItem>}
                   <SelectItem value="Third-party delivery" disabled={!isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable}>3rd Party Delivery</SelectItem>
           </SelectContent>
         </Select>
@@ -4898,7 +5201,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
                 <SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
           <SelectContent>
                   {cartSlotStates.map(({ label, eligible }) => (
-                    <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 4 hrs left)`}</SelectItem>
+                    <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>
                   ))}
           </SelectContent>
         </Select>
@@ -6105,10 +6408,12 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
   const [title, setTitle] = useState("");
   const [dropPrice, setDropPrice] = useState(0);
   const [quantityInput, setQuantityInput] = useState("10");
+  const [maxPerCustomerInput, setMaxPerCustomerInput] = useState("1");
   const [imageUrl, setImageUrl] = useState("");
   const [startsAtInput, setStartsAtInput] = useState(() => isoToLocalInput(new Date().toISOString()));
   const [endsAtInput, setEndsAtInput] = useState(() => isoToLocalInput(new Date(Date.now() + 7 * 86_400_000).toISOString()));
   const [stockError, setStockError] = useState("");
+  const [maxLimitError, setMaxLimitError] = useState("");
   const [busy, setBusy] = useState(false);
   const product = products.find((p) => p.id === productId);
   const originalPrice = product ? finalPrice(product, state) : 0;
@@ -6120,10 +6425,12 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     setTitle("");
     setDropPrice(0);
     setQuantityInput("10");
+    setMaxPerCustomerInput("1");
     setImageUrl("");
     setStartsAtInput(isoToLocalInput(new Date().toISOString()));
     setEndsAtInput(isoToLocalInput(new Date(Date.now() + 7 * 86_400_000).toISOString()));
     setStockError("");
+    setMaxLimitError("");
     close();
 }
 
@@ -6146,7 +6453,19 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     if (product) {
       const check = validateFoodDropUnits(value, product.stock ?? 0, product.name);
       setStockError(check.error || "");
+      const parsedQty = Number(value.trim());
+      if (Number.isInteger(parsedQty) && parsedQty >= 1 && maxPerCustomerInput.trim()) {
+        const limitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, parsedQty);
+        setMaxLimitError(limitCheck.error || "");
+      }
+    }
 }
+
+  function handleMaxPerCustomerChange(value: string) {
+    setMaxPerCustomerInput(value);
+    const parsedQty = Number(quantityInput.trim());
+    const limitCheck = validateFoodDropMaxPerCustomer(value, Number.isInteger(parsedQty) && parsedQty >= 1 ? parsedQty : (product?.stock ?? 1));
+    setMaxLimitError(limitCheck.error || "");
 }
 
   function handleImageSelect(file?: File) {
@@ -6176,6 +6495,12 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
       return toast.error(unitCheck.error);
 }
     const quantity = unitCheck.quantity!;
+    const maxLimitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, quantity);
+    if (!maxLimitCheck.valid) {
+      setMaxLimitError(maxLimitCheck.error || "");
+      return toast.error(maxLimitCheck.error);
+}
+    const maxQuantityPerCustomer = maxLimitCheck.maxPerCustomer!;
 
     setBusy(true);
     try {
@@ -6192,6 +6517,7 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
             dropPrice,
             originalPrice,
             totalQuantity: quantity,
+            maxQuantityPerCustomer,
             startsAt: startsIso,
             endsAt: endsIso,
           })
@@ -6205,6 +6531,7 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
             originalPrice,
             totalQuantity: quantity,
             remainingQuantity: quantity,
+            maxQuantityPerCustomer,
             startsAt: startsIso,
             endsAt: endsIso,
             status: "active",
@@ -6253,6 +6580,21 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
               </Field>
               {stockError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{stockError}</p>}
             </div>
+          </div>
+          <div>
+            <Field label="Maximum Quantity per Customer *" hint="Positive whole number up to available Food Drop stock">
+              <input
+                id="food-drop-max-per-customer-input"
+                type="text"
+                inputMode="numeric"
+                value={maxPerCustomerInput}
+                onChange={(e) => handleMaxPerCustomerChange(e.target.value)}
+                placeholder="e.g. 2"
+                aria-invalid={Boolean(maxLimitError)}
+                className={`${inputClass} ${maxLimitError ? "border-red-500 ring-2 ring-red-100" : ""}`}
+              />
+            </Field>
+            {maxLimitError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{maxLimitError}</p>}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Starts">
@@ -6309,10 +6651,12 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
   const [title, setTitle] = useState(drop.title);
   const [dropPrice, setDropPrice] = useState(drop.dropPrice);
   const [quantityInput, setQuantityInput] = useState(String(drop.totalQuantity));
+  const [maxPerCustomerInput, setMaxPerCustomerInput] = useState(String(drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1));
   const [imageUrl, setImageUrl] = useState(drop.imageUrl || "");
   const [startsAtInput, setStartsAtInput] = useState(() => isoToLocalInput(drop.startsAt));
   const [endsAtInput, setEndsAtInput] = useState(() => isoToLocalInput(drop.endsAt));
   const [stockError, setStockError] = useState("");
+  const [maxLimitError, setMaxLimitError] = useState("");
   const [busy, setBusy] = useState(false);
   const originalPrice = product ? finalPrice(product, state) : drop.originalPrice;
   const claimed = drop.totalQuantity - drop.remainingQuantity;
@@ -6320,7 +6664,19 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
   function handleQuantityChange(value: string) {
     setQuantityInput(value);
     const check = validateFoodDropEditUnits(value, drop.totalQuantity, claimed, product?.stock ?? 0, product?.name ?? "Product");
-      setStockError(check.error || "");
+    setStockError(check.error || "");
+    const parsedQty = Number(value.trim());
+    if (Number.isInteger(parsedQty) && parsedQty >= 1 && maxPerCustomerInput.trim()) {
+      const limitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, parsedQty);
+      setMaxLimitError(limitCheck.error || "");
+    }
+}
+
+  function handleMaxPerCustomerChange(value: string) {
+    setMaxPerCustomerInput(value);
+    const parsedQty = Number(quantityInput.trim());
+    const limitCheck = validateFoodDropMaxPerCustomer(value, Number.isInteger(parsedQty) && parsedQty >= 1 ? parsedQty : drop.totalQuantity);
+    setMaxLimitError(limitCheck.error || "");
 }
 
   function handleImageSelect(file?: File) {
@@ -6348,6 +6704,12 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
       return toast.error(check.error);
 }
     const newQty = check.quantity!;
+    const maxLimitCheck = validateFoodDropMaxPerCustomer(maxPerCustomerInput, newQty);
+    if (!maxLimitCheck.valid) {
+      setMaxLimitError(maxLimitCheck.error || "");
+      return toast.error(maxLimitCheck.error);
+}
+    const maxQuantityPerCustomer = maxLimitCheck.maxPerCustomer!;
     const diff = check.additionalUnits ?? 0;
 
     setBusy(true);
@@ -6363,6 +6725,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
           imageUrl: publishedImage ?? null,
           dropPrice,
           totalQuantity: newQty,
+          maxQuantityPerCustomer,
           startsAt: startsIso,
           endsAt: endsIso,
         });
@@ -6377,6 +6740,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
           dropPrice,
           totalQuantity: newQty,
           remainingQuantity: d.remainingQuantity + diff,
+          maxQuantityPerCustomer,
           startsAt: startsIso,
           endsAt: endsIso,
         } : d),
@@ -6415,9 +6779,24 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
                   className={`${inputClass} ${stockError ? "border-red-500 ring-2 ring-red-100" : ""}`}
                 />
               </Field>
-              {claimed > 0 && <p className="mt-0.5 text-[11px] text-stone-500">{claimed} unit(s) already preordered</p>}
+              {claimed > 0 && <p className="mt-0.5 text-[11px] text-stone-500">{claimed} unit(s) already purchased</p>}
               {stockError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{stockError}</p>}
             </div>
+          </div>
+          <div>
+            <Field label="Maximum Quantity per Customer *" hint="Positive whole number up to available Food Drop stock">
+              <input
+                id="edit-food-drop-max-per-customer-input"
+                type="text"
+                inputMode="numeric"
+                value={maxPerCustomerInput}
+                onChange={(e) => handleMaxPerCustomerChange(e.target.value)}
+                placeholder="e.g. 2"
+                aria-invalid={Boolean(maxLimitError)}
+                className={`${inputClass} ${maxLimitError ? "border-red-500 ring-2 ring-red-100" : ""}`}
+              />
+            </Field>
+            {maxLimitError && <p className="mt-1 text-xs font-semibold text-red-600 leading-tight">{maxLimitError}</p>}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Starts">
@@ -6489,8 +6868,9 @@ const VendorFoodDropCard = memo(function VendorFoodDropCard({
         <Review label="Discount" value={`${discountPercent(drop)}% off`} />
         <Review label="Starts" value={fmt(drop.startsAt)} />
         <Review label="Ends" value={fmt(drop.endsAt)} />
-        <Review label="Preordered" value={`${claimedUnits} / ${drop.totalQuantity}`} />
+        <Review label="Sold" value={`${claimedUnits} / ${drop.totalQuantity}`} />
         <Review label="Remaining" value={String(drop.remainingQuantity)} />
+        <Review label="Max per customer" value={String(drop.maxQuantityPerCustomer)} />
       </div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-stone-100">
         <div className="h-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} />
@@ -6595,6 +6975,65 @@ function FoodDropsManager({ vendor, state, setState }: { vendor: Vendor; state: 
 
 function VendorArea({ active, session, state, setState, shorts, onOpenVendorProfile, onNavigate }: { active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; shorts: ShortsApi; onOpenVendorProfile?: () => void; onNavigate?: (view: string) => void }) {
   const vendor = vendorFor(state, session)!;
+  const [subSummary, setSubSummary] = useState<{
+    planCode: string;
+    planName: string;
+    startedAt: string | null;
+    expiresAt: string | null;
+    expiryDateLabel: string | null;
+    remainingDays: number | null;
+    renewedAt: string | null;
+    baseInr: number;
+    gstPercent: number;
+    gstInr: number;
+    totalInr: number;
+    activeRenewalLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; total_amount_inr?: number } | null;
+    latestRenewalPaid?: { paid_at?: string; razorpay_payment_id?: string } | null;
+    reminderActive?: boolean;
+  } | null>(null);
+  const [renewBusy, setRenewBusy] = useState(false);
+  const [checkingRenewPay, setCheckingRenewPay] = useState(false);
+
+  const loadSubscriptionSummary = useCallback(async () => {
+    if (!vendor?.id || !isLiveSupabaseMode()) return;
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const res = await fetch("/api/vendor/onboarding-flow", { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const json = await res.json().catch(() => ({})) as { subscriptionSummary?: typeof subSummary };
+      if (json.subscriptionSummary) {
+        setSubSummary(json.subscriptionSummary);
+        if (json.subscriptionSummary.expiresAt) {
+          setState((s) => ({
+            ...s,
+            vendors: s.vendors.map((x) =>
+              x.id === vendor.id
+                ? {
+                    ...x,
+                    subscriptionStartedAt: json.subscriptionSummary?.startedAt || x.subscriptionStartedAt,
+                    subscriptionExpiresAt: json.subscriptionSummary?.expiresAt || x.subscriptionExpiresAt,
+                    subscriptionRenewedAt: json.subscriptionSummary?.renewedAt || x.subscriptionRenewedAt,
+                  }
+                : x,
+            ),
+          }));
+        }
+      }
+    } catch { /* ignore */ }
+  }, [setState, vendor?.id]);
+
+  useEffect(() => {
+    if (active !== "Dashboard") return;
+    void loadSubscriptionSummary();
+  }, [active, loadSubscriptionSummary]);
+
+  useEffect(() => {
+    if (active !== "Dashboard" || !subSummary?.activeRenewalLink || typeof window === "undefined") return;
+    const onFocus = () => { void loadSubscriptionSummary(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [active, subSummary?.activeRenewalLink, loadSubscriptionSummary]);
 
   useEffect(() => {
     if (!vendor?.scheduledPlanChange) return;
@@ -6677,6 +7116,120 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
 }
   const planNote: Record<string, string> = { Taster: "Food Drops and quotation requests need Crave, Thrive or Crown.", Crave: "Food Drops are on (up to 2/day). Upgrade to Thrive for 5/day or Crown for quotation requests.", Thrive: "Food Drops are on (up to 5/day). Upgrade to Crown to receive customer quotation requests.", Crown: "Food Drops (up to 15/day) and customer quotation requests are both on." };
 
+  const fallbackBilling = calculatePlanBilling(vendor.plan);
+  const effectiveExpiresAt = subSummary?.expiresAt ?? vendor.subscriptionExpiresAt ?? null;
+  const effectiveRemainingDays = subSummary?.remainingDays ?? computeRemainingSubscriptionDays(effectiveExpiresAt);
+  const effectiveExpiryLabel = subSummary?.expiryDateLabel ?? (effectiveExpiresAt ? formatSubscriptionDateDisplay(effectiveExpiresAt) : null);
+  const effectivePlanName = subSummary?.planName ?? vendor.plan;
+  const effectiveTotalInr = subSummary?.totalInr ?? fallbackBilling.totalInr;
+  const effectiveBaseInr = subSummary?.baseInr ?? fallbackBilling.baseInr;
+  const effectiveGstPercent = subSummary?.gstPercent ?? fallbackBilling.gstPercent;
+  const activeRenewalLink = subSummary?.activeRenewalLink || null;
+  const renewalUrgent = effectiveRemainingDays !== null && effectiveRemainingDays <= 3;
+
+  async function handleRenewSubscription() {
+    setRenewBusy(true);
+    try {
+      if (!isLiveSupabaseMode()) {
+        const base = effectiveExpiresAt && new Date(effectiveExpiresAt).getTime() > Date.now() ? new Date(effectiveExpiresAt) : new Date();
+        const nextExp = addBillingCycleMonth(base).toISOString();
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, subscriptionExpiresAt: nextExp, subscriptionRenewedAt: new Date().toISOString() } : x),
+          notifications: [
+            notice(vendor.ownerEmail, "vendor", `Subscription renewed — ${effectivePlanName}`, `Your ${effectivePlanName} subscription has been renewed and is valid until ${formatSubscriptionDateDisplay(nextExp)}.`, { entityType: "vendor_subscription", entityId: vendor.id, type: "vendor_subscription_renewed" }),
+            ...s.notifications,
+          ],
+          audit: [audit(session, "Renewed vendor subscription", `${vendor.businessName} · ${effectivePlanName} until ${formatSubscriptionDateDisplay(nextExp)}`), ...s.audit],
+        }));
+        toast.success(`Subscription renewed until ${formatSubscriptionDateDisplay(nextExp)}`);
+        return;
+      }
+
+      const token = await getAccessToken();
+      if (!token) throw new Error("Sign in again to renew your subscription.");
+
+      let targetLink = activeRenewalLink;
+      if (!targetLink?.payment_link_url) {
+        const res = await fetch("/api/vendor/onboarding-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ action: "create_renewal_link", vendorId: vendor.id, planCode: vendor.plan }),
+        });
+        const json = await res.json().catch(() => ({})) as { ok?: boolean; alreadyRenewed?: boolean; payment?: typeof activeRenewalLink; paymentLinkUrl?: string; error?: string; message?: string };
+        if (!res.ok) throw new Error(json.error || "Could not prepare renewal payment link.");
+        if (json.alreadyRenewed) {
+          toast.info(json.message || "Your subscription is already renewed for this billing cycle.");
+          await loadSubscriptionSummary();
+          return;
+        }
+        targetLink = json.payment || (json.paymentLinkUrl ? { payment_link_url: json.paymentLinkUrl } : null);
+        await loadSubscriptionSummary();
+      }
+
+      if (targetLink?.payment_link_url && !targetLink.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(targetLink.payment_link_url)) {
+        window.open(targetLink.payment_link_url, "_blank", "noopener,noreferrer");
+        toast.info("Opened Razorpay renewal payment link. Complete payment and click Check Payment Status.");
+        return;
+      }
+
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: targetLink?.payment_link_id || "",
+          razorpay_order_id: targetLink?.payment_link_id || "",
+          razorpay_payment_id: `pay_ren_${Date.now()}`,
+          razorpay_signature: "",
+        }),
+      });
+      const verifyJson = await verifyRes.json().catch(() => ({})) as { ok?: boolean; subscriptionExpiresAt?: string | null; error?: string };
+      if (!verifyRes.ok) throw new Error(verifyJson.error || "Renewal payment verification failed.");
+      toast.success("Subscription renewed successfully! Validity extended.");
+      await loadSubscriptionSummary();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not renew subscription"));
+    } finally {
+      setRenewBusy(false);
+    }
+  }
+
+  async function handleCheckRenewalStatus() {
+    if (!activeRenewalLink?.payment_link_id) {
+      await loadSubscriptionSummary();
+      return;
+    }
+    setCheckingRenewPay(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          action: "verify_payment",
+          payment_link_id: activeRenewalLink.payment_link_id,
+          razorpay_order_id: activeRenewalLink.payment_link_id,
+          razorpay_payment_id: activeRenewalLink.payment_link_id.startsWith("plink_sim_") ? `pay_ren_${Date.now()}` : "",
+          razorpay_signature: "",
+        }),
+      });
+      const json = await verifyRes.json().catch(() => ({})) as { ok?: boolean; error?: string };
+      if (!verifyRes.ok) {
+        toast.info(json.error || "Renewal payment is still awaiting confirmation from Razorpay.");
+        await loadSubscriptionSummary();
+        return;
+      }
+      toast.success("Subscription renewed successfully! Validity extended.");
+      await loadSubscriptionSummary();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not check renewal payment status"));
+    } finally {
+      setCheckingRenewPay(false);
+    }
+  }
+
   return <div className="space-y-5">
     {vendor.scheduledPlanChange && (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 shadow-sm">
@@ -6718,7 +7271,74 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
         <div className="mt-4 flex h-44 items-end gap-2">{byDay.map((d, i) => <div key={d.key} className="flex h-full flex-1 flex-col items-center justify-end gap-2" title={`${d.label}: ${money(d.total)}`}><div className="w-full rounded-xl" style={{ height: `${Math.max(8, Math.round((d.total / maxDay) * 100))}%`, background: i === 6 ? "#155F65" : "#C5E3E4" }} /><span className="text-[11px] text-[#55656A]">{d.label}</span></div>)}</div></section>
       </div>
     <div className="grid gap-5 xl:grid-cols-[1.4fr_.9fr]">
-      <div className="rounded-3xl bg-[#155F65] p-5 text-white"><div className="flex items-center gap-3"><Crown className="size-9 shrink-0" /><div><div className="text-lg font-bold">You are on the {vendor.plan} plan</div><div className="text-xs font-medium">{planNote[vendor.plan] || ""}</div></div></div></div>
+      <div className={`rounded-3xl p-5 space-y-3 ${renewalUrgent ? "border border-amber-300 bg-[#FFF4CF] text-[#202827]" : "bg-[#155F65] text-white"}`} data-testid="vendor-subscription-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Crown className={`size-9 shrink-0 ${renewalUrgent ? "text-[#155F65]" : ""}`} />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-lg font-bold">You are on the {effectivePlanName} plan</div>
+                {effectiveRemainingDays !== null && (
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
+                    effectiveRemainingDays <= 0
+                      ? "bg-[#b42332] text-white"
+                      : effectiveRemainingDays <= 3
+                        ? "bg-amber-700 text-white"
+                        : "bg-white/20 text-white"
+                  }`}>
+                    {effectiveRemainingDays < 0
+                      ? "Expired"
+                      : effectiveRemainingDays === 0
+                        ? "Expires today"
+                        : `${effectiveRemainingDays} ${effectiveRemainingDays === 1 ? "day" : "days"} remaining`}
+                  </span>
+                )}
+              </div>
+              <div className={`text-xs font-medium ${renewalUrgent ? "text-[#55656A]" : "text-white/85"}`}>{planNote[vendor.plan] || ""}</div>
+            </div>
+          </div>
+          {effectiveExpiryLabel && (
+            <div className={`rounded-2xl px-3.5 py-2 text-xs ${renewalUrgent ? "bg-white border border-amber-200 text-[#202827]" : "bg-white/10 text-white"}`}>
+              <div>Expires on: <b>{effectiveExpiryLabel}</b></div>
+              <div>Renewal amount: <b>₹{effectiveTotalInr.toFixed(2)}</b> <span className="opacity-80">(₹{effectiveBaseInr.toFixed(0)} + {effectiveGstPercent}% GST)</span></div>
+            </div>
+          )}
+        </div>
+        {(renewalUrgent || Boolean(activeRenewalLink)) && (
+          <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 text-xs ${renewalUrgent ? "bg-white border border-amber-200 text-[#202827]" : "bg-white/10 text-white"}`}>
+            <div className="space-y-0.5">
+              <div className="font-black text-sm">Upcoming Subscription Renewal</div>
+              <p className="opacity-90">
+                Your Sheplates {effectivePlanName} subscription {effectiveRemainingDays !== null && effectiveRemainingDays <= 0 ? "requires immediate renewal" : `is due to expire on ${effectiveExpiryLabel || "soon"}`}. Kindly renew before expiry for uninterrupted access.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeRenewalLink?.payment_link_url && !activeRenewalLink.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(activeRenewalLink.payment_link_url) ? (
+                <a
+                  href={activeRenewalLink.payment_link_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#155F65] px-4 text-xs font-black text-white hover:bg-[#0F4A4F]"
+                >
+                  <CreditCard className="size-4" />
+                  Renew Subscription
+                </a>
+              ) : (
+                <Button type="button" size="sm" disabled={renewBusy} onClick={() => void handleRenewSubscription()} className="h-10 rounded-xl bg-[#155F65] px-4 font-black text-white hover:bg-[#0F4A4F]">
+                  <CreditCard className="size-4 mr-1.5" />
+                  {renewBusy ? "Preparing link…" : "Renew Subscription"}
+                </Button>
+              )}
+              {activeRenewalLink?.payment_link_id && (
+                <Button type="button" size="sm" variant="outline" disabled={checkingRenewPay} onClick={() => void handleCheckRenewalStatus()} className="h-10 rounded-xl bg-white text-[#155F65] border-[#155F65]">
+                  <RefreshCcw className={`size-3.5 mr-1.5 ${checkingRenewPay ? "animate-spin" : ""}`} />
+                  {checkingRenewPay ? "Checking…" : "Check Payment Status"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
       <section className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Low stock</h3>{lowStock.length ? <div className="mt-3 space-y-2">{lowStock.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 text-sm"><span className="min-w-0 truncate">{item.name}</span><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${item.stock <= 2 ? "bg-[#fdecef] text-[#b42332]" : "bg-[#fdecef] text-[#795900]"}`}>{item.stock} left</span></div>)}</div> : <p className="mt-3 text-sm text-[#55656A]">Every active product has healthy stock.</p>}</section>
       </div>
     {vendor.verification !== "Verified" && <div className="rounded-3xl bg-[#FFF4CF] p-4 text-sm text-[#795900]"><AlertTriangle className="mr-2 inline size-4" />Marketplace remains locked until Operations verifies your application and activates your account.</div>}
@@ -6972,6 +7592,9 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
   const [findingOutletLocation, setFindingOutletLocation] = useState(false);
   const [locatingOutlet, setLocatingOutlet] = useState(false);
   const [pendingOutletFiles, setPendingOutletFiles] = useState<Record<string, File | null>>({});
+  const [outletFileValidations, setOutletFileValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const [addOutletCertValidation, setAddOutletCertValidation] = useState<DocumentValidationEntry | null>(null);
+  const [addOutletGstValidation, setAddOutletGstValidation] = useState<DocumentValidationEntry | null>(null);
   const [uploadingOutletFileId, setUploadingOutletFileId] = useState("");
   const [certificateOutlet, setCertificateOutlet] = useState<VendorOutlet | null>(null);
   const [certificateNumber, setCertificateNumber] = useState("");
@@ -7070,6 +7693,9 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
     if (!file) return toast.error("Choose a PDF certificate file first.");
     const problem = pdfProblem(file, "Outlet certificate");
     if (problem) return toast.error(problem);
+    const val = outletFileValidations[outlet.id];
+    if (val?.status === "validating") return toast.info("Please wait for AI document validation to complete.");
+    if (val?.status === "invalid_document") return toast.error(val.result?.reason || "Replace the invalid certificate before saving.");
     setUploadingOutletFileId(outlet.id);
     try {
       let savedName = file.name;
@@ -7103,6 +7729,8 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
     if (outletDraft.certificateFile) {
       const fileProblem = pdfProblem(outletDraft.certificateFile, "Outlet certificate");
       if (fileProblem) return toast.error(fileProblem);
+      if (addOutletCertValidation?.status === "validating") return toast.info("Please wait for AI validation of the FSSAI certificate.");
+      if (addOutletCertValidation?.status === "invalid_document") return toast.error(addOutletCertValidation.result?.reason || "Replace the invalid FSSAI certificate.");
     }
     if (outletDraft.gstRegistered) {
       const gst = outletDraft.gstNumber.trim().toUpperCase();
@@ -7111,6 +7739,8 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
       if (!outletDraft.gstFile) return toast.error("Attach the GST certificate PDF for this outlet.");
       const gstProblem = pdfProblem(outletDraft.gstFile, "GST certificate");
       if (gstProblem) return toast.error(gstProblem);
+      if (addOutletGstValidation?.status === "validating") return toast.info("Please wait for AI validation of the GST certificate.");
+      if (addOutletGstValidation?.status === "invalid_document") return toast.error(addOutletGstValidation.result?.reason || "Replace the invalid GST certificate.");
     }
     setSavingOutlet(true);
     try {
@@ -7206,10 +7836,10 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
       </div>
     )}
     <div className="surface-card overflow-hidden rounded-4xl"><div className="relative h-40 bg-linear-to-r from-[#155F65] to-[#155F65] sm:h-52">{vendor.bannerUrl && <img src={vendor.bannerUrl} alt="Store banner" className="h-full w-full object-cover" />}<div className="absolute inset-0 bg-linear-to-t from-black/25 via-transparent to-transparent" /><label className="absolute right-3 top-3 flex cursor-pointer items-center gap-2 rounded-full border border-white/60 bg-white/92 px-3 py-2 text-[11px] font-black text-[#202827] shadow-lg backdrop-blur"><input type="file" accept="image/*" className="hidden" onChange={(e) => asset("bannerUrl", e.target.files?.[0])} /><ImageUp className="size-4" /><span className="hidden sm:inline">Update cover</span></label></div><div className="relative p-5 pt-12 sm:p-6 sm:pt-14"><div className="absolute -top-10 left-5 size-20 sm:-top-12 sm:left-6 sm:size-24"><div className="grid h-full w-full place-items-center overflow-hidden rounded-3xl border-4 border-white bg-[#EAF4F2] text-3xl font-black text-[#155F65] shadow-xl">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="Store logo" className="h-full w-full object-cover" /> : vendor.businessName[0]}</div><button type="button" onClick={() => { const el = document.getElementById("vendor-store-qr"); if (el) el.scrollIntoView({ behavior: "smooth" }); else toast.info("Store QR Code is available below"); }} className="absolute -top-2 -right-2 grid size-8 place-items-center rounded-full border-2 border-white bg-white text-[#155F65] shadow-lg hover:bg-stone-50" title="View Store QR Code"><QrCode className="size-4" /></button><label className="absolute -bottom-2 -right-2 grid size-9 cursor-pointer place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow-lg" title="Update logo"><input type="file" accept="image/*" className="hidden" onChange={(e) => asset("logoUrl", e.target.files?.[0])} /><Pencil className="size-3.5" /></label></div><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-black">{vendor.businessName}</h2><p className="mt-0.5 text-xs font-bold text-[#155F65]">{vendor.ownerRole || "Proprietor"}: <span className="font-semibold text-stone-800">{vendor.ownerName}</span>{vendor.phone ? ` · 📞 ${vendor.phone}` : ""}</p><p className="mt-1 text-sm text-stone-500">{vendor.category} · {state.products.filter((x) => x.vendorId === vendor.id && x.active).length} published products · {vendor.radiusKm} km radius</p></div></div>{vendor.bio && <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-stone-600 bg-stone-50 p-2.5 rounded-xl border border-stone-200/60">“{vendor.bio}”</p>}</div></div>
-    <div className="grid gap-4 lg:grid-cols-2">{outlets.map((outlet) => { const pendingFile = pendingOutletFiles[outlet.id] || null; const isUploading = uploadingOutletFileId === outlet.id; return <div key={outlet.id} className="surface-card rounded-[26px] p-5"><div className="flex items-start gap-3"><div className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Building2 /></div><div className="min-w-0 flex-1"><b>{outlet.name}</b><p className="mt-1 text-sm text-stone-500">{outlet.address}</p></div><Status>{outlet.active === false ? "Pending approval" : outlet.openToday ? "Open" : "Closed"}</Status></div><div className="mt-3 text-xs text-stone-500">Service radius: {outlet.radiusKm} km · {Number.isFinite(outlet.latitude) ? "Pinned" : "Needs map pin"}</div><div className="mt-4 rounded-2xl bg-[#EEF2F2] p-3 text-sm"><div className="flex items-center justify-between gap-3"><div><b>Outlet certification</b><div className="mt-1 text-xs text-stone-500">{outlet.certificateNumber || "Not added"}{outlet.certificateExpiry ? ` · expires ${outlet.certificateExpiry}` : ""}</div></div><Button size="sm" variant="outline" onClick={() => editCertification(outlet)}><Pencil />Edit</Button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><label className="inline-flex cursor-pointer items-center text-xs font-black text-[#155F65] hover:underline"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setPendingOutletFiles((current) => ({ ...current, [outlet.id]: next })); }} /><Upload className="mr-1 size-3.5" />{pendingFile ? pendingFile.name : (outlet.certificateName || "Choose certificate PDF")}</label><Button type="button" size="sm" variant="outline" disabled={!pendingFile || isUploading} onClick={() => void saveOutletCertificateFile(outlet)} className="h-8 rounded-xl bg-white text-xs font-bold"><Check className="size-3.5" />{isUploading ? "Saving…" : "Save file"}</Button></div></div></div>; })}</div>
+    <div className="grid gap-4 lg:grid-cols-2">{outlets.map((outlet) => { const pendingFile = pendingOutletFiles[outlet.id] || null; const isUploading = uploadingOutletFileId === outlet.id; return <div key={outlet.id} className="surface-card rounded-[26px] p-5"><div className="flex items-start gap-3"><div className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Building2 /></div><div className="min-w-0 flex-1"><b>{outlet.name}</b><p className="mt-1 text-sm text-stone-500">{outlet.address}</p></div><Status>{outlet.active === false ? "Pending approval" : outlet.openToday ? "Open" : "Closed"}</Status></div><div className="mt-3 text-xs text-stone-500">Service radius: {outlet.radiusKm} km · {Number.isFinite(outlet.latitude) ? "Pinned" : "Needs map pin"}</div><div className="mt-4 rounded-2xl bg-[#EEF2F2] p-3 text-sm"><div className="flex items-center justify-between gap-3"><div><b>Outlet certification</b><div className="mt-1 text-xs text-stone-500">{outlet.certificateNumber || "Not added"}{outlet.certificateExpiry ? ` · expires ${outlet.certificateExpiry}` : ""}</div></div><Button size="sm" variant="outline" onClick={() => editCertification(outlet)}><Pencil />Edit</Button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><label className="inline-flex cursor-pointer items-center text-xs font-black text-[#155F65] hover:underline"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; e.target.value = ""; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); return; } setPendingOutletFiles((current) => ({ ...current, [outlet.id]: null })); setOutletFileValidations((cur) => ({ ...cur, [outlet.id]: { status: "validating" } })); void requestDocumentValidation({ file: next, expectedType: "food_certificate" }).then((res) => { if (res.status === "invalid_document") { const reason = /re-?upload|upload again/i.test(res.reason) ? res.reason : `${res.reason} Please re-upload a valid Outlet certificate.`; setOutletFileValidations((cur) => ({ ...cur, [outlet.id]: { status: "invalid_document", result: { ...res, reason } } })); setPendingOutletFiles((current) => ({ ...current, [outlet.id]: null })); toast.error(reason); return; } setOutletFileValidations((cur) => ({ ...cur, [outlet.id]: { status: res.status, result: res } })); setPendingOutletFiles((current) => ({ ...current, [outlet.id]: next })); }); }} /><Upload className="mr-1 size-3.5" />{outletFileValidations[outlet.id]?.status === "validating" ? "Validating PDF…" : pendingFile ? pendingFile.name : (outlet.certificateName || "Choose certificate PDF")}</label><Button type="button" size="sm" variant="outline" disabled={!pendingFile || isUploading || outletFileValidations[outlet.id]?.status === "validating" || outletFileValidations[outlet.id]?.status === "invalid_document"} onClick={() => void saveOutletCertificateFile(outlet)} className="h-8 rounded-xl bg-white text-xs font-bold"><Check className="size-3.5" />{isUploading ? "Saving…" : "Save file"}</Button></div><DocumentValidationBadge entry={outletFileValidations[outlet.id]} compact /></div></div>; })}</div>
     <div id="vendor-store-qr"><VendorQrCode vendorId={vendor.id} vendorName={vendor.businessName} vendor={vendor} onOpenStore={onOpenVendorProfile} /></div>
     {editProfileOpen && <EditVendorProfileDialog open onClose={() => setEditProfileOpen(false)} vendor={vendor} setState={setState} session={session} />}
-    <Dialog open={addOutletOpen} onOpenChange={setAddOutletOpen}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-5xl"><DialogHeader><DialogTitle className="text-xl font-black">Add POS / outlet</DialogTitle><DialogDescription>Save the outlet details and certification. Operations will review it before the outlet opens to customers.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-4"><Field label="Outlet name"><input className={inputClass} value={outletDraft.name} onChange={(event) => setOutletDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Downtown store" /></Field><Field label="Full outlet address"><Textarea className="min-h-24 rounded-xl" value={outletDraft.address} onChange={(event) => setOutletDraft((current) => ({ ...current, address: event.target.value, latitude: undefined, longitude: undefined }))} placeholder="Street, area, city and PIN" /></Field><LocationSuggestions query={outletDraft.address} onSelect={(place) => setOutletDraft((current) => ({ ...current, address: place.address, latitude: place.latitude, longitude: place.longitude }))} /><div className="flex flex-wrap gap-2"><Button type="button" onClick={() => void findOutletLocation()} disabled={findingOutletLocation} variant="outline" className="rounded-xl"><Search className={findingOutletLocation ? "animate-pulse" : ""} />{findingOutletLocation ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={saveOutletAddressDraft} variant="outline" className="rounded-xl"><Check />Save address</Button></div><Field label={`Service radius · ${outletDraft.radiusKm} km`} hint="Choose a radius between 0.5 and 100 km."><input className={inputClass} type="number" min="0.5" max="100" step="0.5" value={outletDraft.radiusKm} onChange={(event) => setOutletDraft((current) => ({ ...current, radiusKm: Number(event.target.value) }))} /></Field><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={outletDraft.certificateNumber} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateNumber: event.target.value.replace(/\D/g, "").slice(0, 14) }))} placeholder="14-digit FSSAI number" /></Field><Field label="Certification expiry date"><input className={`${inputClass} ${outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={outletDraft.certificateExpiry} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateExpiry: event.target.value }))} />{outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><Field label="Certification file (PDF)"><label className="flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setOutletDraft((current) => ({ ...current, certificateFile: next })); }} /><Upload className="mr-2 size-4" />{outletDraft.certificateFile ? outletDraft.certificateFile.name : "Choose certificate PDF"}</label></Field><div className="space-y-2.5 border-t border-stone-200 pt-3"><div className="flex items-center justify-between gap-2"><span className="text-xs font-black uppercase tracking-[.12em] text-stone-600">Are you GST-registered?</span><div className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-1" role="group" aria-label="Are you GST-registered?"><button type="button" aria-pressed={outletDraft.gstRegistered} onClick={() => setOutletDraft((current) => ({ ...current, gstRegistered: true }))} className={`rounded-lg px-3 py-1 text-xs font-bold transition ${outletDraft.gstRegistered ? "bg-[#155F65] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}>Yes</button><button type="button" aria-pressed={!outletDraft.gstRegistered} onClick={() => setOutletDraft((current) => ({ ...current, gstRegistered: false, gstNumber: "", gstFile: null }))} className={`rounded-lg px-3 py-1 text-xs font-bold transition ${!outletDraft.gstRegistered ? "bg-[#155F65] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}>No</button></div></div>{outletDraft.gstRegistered && (<div className="space-y-3"><Field label="GST certificate number (GSTIN)"><input className={`${inputClass} ${outletDraft.gstNumber.trim() && !GSTIN_PATTERN.test(outletDraft.gstNumber.trim().toUpperCase()) ? "border-[#b42332]" : ""}`} maxLength={15} value={outletDraft.gstNumber} onChange={(event) => setOutletDraft((current) => ({ ...current, gstNumber: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 15) }))} placeholder="15-character GSTIN (e.g. 29ABCDE1234F1Z5)" />{outletDraft.gstNumber.trim() && !GSTIN_PATTERN.test(outletDraft.gstNumber.trim().toUpperCase()) && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">GSTIN must be 15 characters like 29ABCDE1234F1Z5.</p>}</Field><Field label="GST certificate (PDF)"><label className="flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "GST certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setOutletDraft((current) => ({ ...current, gstFile: next })); }} /><Upload className="mr-2 size-4" />{outletDraft.gstFile ? outletDraft.gstFile.name : "Choose GST certificate PDF"}</label></Field></div>)}</div><div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setAddOutletOpen(false)}>Cancel</Button><Button type="button" disabled={savingOutlet} onClick={() => void addOutlet()} className="rounded-xl bg-[#155F65]">{savingOutlet ? "Saving…" : "Submit for approval"}</Button></div></div><div className="min-w-0"><MapPreview lat={outletDraft.latitude} lng={outletDraft.longitude} radius={outletDraft.radiusKm} label="POS outlet pin" onPinChange={async (point) => { const next = { latitude: Number(point.lat.toFixed(6)), longitude: Number(point.lng.toFixed(6)) }; setOutletDraft((current) => ({ ...current, ...next })); try { const place = await findLocation({ lat: next.latitude, lng: next.longitude }); if (place.address) setOutletDraft((current) => ({ ...current, address: place.address, ...next })); } catch (error) { console.error("Could not resolve POS map pin:", error); } }} /></div></div></DialogContent></Dialog>
+    <Dialog open={addOutletOpen} onOpenChange={setAddOutletOpen}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-5xl"><DialogHeader><DialogTitle className="text-xl font-black">Add POS / outlet</DialogTitle><DialogDescription>Save the outlet details and certification. Operations will review it before the outlet opens to customers.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-4"><Field label="Outlet name"><input className={inputClass} value={outletDraft.name} onChange={(event) => setOutletDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Downtown store" /></Field><Field label="Full outlet address"><Textarea className="min-h-24 rounded-xl" value={outletDraft.address} onChange={(event) => setOutletDraft((current) => ({ ...current, address: event.target.value, latitude: undefined, longitude: undefined }))} placeholder="Street, area, city and PIN" /></Field><LocationSuggestions query={outletDraft.address} onSelect={(place) => setOutletDraft((current) => ({ ...current, address: place.address, latitude: place.latitude, longitude: place.longitude }))} /><div className="flex flex-wrap gap-2"><Button type="button" onClick={() => void findOutletLocation()} disabled={findingOutletLocation} variant="outline" className="rounded-xl"><Search className={findingOutletLocation ? "animate-pulse" : ""} />{findingOutletLocation ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={saveOutletAddressDraft} variant="outline" className="rounded-xl"><Check />Save address</Button></div><Field label={`Service radius · ${outletDraft.radiusKm} km`} hint="Choose a radius between 0.5 and 100 km."><input className={inputClass} type="number" min="0.5" max="100" step="0.5" value={outletDraft.radiusKm} onChange={(event) => setOutletDraft((current) => ({ ...current, radiusKm: Number(event.target.value) }))} /></Field><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={outletDraft.certificateNumber} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateNumber: event.target.value.replace(/\D/g, "").slice(0, 14) }))} placeholder="14-digit FSSAI number" /></Field><Field label="Certification expiry date"><input className={`${inputClass} ${outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={outletDraft.certificateExpiry} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateExpiry: event.target.value }))} />{outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><Field label="Certification file (PDF)"><label className="flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; e.target.value = ""; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); return; } setOutletDraft((current) => ({ ...current, certificateFile: null })); setAddOutletCertValidation({ status: "validating" }); void requestDocumentValidation({ file: next, expectedType: "food_certificate" }).then((res) => { if (res.status === "invalid_document") { const reason = /re-?upload|upload again/i.test(res.reason) ? res.reason : `${res.reason} Please re-upload a valid FSSAI certificate.`; setAddOutletCertValidation({ status: "invalid_document", result: { ...res, reason } }); setOutletDraft((current) => ({ ...current, certificateFile: null })); toast.error(reason); return; } setAddOutletCertValidation({ status: res.status, result: res }); setOutletDraft((current) => ({ ...current, certificateFile: next })); }); }} /><Upload className="mr-2 size-4" />{addOutletCertValidation?.status === "validating" ? "Validating PDF…" : outletDraft.certificateFile ? outletDraft.certificateFile.name : "Choose certificate PDF"}</label><DocumentValidationBadge entry={addOutletCertValidation} compact /></Field><div className="space-y-2.5 border-t border-stone-200 pt-3"><div className="flex items-center justify-between gap-2"><span className="text-xs font-black uppercase tracking-[.12em] text-stone-600">Are you GST-registered?</span><div className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-1" role="group" aria-label="Are you GST-registered?"><button type="button" aria-pressed={outletDraft.gstRegistered} onClick={() => setOutletDraft((current) => ({ ...current, gstRegistered: true }))} className={`rounded-lg px-3 py-1 text-xs font-bold transition ${outletDraft.gstRegistered ? "bg-[#155F65] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}>Yes</button><button type="button" aria-pressed={!outletDraft.gstRegistered} onClick={() => { setOutletDraft((current) => ({ ...current, gstRegistered: false, gstNumber: "", gstFile: null })); setAddOutletGstValidation(null); }} className={`rounded-lg px-3 py-1 text-xs font-bold transition ${!outletDraft.gstRegistered ? "bg-[#155F65] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}>No</button></div></div>{outletDraft.gstRegistered && (<div className="space-y-3"><Field label="GST certificate number (GSTIN)"><input className={`${inputClass} ${outletDraft.gstNumber.trim() && !GSTIN_PATTERN.test(outletDraft.gstNumber.trim().toUpperCase()) ? "border-[#b42332]" : ""}`} maxLength={15} value={outletDraft.gstNumber} onChange={(event) => setOutletDraft((current) => ({ ...current, gstNumber: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 15) }))} placeholder="15-character GSTIN (e.g. 29ABCDE1234F1Z5)" />{outletDraft.gstNumber.trim() && !GSTIN_PATTERN.test(outletDraft.gstNumber.trim().toUpperCase()) && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">GSTIN must be 15 characters like 29ABCDE1234F1Z5.</p>}</Field><Field label="GST certificate (PDF)"><label className="flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; e.target.value = ""; if (!next) return; const problem = pdfProblem(next, "GST certificate"); if (problem) { toast.error(problem); return; } setOutletDraft((current) => ({ ...current, gstFile: null })); setAddOutletGstValidation({ status: "validating" }); void requestDocumentValidation({ file: next, expectedType: "gst_certificate" }).then((res) => { if (res.status === "invalid_document") { const reason = /re-?upload|upload again/i.test(res.reason) ? res.reason : `${res.reason} Please re-upload a valid GST certificate.`; setAddOutletGstValidation({ status: "invalid_document", result: { ...res, reason } }); setOutletDraft((current) => ({ ...current, gstFile: null })); toast.error(reason); return; } setAddOutletGstValidation({ status: res.status, result: res }); setOutletDraft((current) => ({ ...current, gstFile: next })); }); }} /><Upload className="mr-2 size-4" />{addOutletGstValidation?.status === "validating" ? "Validating PDF…" : outletDraft.gstFile ? outletDraft.gstFile.name : "Choose GST certificate PDF"}</label><DocumentValidationBadge entry={addOutletGstValidation} compact /></Field></div>)}</div><div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setAddOutletOpen(false)}>Cancel</Button><Button type="button" disabled={savingOutlet} onClick={() => void addOutlet()} className="rounded-xl bg-[#155F65]">{savingOutlet ? "Saving…" : "Submit for approval"}</Button></div></div><div className="min-w-0"><MapPreview lat={outletDraft.latitude} lng={outletDraft.longitude} radius={outletDraft.radiusKm} label="POS outlet pin" onPinChange={async (point) => { const next = { latitude: Number(point.lat.toFixed(6)), longitude: Number(point.lng.toFixed(6)) }; setOutletDraft((current) => ({ ...current, ...next })); try { const place = await findLocation({ lat: next.latitude, lng: next.longitude }); if (place.address) setOutletDraft((current) => ({ ...current, address: place.address, ...next })); } catch (error) { console.error("Could not resolve POS map pin:", error); } }} /></div></div></DialogContent></Dialog>
     <Dialog open={Boolean(certificateOutlet)} onOpenChange={(open) => !open && !savingCertificate && setCertificateOutlet(null)}><DialogContent className="rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Edit outlet certification</DialogTitle><DialogDescription>Use a valid 14-digit FSSAI number and a future expiry date.</DialogDescription></DialogHeader><div className="space-y-4"><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={certificateNumber} onChange={(event) => setCertificateNumber(event.target.value.replace(/\D/g, "").slice(0, 14))} /></Field><Field label="Expiry date"><input className={`${inputClass} ${certificateExpiry && certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={certificateExpiry} onChange={(event) => setCertificateExpiry(event.target.value)} />{certificateExpiry && certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><DialogFooter><Button type="button" variant="outline" disabled={savingCertificate} onClick={() => setCertificateOutlet(null)}>Cancel</Button><Button type="button" disabled={savingCertificate} onClick={() => void saveCertification()} className="rounded-xl bg-[#155F65]">{savingCertificate ? "Saving…" : "Save certification"}</Button></DialogFooter></div></DialogContent></Dialog>
   </div>;
 }
@@ -8931,20 +9561,28 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
     if (isLive) {
       try {
         let liveRzpOrder: Awaited<ReturnType<typeof createLiveRazorpayOrder>> | null = null;
-        const loaded = await loadRazorpayScript();
-        if (loaded && (window as unknown as { Razorpay?: unknown }).Razorpay) {
-          liveRzpOrder = await createLiveRazorpayOrder(order.id);
+        try {
+          const loaded = await loadRazorpayScript();
+          if (loaded && (window as unknown as { Razorpay?: unknown }).Razorpay) {
+            liveRzpOrder = await createLiveRazorpayOrder(order.id);
+          }
+        } catch (prepError) {
+          const msg = errorMessage(prepError, "").toLowerCase();
+          if (!msg.includes("not configured")) {
+            throw prepError;
+          }
+          liveRzpOrder = null;
         }
         const rzpOrder = liveRzpOrder;
 
         if (!rzpOrder || !rzpOrder.keyId) {
           const saved = await markLiveOrderPaid({ orderId: order.id, method: method, reference: `SIM-${Date.now()}` });
           const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
-      setState((s) => {
+          setState((s) => {
             const base = saved.snapshot
               ? mergeLiveCommerce(s, saved.snapshot as LiveCommerceStateSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" })
               : { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
-  return {
+            return {
               ...base,
               transactions: [transaction, ...base.transactions],
               notifications: [
@@ -8955,13 +9593,16 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
                 audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer confirmed payment", `${order.id} · ${money(order.total)} via ${method}`),
                 ...base.audit,
               ],
-};
-      });
+            };
+          });
+          if (order.foodDropId) {
+            void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
+          }
           toast.success("Payment confirmed! Your order has been sent to the vendor.");
-    close();
+          close();
           onPaid?.();
-        return;
-}
+          return;
+        }
 
         const RazorpayConstructor = (window as unknown as { Razorpay: new (options: Record<string, unknown>) => { open: () => void; on: (event: string, handler: (resp: unknown) => void) => void } }).Razorpay;
 
@@ -9011,6 +9652,9 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
       });
 
               toast.success("Payment confirmed! Your delivery schedule is active.");
+              if (order.foodDropId) {
+                void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
+              }
               setPlaced(true);
         } catch (err) {
               toast.error(errorMessage(err, "Payment verification failed."));
@@ -9042,18 +9686,53 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
 
     // Demo Mode Simulated Payment
     await new Promise((resolve) => setTimeout(resolve, 350));
-      try {
-          const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
+    try {
+      if (order.foodDropId) {
+        const drop = state.foodDrops.find((d) => d.id === order.foodDropId);
+        if (!drop) {
+          toast.error("This Food Drop is no longer available.");
+          return;
+        }
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders.filter((x) => x.id !== order.id),
+          customerEmail: order.customerEmail,
+        });
+        const check = customerFoodDropLimitCheck({
+          drop,
+          priorPurchasedQty: priorPurchased,
+          inCartQty: 0,
+          requestedQty: order.quantity,
+        });
+        if (!check.allowed) {
+          toast.error(check.error || "Unable to complete Food Drop purchase.");
+          return;
+        }
+      }
+      const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
       setState((s) => {
-        const base = { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
+        const targetOrder = s.orders.find((x) => x.id === order.id);
+        const alreadyPaid = targetOrder?.payment === "Paid";
+        const updatedDrops = !alreadyPaid && order.foodDropId
+          ? s.foodDrops.map((d) => d.id === order.foodDropId ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - order.quantity) } : d)
+          : s.foodDrops;
+        const nextDropPurchased = !alreadyPaid && order.foodDropId
+          ? { ...(s.foodDropPurchased || {}), [order.foodDropId]: ((s.foodDropPurchased || {})[order.foodDropId] || 0) + order.quantity }
+          : s.foodDropPurchased;
+        const base = {
+          ...s,
+          foodDrops: updatedDrops,
+          foodDropPurchased: nextDropPurchased,
+          orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x),
+        };
         const vendorOwner = state.vendors.find((v) => v.id === order.vendorId)?.ownerEmail;
         const vendorNotices = vendorOwner ? [notice(vendorOwner, "vendor", "New paid order", `${order.description} is paid and confirmed for ${order.date}.`)] : [];
-  return {
-              ...base,
-              transactions: [transaction, ...base.transactions],
+        return {
+          ...base,
+          transactions: [transaction, ...base.transactions],
           notifications: [notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} collected. Your scheduled deliveries are now confirmed.`), ...vendorNotices, ...base.notifications],
           audit: [audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer paid for schedule", `${order.id} · ${money(order.total)} via ${method}`), ...base.audit],
-};
+        };
       });
       toast.success("Payment confirmed. Your delivery schedule is active.");
               setPlaced(true);
@@ -10705,7 +11384,8 @@ function DeliverySlotsSection({
 function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
   const [radius, setRadius] = useState(vendor.radiusKm), [address, setAddress] = useState(vendor.address), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({ lat: vendor.latitude, lng: vendor.longitude }), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
   const vendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
-  async function update(patch: Partial<Vendor>, message: string) { if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
+  const isFoodBrandStore = isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType);
+  async function update(patch: Partial<Vendor>, message: string) { if (isFoodBrandStore && patch.pickup === true) return toast.error("Self pickup is disabled for Food Brand vendors."); if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: isFoodBrandStore ? false : patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch, ...(isFoodBrandStore ? { pickup: false } : {}) } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
   function detectStore() {
     if (!navigator.geolocation) return toast.error("Location detection is not supported in this browser.");
     if (!window.isSecureContext) return toast.error("Location requires HTTPS or localhost. Open the app on a secure page and try again.");
@@ -10757,7 +11437,7 @@ function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; sta
           <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
       <div className="grid grid-cols-2 gap-3">
           <ToggleCard icon={Truck} title="Delivery" body="Your own team" checked={vendor.delivery} setChecked={(v) => update({ delivery: v }, "Delivery mode updated")} />
-          <ToggleCard icon={ShoppingBag} title="Pickup" body="At your store" checked={vendor.pickup} setChecked={(v) => update({ pickup: v }, "Pickup mode updated")} />
+          <ToggleCard icon={ShoppingBag} title="Pickup" body={isFoodBrandStore ? "Disabled for Food Brands" : "At your store"} checked={isFoodBrandStore ? false : vendor.pickup} disabled={isFoodBrandStore} setChecked={(v) => update({ pickup: v }, "Pickup mode updated")} />
       </div>
         <DeliverySlotsSection vendor={vendor} state={state} setState={setState} session={session} />
       </div>
@@ -11173,6 +11853,10 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
 };
 
   function handlePlanSelection(newPlan: Vendor["plan"]) {
+    if ((isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)) && newPlan !== "Crown") {
+      toast.error("Food Brand vendors must remain on the Crown plan.");
+      return;
+    }
     if (vendor.plan === newPlan) return;
     if (planRank[newPlan] < planRank[vendor.plan]) {
       setDowngradeTarget(newPlan);
@@ -11315,6 +11999,8 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
   } | null>(null);
   const [payBusy, setPayBusy] = useState(false);
   const [resubmitDocBusy, setResubmitDocBusy] = useState<string>("");
+  const [resubmitValidations, setResubmitValidations] = useState<Record<string, DocumentValidationEntry>>({});
+  const [editCertValidation, setEditCertValidation] = useState<DocumentValidationEntry | null>(null);
 
   const [syncingPay, setSyncingPay] = useState(false);
 
@@ -11420,12 +12106,24 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     }
   }
 
-  async function handleResubmitRejectedDoc(docId: string, file: File | null) {
+  async function handleResubmitRejectedDoc(doc: { id: string; document_type: string; metadata?: Record<string, unknown> }, file: File | null) {
     if (!file || !session.userId) return;
-    setResubmitDocBusy(docId);
+    const problem = await validatePdfDocument(file, documentTitle(doc.document_type));
+    if (problem) {
+      setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: "invalid_document" } }));
+      return toast.error(problem);
+    }
+    setResubmitDocBusy(doc.id);
+    setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: "validating" } }));
     try {
-      await resubmitLiveVendorDocument({ vendorId: vendor.id, documentId: docId, userId: session.userId, file });
-      toast.success("Corrected document resubmitted to Operations.");
+      const subType = String(doc.metadata?.idType || doc.metadata?.proofType || doc.metadata?.regType || "") || null;
+      const aiRes = await requestDocumentValidation({ file, expectedType: doc.document_type, expectedSubType: subType });
+      setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: aiRes.status, result: aiRes } }));
+      if (aiRes.status === "invalid_document") {
+        return toast.error(aiRes.reason);
+      }
+      await resubmitLiveVendorDocument({ vendorId: vendor.id, documentId: doc.id, userId: session.userId, file });
+      toast.success(aiRes.status === "manual_verification_required" ? "Document uploaded and flagged for Manual Verification Required by Operations." : "Corrected document validated and resubmitted to Operations.");
       await loadFlowState();
     } catch (e) {
       toast.error(errorMessage(e, "Document resubmission failed"));
@@ -11462,6 +12160,13 @@ setCertError(certProblem); return toast.error(certProblem);
           setFileError(fileProblem);
           return toast.error(fileProblem);
 }
+        if (editCertValidation?.status === "validating") {
+          return toast.info("Please wait for AI validation of the FSSAI certificate.");
+        }
+        if (editCertValidation?.status === "invalid_document") {
+          setFileError(editCertValidation.result?.reason || "Replace the invalid FSSAI certificate before saving.");
+          return toast.error(editCertValidation.result?.reason || "Replace the invalid FSSAI certificate before saving.");
+        }
 }
       setFileError("");
       try {
@@ -11612,16 +12317,19 @@ setCertError(certProblem); return toast.error(certProblem);
                 <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 space-y-2.5">
                   <b className="text-sm text-rose-900">Action Required: Replace Rejected Document(s)</b>
                   {rejectedDocs.map((d) => (
-                    <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 text-xs border border-rose-200">
-                      <div>
-                        <b className="text-stone-900">{documentTitle(d.document_type)}</b>
-                        {d.review_remark && <p className="text-rose-700 font-semibold mt-0.5">Operations remark: {d.review_remark}</p>}
+                    <div key={d.id} className="space-y-2 rounded-xl bg-white p-3 text-xs border border-rose-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <b className="text-stone-900">{documentTitle(d.document_type)}</b>
+                          {d.review_remark && <p className="text-rose-700 font-semibold mt-0.5">Operations remark: {d.review_remark}</p>}
+                        </div>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#155F65] px-3 py-1.5 font-bold text-white">
+                          <input type="file" accept=".pdf,application/pdf" className="hidden" disabled={resubmitDocBusy === d.id} onChange={(e) => { void handleResubmitRejectedDoc(d, e.target.files?.[0] || null); e.target.value = ""; }} />
+                          <Upload className="size-3.5" />
+                          {resubmitDocBusy === d.id ? "Validating & uploading…" : "Upload Corrected PDF"}
+                        </label>
                       </div>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#155F65] px-3 py-1.5 font-bold text-white">
-                        <input type="file" accept=".pdf,application/pdf" className="hidden" disabled={resubmitDocBusy === d.id} onChange={(e) => { void handleResubmitRejectedDoc(d.id, e.target.files?.[0] || null); e.target.value = ""; }} />
-                        <Upload className="size-3.5" />
-                        {resubmitDocBusy === d.id ? "Uploading…" : "Upload Corrected PDF"}
-                      </label>
+                      <DocumentValidationBadge entry={resubmitValidations[d.id]} />
                     </div>
                   ))}
                 </div>
@@ -11632,7 +12340,7 @@ setCertError(certProblem); return toast.error(certProblem);
       })()}
       <AgreementPanel vendor={{ id: vendor.id, businessName: vendor.businessName, ownerName: vendor.ownerName, ownerRole: vendor.ownerRole, termsAccepted: vendor.termsAccepted }} live={isLiveSupabaseMode()} onStatusChange={setAgreementStatus} onSigned={() => { setAgreementStatus((prev) => ({ signed: true, state: "signed_online", version: prev?.version || "1.1" })); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, termsAccepted: true, agreementSigned: true, termsVersion: "1.1", termsAcceptedAt: new Date().toISOString() } : x), audit: [audit(session, "Signed the Partnership Agreement online", vendor.businessName), ...s.audit] })); void loadFlowState(); }} />
       <div className="surface-card rounded-[28px] p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex items-start gap-4"><div className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><FileCheck2 /></div><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-black text-lg">{vendor.businessName}</h3><span className="rounded-full bg-[#EAF4F2] border border-[#C5E3E4] px-2.5 py-0.5 text-xs font-bold text-[#155F65]">{vendor.ownerName || "Representative"} ({vendor.ownerRole || "Proprietor"})</span><span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-600">{vendor.category}</span></div><p className="text-sm text-stone-500 mt-1">{vendor.address} · {vendor.radiusKm} km radius</p>{vendor.phone && <p className="text-xs text-stone-600 mt-0.5">📞 {vendor.phone}</p>}{vendor.bio && <p className="text-xs text-stone-500 italic mt-1 max-w-xl">&ldquo;{vendor.bio}&rdquo;</p>}</div></div><div className="flex flex-wrap items-center gap-2"><Status>{vendor.verification}</Status><Status className="border-stone-200 bg-stone-50 text-stone-700 font-bold">{vendor.plan} plan</Status></div></div>
-        {editing ? <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Certification / licence number"><input value={certificate} maxLength={14} inputMode="numeric" placeholder="14-digit FSSAI licence number" onChange={(e) => { setCertificate(e.target.value); if (certError) setCertError(""); }} onBlur={() => setCertError(fssaiFieldProblem(certificate, true) || "")} className={`${inputClass} ${certError ? "border-[#b42332]" : ""}`} />{certError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{certError}</p>}</Field><Field label="Expiry date"><input type="date" min={new Date().toISOString().slice(0, 10)} value={expiry} onChange={(e) => { const val = e.target.value; setExpiry(val); if (expiryError) setExpiryError(""); }} onBlur={() => { const today = new Date().toISOString().slice(0, 10); if (!expiry) setExpiryError("Please choose the FSSAI certificate expiry date."); else if (expiry < today) setExpiryError("Expiry date cannot be in the past."); else setExpiryError(""); }} className={`${inputClass} ${expiryError ? "border-[#b42332]" : ""}`} />{expiryError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{expiryError}</p>}</Field><Field label="Certificate file"><label className={`flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold ${fileError ? "border-[#b42332]" : ""}`}><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={async (e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = await validatePdfDocument(next, "The Food Safety Certificate"); if (problem) { setFileError(problem); toast.error(problem); e.target.value = ""; return; } setFileError(""); setCertificateFile(next); setFileName(next.name); }} /><Upload className="mr-2 size-4" />{fileName || "Choose file"}</label>{fileError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{fileError}</p>}</Field><div className="flex items-end gap-2"><Button onClick={() => void save(false)} variant="outline" className="h-11 rounded-xl">Save only</Button><Button onClick={() => void save(true)} disabled={!canResubmit} className="h-11 rounded-xl bg-[#155F65]">Resubmit for review</Button></div></div> : <div className="mt-6 space-y-0 divide-y divide-stone-100">
+        {editing ? <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Certification / licence number"><input value={certificate} maxLength={14} inputMode="numeric" placeholder="14-digit FSSAI licence number" onChange={(e) => { setCertificate(e.target.value); if (certError) setCertError(""); }} onBlur={() => setCertError(fssaiFieldProblem(certificate, true) || "")} className={`${inputClass} ${certError ? "border-[#b42332]" : ""}`} />{certError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{certError}</p>}</Field><Field label="Expiry date"><input type="date" min={new Date().toISOString().slice(0, 10)} value={expiry} onChange={(e) => { const val = e.target.value; setExpiry(val); if (expiryError) setExpiryError(""); }} onBlur={() => { const today = new Date().toISOString().slice(0, 10); if (!expiry) setExpiryError("Please choose the FSSAI certificate expiry date."); else if (expiry < today) setExpiryError("Expiry date cannot be in the past."); else setExpiryError(""); }} className={`${inputClass} ${expiryError ? "border-[#b42332]" : ""}`} />{expiryError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{expiryError}</p>}</Field><Field label="Certificate file"><label className={`flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold ${fileError ? "border-[#b42332]" : ""}`}><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={async (e) => { const next = e.target.files?.[0] || null; e.target.value = ""; if (!next) return; const problem = await validatePdfDocument(next, "The Food Safety Certificate"); if (problem) { setFileError(problem); toast.error(problem); return; } setFileError(""); setEditCertValidation({ status: "validating" }); const res = await requestDocumentValidation({ file: next, expectedType: "food_certificate" }); if (res.status === "invalid_document") { const reason = /re-?upload|upload again/i.test(res.reason) ? res.reason : `${res.reason} Please re-upload a valid FSSAI certificate.`; setEditCertValidation({ status: "invalid_document", result: { ...res, reason } }); setCertificateFile(null); setFileName(vendor.certificateName || ""); setFileError(reason); toast.error(reason); return; } setEditCertValidation({ status: res.status, result: res }); setCertificateFile(next); setFileName(next.name); }} /><Upload className="mr-2 size-4" />{editCertValidation?.status === "validating" ? "Validating PDF…" : fileName || "Choose file"}</label>{fileError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{fileError}</p>}<DocumentValidationBadge entry={editCertValidation} compact /></Field><div className="flex items-end gap-2"><Button onClick={() => void save(false)} disabled={editCertValidation?.status === "validating" || editCertValidation?.status === "invalid_document"} variant="outline" className="h-11 rounded-xl">Save only</Button><Button onClick={() => void save(true)} disabled={!canResubmit || editCertValidation?.status === "validating" || editCertValidation?.status === "invalid_document"} className="h-11 rounded-xl bg-[#155F65]">Resubmit for review</Button></div></div> : <div className="mt-6 space-y-0 divide-y divide-stone-100">
             <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
               <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">Certificate No.</span>
               <span className="text-sm font-bold text-stone-800 sm:col-span-3">{vendor.fssaiNumber || <span className="font-normal text-stone-400 italic">Not added</span>}</span>
@@ -11695,6 +12403,7 @@ setCertError(certProblem); return toast.error(certProblem);
       <div className="mt-6 grid gap-4 lg:grid-cols-3">
         {THREE_VENDOR_PLANS.map((plan) => {
           const isCurrent = vendor.plan === plan.name;
+          const isFoodBrandPlanLock = (isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)) && plan.name !== "Crown";
           const isHigher = (vendorPlanRank[plan.name] ?? 0) > (vendorPlanRank[vendor.plan || "Taster"] ?? 0);
   return (
                 <div
@@ -11737,7 +12446,7 @@ setCertError(certProblem); return toast.error(certProblem);
             <Button
           type="button"
                     onClick={() => handlePlanSelection(plan.name)}
-                    disabled={upgradingTo === plan.name}
+                    disabled={upgradingTo === plan.name || isFoodBrandPlanLock}
                     className={`w-full rounded-xl font-black ${isHigher
                         ? "bg-[#155F65] hover:bg-[#4d8b00] text-white shadow-sm"
                         : "bg-stone-900 hover:bg-stone-800 text-white"
@@ -11745,6 +12454,8 @@ setCertError(certProblem); return toast.error(certProblem);
         >
                     {upgradingTo === plan.name ? (
                       "Updating…"
+                    ) : isFoodBrandPlanLock ? (
+                      "Crown plan required"
                     ) : isHigher ? (
                       <><Sparkles className="mr-1.5 size-4" />Upgrade to {plan.name}</>
             ) : (
@@ -11873,7 +12584,6 @@ function FoodTypeSelect({ product, setState }: { product: Product; setState: Rea
 function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
   const [open, setOpen] = useState(false); const [bulkOpen, setBulkOpen] = useState(false); const items = state.products.filter((x) => x.vendorId === vendor.id);
   const [toDelete, setToDelete] = useState<Product | null>(null); const [deleting, setDeleting] = useState(false);
-  const [clearAllOpen, setClearAllOpen] = useState(false); const [clearingAll, setClearingAll] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   // Several products at once: tick them, then switch them on or off, or delete them.
   const [selected, setSelected] = useState<string[]>([]); const [bulkBusy, setBulkBusy] = useState(false); const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -11938,37 +12648,13 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
     finally { setDeleting(false); }
 }
 
-  async function confirmClearAll() {
-    if (!items.length) return;
-    setClearingAll(true);
-    const itemIds = items.map((x) => x.id);
-    const count = items.length;
-      try {
-      if (isLiveSupabaseMode()) {
-        await clearLiveVendorProducts(itemIds);
-}
-      setState((s) => ({
-        ...s,
-        products: s.products.filter((x) => x.vendorId !== vendor.id),
-        cart: s.cart.filter((x) => !itemIds.includes(x.productId)),
-        audit: [audit(session, "Cleared all catalogue products", `Cleared all ${count} products for ${vendor.businessName}`), ...s.audit],
-  }));
-      toast.success(`Cleared all ${count} product${count === 1 ? "" : "s"} from your catalogue`);
-      setClearAllOpen(false);
-    } catch (error) {
-      toast.error(errorMessage(error, "Could not clear all products"));
-    } finally {
-      setClearingAll(false);
-}
-}
-
   const unsetFoodType = items.filter((item) => !item.foodType).length;
   const readiness = [{ label: "Exact store pin", ready: Number.isFinite(vendor.latitude) && Number.isFinite(vendor.longitude) }, { label: "Operations verified & activated", ready: isVendorActivated }, { label: "Store open today", ready: vendor.openToday && isVendorActivated }, { label: "Active product with stock", ready: items.some((item) => item.active && item.stock > 0) }];
-  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2">{items.length > 0 && <Button type="button" onClick={() => setClearAllOpen(true)} variant="outline" className="rounded-xl border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 font-bold"><Trash2 className="size-4" />Clear all products</Button>}<Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#EAF4F2] text-[#202827]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[#C5E3E4] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[#155F65]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[#155F65]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#155F65]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
+  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#EAF4F2] text-[#202827]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[#C5E3E4] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[#155F65]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[#155F65]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#155F65]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#155F65]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
 }
 
 
-type BulkCatalogDraft = { id: string; name: string; category: string; pack: string; price: number; stock: number; foodType?: FoodType; description?: string; hsnCode?: string; gstRate?: number | null; imageUrl?: string; generating?: boolean; error?: string };
+type BulkCatalogDraft = { id: string; name: string; category: string; pack: string; price: number; stock: number; foodType?: FoodType; description?: string; hsnCode?: string; gstRate?: number | null; hsnManuallyEdited?: boolean; hsnLookupNote?: string; imageUrl?: string; generating?: boolean; error?: string };
 const bulkCatalogGridClass = "lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.8fr)_minmax(0,.65fr)_minmax(0,.45fr)_minmax(0,.45fr)_minmax(0,.55fr)_minmax(0,.45fr)_minmax(0,.7fr)_6rem]";
 const BULK_FILE_LIMIT = 2 * 1024 * 1024;
 function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { open: boolean; close: () => void; vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
@@ -11981,8 +12667,24 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
   const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
   const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   const defaultCategory = vendor.category in unitsByCategory ? vendor.category : "Groceries";
-  const patch = (rowId: string, change: Partial<BulkCatalogDraft>) => setRows((current) => current.map((item) => item.id === rowId ? { ...item, ...change, error: undefined } : item));
-  const toDraft = (item: CatalogueDraftRow): BulkCatalogDraft => ({ id: id("BULK"), name: item.name, category: item.category, pack: item.pack, price: item.price, stock: item.stock, foodType: item.foodType, description: item.description, hsnCode: item.hsnCode, gstRate: item.gstRate ?? null });
+  const patch = (rowId: string, change: Partial<BulkCatalogDraft>) => setRows((current) => current.map((item) => {
+    if (item.id !== rowId) return item;
+    const next = { ...item, ...change, error: undefined };
+    const touchedIdentity = "name" in change || "category" in change;
+    if (touchedIdentity && !next.hsnManuallyEdited) {
+      const lookup = lookupHsnDirectory({ vendorType: vendor.vendorType, category: next.category, productName: next.name, description: next.description });
+      if (lookup.status === "matched" && lookup.hsnCode) {
+        next.hsnCode = lookup.hsnCode;
+        if (lookup.gstRate !== null) next.gstRate = lookup.gstRate;
+      } else {
+        next.hsnCode = "";
+        next.gstRate = null;
+      }
+      next.hsnLookupNote = lookup.reason;
+    }
+    return next;
+  }));
+  const toDraft = (item: CatalogueDraftRow & { hsnSource?: string; hsnLookupReason?: string }): BulkCatalogDraft => ({ id: id("BULK"), name: item.name, category: item.category, pack: item.pack, price: item.price, stock: item.stock, foodType: item.foodType, description: item.description, hsnCode: item.hsnCode, gstRate: item.gstRate ?? null, hsnManuallyEdited: item.hsnSource === "manual", hsnLookupNote: item.hsnLookupReason });
 
   async function fileToText(file: File): Promise<string> {
     if (/\.(xlsx|xlsm|xls)$/i.test(file.name)) {
@@ -12028,13 +12730,13 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
             method: "POST",
             signal: controller.signal,
             headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-            body: JSON.stringify({ imageDataUrl, fileName: file.name, defaultCategory }),
+            body: JSON.stringify({ imageDataUrl, fileName: file.name, defaultCategory, vendorType: vendor.vendorType }),
           }).finally(() => window.clearTimeout(timer));
-          const json = await response.json().catch(() => ({})) as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
+          const json = await response.json().catch(() => ({})) as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null; hsnSource?: string; hsnLookupReason?: string }>; error?: string };
           if (!response.ok) return toast.error(json.error || "Could not read products from that handwritten document.");
           list = (json.items || [])
             .map((item) => {
-              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null };
+              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null, hsnSource: item.hsnSource, hsnLookupReason: item.hsnLookupReason };
               return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow;
             })
             .filter((item) => item.name)
@@ -12045,7 +12747,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
       if (!text.trim()) return toast.error(`"${file.name}" contains no readable data. Please upload a valid product list file (Excel or CSV).`);
       const reading = readCatalogueText(text, { categories: categoryNames, defaultCategory });
       if (!reading.rows.length) return toast.error("No products were found in that file. Use a header row like Name, Category, Pack, Price, Stock, or download the template.");
-          list = reading.rows;
+          list = enrichCatalogueItemsWithHsn(reading.rows, { vendorType: vendor.vendorType, defaultCategory }).map((row) => ({ ...row, problems: rowProblems(row, { gstRegistered: isVendorGstRegistered }) }));
           readingSkipped = reading.skipped;
           readingTruncated = reading.truncated;
       // A list that has no header and no prices is just names; the smart reader may tidy it. Anything it cannot do falls back to what we read.
@@ -12053,9 +12755,9 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
       try {
       const token = await getAccessToken();
           const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), 20000);
-          const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory }) }).finally(() => window.clearTimeout(timer));
-          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null }>; error?: string };
-          if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null }; return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow; }).filter((item) => item.name);
+          const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory, vendorType: vendor.vendorType }) }).finally(() => window.clearTimeout(timer));
+          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number; hsnCode?: string | null; gstRate?: number | null; hsnSource?: string; hsnLookupReason?: string }>; error?: string };
+          if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)), hsnCode: item.hsnCode || undefined, gstRate: item.gstRate ?? null, hsnSource: item.hsnSource, hsnLookupReason: item.hsnLookupReason }; return { ...draft, problems: rowProblems(draft, { gstRegistered: isVendorGstRegistered }) } as CatalogueDraftRow; }).filter((item) => item.name);
         } catch { /* keep the rows read directly from the file */ }
 }
         }
@@ -12148,7 +12850,7 @@ function BulkCatalogDialog({ open, close, vendor, state, setState, session }: { 
         <div className="min-w-0">Product name</div><div className="min-w-0">Category</div><div className="min-w-0">Pack size</div><div className="min-w-0">Price (₹)</div><div className="min-w-0">Stock</div><div className="min-w-0">HSN Code{isVendorGstRegistered ? " *" : ""}</div><div className="min-w-0">GST %{isVendorGstRegistered ? " *" : ""}</div><div className="min-w-0">Food type</div><div className="w-24" aria-hidden="true" />
       </div>
       {rows.map((row, index) => {
-        const problems = rowProblems(row, { gstRegistered: isVendorGstRegistered }); return <div key={row.id} data-testid="bulk-row" className={`surface-card grid gap-3 rounded-3xl p-4 ${bulkCatalogGridClass} ${row.error ? "ring-2 ring-red-300" : ""}`}><input aria-label={`Product name, row ${index + 1}`} maxLength={60} value={row.name} onChange={(e) => patch(row.id, { name: e.target.value.slice(0, 60) })} className={`${inputClass} min-w-0`} placeholder="Product" /><Select value={row.category} onValueChange={(value) => patch(row.id, { category: value })}><SelectTrigger aria-label={`Category, row ${index + 1}`} className="min-w-0"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><input aria-label={`Pack size, row ${index + 1}`} value={row.pack} onChange={(e) => patch(row.id, { pack: e.target.value })} className={`${inputClass} min-w-0`} placeholder="Pack" /><input aria-label={`Price, row ${index + 1}`} type="number" min="0" value={row.price || ""} onChange={(e) => patch(row.id, { price: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.price > 0 ? "" : "border-amber-400"}`} placeholder="₹" /><input aria-label={`Stock, row ${index + 1}`} type="number" min="1" value={row.stock || ""} onChange={(e) => patch(row.id, { stock: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.stock > 0 ? "" : "border-amber-400"}`} placeholder="Stock" /><input aria-label={`HSN Code, row ${index + 1}`} value={row.hsnCode || ""} onChange={(e) => patch(row.id, { hsnCode: e.target.value.replace(/\D/g, "").slice(0, 8) })} className={`${inputClass} min-w-0 font-mono`} placeholder={isVendorGstRegistered ? "HSN *" : "HSN opt."} /><input aria-label={`GST Rate (%), row ${index + 1}`} type="number" min="0" max="100" step="0.5" value={row.gstRate ?? ""} onChange={(e) => { const p = parseGstRateInput(e.target.value); patch(row.id, { gstRate: p.error ? null : p.value }); }} className={`${inputClass} min-w-0`} placeholder={isVendorGstRegistered ? "GST% *" : "Opt."} />
+        const problems = rowProblems(row, { gstRegistered: isVendorGstRegistered }); return <div key={row.id} data-testid="bulk-row" className={`surface-card grid gap-3 rounded-3xl p-4 ${bulkCatalogGridClass} ${row.error ? "ring-2 ring-red-300" : ""}`}><input aria-label={`Product name, row ${index + 1}`} maxLength={60} value={row.name} onChange={(e) => patch(row.id, { name: e.target.value.slice(0, 60) })} className={`${inputClass} min-w-0`} placeholder="Product" /><Select value={row.category} onValueChange={(value) => patch(row.id, { category: value })}><SelectTrigger aria-label={`Category, row ${index + 1}`} className="min-w-0"><SelectValue /></SelectTrigger><SelectContent>{categoryNames.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent></Select><input aria-label={`Pack size, row ${index + 1}`} value={row.pack} onChange={(e) => patch(row.id, { pack: e.target.value })} className={`${inputClass} min-w-0`} placeholder="Pack" /><input aria-label={`Price, row ${index + 1}`} type="number" min="0" value={row.price || ""} onChange={(e) => patch(row.id, { price: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.price > 0 ? "" : "border-amber-400"}`} placeholder="₹" /><input aria-label={`Stock, row ${index + 1}`} type="number" min="1" value={row.stock || ""} onChange={(e) => patch(row.id, { stock: Number(e.target.value) })} className={`${inputClass} min-w-0 ${row.stock > 0 ? "" : "border-amber-400"}`} placeholder="Stock" /><input aria-label={`HSN Code, row ${index + 1}`} value={row.hsnCode || ""} title={row.hsnLookupNote || undefined} onChange={(e) => patch(row.id, { hsnManuallyEdited: true, hsnCode: e.target.value.replace(/\D/g, "").slice(0, 8) })} className={`${inputClass} min-w-0 font-mono ${isVendorGstRegistered && !row.hsnCode ? "border-amber-400" : ""}`} placeholder={isVendorGstRegistered ? "HSN *" : "HSN opt."} /><input aria-label={`GST Rate (%), row ${index + 1}`} type="number" min="0" max="100" step="0.5" value={row.gstRate ?? ""} onChange={(e) => { const p = parseGstRateInput(e.target.value); patch(row.id, { hsnManuallyEdited: true, gstRate: p.error ? null : p.value }); }} className={`${inputClass} min-w-0 ${isVendorGstRegistered && row.gstRate == null ? "border-amber-400" : ""}`} placeholder={isVendorGstRegistered ? "GST% *" : "Opt."} />
           <select aria-label={`Food type, row ${index + 1}`} value={row.foodType ?? ""} onChange={(e) => patch(row.id, { foodType: normalizeFoodType(e.target.value) })} className={`${inputClass} min-w-0`}><option value="">Not set</option>{FOOD_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select>
           <div className="flex w-24 gap-2"><button type="button" onClick={() => void generateImage(row)} className="grid size-11 place-items-center rounded-xl border" title="Create optional image" aria-label={`Create image, row ${index + 1}`}>{row.generating ? <RefreshCcw className="size-4 animate-spin" /> : row.imageUrl ? <img src={row.imageUrl} alt="" className="size-9 rounded-lg object-cover" /> : <Sparkles className="size-4" />}</button><button type="button" onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))} className="grid size-11 place-items-center rounded-xl border text-red-600" aria-label={`Remove row ${index + 1}`}><Trash2 className="size-4" /></button></div>
           {(row.error || problems.length > 0) && <p className={`text-xs font-bold lg:col-span-full ${row.error ? "text-red-700" : "text-amber-800"}`}>{row.error || problems.join(" · ")}</p>}
@@ -12183,6 +12885,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const [stock, setStock] = useState(0);
   const [hsnCode, setHsnCode] = useState("");
   const [gstRateInput, setGstRateInput] = useState("");
+  const [hsnManuallyEdited, setHsnManuallyEdited] = useState(false);
+  const [gstManuallyEdited, setGstManuallyEdited] = useState(false);
+  const [hsnSearchOpen, setHsnSearchOpen] = useState(false);
+  const [hsnSearchQuery, setHsnSearchQuery] = useState("");
   const isVendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
   const isVendorGstRegistered = Boolean(vendor.gstRegistered || vendor.documents?.some((d) => d.documentType === "business_details" && /GSTIN/i.test(String(d.metadata?.regType || "")) && d.documentNumber));
   const [nutrition, setNutrition] = useState<Nutrition>({ calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0 });
@@ -12217,6 +12923,22 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const effectiveGroup = skuGroup === "Other" ? (customGroup.trim() || "Other") : skuGroup;
   const effectivePack = packSize === "Other" ? (customPackSize.trim() || "1 pack") : packSize;
   const effectiveUnit = (packSize === "Other" || skuGroup === "Other") ? (customUnit || "pack/set/loaf") : (unitType || "pack/set/loaf");
+
+  const hsnSuggestion = useMemo(
+    () =>
+      lookupHsnDirectory({
+        vendorType: vendor.vendorType,
+        category,
+        skuGroup: effectiveGroup,
+        productName: name,
+        description,
+      }),
+    [vendor.vendorType, category, effectiveGroup, name, description],
+  );
+  const hsnDirectoryMatches = useMemo<HsnDirectoryEntry[]>(
+    () => (hsnSearchOpen ? searchHsnDirectory(hsnSearchQuery, { limit: 8 }) : []),
+    [hsnSearchOpen, hsnSearchQuery],
+  );
 
   useEffect(() => {
     if (editingProduct) {
@@ -12260,6 +12982,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setStock(editingProduct.stock);
       setHsnCode(editingProduct.hsnCode || "");
       setGstRateInput(editingProduct.gstRate != null ? String(editingProduct.gstRate) : "");
+      setHsnManuallyEdited(true);
+      setGstManuallyEdited(editingProduct.gstRate != null);
+      setHsnSearchOpen(false);
+      setHsnSearchQuery("");
       setFoodType(editingProduct.foodType || "");
       setImageUrl(editingProduct.imageUrl || "");
       setOriginalImageUrl(editingProduct.originalImageUrl || editingProduct.imageUrl || "");
@@ -12293,6 +13019,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setStock(0);
       setHsnCode("");
       setGstRateInput("");
+      setHsnManuallyEdited(false);
+      setGstManuallyEdited(false);
+      setHsnSearchOpen(false);
+      setHsnSearchQuery("");
       setFoodType("");
       setImageUrl("");
       setOriginalImageUrl("");
@@ -12304,6 +13034,19 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setFoodNameError(false);
 }
   }, [editingProduct, open, vendor.category]);
+
+  useEffect(() => {
+    if (!open || hsnManuallyEdited) return;
+    if (hsnSuggestion.status === "matched" && hsnSuggestion.hsnCode) {
+      setHsnCode(hsnSuggestion.hsnCode);
+      if (!gstManuallyEdited && hsnSuggestion.gstRate !== null) {
+        setGstRateInput(String(hsnSuggestion.gstRate));
+      }
+    } else {
+      setHsnCode("");
+      if (!gstManuallyEdited) setGstRateInput("");
+    }
+  }, [open, hsnManuallyEdited, gstManuallyEdited, hsnSuggestion]);
 
   function handleCategoryChange(newCat: string) {
     setCategory(newCat);
@@ -12746,11 +13489,109 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             <input type="number" min="1" step="1" value={stock || ""} onChange={(e) => setStock(Number(e.target.value))} className={inputClass} placeholder="Stock quantity" />
     </Field>
           <Field label={`HSN Code${isVendorGstRegistered ? " *" : " (optional)"}`} hint={isVendorGstRegistered ? "Mandatory for GST-registered vendors (4–8 digits)" : "Optional for GST-unregistered vendors"}>
-            <input id="product-hsn-code-input" value={hsnCode} maxLength={8} inputMode="numeric" onChange={(e) => setHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8))} className={`${inputClass} font-mono`} placeholder="e.g. 2106 or 996331" />
+            <input id="product-hsn-code-input" value={hsnCode} maxLength={8} inputMode="numeric" onChange={(e) => { setHsnManuallyEdited(true); setHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8)); }} className={`${inputClass} font-mono`} placeholder="e.g. 0407 or 996331" />
           </Field>
           <Field label={`GST Rate (%)${isVendorGstRegistered ? " *" : " (optional)"}`} hint="Numeric percentage (0% allowed; omit if optional)">
-            <input id="product-gst-rate-input" type="number" min="0" max="100" step="0.5" value={gstRateInput} onChange={(e) => setGstRateInput(e.target.value)} className={inputClass} placeholder="e.g. 0, 5, 12, 18" />
+            <input id="product-gst-rate-input" type="number" min="0" max="100" step="0.5" value={gstRateInput} onChange={(e) => { setGstManuallyEdited(true); setGstRateInput(e.target.value); }} className={inputClass} placeholder="e.g. 0, 5, 12, 18" />
           </Field>
+          <div className="sm:col-span-2 rounded-2xl border border-[#C5E3E4] bg-[#F7FAFA] p-3 text-xs space-y-2" data-testid="hsn-directory-helper">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#155F65]">
+                {hsnSuggestion.status === "matched" && hsnSuggestion.entry ? (
+                  <span>
+                    GST Directory:{" "}
+                    <span className="font-mono">{hsnSuggestion.hsnCode}</span> · {hsnSuggestion.gstRate}% GST
+                    {hsnManuallyEdited ? (hsnCode === hsnSuggestion.hsnCode ? " (Locked)" : " (Manual HSN kept)") : " (Auto-populated)"}
+                  </span>
+                ) : (
+                  <span className="text-amber-800">GST Directory: No reliable auto-match — enter HSN Code manually or search Directory</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {hsnManuallyEdited && hsnSuggestion.status === "matched" && hsnSuggestion.hsnCode && hsnCode !== hsnSuggestion.hsnCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHsnCode(hsnSuggestion.hsnCode || "");
+                      if (hsnSuggestion.gstRate !== null) setGstRateInput(String(hsnSuggestion.gstRate));
+                      setHsnManuallyEdited(false);
+                      setGstManuallyEdited(false);
+                    }}
+                    className="rounded-lg border border-[#155F65]/30 bg-white px-2.5 py-1 text-[11px] font-bold text-[#155F65] hover:bg-[#EAF4F2]"
+                  >
+                    Use {hsnSuggestion.hsnCode} ({hsnSuggestion.gstRate}%)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHsnSearchOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                >
+                  <Search className="size-3" />
+                  {hsnSearchOpen ? "Hide HSN Directory" : "Search HSN Directory"}
+                </button>
+              </div>
+            </div>
+            <p className="text-[11px] text-stone-600">{hsnSuggestion.reason}</p>
+            {hsnSuggestion.alternatives.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] font-semibold text-stone-500">Other applicable GST rates:</span>
+                {hsnSuggestion.alternatives.slice(0, 3).map((alt) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() => {
+                      setHsnCode(alt.primaryCode);
+                      setGstRateInput(String(alt.igstRate));
+                      setHsnManuallyEdited(true);
+                      setGstManuallyEdited(true);
+                    }}
+                    title={alt.description}
+                    className="rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-700 hover:border-[#155F65] hover:text-[#155F65]"
+                  >
+                    <span className="font-mono">{alt.primaryCode}</span> · {alt.igstRate}% ({alt.schedule})
+                  </button>
+                ))}
+              </div>
+            )}
+            {hsnSearchOpen && (
+              <div className="space-y-2 border-t border-stone-200 pt-2">
+                <input
+                  value={hsnSearchQuery}
+                  onChange={(e) => setHsnSearchQuery(e.target.value)}
+                  placeholder="Search GST Directory by product (e.g. ghee, cake, batter, egg) or HSN code (e.g. 0407, 1905)..."
+                  className={`${inputClass} h-9 text-xs`}
+                />
+                <div className="max-h-44 overflow-y-auto divide-y divide-stone-100 rounded-xl border border-stone-200 bg-white">
+                  {hsnDirectoryMatches.length > 0 ? hsnDirectoryMatches.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => {
+                        setHsnCode(entry.primaryCode);
+                        setGstRateInput(String(entry.igstRate));
+                        setHsnManuallyEdited(true);
+                        setGstManuallyEdited(true);
+                        setHsnSearchOpen(false);
+                      }}
+                      className="flex w-full items-start justify-between gap-3 px-3 py-2 text-left hover:bg-[#EAF4F2]/60"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#202827]">
+                          <span className="font-mono text-[#155F65]">{entry.primaryCode || entry.hsnHeading}</span> · {entry.igstRate}% GST
+                          <span className="ml-1.5 text-[10px] font-semibold text-stone-500">({entry.schedule === "SAC" ? "SAC" : `Schedule ${entry.schedule} · ${entry.sNo}`})</span>
+                        </div>
+                        <div className="line-clamp-2 text-[11px] text-stone-600">{entry.description}</div>
+                      </div>
+                      <span className="shrink-0 rounded-md bg-[#155F65] px-2 py-0.5 text-[10px] font-bold text-white">Select</span>
+                    </button>
+                  )) : (
+                    <p className="p-3 text-[11px] text-stone-500">No matching entry found in the GST Directory. Enter HSN Code manually above.</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <div className="flex items-end sm:col-span-2">
             <Button onClick={calculate} disabled={busy} variant="outline" title="Calculate for this pack" className="h-11 w-full"><Sparkles />{busy ? "Calculating…" : "Calculate with She Agent"}</Button>
       </div>
@@ -12929,7 +13770,7 @@ function StaffModuleGate({ access, active, onGo, children }: { access: StaffAcce
 function OperationsArea({ active, session, state, setState, navigate, openAgent, onOpenVendorProfile, staffAccess }: { staffAccess?: StaffAccess | null; navigate: (page: string) => void; openAgent: () => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) {
   if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session} state={state} setState={setState} people={{ requests: [], resolveRequest: async () => { } } as unknown as PeopleApi} onNavigate={navigate} />;
   if (active === "AI insights") return <AIInsights role="operations" state={state} />;
-  if (active === "P0 Connect vendors") return <P0VendorManagement role="operations" />;
+  if (active === "Taster Vendors") return <P0VendorManagement role="operations" />;
   if (active === "Vendor onboarding") return <OperationsOnboard session={session} state={state} setState={setState} />;
   if (active === "Vendor verification") return <OperationsVerification session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
   if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
@@ -13349,7 +14190,14 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
           vendors: s.vendors.map((x) => x.id === picked.id ? {
             ...x,
             onboardingStatus: status === "rejected" ? "correction_required" : x.onboardingStatus,
-            documents: (x.documents || []).map((d) => d.id === doc.id ? { ...d, documentStatus: status, reviewRemark: remark } : d),
+            documents: (x.documents || []).map((d) => d.id === doc.id ? {
+              ...d,
+              documentStatus: status,
+              verificationStatus: status === "verified" ? "verified" : status === "rejected" ? "rejected" : status === "under_review" ? "under_review" : "submitted",
+              reviewRemark: remark,
+              reviewedAt: new Date().toISOString(),
+              accessRevokedAt: status === "verified" ? new Date().toISOString() : undefined,
+            } : d),
           } : x),
           audit: [audit(session, `Document ${status}`, `${picked.businessName} · ${doc.title}`), ...s.audit],
         }));
@@ -13534,7 +14382,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
           <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[#55656A]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[#55656A]">Expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[#55656A]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[#55656A]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {isCityWideBrandsVendor(picked.category) ? "Chennai-wide" : `${picked.radiusKm} km radius`}</div></div></div>
             {isCityWideBrandsVendor(picked.category) && (
               <div className="rounded-2xl border border-[#C5E3E4] bg-[#F4F9F8] p-4 text-xs text-stone-700 grid gap-2 sm:grid-cols-2">
-                <div><span className="font-bold text-[#155F65]">City-wide Brands Hub:</span> <b>{picked.address}</b></div>
+                <div><span className="font-bold text-[#155F65]">Food Brands Hub:</span> <b>{picked.address}</b></div>
                 <div><span className="font-bold text-[#155F65]">Fixed Delivery Charge (Chennai):</span> <b>{picked.fixedDeliveryCharge != null ? `₹${Number(picked.fixedDeliveryCharge).toFixed(2)}` : "Not set"}</b></div>
               </div>
             )}
@@ -13583,7 +14431,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
             </button>
         )}
       </div>
-            <ComplianceDocumentList vendor={picked} checkedKeys={pickedChecked} onToggleDoc={toggleDoc} selectable={picked.verification !== "Verified"} onReviewDoc={(doc, st) => void handlePerDocReview(doc, st)} maskSensitive={true} />
+            <ComplianceDocumentList vendor={picked} vendorId={picked.id} viewerRole={session.role === "admin" ? "admin" : "operations"} checkedKeys={pickedChecked} onToggleDoc={toggleDoc} selectable={picked.verification !== "Verified"} onReviewDoc={(doc, st) => void handlePerDocReview(doc, st)} maskSensitive={true} />
             {(() => {
               const fd = flowDetail?.vendorId === picked.id ? flowDetail : null;
               const cp = (fd?.complianceProfile || {}) as Record<string, unknown>;
@@ -13797,7 +14645,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                 </div>
               );
             })()}
-            <OpsAgreementPanel key={picked.id} vendorId={picked.id} live={isLiveSupabaseMode()} onComplete={reportAgreement} />
+            <OpsAgreementPanel key={picked.id} vendorId={picked.id} live={isLiveSupabaseMode()} viewerRole={session.role === "admin" ? "admin" : "operations"} onComplete={reportAgreement} />
             <CommercialTermsPanel vendor={picked} live={isLiveSupabaseMode()} onSaved={(terms) => setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === picked.id ? { ...x, ...terms } : x), audit: [audit(session, "Set commercial terms", picked.businessName), ...s.audit] }))} />
       </div>
           <MapPreview lat={picked.latitude} lng={picked.longitude} radius={picked.radiusKm} label={`Radius ${picked.radiusKm} km`} />
@@ -14262,7 +15110,7 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile, onNa
   const [range, setRange] = useState<7 | 30 | 90>(30); // before any early return, so the hooks run in the same order on every page
   if (active === "Notifications") return <NotificationDrawerV4 page open setOpen={() => undefined} session={session} state={state} setState={setState} people={{ requests: [], resolveRequest: async () => { } } as unknown as PeopleApi} onNavigate={onNavigate} />;
   if (active === "AI insights") return <AIInsights role="admin" state={state} />;
-  if (active === "P0 Connect vendors") return <P0VendorManagement role="admin" />;
+  if (active === "Taster Vendors") return <P0VendorManagement role="admin" />;
     if (active === "Vendor onboarding") return <OperationsOnboard session={session} state={state} setState={setState} />;
     if (active === "Vendor verification") return <OperationsVerification session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
     if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
@@ -14304,7 +15152,7 @@ function AdminArea({ active, session, state, setState, onOpenVendorProfile, onNa
       <Metric label="Gross sales" value={compactMoney(gross)} icon={IndianRupee} note={`${compactMoney(revenue)} all time`} />
       <Metric label="Orders" value={String(inRange.length)} icon={ReceiptText} note={`${state.orders.filter((x) => x.status === "Completed").length} completed`} />
       <Metric label="Active customers" value={String(state.customers.length)} icon={Users} />
-      <Metric label="Active vendors" value={String(state.vendors.length)} icon={Store} note={`${connectCount} Connect · ${planCounts.reduce((sum, x) => sum + x.count, 0)} on a plan`} />
+      <Metric label="Active vendors" value={String(state.vendors.length)} icon={Store} note={`${connectCount} Taster · ${planCounts.reduce((sum, x) => sum + x.count, 0)} on a plan`} />
       </div>
     <div className="grid gap-5 xl:grid-cols-[1.6fr_1fr]">
       <section className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between"><h3 className="text-lg font-semibold">Sales by day</h3><span className="text-xs text-[#55656A]">last 14 days</span></div><div className="mt-4"><BarChart data={days} height={200} /></div></section>
@@ -14855,7 +15703,7 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile }: { sessi
     } else {
                 toast.success(`${vendor.businessName} moved to ${plan}`);
 }
-          }}><SelectTrigger className="w-32 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{["Taster", "Crave", "Thrive", "Crown"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></TableCell>
+          }}><SelectTrigger className="w-32 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{["Taster", "Crave", "Thrive", "Crown"].map((x) => <SelectItem key={x} value={x} disabled={(isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)) && x !== "Crown"}>{x}</SelectItem>)}</SelectContent></Select></TableCell>
         </TableRow>)}</TableBody>
           </Table>
     </div> : <Empty icon={Store} title="No vendors" body="Self-onboard a vendor or ask Operations to create one." />}
@@ -15115,6 +15963,14 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
           <Button type="button" size="sm" variant="outline" disabled={busyRequest === item.id} onClick={(e) => { e.stopPropagation(); void respondToFollowRequest(item, false); }} className="rounded-full font-black">Decline</Button>
       </div>
         )}
+      {session.role === "vendor" && (item.type === "vendor_subscription_renewal" || item.kind === "vendor_subscription_renewal" || item.title.includes("Upcoming Subscription Renewal")) && (
+        <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
+          <Button type="button" size="sm" onClick={(e) => { e.stopPropagation(); void handleNotificationClick(item); }} className="rounded-xl bg-[#155F65] text-xs font-black text-white hover:bg-[#0F4A4F]">
+            <CreditCard className="size-3.5 mr-1.5" />
+            Renew Subscription
+          </Button>
+        </div>
+      )}
       </div>
           );
 

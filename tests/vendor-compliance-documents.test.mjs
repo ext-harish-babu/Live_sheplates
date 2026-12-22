@@ -274,6 +274,24 @@ test("Brief extras: Business Email, Phase 2 GSTIN/PAN consistency, Aadhaar maski
   assert.ok(c.CONFIDENTIAL_DOCUMENT_RETENTION_POLICY.rules.some((r) => r.category === "bank_payout"));
 });
 
+test("Custom Inspect Document preview modal avoids browser PDF toolbars and Open in new tab", () => {
+  const modalUi = read("components/document-preview-modal.tsx");
+  assert.match(modalUi, /custom-document-preview-modal/);
+  assert.match(modalUi, /pdfjs-dist/);
+  assert.match(modalUi, /\/pdf\.worker\.min\.mjs/);
+  assert.doesNotMatch(modalUi, /<iframe/i);
+  assert.doesNotMatch(modalUi, /Open in new tab/i);
+  assert.doesNotMatch(modalUi, /#toolbar=/i);
+
+  const complianceUi = read("components/vendor-compliance.tsx");
+  assert.match(complianceUi, /DocumentPreviewModal/);
+  assert.doesNotMatch(complianceUi, /Open in new tab/i);
+  assert.doesNotMatch(complianceUi, /#toolbar=1/);
+
+  const signingUi = read("components/vendor-signing.tsx");
+  assert.match(signingUi, /<DocumentPreviewModal\s+doc=\{previewDoc\}/);
+});
+
 test("Rented / Leased premises hides Consumer / CA Number and skips its mandatory validation while retaining agreement & supporting proof", async () => {
   const c = await load("lib/vendor-compliance.ts");
 

@@ -45,7 +45,7 @@ function P0PayContent() {
 
   const loadSummary = useCallback(async () => {
     if (!vendorId || !paymentRef) {
-      setError("Invalid or incomplete P0 Connect payment link. Please request a fresh link from Operations.");
+      setError("Invalid or incomplete Taster Vendor payment link. Please request a fresh link from Operations.");
       setLoading(false);
       return;
     }
@@ -55,11 +55,11 @@ function P0PayContent() {
       const res = await fetch(`/api/p0/payment-status${qs}`, { cache: "no-store" });
       const json = (await res.json()) as { summary?: P0PaySummary; error?: string };
       if (!res.ok || !json.summary) {
-        throw new Error(json.error || "Unable to load P0 Connect payment details.");
+        throw new Error(json.error || "Unable to load Taster Vendor payment details.");
       }
       setSummary(json.summary);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load P0 Connect payment details.");
+      setError(caught instanceof Error ? caught.message : "Unable to load Taster Vendor payment details.");
     } finally {
       setLoading(false);
     }
@@ -132,10 +132,10 @@ function P0PayContent() {
 
         <section className="rounded-3xl border border-stone-200/80 bg-white p-6 shadow-sm sm:p-8">
           <p className="text-xs font-bold uppercase tracking-wider text-[#155F65]">
-            P0 Connect Listing Fee
+            Taster Vendor Listing Fee
           </p>
           <h1 className="mt-1 text-2xl font-bold text-[#202827]">
-            Complete your Sheplates Connect payment
+            Complete your Sheplates Taster payment
           </h1>
 
           {loading ? (
@@ -220,7 +220,7 @@ function P0PayContent() {
                   <p className="font-bold">Payment Confirmed</p>
                   <p className="mt-1 text-xs">
                     {summary.operationalStatus === "active"
-                      ? "Your P0 Connect listing is now active on the Sheplates Customer Marketplace."
+                      ? "Your Taster vendor listing is now active on the Sheplates Customer Marketplace."
                       : "Your payment is confirmed. Operations has been notified and will activate your listing shortly."}
                   </p>
                   {summary.razorpayPaymentId && (

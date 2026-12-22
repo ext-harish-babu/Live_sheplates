@@ -25,12 +25,12 @@ test("customers have no Cancel button; Operations keeps the cancellation queue f
   assert.match(app, /if \(active === "Cancellations"\)/);
 });
 
-test("the menus list P0 Connect once for Operations and Super Admin, and each role is defined once", () => {
+test("the menus list Taster Vendors once for Operations and Super Admin, and each role is defined once", () => {
   const nav = app.slice(app.indexOf("const nav: Record<Role, string[]> = {"), app.indexOf("const navIcons"));
   for (const role of ["customer", "vendor", "operations", "admin"]) {
     assert.equal((nav.match(new RegExp(`^  ${role}: \\[`, "gm")) || []).length, 1, `${role} is defined once`);
   }
-  assert.match(nav, /operations: \[[^\]]*"P0 Connect vendors"/);
-  assert.match(nav, /admin: \[[^\]]*"P0 Connect vendors"/);
+  assert.match(nav, /operations: \[[^\]]*"Taster Vendors"/);
+  assert.match(nav, /admin: \[[^\]]*"Taster Vendors"/);
   assert.doesNotMatch(nav, /Vendor workspace/);
 });

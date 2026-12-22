@@ -10,6 +10,7 @@ import { QrCode } from "lucide-react";
 import { VendorQrCode } from "@/components/vendor-qr-code";
 import { toast } from "sonner";
 import { FoodTypeMark } from "@/components/food-type-mark";
+import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { calculateBillingSummary } from "@/lib/billing";
 import { discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
@@ -156,7 +157,7 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-black">{drop.title}</div>
         <div className="mt-0.5 text-xs font-bold text-stone-500">
-          {status === "live" ? <>Ends in {formatCountdown(drop.endsAt, currentTime)}</> : <>Upcoming</>} · {drop.remainingQuantity} left · {discountPercent(drop)}% off
+          {status === "live" ? <>Ends in {formatCountdown(drop.endsAt, currentTime)}</> : drop.remainingQuantity <= 0 ? <span className="text-red-600">Sold Out</span> : <>Upcoming</>} · {drop.remainingQuantity <= 0 ? "0 left" : `${drop.remainingQuantity} left`} · Max {Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1)}/customer · {discountPercent(drop)}% off
         </div>
         <div className="mt-0.5 text-[11px] font-semibold text-[#155F65]">
           {gst.gstAmount > 0 ? `+ ${money(gst.gstAmount)} GST (${gst.gstRate}%)` : "0% GST"}
@@ -170,9 +171,9 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
           aria-label={`Preorder ${drop.title}`}
           disabled={status !== "live" || drop.remainingQuantity <= 0}
           onClick={() => onPreorder(drop)}
-          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
+          className={`mt-1 rounded-full px-4 py-1.5 text-xs font-black text-white disabled:cursor-not-allowed ${drop.remainingQuantity <= 0 ? "bg-stone-400" : status === "live" ? "bg-[#155F65]" : "bg-[#5F6F74]"}`}
         >
-          {status === "live" ? "Preorder" : "Upcoming"}
+          {drop.remainingQuantity <= 0 ? "Sold Out" : status === "live" ? "Preorder" : "Upcoming"}
         </button>
       </div>
     </div>
@@ -231,7 +232,11 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   const selectMealFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: value, pref: activePrefFilter });
   const selectPrefFilter = (value: string) => setMenuFilterState({ vendorId: vendor.id, meal: activeMealFilter, pref: value });
   const resetMenuFilters = () => setMenuFilterState({ vendorId: vendor.id, meal: "all", pref: "all" });
-  const drops = state.foodDrops.filter((d) => d.vendorId === vendor.id && ["live", "scheduled"].includes(dropDisplayStatus(d)));
+  const drops = state.foodDrops.filter((d) => {
+    if (d.vendorId !== vendor.id) return false;
+    const ds = dropDisplayStatus(d);
+    return ds === "live" || ds === "scheduled" || (ds === "sold_out" && new Date(d.endsAt).getTime() > Date.now());
+  });
   const handlePreorderDrop = (d: FoodDrop) => {
     if (isGuest || !customerEmail) {
       onRequireAuth?.({ type: "claim_drop", drop: d });
@@ -273,14 +278,14 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           <ShopStatusBoard vendorId={vendor.id} openToday={vendor.openToday} deliverySlots={state.deliverySlots || []} />
           <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[#155F65] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
         </div></div>
-      <div className="mt-3 flex flex-wrap gap-2">{vendor.verification === "Verified" && <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">FSSAI Verified</span>}{vendor.category === "Home food" && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-black text-amber-700">Home Food</span>}{vendor.category === "City-wide Brands" && <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-black text-[#155F65]">City-wide Brands · Chennai{vendor.fixedDeliveryCharge != null ? ` (₹${vendor.fixedDeliveryCharge} Fixed Delivery)` : ""}</span>}{vendor.delivery && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Delivery</span>}{vendor.pickup && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Pickup</span>}<span className={`rounded-full px-3 py-1 text-xs font-black ${vendor.openToday ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{vendor.openToday ? "Open now" : "Closed today"}</span></div>
+      <div className="mt-3 flex flex-wrap gap-2">{vendor.verification === "Verified" && <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-black text-emerald-700">FSSAI Verified</span>}{vendor.category === "Home food" && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-black text-amber-700">Home Food</span>}{isFoodBrandVendor(vendor.category) && <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-black text-[#155F65]">Food Brands · Chennai{vendor.fixedDeliveryCharge != null ? ` (₹${vendor.fixedDeliveryCharge} Fixed Delivery)` : ""}</span>}{vendor.delivery && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Delivery</span>}{vendor.pickup && !isFoodBrandVendor(vendor.category) && !isFoodBrandVendor(vendor.vendorType) && <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-black text-stone-600">Pickup</span>}<span className={`rounded-full px-3 py-1 text-xs font-black ${vendor.openToday ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-500"}`}>{vendor.openToday ? "Open now" : "Closed today"}</span></div>
       {vendor.bio && <p className="mt-2.5 text-sm leading-relaxed text-stone-600">{vendor.bio}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl bg-[#F4F9F8] px-4 py-2.5 text-xs text-stone-700">
         <span className="font-bold text-[#155F65]">{vendor.ownerRole || "Proprietor"}: <span className="font-black text-[#202827]">{vendor.ownerName}</span></span>
         {vendor.fssaiNumber && <span className="text-stone-500">FSSAI Lic: <span className="font-semibold text-stone-700">{vendor.fssaiNumber}</span></span>}
         {vendor.phone && <span className="text-stone-500">Phone: <span className="font-semibold text-stone-700">{vendor.phone}</span></span>}
-        <span className="text-stone-500">{vendor.category === "City-wide Brands" ? "Service Area:" : "Radius:"} <span className="font-semibold text-stone-700">{vendor.category === "City-wide Brands" ? "Chennai-wide" : `${vendor.radiusKm} km`}</span></span>
-        {vendor.category === "City-wide Brands" && vendor.fixedDeliveryCharge != null && (
+        <span className="text-stone-500">{isFoodBrandVendor(vendor.category) ? "Service Area:" : "Radius:"} <span className="font-semibold text-stone-700">{isFoodBrandVendor(vendor.category) ? "Chennai-wide" : `${vendor.radiusKm} km`}</span></span>
+        {isFoodBrandVendor(vendor.category) && vendor.fixedDeliveryCharge != null && (
           <span className="text-stone-500">Fixed Delivery: <span className="font-semibold text-[#155F65]">₹{Number(vendor.fixedDeliveryCharge).toFixed(2)}</span></span>
         )}
       </div>

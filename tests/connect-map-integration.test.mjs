@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   hasValidMapCoordinates,
   mergeMarketplaceAndConnectPins,
+  tasterVendorPublicUploads,
   uniqueValidMapPins,
 } from "../lib/connect-map.ts";
 
@@ -96,4 +97,56 @@ test("WhatsApp click tracking retains the existing RPC and map/search attributio
   assert.match(discover, /await trackLiveVendorWhatsAppClick\(vendor\.vendor_id, source\)/);
   assert.match(discover, /contactSource=\{query\.trim\(\) \? "search" : "map"\}/);
   assert.match(discover, /WhatsApp will open, but this contact click could not be recorded/);
+});
+
+test("Customer Maps Taster Vendor Details exposes View Uploads modal with only public images right above Contact on WhatsApp", async () => {
+  const docMigration = await readFile(
+    new URL("../supabase/migrations/20261214000100_taster_doc_inspection_and_public_images.sql", import.meta.url),
+    "utf8",
+  );
+
+  // Safe extraction helper returns only available public storefront images with proper headings
+  const partialUploads = tasterVendorPublicUploads({
+    logo_url: "https://cdn.example.com/shop.png",
+    banner_url: null,
+    business_image_url: "   ",
+    product_image_url: "https://cdn.example.com/product.webp",
+  });
+  assert.deepEqual(partialUploads, [
+    { key: "shop", heading: "Shop Image", url: "https://cdn.example.com/shop.png" },
+    { key: "product", heading: "Product Image", url: "https://cdn.example.com/product.webp" },
+  ]);
+
+  const allFour = tasterVendorPublicUploads({
+    logo_url: "https://cdn.example.com/shop.png",
+    banner_url: "https://cdn.example.com/cover.jpg",
+    business_image_url: "https://cdn.example.com/business.jpg",
+    product_image_url: "https://cdn.example.com/product.png",
+    // Confidential fields ignored even if accidentally present on an object
+    pan_document: "secret.pdf",
+    government_id: "secret-id.pdf",
+    bank_details: "secret-bank.pdf",
+    address_proof: "secret-addr.pdf",
+  });
+  assert.deepEqual(
+    allFour.map((item) => item.heading),
+    ["Shop Image", "Cover Image", "Business Image", "Product Image"],
+  );
+
+  // Verify View Uploads button sits immediately above Contact on WhatsApp in ConnectVendorDetails
+  const detailsBlock = discover.slice(
+    discover.indexOf("function ConnectVendorDetails"),
+    discover.indexOf("/* ---------- Maps tab"),
+  );
+  const viewUploadsIdx = detailsBlock.indexOf('data-testid="taster-view-uploads-button"');
+  const whatsappIdx = detailsBlock.indexOf("Contact on WhatsApp");
+  assert.ok(viewUploadsIdx !== -1, "View Uploads button exists in Taster Vendor Details");
+  assert.ok(whatsappIdx !== -1, "Contact on WhatsApp button exists in Taster Vendor Details");
+  assert.ok(viewUploadsIdx < whatsappIdx, "View Uploads is placed immediately above Contact on WhatsApp");
+  assert.match(detailsBlock, /data-testid="taster-view-uploads-modal"/);
+
+  // connect_vendors_nearby migration exposes only public images and never touches vendor_documents
+  assert.match(docMigration, /CREATE FUNCTION public\.connect_vendors_nearby[\s\S]*?v\.logo_url,v\.banner_url,v\.business_image_url,v\.product_image_url/i);
+  const rpcStart = docMigration.indexOf("CREATE FUNCTION public.connect_vendors_nearby");
+  assert.doesNotMatch(docMigration.slice(rpcStart), /vendor_documents/i);
 });

@@ -9,6 +9,7 @@ import { agreementComplete, documentStatuses } from "@/lib/agreement-status";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { renderEmail } from "@/lib/email/templates";
 import { getTransport } from "@/lib/email/transport";
+import { canRoleInspectAgreement } from "@/lib/document-privacy";
 
 /**
  * Online signing for the Vendor Partnership Agreement and the Terms & Conditions.
@@ -39,8 +40,28 @@ export async function GET(request: Request) {
   const mine = vendorId ? await ownVendor(ctx.admin, vendorId, ctx.user.id) : null;
   if (!vendorId || (!staff && !mine)) return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   const sheplatesName = [signatoryForSheplates().name].join("");
+  const [sigRows, uploadRows] = await Promise.all([
+    ctx.admin.from("vendor_signatures").select("document_id,document_version,signer_name,signed_at,signed_pdf_path,reference,access_revoked_at").eq("vendor_id", vendorId).then(async (res) => {
+      if (!res.error || !/access_revoked_at/i.test(res.error.message || "")) return res;
+      return ctx.admin.from("vendor_signatures").select("document_id,document_version,signer_name,signed_at,signed_pdf_path,reference").eq("vendor_id", vendorId);
+    }),
+    ctx.admin.from("vendor_signature_uploads").select("id,document_id,document_version,file_name,uploaded_at,status,review_note,file_path,reviewed_at,access_revoked_at").eq("vendor_id", vendorId).order("uploaded_at", { ascending: false }).then(async (res) => {
+      if (!res.error || !/access_revoked_at/i.test(res.error.message || "")) return res;
+      return ctx.admin.from("vendor_signature_uploads").select("id,document_id,document_version,file_name,uploaded_at,status,review_note,file_path,reviewed_at").eq("vendor_id", vendorId).order("uploaded_at", { ascending: false });
+    }),
+  ]);
+  const signed = (sigRows.data || []) as { document_id: string; document_version: string; signer_name: string; signed_at: string; signed_pdf_path: string; reference: string; access_revoked_at?: string | null }[];
+  const uploads = (uploadRows.error ? [] : uploadRows.data || []) as { id: string; document_id: string; document_version: string; file_name: string; uploaded_at: string; status: "pending" | "accepted" | "rejected"; review_note: string | null; file_path: string; reviewed_at?: string | null; access_revoked_at?: string | null }[];
+  const states = documentStatuses(signed, uploads);
+
   // The agreement filled in with this vendor's own details, exactly as it will be signed.
   if (new URL(request.url).searchParams.get("preview") === "1") {
+    if (ctx.role === "operations" && agreementComplete(states)) {
+      const check = canRoleInspectAgreement({ role: ctx.role, kind: "signed", agreementSignedOrAccepted: true });
+      if (!check.allowed) {
+        return NextResponse.json({ error: check.reason, code: check.code }, { status: 403 });
+      }
+    }
     const target = mine || (await ctx.admin.from("vendors").select("id,name,owner_id").eq("id", vendorId).maybeSingle()).data as { id: string; name: string; owner_id: string } | null;
     if (!target) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
     const ownerEmail = mine ? ctx.user.email || "" : (await ctx.admin.auth.admin.getUserById(target.owner_id)).data.user?.email || "";
@@ -49,24 +70,77 @@ export async function GET(request: Request) {
     const missing = missingAgreementFields(values);
     if (missing.length) return NextResponse.json({ error: `Complete these details first: ${missing.join(", ")}.`, missing }, { status: 422 });
     const filled = await fillAgreementPdf(await readDoc(AGREEMENT_DOCUMENTS[0].file, request.url), values, { kind: "review" }, now);
-    return new NextResponse(Buffer.from(filled), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="Sheplates-Partnership-Agreement-${target.id.slice(0, 8)}.pdf"`, "Cache-Control": "no-store" } });
+    if (staff) {
+      await ctx.admin.from("audit_logs").insert({
+        actor_id: ctx.user.id,
+        actor_role: ctx.role,
+        action: "vendor_document_accessed",
+        entity_type: "vendor",
+        entity_id: vendorId,
+        after_data: {
+          user_id: ctx.user.id,
+          user_name: ctx.user.email || "Staff User",
+          role: ctx.role,
+          document_type: "partnership_agreement_preview",
+          accessed_at: now.toISOString(),
+        },
+      }).then(() => null, () => null);
+    }
+    return new NextResponse(Buffer.from(filled), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="Sheplates-Partnership-Agreement-${target.id.slice(0, 8)}.pdf"`, "Cache-Control": "no-store, private" } });
   }
-  const [sigRows, uploadRows] = await Promise.all([
-    ctx.admin.from("vendor_signatures").select("document_id,document_version,signer_name,signed_at,signed_pdf_path,reference").eq("vendor_id", vendorId),
-    ctx.admin.from("vendor_signature_uploads").select("id,document_id,document_version,file_name,uploaded_at,status,review_note,file_path").eq("vendor_id", vendorId).order("uploaded_at", { ascending: false }),
-  ]);
-  const signed = (sigRows.data || []) as { document_id: string; document_version: string; signer_name: string; signed_at: string; signed_pdf_path: string; reference: string }[];
-  const uploads = (uploadRows.error ? [] : uploadRows.data || []) as { id: string; document_id: string; document_version: string; file_name: string; uploaded_at: string; status: "pending" | "accepted" | "rejected"; review_note: string | null; file_path: string }[];
-  const states = documentStatuses(signed, uploads);
-  const documents = await Promise.all(AGREEMENT_DOCUMENTS.map(async (doc) => {
+
+  const documents = AGREEMENT_DOCUMENTS.map((doc) => {
     const row = signed.find((r) => r.document_id === doc.id && r.document_version === doc.version);
-    const link = row ? (await ctx.admin.storage.from(BUCKET).createSignedUrl(row.signed_pdf_path, 120)).data?.signedUrl : undefined;
     const state = states.find((x) => x.id === doc.id)!;
     const latest = uploads.find((u) => u.document_id === doc.id && u.document_version === doc.version);
-    const uploadLink = latest ? (await ctx.admin.storage.from(BUCKET).createSignedUrl(latest.file_path, 120)).data?.signedUrl : undefined;
-    return { id: doc.id, title: doc.title, version: doc.version, url: doc.url, signed: Boolean(row), signedBy: row?.signer_name, signedAt: row?.signed_at, reference: row?.reference, signedPdfUrl: link,
-      state: state.state, note: state.note, upload: latest ? { id: latest.id, fileName: latest.file_name, uploadedAt: latest.uploaded_at, status: latest.status, note: latest.review_note, url: uploadLink } : undefined };
-  }));
+    const signedDecision = canRoleInspectAgreement({
+      role: ctx.role,
+      kind: "signed",
+      agreementSignedOrAccepted: Boolean(row),
+      accessRevokedAt: row?.access_revoked_at,
+    });
+    const link = row && signedDecision.allowed
+      ? `/api/vendor/documents/access?agreementVendorId=${encodeURIComponent(vendorId)}&agreementKind=signed`
+      : undefined;
+    const uploadDecision = latest
+      ? canRoleInspectAgreement({
+          role: ctx.role,
+          kind: "upload",
+          uploadStatus: latest.status,
+          agreementSignedOrAccepted: Boolean(row) || latest.status === "accepted",
+          accessRevokedAt: latest.access_revoked_at,
+        })
+      : { allowed: true as const };
+    const uploadLink = latest && uploadDecision.allowed
+      ? `/api/vendor/documents/access?agreementVendorId=${encodeURIComponent(vendorId)}&agreementKind=upload&uploadId=${encodeURIComponent(latest.id)}`
+      : undefined;
+    return {
+      id: doc.id,
+      title: doc.title,
+      version: doc.version,
+      url: doc.url,
+      signed: Boolean(row),
+      signedBy: row?.signer_name,
+      signedAt: row?.signed_at,
+      reference: row?.reference,
+      signedPdfUrl: link,
+      signedAccessRestricted: Boolean(row) && !signedDecision.allowed,
+      state: state.state,
+      note: state.note,
+      upload: latest
+        ? {
+            id: latest.id,
+            fileName: latest.file_name,
+            uploadedAt: latest.uploaded_at,
+            reviewedAt: latest.reviewed_at || undefined,
+            status: latest.status,
+            note: latest.review_note,
+            url: uploadLink,
+            accessRestricted: !uploadDecision.allowed,
+          }
+        : undefined,
+    };
+  });
   // What is still missing from the vendor's profile, so the screen can ask for it instead of offering a blank agreement.
   let missing: string[] = [];
   if (mine) missing = missingAgreementFields(await loadAgreementValues(ctx.admin, mine, ctx.user.email || "", new Date(), sheplatesName));

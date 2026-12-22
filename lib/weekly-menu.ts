@@ -225,3 +225,62 @@ export function orderItemLabel(productName: string | undefined, description: str
   if (description && PLAN_ORDER_LABEL.test(description)) return description;
   return productName || description || "Item";
 }
+
+export type WeeklyPlanDayDraft = { open: boolean; text: string; price: string };
+export type WeeklyPlanProductSummary = {
+  id: string;
+  vendorPrice: number;
+  cuisineTags?: string[];
+  healthTags?: string[];
+};
+
+/** Build initial/synced weekday editor state from saved cells and plan product metadata. */
+export function buildWeeklyPlanDraft(
+  menus: MenuCell[],
+  vendorId: string,
+  meal: Meal,
+  diet: Diet,
+  product?: WeeklyPlanProductSummary,
+): Record<Weekday, WeeklyPlanDayDraft> {
+  return Object.fromEntries(
+    WEEKDAYS.map((d) => {
+      const c = cellFor(menus, vendorId, d, meal, diet);
+      return [
+        d,
+        {
+          open: c ? c.open : true,
+          text: (c?.dishes || []).join("\n"),
+          price: c?.price != null ? String(c.price) : product && c ? String(product.vendorPrice) : "",
+        },
+      ];
+    }),
+  ) as Record<Weekday, WeeklyPlanDayDraft>;
+}
+
+/** Deterministic signature used by PlanEditor to detect async hydration of saved weekly menus. */
+export function weeklyPlanSyncSignature(
+  menus: MenuCell[],
+  vendorId: string,
+  meal: Meal,
+  diet: Diet,
+  product?: WeeklyPlanProductSummary,
+): string {
+  const dayParts = WEEKDAYS.map((d) => {
+    const c = cellFor(menus, vendorId, d, meal, diet);
+    if (!c) return `${d}:-`;
+    return [
+      d,
+      c.open ? "1" : "0",
+      c.price ?? "",
+      c.dishes.join("|"),
+      (c.cuisineTags || []).join(","),
+      (c.healthTags || []).join(","),
+      c.healthTagsStatus || "",
+      c.healthTagsReviewNote || "",
+    ].join(":");
+  });
+  const prodPart = product
+    ? `${product.id}:${product.vendorPrice}:${(product.cuisineTags || []).join(",")}:${(product.healthTags || []).join(",")}`
+    : "no-prod";
+  return `${vendorId}::${meal}::${diet}::${prodPart}::${dayParts.join(";")}`;
+}

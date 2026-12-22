@@ -29,8 +29,18 @@ import {
   isPaymentLinkExpired,
 } from "@/lib/payment-link-expiry";
 import { staffGuard } from "@/lib/staff-guard";
+import { canRoleInspectAgreement, sanitizeDocumentRowForRole } from "@/lib/document-privacy";
 import { getTransport } from "@/lib/email/transport";
 import { enqueueEmail } from "@/lib/email/outbox";
+import { validateStorageDocumentWithAi } from "@/lib/document-validation-server";
+import { computeRemainingSubscriptionDays, formatSubscriptionDateDisplay } from "@/lib/plans";
+import {
+  createRazorpayPaymentLinkOnServer,
+  ensureVendorRenewalPaymentLink,
+  fetchRazorpayPaymentLinkOnServer,
+  maybeSendSubscriptionRenewalReminderForVendor,
+  type ReminderVendorRow,
+} from "@/lib/vendor-subscription-expiry";
 
 export const dynamic = "force-dynamic";
 
@@ -75,33 +85,6 @@ async function getAuthContext(request: Request) {
 
 function hashPhoneOtp(code: string, userId: string, phone: string): string {
   return crypto.createHash("sha256").update(`${userId}:${phone}:${code}`).digest("hex");
-}
-
-type RazorpayPaymentLinkDetails = {
-  id?: string;
-  status?: string;
-  order_id?: string;
-  amount?: number;
-  amount_paid?: number;
-  payments?: Array<{ payment_id?: string; status?: string; amount?: number }>;
-};
-
-async function fetchRazorpayPaymentLinkOnServer(paymentLinkId: string): Promise<RazorpayPaymentLinkDetails | null> {
-  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
-  if (!keyId || !keySecret || !paymentLinkId || paymentLinkId.startsWith("plink_sim_")) return null;
-  try {
-    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-    const resp = await fetch(`https://api.razorpay.com/v1/payment_links/${encodeURIComponent(paymentLinkId)}`, {
-      method: "GET",
-      headers: { Authorization: `Basic ${auth}` },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!resp.ok) return null;
-    return (await resp.json().catch(() => null)) as RazorpayPaymentLinkDetails | null;
-  } catch {
-    return null;
-  }
 }
 
 async function reconcilePendingRazorpayLinks(
@@ -185,60 +168,6 @@ async function reconcilePendingRazorpayLinks(
   return changed;
 }
 
-async function createRazorpayPaymentLinkOnServer(input: {
-  amountPaise: number;
-  paymentReference: string;
-  description: string;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  notes: Record<string, string>;
-  expiresAtUnix: number;
-}): Promise<{ id: string; shortUrl: string; testMode: boolean }> {
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
-  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
-  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
-  if (!keyId || !keySecret) {
-    const simId = `plink_sim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    return {
-      id: simId,
-      shortUrl: `${appUrl}/?subscriptionPaymentRef=${encodeURIComponent(input.paymentReference)}&paymentLinkId=${encodeURIComponent(simId)}`,
-      testMode: true,
-    };
-  }
-  const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-  const resp = await fetch("https://api.razorpay.com/v1/payment_links", {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${auth}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      amount: input.amountPaise,
-      currency: "INR",
-      accept_partial: false,
-      reference_id: input.paymentReference.slice(0, 40),
-      description: input.description.slice(0, 200),
-      expire_by: input.expiresAtUnix,
-      customer: {
-        name: input.customerName || "Sheplates Vendor",
-        email: input.customerEmail || undefined,
-        contact: input.customerPhone ? `+91${input.customerPhone}` : undefined,
-      },
-      notify: { sms: Boolean(input.customerPhone), email: Boolean(input.customerEmail) },
-      reminder_enable: true,
-      notes: input.notes,
-      callback_url: `${appUrl}/?subscriptionPaymentRef=${encodeURIComponent(input.paymentReference)}`,
-      callback_method: "get",
-    }),
-  });
-  const json = (await resp.json().catch(() => ({}))) as { id?: string; short_url?: string; error?: { description?: string } };
-  if (!resp.ok || !json.id || !json.short_url) {
-    throw new Error(json.error?.description || "Could not create Razorpay payment link.");
-  }
-  return { id: json.id, shortUrl: json.short_url, testMode: keyId.startsWith("rzp_test_") };
-}
-
 async function createRazorpayOrderOnServer(input: {
   amountPaise: number;
   receipt: string;
@@ -298,6 +227,38 @@ export async function GET(request: Request) {
     if (!isOwner && !isStaff) {
       return NextResponse.json({ error: "Not authorized to view this agreement." }, { status: 403 });
     }
+    if (ctx.profile.role === "operations" && record.vendor_id) {
+      const [{ data: sigRow }, { data: accUpload }, { data: vRow }] = await Promise.all([
+        ctx.admin.from("vendor_signatures").select("id").eq("vendor_id", record.vendor_id).limit(1).maybeSingle(),
+        ctx.admin.from("vendor_signature_uploads").select("id").eq("vendor_id", record.vendor_id).eq("status", "accepted").limit(1).maybeSingle(),
+        ctx.admin.from("vendors").select("verification_status").eq("id", record.vendor_id).maybeSingle(),
+      ]);
+      const decision = canRoleInspectAgreement({
+        role: "operations",
+        kind: "record",
+        agreementSignedOrAccepted: Boolean(sigRow || accUpload) || vRow?.verification_status === "verified",
+      });
+      if (!decision.allowed) {
+        return NextResponse.json({ error: decision.reason, code: decision.code }, { status: 403 });
+      }
+    }
+    if (isStaff && record.vendor_id) {
+      await ctx.admin.from("audit_logs").insert({
+        actor_id: ctx.user.id,
+        actor_role: ctx.profile.role,
+        action: "vendor_document_accessed",
+        entity_type: "vendor",
+        entity_id: String(record.vendor_id),
+        after_data: {
+          user_id: ctx.user.id,
+          user_name: ctx.profile.full_name || ctx.user.email || "Staff User",
+          role: ctx.profile.role,
+          document_id: String(record.id),
+          document_type: "vendor_agreement_record",
+          accessed_at: new Date().toISOString(),
+        },
+      }).then(() => null, () => null);
+    }
 
     const body = `${record.filled_text}\n\n--- ELECTRONIC ACCEPTANCE RECORD ---\nAgreement Record ID: ${record.id}\nAgreement Version: v${record.agreement_version}\nAgreed At (UTC): ${record.agreed_at}\nIP Address: ${record.ip_address || "Recorded on server"}\nFingerprint (SHA-256): ${record.fingerprint}\n`;
     return new NextResponse(body, {
@@ -305,6 +266,7 @@ export async function GET(request: Request) {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Content-Disposition": `attachment; filename="sheplates-vendor-agreement-v${record.agreement_version}.txt"`,
+        "Cache-Control": "no-store, private",
       },
     });
   }
@@ -371,13 +333,38 @@ export async function GET(request: Request) {
         .order("created_at", { ascending: false })
         .limit(20),
     targetVendorId
-      ? ctx.admin.from("vendors").select("id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)").eq("id", targetVendorId).maybeSingle()
+      ? (async () => {
+          const full = await ctx.admin
+            .from("vendors")
+            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name)")
+            .eq("id", targetVendorId)
+            .maybeSingle();
+          if (!full.error || !/subscription_/i.test(full.error.message || "")) return full;
+          return ctx.admin
+            .from("vendors")
+            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)")
+            .eq("id", targetVendorId)
+            .maybeSingle();
+        })()
       : Promise.resolve({ data: null, error: null }),
     targetVendorId
       ? ctx.admin.from("vendor_compliance_profiles").select("*").eq("vendor_id", targetVendorId).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     targetVendorId
-      ? ctx.admin.from("vendor_documents").select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at").eq("vendor_id", targetVendorId).order("created_at", { ascending: false })
+      ? ctx.admin
+        .from("vendor_documents")
+        .select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,access_revoked_at,metadata,created_at")
+        .eq("vendor_id", targetVendorId)
+        .order("created_at", { ascending: false })
+        .then(async (res) => {
+          if (!res.error || !/access_revoked_at/i.test(res.error.message || "")) return res;
+          const fb = await ctx.admin
+            .from("vendor_documents")
+            .select("id,document_type,document_number,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata,created_at")
+            .eq("vendor_id", targetVendorId)
+            .order("created_at", { ascending: false });
+          return { data: (fb.data || []).map((r) => ({ ...r, access_revoked_at: null })), error: fb.error };
+        })
       : Promise.resolve({ data: [], error: null }),
     targetVendorId
       ? ctx.admin.from("vendor_signatures").select("id,document_id,signed_at").eq("vendor_id", targetVendorId)
@@ -396,7 +383,19 @@ export async function GET(request: Request) {
         ? ctx.admin.from("vendor_subscription_payments").select("*").eq("vendor_id", targetVendorId).order("created_at", { ascending: false }).limit(20)
         : ctx.admin.from("vendor_subscription_payments").select("*").eq("user_id", ctx.user.id).order("created_at", { ascending: false }).limit(20),
       targetVendorId
-        ? ctx.admin.from("vendors").select("id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)").eq("id", targetVendorId).maybeSingle()
+        ? (async () => {
+            const full = await ctx.admin
+              .from("vendors")
+              .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,vendor_plans(code,name)")
+              .eq("id", targetVendorId)
+              .maybeSingle();
+            if (!full.error || !/subscription_/i.test(full.error.message || "")) return full;
+            return ctx.admin
+              .from("vendors")
+              .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)")
+              .eq("id", targetVendorId)
+              .maybeSingle();
+          })()
         : Promise.resolve({ data: null, error: null }),
     ]);
     paymentsList = (freshPaymentsRes.data || []) as Array<Record<string, unknown>>;
@@ -426,10 +425,17 @@ export async function GET(request: Request) {
   const paidPayment = sanitizedPayments.find((p) => p.status === "paid") || null;
 
   const docs = (docsRes.data || []) as Array<Record<string, unknown>>;
-  const docsWithMask = docs.map((d) => ({
-    ...d,
-    masked_number: d.document_number ? maskNumber(String(d.document_number)) : undefined,
-  }));
+  const seenDocTypes = new Set<string>();
+  const docsWithMask = docs.map((d) => {
+    const dt = String(d.document_type || "");
+    const isHistory = seenDocTypes.has(dt);
+    seenDocTypes.add(dt);
+    const enriched = {
+      ...d,
+      masked_number: d.document_number ? maskNumber(String(d.document_number)) : undefined,
+    };
+    return sanitizeDocumentRowForRole(enriched, ctx.profile.role, { isHistory });
+  });
 
   const sigDone = (sigsRes.data || []).length > 0 || (manualUploadsRes.data || []).some((u) => (u as { status?: string }).status === "accepted");
   const hasRejectedDoc = docs.some((d) => (d.document_status || d.verification_status) === "rejected");
@@ -439,6 +445,48 @@ export async function GET(request: Request) {
   const isTaster = normalizePlanCode(planCodeFromVendor) === "taster" && Boolean(planCodeFromVendor);
   const paymentConfirmed = Boolean(paidPayment) || isTaster;
   const canActivate = Boolean(vendorData) && isVerified && !hasRejectedDoc && sigDone && adminReviewDone && paymentConfirmed;
+
+  // Automatically trigger 3-day expiry reminder (idempotent, DB-deduped) if active paid vendor is due today
+  if (
+    vendorData &&
+    vendorData.operational_status === "active" &&
+    vendorData.subscription_expires_at &&
+    planCodeFromVendor
+  ) {
+    try {
+      const remRes = await maybeSendSubscriptionRenewalReminderForVendor(
+        ctx.admin,
+        vendorData as unknown as ReminderVendorRow,
+        { flushOutbox: true },
+      );
+      if (remRes.status === "sent") {
+        const refreshedPayments = await ctx.admin
+          .from("vendor_subscription_payments")
+          .select("*")
+          .eq("vendor_id", String(vendorData.id))
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (refreshedPayments.data) {
+          paymentsList = refreshedPayments.data as Array<Record<string, unknown>>;
+        }
+      }
+    } catch { /* non-blocking if migration pending */ }
+  }
+
+  const effectivePlanCode = planCodeFromVendor ? normalizePlanCode(planCodeFromVendor) : "crave";
+  const subscriptionBilling = calculatePlanBilling(effectivePlanCode, gstPercent);
+  const expiresAtIso = vendorData?.subscription_expires_at ? String(vendorData.subscription_expires_at) : null;
+  const remainingDays = computeRemainingSubscriptionDays(expiresAtIso);
+  const activeRenewalLink = isVerified
+    ? paymentsList.find(
+        (p) =>
+          p.change_type === "renewal" &&
+          (p.status === "pending" || p.status === "created") &&
+          Boolean(p.payment_link_url) &&
+          (!p.expires_at || new Date(String(p.expires_at)).getTime() > nowMs),
+      ) || null
+    : null;
+  const latestRenewalPaid = paymentsList.find((p) => p.change_type === "renewal" && p.status === "paid") || null;
 
   return NextResponse.json({
     draft: draftRes.data || {
@@ -474,6 +522,24 @@ export async function GET(request: Request) {
     plans: getConfigurablePlans(gstPercent),
     gstPercent,
     agreementVersion: getAgreementVersion(),
+    subscriptionSummary: vendorData
+      ? {
+          planCode: effectivePlanCode,
+          planName: subscriptionBilling.planName,
+          startedAt: vendorData.subscription_started_at ? String(vendorData.subscription_started_at) : null,
+          expiresAt: expiresAtIso,
+          expiryDateLabel: expiresAtIso ? formatSubscriptionDateDisplay(expiresAtIso) : null,
+          remainingDays,
+          renewedAt: vendorData.subscription_renewed_at ? String(vendorData.subscription_renewed_at) : null,
+          baseInr: subscriptionBilling.baseInr,
+          gstPercent: subscriptionBilling.gstPercent,
+          gstInr: subscriptionBilling.gstInr,
+          totalInr: subscriptionBilling.totalInr,
+          activeRenewalLink,
+          latestRenewalPaid,
+          reminderActive: remainingDays !== null && remainingDays <= 3,
+        }
+      : null,
   });
 }
 
@@ -781,6 +847,13 @@ export async function POST(request: Request) {
     if (!vRec || (ctx.profile.role === "vendor" && vRec.owner_id !== ctx.user.id)) {
       return NextResponse.json({ error: "Not authorized to update this document." }, { status: 403 });
     }
+    const { data: existingDoc } = await ctx.admin
+      .from("vendor_documents")
+      .select("id,document_type,metadata")
+      .eq("id", documentId)
+      .eq("vendor_id", vendorId)
+      .maybeSingle();
+
     const updatePayload: Record<string, unknown> = {
       document_status: "uploaded",
       verification_status: "submitted",
@@ -792,7 +865,30 @@ export async function POST(request: Request) {
       if (!sp.startsWith(`${vRec.owner_id}/`)) {
         return NextResponse.json({ error: "Uploaded file path is invalid for this vendor." }, { status: 400 });
       }
+      const existingMeta = (existingDoc?.metadata as Record<string, unknown>) || {};
+      const expectedSubType = String(existingMeta.idType || existingMeta.proofType || existingMeta.regType || "") || null;
+      const aiValidation = await validateStorageDocumentWithAi({
+        admin: ctx.admin,
+        bucket: "vendor-certificates",
+        storagePath: sp,
+        expectedType: String(existingDoc?.document_type || "compliance_document"),
+        expectedSubType,
+        fileName: body.fileName ? String(body.fileName) : null,
+      });
+      if (aiValidation.status === "invalid_document") {
+        await ctx.admin.storage.from("vendor-certificates").remove([sp]).catch(() => null);
+        return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
+      }
       updatePayload.storage_path = sp;
+      updatePayload.metadata = {
+        ...existingMeta,
+        ai_validation: {
+          status: aiValidation.status,
+          statusLabel: aiValidation.statusLabel,
+          detectedLabel: aiValidation.detectedLabel,
+          evaluatedAt: nowIso,
+        },
+      };
     }
     if (body.fileName) updatePayload.file_name = String(body.fileName);
     if (body.documentNumber !== undefined) updatePayload.document_number = body.documentNumber ? String(body.documentNumber).trim() : null;
@@ -896,7 +992,9 @@ export async function POST(request: Request) {
       const fssaiErr = fssaiFieldProblem(mergedDetails.fssaiNumber, true);
       if (fssaiErr) return NextResponse.json({ error: fssaiErr, field: "fssaiNumber" }, { status: 400 });
     }
-    if (isCityWideBrandsVendor(mergedDetails.vendorType) || isCityWideBrandsVendor(mergedDetails.category)) {
+    const isFoodBrand = isCityWideBrandsVendor(mergedDetails.vendorType) || isCityWideBrandsVendor(mergedDetails.category);
+    if (isFoodBrand) {
+      mergedDetails.pickup = false;
       const chargeRaw = (mergedDetails as { fixedDeliveryCharge?: unknown }).fixedDeliveryCharge;
       if (finalizeDetails || chargeRaw !== undefined) {
         const chargeCheck = validateFixedDeliveryCharge(chargeRaw);
@@ -917,6 +1015,9 @@ export async function POST(request: Request) {
       }
       if (!Number.isFinite(mergedDetails.latitude) || !Number.isFinite(mergedDetails.longitude)) {
         return NextResponse.json({ error: "Confirm your store location pin on the map." }, { status: 400 });
+      }
+      if (isFoodBrand && !mergedDetails.delivery) {
+        return NextResponse.json({ error: "Vendor delivery must be enabled for Food Brand vendors." }, { status: 400 });
       }
       if (!mergedDetails.delivery && !mergedDetails.pickup) {
         return NextResponse.json({ error: "Enable delivery or pickup." }, { status: 400 });
@@ -945,6 +1046,7 @@ export async function POST(request: Request) {
           onboarding_status: nextStatus,
           current_step: currentStep,
           details_json: mergedDetails,
+          ...(isFoodBrand ? { selected_plan_code: "crown" } : {}),
           updated_at: nowIso,
         },
         { onConflict: "user_id" },
@@ -965,6 +1067,12 @@ export async function POST(request: Request) {
     }
     const planCode = normalizePlanCode(String(body.planCode || ""));
     const details = (existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
+    if ((isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category)) && planCode !== "crown") {
+      return NextResponse.json(
+        { error: "Food Brand vendors must subscribe to the Crown plan." },
+        { status: 400 },
+      );
+    }
     const newFp = computeAgreementFingerprint(details, planCode);
 
     let nextStatus: VendorOnboardingStatus = "plan_selected";
@@ -995,14 +1103,15 @@ export async function POST(request: Request) {
   }
 
   if (action === "preview_agreement") {
-    const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
+    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
+    const isFoodBrand = isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category);
+    const planCode = isFoodBrand ? "crown" : normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
     if (!body.isPlanChange && !canReachOnboardingStatus(currentStatus, "plan_selected")) {
       return NextResponse.json(
         { error: "Please complete your details and select a plan first.", redirectStep: "details" },
         { status: 400 },
       );
     }
-    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     const check = validateAgreementDetails(details);
     if (!check.ok) {
       return NextResponse.json(
@@ -1022,7 +1131,12 @@ export async function POST(request: Request) {
 
   if (action === "agree") {
     const isPlanChange = body.isPlanChange === true;
-    const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
+    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
+    const isFoodBrand = isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category);
+    const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || (isFoodBrand ? "crown" : "")));
+    if (isFoodBrand && planCode !== "crown") {
+      return NextResponse.json({ error: "Food Brand vendors must remain on the Crown plan." }, { status: 400 });
+    }
     if (!isPlanChange && !canReachOnboardingStatus(currentStatus, "plan_selected")) {
       return NextResponse.json({ error: "Select a plan before agreeing to the terms." }, { status: 400 });
     }
@@ -1033,7 +1147,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Tick the I agree checkbox to continue." }, { status: 400 });
     }
 
-    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     const check = validateAgreementDetails(details);
     if (!check.ok) {
       return NextResponse.json(
@@ -1094,6 +1207,70 @@ export async function POST(request: Request) {
     }).then(() => null, () => null);
 
     return NextResponse.json({ ok: true, agreementRecord: record });
+  }
+
+  if (action === "create_renewal_link") {
+    const targetVendorId = String(body.vendorId || ctx.profile.vendor_id || "");
+    if (!targetVendorId) {
+      return NextResponse.json({ error: "Vendor profile not found." }, { status: 400 });
+    }
+    const { data: vRec } = await ctx.admin
+      .from("vendors")
+      .select("id,owner_id,name,vendor_kind,operational_status,subscription_started_at,subscription_expires_at,vendor_plans(code,name)")
+      .eq("id", targetVendorId)
+      .maybeSingle();
+
+    if (!vRec) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+    const isOwner = vRec.owner_id === ctx.user.id;
+    const isStaff = ctx.profile.role === "operations" || ctx.profile.role === "admin";
+    if (!isOwner && !isStaff) {
+      return NextResponse.json({ error: "Not authorized to renew this vendor subscription." }, { status: 403 });
+    }
+    if (vRec.vendor_kind && vRec.vendor_kind !== "subscription") {
+      return NextResponse.json({ error: "Renewal is only applicable to subscription vendor plans." }, { status: 400 });
+    }
+
+    const vPlanEmbed = Array.isArray(vRec.vendor_plans) ? vRec.vendor_plans[0] : vRec.vendor_plans;
+    const planCode = normalizePlanCode(String(body.planCode || (vPlanEmbed as { code?: string } | undefined)?.code || "crave"));
+    const billing = calculatePlanBilling(planCode);
+    const [{ data: ownerProf }, ownerAuthRes, { data: compProf }] = await Promise.all([
+      vRec.owner_id ? ctx.admin.from("profiles").select("full_name,phone").eq("id", vRec.owner_id).maybeSingle() : Promise.resolve({ data: null }),
+      vRec.owner_id ? ctx.admin.auth.admin.getUserById(vRec.owner_id).catch(() => ({ data: { user: null } })) : Promise.resolve({ data: { user: null } }),
+      ctx.admin.from("vendor_compliance_profiles").select("business_email,contact_phone,authorised_rep_name").eq("vendor_id", targetVendorId).maybeSingle(),
+    ]);
+
+    const res = await ensureVendorRenewalPaymentLink(ctx.admin, {
+      vendorId: targetVendorId,
+      ownerId: String(vRec.owner_id || ctx.user.id),
+      vendorName: String(vRec.name || "Sheplates Vendor"),
+      planCode,
+      expiresAtIso: vRec.subscription_expires_at ? String(vRec.subscription_expires_at) : null,
+      startedAtIso: vRec.subscription_started_at ? String(vRec.subscription_started_at) : null,
+      customerEmail: String(compProf?.business_email || ownerAuthRes.data?.user?.email || ctx.user.email || ""),
+      customerPhone: String(compProf?.contact_phone || ownerProf?.phone || ""),
+      customerName: String(compProf?.authorised_rep_name || ownerProf?.full_name || vRec.name || "Sheplates Vendor"),
+      sentBy: isStaff ? ctx.user.id : null,
+    });
+
+    if (res.alreadyRenewed) {
+      return NextResponse.json({
+        ok: true,
+        alreadyRenewed: true,
+        billing,
+        message: "Your subscription is already renewed for this billing cycle.",
+      });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      alreadyRenewed: false,
+      reused: Boolean(res.reused),
+      payment: res.payment,
+      paymentLinkUrl: res.payment?.payment_link_url,
+      paymentReference: res.payment?.payment_reference,
+      testMode: res.testMode,
+      billing,
+    });
   }
 
   if (action === "create_payment_order") {
@@ -1264,7 +1441,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: confirmed.reason === "payment_expired" ? "This payment link has expired. Ask Operations to send a new link." : "Payment could not be verified." }, { status: 400 });
     }
 
-    return NextResponse.json({ ok: true, alreadyPaid: confirmed.alreadyPaid, payment: confirmed.payment, onboardingStatus: "payment_confirmed_awaiting_activation" });
+    return NextResponse.json({
+      ok: true,
+      alreadyPaid: confirmed.alreadyPaid,
+      changeType: confirmed.changeType || "onboarding",
+      subscriptionExpiresAt: confirmed.subscriptionExpiresAt || null,
+      payment: confirmed.payment,
+      onboardingStatus: "payment_confirmed_awaiting_activation",
+    });
   }
 
   if (action === "schedule_downgrade") {
@@ -1272,6 +1456,11 @@ export async function POST(request: Request) {
     const oldPlanCode = normalizePlanCode(String(body.oldPlanCode || ""));
     const vendorId = String(body.vendorId || ctx.profile.vendor_id || "");
     if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+
+    const { data: vMeta } = await ctx.admin.from("vendors").select("category,vendor_type").eq("id", vendorId).maybeSingle();
+    if (vMeta && (isCityWideBrandsVendor(vMeta.category) || isCityWideBrandsVendor(vMeta.vendor_type)) && newPlanCode !== "crown") {
+      return NextResponse.json({ error: "Food Brand vendors must remain on the Crown plan." }, { status: 400 });
+    }
 
     const { data: activeAg } = await ctx.admin
       .from("vendor_agreement_records")
