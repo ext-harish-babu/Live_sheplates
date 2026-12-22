@@ -6,10 +6,11 @@ import path from "node:path";
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
-test("City-wide Brands helpers validate Fixed Delivery Charge and Chennai service area", async () => {
+test("Food Brand helpers validate Fixed Delivery Charge and Chennai service area", async () => {
   const {
-    CITY_WIDE_BRANDS_CATEGORY,
+    FOOD_BRAND_CATEGORY,
     CHENNAI_OUTSIDE_AREA_ERROR,
+    isFoodBrandVendor,
     isCityWideBrandsVendor,
     isWithinChennaiServiceArea,
     isChennaiAddressText,
@@ -17,9 +18,10 @@ test("City-wide Brands helpers validate Fixed Delivery Charge and Chennai servic
     validateFixedDeliveryCharge,
   } = await import("../lib/city-wide-brands.ts");
 
-  assert.equal(CITY_WIDE_BRANDS_CATEGORY, "City-wide Brands");
+  assert.equal(FOOD_BRAND_CATEGORY, "Food Brands");
+  assert.equal(isFoodBrandVendor("Food Brands"), true);
   assert.equal(isCityWideBrandsVendor("City-wide Brands"), true);
-  assert.equal(isCityWideBrandsVendor("Home food"), false);
+  assert.equal(isFoodBrandVendor("Home food"), false);
 
   // Chennai coordinates (Anna Nagar / Adyar / Tambaram) are inside service area
   assert.equal(isWithinChennaiServiceArea(13.0827, 80.2707), true);
@@ -130,27 +132,32 @@ test("City-wide Brands billing applies fixed delivery charge regardless of dista
   assert.equal(textOnlyChennai.deliveryFee, 65);
 });
 
-test("City-wide Brands is wired across onboarding config, marketplace groups, UI, backend, and SQL migration", async () => {
+test("Food Brand category is wired with Crown default, no self pickup, and 6-hour same-day rules across UI, backend, and SQL", async () => {
   const { VENDOR_TYPES, vendorTypeToMarketplaceCategory } = await import("../lib/vendor-onboarding-config.ts");
   const { MARKET_GROUPS, groupMatches } = await import("../lib/market-groups.ts");
 
-  assert.ok(VENDOR_TYPES.includes("City-wide Brands"));
-  assert.equal(vendorTypeToMarketplaceCategory("City-wide Brands"), "City-wide Brands");
-  assert.ok(MARKET_GROUPS.some((g) => g.key === "City-wide Brands"));
-  assert.equal(groupMatches("City-wide Brands", "City-wide Brands"), true);
+  assert.ok(VENDOR_TYPES.includes("Food Brands"));
+  assert.equal(vendorTypeToMarketplaceCategory("Food Brands"), "Food Brands");
+  assert.ok(MARKET_GROUPS.some((g) => g.key === "Food Brands"));
+  assert.equal(groupMatches("Food Brands", "Food Brands"), true);
+  assert.equal(groupMatches("Food Brands", "City-wide Brands"), true);
 
   const v3Ui = read("components/sheplates-v3.tsx");
+  const onboardingFlowUi = read("components/vendor-onboarding-flow.tsx");
   assert.match(v3Ui, /vendor-fixed-delivery-charge-input/);
   assert.match(v3Ui, /Fixed Delivery Charge \(₹\)/);
-  assert.match(v3Ui, /City-wide Brands Hub:/);
+  assert.match(v3Ui, /Food Brands Hub:/);
+  assert.match(v3Ui, /Unavailable — < 6 hrs left/);
+  assert.match(v3Ui, /Not available for Food Brands/);
+  assert.match(onboardingFlowUi, /Food Brand vendors are enrolled in the <b>Crown<\/b> plan by default/);
   assert.match(v3Ui, /<VendorPlanAndPaymentFlow[\s\S]*fixedDeliveryCharge:\s*isCityWideBrandsVendor/);
 
   const { validateAgreementDetails } = await import("../lib/vendor-onboarding-config.ts");
   const missingCharge = validateAgreementDetails({
     businessName: "Shop",
     legalBusinessName: "Haziraaa",
-    vendorType: "City-wide Brands",
-    category: "City-wide Brands",
+    vendorType: "Food Brands",
+    category: "Food Brands",
     ownerName: "Hazira",
     phone: "9656567677",
     email: "hacecig617@datingbomb.com",
@@ -167,8 +174,8 @@ test("City-wide Brands is wired across onboarding config, marketplace groups, UI
   const withCharge = validateAgreementDetails({
     businessName: "Shop",
     legalBusinessName: "Haziraaa",
-    vendorType: "City-wide Brands",
-    category: "City-wide Brands",
+    vendorType: "Food Brands",
+    category: "Food Brands",
     fixedDeliveryCharge: 200,
     serviceArea: "chennai",
     ownerName: "Hazira",
@@ -185,15 +192,22 @@ test("City-wide Brands is wired across onboarding config, marketplace groups, UI
   assert.deepEqual(withCharge.missingFields, []);
 
   const onboardingRoute = read("app/api/vendor/onboarding/route.ts");
+  const onboardingFlowRoute = read("app/api/vendor/onboarding-flow/route.ts");
+  const adminPlanRoute = read("app/api/admin/vendor-plan/route.ts");
   assert.match(onboardingRoute, /validateFixedDeliveryCharge/);
-  assert.match(onboardingRoute, /fixed_delivery_charge/);
+  assert.match(onboardingRoute, /Food Brand vendors must be on the Crown plan/);
+  assert.match(onboardingRoute, /pickup_enabled: isCityWideBrand \? false/);
+  assert.match(onboardingFlowRoute, /Food Brand vendors must subscribe to the Crown plan/);
+  assert.match(adminPlanRoute, /Food Brand vendors must remain on the Crown plan/);
 
-  const migrationSql = read("supabase/migrations/20261217000200_city_wide_brands.sql");
-  assert.match(migrationSql, /is_within_chennai_service_area/);
-  assert.match(migrationSql, /vendor_category = 'City-wide Brands'/);
+  const migrationSql = read("supabase/migrations/20261218000100_food_brand_updates.sql");
+  assert.match(migrationSql, /category = 'Food Brands'/);
+  assert.match(migrationSql, /pickup_enabled = false/);
+  assert.match(migrationSql, /p\.code = 'crown'/);
 
   const razorpayRoute = read("app/api/payments/razorpay/route.ts");
   assert.match(razorpayRoute, /validateChennaiDeliveryAddress/);
   const commerceRoute = read("app/api/commerce/route.ts");
   assert.match(commerceRoute, /validateChennaiDeliveryAddress/);
+  assert.match(commerceRoute, /Self pickup is not available for Food Brand vendors/);
 });

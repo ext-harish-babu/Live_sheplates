@@ -5,6 +5,7 @@ import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validat
 import { canAddProduct, canCreateFoodDrop, getPlanLimits, extractPlanCode, getIstMidnightDate, canAccessWhatsAppLeads } from "./plans";
 import { REQUIRED_COMPLIANCE_KEYS, documentTitle } from "./vendor-compliance";
 import { passwordProblem } from "./password-rules";
+import { isFoodBrandVendor } from "./city-wide-brands";
 
 let browserClient: SupabaseClient | null = null;
 
@@ -1347,8 +1348,11 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type").eq("id", vendorId).maybeSingle();
+  if (v && (isFoodBrandVendor(v.category) || isFoodBrandVendor(v.vendor_type)) && patch.pickup_enabled === true) {
+    throw new Error("Self pickup is disabled for Food Brand vendors.");
+  }
   if (patch.store_open_today === true || patch.operational_status === "active" || patch.marketplace_visible === true) {
-    const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status").eq("id", vendorId).maybeSingle();
     if (v && v.vendor_kind === "subscription" && (v.verification_status !== "verified" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
       throw new Error("Your store cannot be opened until verification, payment, and final Operations activation are complete.");
     }
@@ -1926,15 +1930,15 @@ async function submitLiveVendorApplicationOnce(input: {
           fssaiPremisesAddress: input.fssaiPremisesAddress,
           fssaiFoodActivity: input.fssaiFoodActivity,
           repKycType: input.repKycType,
-          selectedPlanCode: input.selectedPlanCode,
+          selectedPlanCode: isFoodBrandVendor(input.vendorType || input.category) ? "crown" : input.selectedPlanCode,
           fixedDeliveryCharge: input.fixedDeliveryCharge,
           serviceArea: input.serviceArea,
           certificateStoragePath: objectPath,
           latitude: input.latitude ?? 13.0827,
           longitude: input.longitude ?? 80.2707,
           radiusKm: input.radiusKm ?? 5,
-          delivery: input.delivery ?? true,
-          pickup: input.pickup ?? true,
+          delivery: isFoodBrandVendor(input.vendorType || input.category) ? true : (input.delivery ?? true),
+          pickup: isFoodBrandVendor(input.vendorType || input.category) ? false : (input.pickup ?? true),
           operatingHours: input.operatingHours,
           termsAccepted: input.termsAccepted !== false,
           termsVersion: input.termsVersion,
@@ -1964,8 +1968,8 @@ async function submitLiveVendorApplicationOnce(input: {
     owner_id: input.userId, vendor_kind: "subscription", name: input.businessName, category: input.category,
     locality: input.locality, verification_status: "submitted", operational_status: "inactive",
     address: input.address ?? input.locality, latitude: input.latitude ?? 13.0827, longitude: input.longitude ?? 80.2707,
-    service_radius_km: input.radiusKm ?? 5, delivery_enabled: input.delivery ?? true,
-    pickup_enabled: input.pickup ?? true, store_open_today: false,
+    service_radius_km: input.radiusKm ?? 5, delivery_enabled: isFoodBrandVendor(input.vendorType || input.category) ? true : (input.delivery ?? true),
+    pickup_enabled: isFoodBrandVendor(input.vendorType || input.category) ? false : (input.pickup ?? true), store_open_today: false,
     ...(input.operatingHours ? { operating_hours: input.operatingHours } : {}),
   }).select("id").single();
   if (vendor.error) {

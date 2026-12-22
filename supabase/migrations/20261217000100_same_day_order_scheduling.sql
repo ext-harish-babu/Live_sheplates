@@ -1,7 +1,7 @@
 -- Allow same-day orders and schedules in IST (Asia/Kolkata).
 -- Previously, V9_28_FOOD_DROP_SAME_DAY_ORDERS.sql only allowed today's date for self_pickup,
 -- and V3_UPGRADE.sql enforced `start_date > current_date` (UTC) on product_schedules.
--- The application API (/api/commerce) enforces the 4-hour IST slot lead-time and shop-open check.
+-- The application API (/api/commerce) enforces the 6-hour IST slot lead-time and shop-open check.
 
 create or replace function public.enforce_order_date() returns trigger
 language plpgsql set search_path = public as $$

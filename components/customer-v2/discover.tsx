@@ -43,7 +43,7 @@ export function vendorDistanceKm(profile: Coords, vendor: Vendor) {
 
 const GROUP_ICON: Record<string, ComponentType<{ className?: string }>> = {
   "Ready to Cook": Soup, "Home Meals": BowlFood, "Cloud Kitchens": ChefHat, "Meat & Seafood": Fish, "Vegetables & Fruits": Carrot, "Grocery & Staples": Basket,
-  "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles, "City-wide Brands": Sparkles,
+  "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles, "Food Brands": Sparkles,
 };
 
 export function CategoryGrid({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {

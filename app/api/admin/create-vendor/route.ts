@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { staffGuard } from "@/lib/staff-guard";
 import { REQUIRED_COMPLIANCE_KEYS, fssaiFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
+import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 
 /**
  * Operations / Super Admin: create a complete vendor on the server, with its documents.
@@ -51,7 +52,9 @@ export async function POST(request: Request) {
   const expiryDate = text("expiryDate");
   const latitude = Number(text("latitude")), longitude = Number(text("longitude"));
   const radiusKm = Math.min(100, Math.max(0.5, Number(text("radiusKm")) || 5));
-  const delivery = text("delivery") !== "false", pickup = text("pickup") !== "false";
+  const isFoodBrand = isFoodBrandVendor(category);
+  const delivery = isFoodBrand ? true : text("delivery") !== "false";
+  const pickup = isFoodBrand ? false : text("pickup") !== "false";
   const phoneRaw = text("phone");
 
   if (text("termsConfirmed") !== "true") return fail("Confirm the vendor has read and accepts the Vendor Partnership Agreement before submitting.");
@@ -61,6 +64,7 @@ export async function POST(request: Request) {
   if (!category) return fail("Choose the business category.");
   if (address.length < 8) return fail("Enter the full store address.");
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return fail("Pin the store location on the map.");
+  if (isFoodBrand && text("delivery") === "false") return fail("Vendor delivery must be enabled for Food Brand vendors.");
   if (!delivery && !pickup) return fail("Switch on delivery or pickup.");
   const fssaiProblem = fssaiFieldProblem(fssaiNumber, true);
   if (fssaiProblem) return fail(fssaiProblem);
@@ -121,10 +125,18 @@ export async function POST(request: Request) {
     const docPaths: string[] = [];
     for (const doc of docs) docPaths.push(await store(doc.file));
 
+    let crownPlanId: string | null = null;
+    if (isFoodBrand) {
+      const { data: crownPlan } = await admin.from("vendor_plans").select("id").eq("code", "crown").maybeSingle();
+      crownPlanId = crownPlan?.id ? String(crownPlan.id) : null;
+    }
+
     const vendor = await admin.from("vendors").insert({
       owner_id: created.userId, vendor_kind: "subscription", name: businessName, category, locality: address, address, latitude, longitude,
       service_radius_km: radiusKm, delivery_enabled: delivery, pickup_enabled: pickup, store_open_today: false,
       verification_status: "submitted", operational_status: "inactive", marketplace_visible: false, operating_hours: { duration_hours: 7 },
+      ...(crownPlanId ? { plan_id: crownPlanId } : {}),
+      ...(isFoodBrand ? { vendor_type: "Food Brands", service_area: "chennai" } : {}),
     }).select("id").single();
     if (vendor.error) throw vendor.error;
     created.vendorId = vendor.data.id;

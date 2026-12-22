@@ -1,5 +1,7 @@
-export const CITY_WIDE_BRANDS_TYPE = "City-wide Brands";
-export const CITY_WIDE_BRANDS_CATEGORY = "City-wide Brands";
+export const FOOD_BRAND_TYPE = "Food Brands";
+export const FOOD_BRAND_CATEGORY = "Food Brands";
+export const CITY_WIDE_BRANDS_TYPE = FOOD_BRAND_TYPE;
+export const CITY_WIDE_BRANDS_CATEGORY = FOOD_BRAND_CATEGORY;
 
 /** Supported Chennai metropolitan service-area bounds for City-wide Brands. */
 export const CHENNAI_SERVICE_AREA_BOUNDS = {
@@ -12,9 +14,17 @@ export const CHENNAI_SERVICE_AREA_BOUNDS = {
 export const CHENNAI_OUTSIDE_AREA_ERROR =
   "This brand currently delivers only within Chennai. Please select an eligible delivery address to continue.";
 
-export function isCityWideBrandsVendor(vendorTypeOrCategory?: string | null): boolean {
-  return String(vendorTypeOrCategory || "").trim().toLowerCase() === "city-wide brands";
+export function isFoodBrandVendor(vendorTypeOrCategory?: string | null): boolean {
+  const normalized = String(vendorTypeOrCategory || "").trim().toLowerCase();
+  return (
+    normalized === "food brand" ||
+    normalized === "food brands" ||
+    normalized === "city-wide brands" ||
+    normalized === "city-wide brand"
+  );
 }
+
+export const isCityWideBrandsVendor = isFoodBrandVendor;
 
 export function isWithinChennaiServiceArea(lat?: number | null, lng?: number | null): boolean {
   if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
@@ -82,7 +92,7 @@ export function validateFixedDeliveryCharge(
   raw: unknown,
 ): { ok: true; value: number } | { ok: false; error: string } {
   if (raw === null || raw === undefined || String(raw).trim() === "") {
-    return { ok: false, error: "Enter a mandatory Fixed Delivery Charge (₹) for City-wide Brands." };
+    return { ok: false, error: "Enter a mandatory Fixed Delivery Charge (₹) for Food Brand vendors." };
   }
   const num = Number(raw);
   if (!Number.isFinite(num) || num <= 0 || num > 5000) {

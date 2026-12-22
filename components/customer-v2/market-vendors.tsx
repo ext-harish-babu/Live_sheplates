@@ -21,7 +21,7 @@ const GROUP_BLURB: Record<string, string> = {
   "Beverages & Dairy": "Fresh, daily milk and dairy essentials from trusted local dairies near you.",
   Snacks: "Savoury and sweet snacks from local makers.",
   "Premium & Artisan": "Small-batch and artisan food from specialist makers.",
-  "City-wide Brands": "Wholesalers, manufacturers and brands delivering across Chennai with a fixed delivery charge.",
+  "Food Brands": "Wholesalers, manufacturers and brands delivering across Chennai with a fixed delivery charge.",
 };
 
 export function MarketBanner({ category, vendorCount }: { category: string; vendorCount: number }) {
@@ -78,7 +78,7 @@ export function VendorResultCard({ state, result, onOpen }: { state: V3State; re
       </div>
       <div className="k-vcard-badges">
         {vendor.delivery && <span className="pill ok"><Truck className="size-4" />Home delivery</span>}
-        {vendor.pickup && <span className="pill ok"><Store className="size-4" />Self pickup</span>}
+        {vendor.pickup && !isCityWideBrandsVendor(vendor.category) && !isCityWideBrandsVendor(vendor.vendorType) && <span className="pill ok"><Store className="size-4" />Self pickup</span>}
       </div>
     </div>
     <ul className="k-vcard-items" aria-label={`Items from ${vendor.businessName}`}>

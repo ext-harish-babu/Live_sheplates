@@ -992,7 +992,9 @@ export async function POST(request: Request) {
       const fssaiErr = fssaiFieldProblem(mergedDetails.fssaiNumber, true);
       if (fssaiErr) return NextResponse.json({ error: fssaiErr, field: "fssaiNumber" }, { status: 400 });
     }
-    if (isCityWideBrandsVendor(mergedDetails.vendorType) || isCityWideBrandsVendor(mergedDetails.category)) {
+    const isFoodBrand = isCityWideBrandsVendor(mergedDetails.vendorType) || isCityWideBrandsVendor(mergedDetails.category);
+    if (isFoodBrand) {
+      mergedDetails.pickup = false;
       const chargeRaw = (mergedDetails as { fixedDeliveryCharge?: unknown }).fixedDeliveryCharge;
       if (finalizeDetails || chargeRaw !== undefined) {
         const chargeCheck = validateFixedDeliveryCharge(chargeRaw);
@@ -1013,6 +1015,9 @@ export async function POST(request: Request) {
       }
       if (!Number.isFinite(mergedDetails.latitude) || !Number.isFinite(mergedDetails.longitude)) {
         return NextResponse.json({ error: "Confirm your store location pin on the map." }, { status: 400 });
+      }
+      if (isFoodBrand && !mergedDetails.delivery) {
+        return NextResponse.json({ error: "Vendor delivery must be enabled for Food Brand vendors." }, { status: 400 });
       }
       if (!mergedDetails.delivery && !mergedDetails.pickup) {
         return NextResponse.json({ error: "Enable delivery or pickup." }, { status: 400 });
@@ -1041,6 +1046,7 @@ export async function POST(request: Request) {
           onboarding_status: nextStatus,
           current_step: currentStep,
           details_json: mergedDetails,
+          ...(isFoodBrand ? { selected_plan_code: "crown" } : {}),
           updated_at: nowIso,
         },
         { onConflict: "user_id" },
@@ -1061,6 +1067,12 @@ export async function POST(request: Request) {
     }
     const planCode = normalizePlanCode(String(body.planCode || ""));
     const details = (existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
+    if ((isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category)) && planCode !== "crown") {
+      return NextResponse.json(
+        { error: "Food Brand vendors must subscribe to the Crown plan." },
+        { status: 400 },
+      );
+    }
     const newFp = computeAgreementFingerprint(details, planCode);
 
     let nextStatus: VendorOnboardingStatus = "plan_selected";
@@ -1091,14 +1103,15 @@ export async function POST(request: Request) {
   }
 
   if (action === "preview_agreement") {
-    const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
+    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
+    const isFoodBrand = isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category);
+    const planCode = isFoodBrand ? "crown" : normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
     if (!body.isPlanChange && !canReachOnboardingStatus(currentStatus, "plan_selected")) {
       return NextResponse.json(
         { error: "Please complete your details and select a plan first.", redirectStep: "details" },
         { status: 400 },
       );
     }
-    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     const check = validateAgreementDetails(details);
     if (!check.ok) {
       return NextResponse.json(
@@ -1118,7 +1131,12 @@ export async function POST(request: Request) {
 
   if (action === "agree") {
     const isPlanChange = body.isPlanChange === true;
-    const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || ""));
+    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
+    const isFoodBrand = isCityWideBrandsVendor(details.vendorType) || isCityWideBrandsVendor(details.category);
+    const planCode = normalizePlanCode(String(body.planCode || existingDraft?.selected_plan_code || (isFoodBrand ? "crown" : "")));
+    if (isFoodBrand && planCode !== "crown") {
+      return NextResponse.json({ error: "Food Brand vendors must remain on the Crown plan." }, { status: 400 });
+    }
     if (!isPlanChange && !canReachOnboardingStatus(currentStatus, "plan_selected")) {
       return NextResponse.json({ error: "Select a plan before agreeing to the terms." }, { status: 400 });
     }
@@ -1129,7 +1147,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Tick the I agree checkbox to continue." }, { status: 400 });
     }
 
-    const details = (body.details || existingDraft?.details_json || {}) as Partial<VendorOnboardingDetails>;
     const check = validateAgreementDetails(details);
     if (!check.ok) {
       return NextResponse.json(
@@ -1439,6 +1456,11 @@ export async function POST(request: Request) {
     const oldPlanCode = normalizePlanCode(String(body.oldPlanCode || ""));
     const vendorId = String(body.vendorId || ctx.profile.vendor_id || "");
     if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
+
+    const { data: vMeta } = await ctx.admin.from("vendors").select("category,vendor_type").eq("id", vendorId).maybeSingle();
+    if (vMeta && (isCityWideBrandsVendor(vMeta.category) || isCityWideBrandsVendor(vMeta.vendor_type)) && newPlanCode !== "crown") {
+      return NextResponse.json({ error: "Food Brand vendors must remain on the Crown plan." }, { status: 400 });
+    }
 
     const { data: activeAg } = await ctx.admin
       .from("vendor_agreement_records")

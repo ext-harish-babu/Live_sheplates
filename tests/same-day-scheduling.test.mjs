@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { getVendorOrderAcceptanceStatus } from "../lib/same-day-scheduling.ts";
 
 // IST is UTC+5:30.
-// 2026-12-17T08:00:00+05:30 = 2026-12-17T02:30:00Z (morning: 4+ hours before 12:00 PM & 07:00 PM slots)
-// 2026-12-17T16:00:00+05:30 = 2026-12-17T10:30:00Z (4 PM IST: <4 hrs before 07:00 PM slot, all default slots past cutoff)
+// 2026-12-17T08:00:00+05:30 = 2026-12-17T02:30:00Z (08:00 IST: 6+ hours before 07:00 PM slot)
+// 2026-12-17T16:00:00+05:30 = 2026-12-17T10:30:00Z (16:00 IST: <6 hrs before 07:00 PM slot, all slots past cutoff)
 
-test("getVendorOrderAcceptanceStatus handles all shop status and IST 4-hour cutoff states", () => {
+test("getVendorOrderAcceptanceStatus handles all shop status and IST 6-hour cutoff states", () => {
   const morningIst = new Date("2026-12-17T02:30:00Z"); // 08:00 IST
   const lateIst = new Date("2026-12-17T10:30:00Z"); // 16:00 IST
 
@@ -23,7 +23,7 @@ test("getVendorOrderAcceptanceStatus handles all shop status and IST 4-hour cuto
     futureAvailable: true,
   });
 
-  // 2. Open & all today slots crossed 4-hour cutoff, future slots available
+  // 2. Open & all today slots crossed 6-hour cutoff, future slots available
   assert.deepEqual(getVendorOrderAcceptanceStatus({ id: "v1", openToday: true }, slots, lateIst), {
     tone: "amber",
     label: "Accepting future orders only",

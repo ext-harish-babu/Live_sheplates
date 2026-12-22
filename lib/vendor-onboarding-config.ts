@@ -74,7 +74,7 @@ export const VENDOR_TYPES = [
   "Snacks & Sweets",
   "Premium & Artisanal",
   "Spices & Papads",
-  "City-wide Brands",
+  "Food Brands",
   "Other",
 ] as const;
 export type VendorTypeOption = typeof VENDOR_TYPES[number];
@@ -146,7 +146,9 @@ export function vendorTypeToMarketplaceCategory(vendorType?: string | null): str
     case "Snacks & Sweets": return "Snacks";
     case "Premium & Artisanal": return "Groceries";
     case "Spices & Papads": return "Groceries";
-    case "City-wide Brands": return "City-wide Brands";
+    case "Food Brands": return "Food Brands";
+    case "Food Brand": return "Food Brands";
+    case "City-wide Brands": return "Food Brands";
     case "Other": return "Other";
     default: return vendorType || "Home food";
   }

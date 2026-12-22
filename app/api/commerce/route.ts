@@ -128,10 +128,12 @@ function fulfilment(value: string) {
   return /pickup/i.test(value) ? "self_pickup" : "vendor_delivery";
 }
 
-function resolveFulfilmentMode(vendor: { delivery_enabled?: boolean | null; pickup_enabled?: boolean | null } | null | undefined, requestedMode: string) {
+function resolveFulfilmentMode(vendor: { delivery_enabled?: boolean | null; pickup_enabled?: boolean | null; category?: string | null; vendor_type?: string | null } | null | undefined, requestedMode: string) {
+  const isFoodBrand = isCityWideBrandsVendor(vendor?.category) || isCityWideBrandsVendor(vendor?.vendor_type);
   const deliveryEnabled = vendor?.delivery_enabled !== false;
-  const pickupEnabled = vendor?.pickup_enabled === true;
+  const pickupEnabled = !isFoodBrand && vendor?.pickup_enabled === true;
   const requested = fulfilment(requestedMode);
+  if (isFoodBrand && requested === "self_pickup") return null;
   if (requested === "third_party_delivery") return requested;
   if (requested === "self_pickup" && pickupEnabled) return "self_pickup";
   if (requested === "vendor_delivery" && deliveryEnabled) return "vendor_delivery";
@@ -162,7 +164,7 @@ function isValidIsoDate(dateISO: string) {
 function isFutureDate(dateISO: string) {
   return isValidIsoDate(dateISO) && dateISO > todayInIndia();
 }
-/** Customers can plan from today (4+ hrs before slot) or tomorrow up to 15 days ahead in IST. */
+/** Customers can plan from today (6+ hrs before slot) or tomorrow up to 15 days ahead in IST. */
 const ORDER_WINDOW_DAYS = 15;
 function withinOrderWindow(dateISO: string) { return dateISO <= addDays(todayInIndia(), ORDER_WINDOW_DAYS); }
 function scheduleDates(schedule: { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null }) {
@@ -1123,9 +1125,13 @@ export async function POST(request: Request) {
       const scheduledSlot = String(body.slot || "07:00–08:00 AM");
       const vendorFulfilments = new Map<string, string>();
       for (const vendorId of grouped.keys()) {
-        const vendor = await admin.from("vendors").select("delivery_enabled,pickup_enabled,store_open_today").eq("id", vendorId).maybeSingle();
+        const vendor = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today").eq("id", vendorId).maybeSingle();
         if (scheduledDate === todayIst && !containsFoodDrop && vendor.data?.store_open_today !== true) {
           return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        }
+        const isFoodBrandVendorRow = isCityWideBrandsVendor(vendor.data?.category) || isCityWideBrandsVendor(vendor.data?.vendor_type);
+        if (isFoodBrandVendorRow && fulfilment(requestedMode) === "self_pickup") {
+          return NextResponse.json({ error: "Self pickup is not available for Food Brand vendors." }, { status: 400 });
         }
         const mode = resolveFulfilmentMode(vendor.data, requestedMode);
         if (!mode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
@@ -1308,7 +1314,10 @@ export async function POST(request: Request) {
       const foodDropId = body.foodDropId ? String(body.foodDropId) : "";
       const { data: product, error: productError } = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").eq("id", productId).maybeSingle();
       if (productError || !product || !product.active || (!foodDropId && Number(product.stock_quantity) <= 0)) return NextResponse.json({ error: "This product is no longer available." }, { status: 409 });
-      const vendorRow = await admin.from("vendors").select("delivery_enabled,pickup_enabled,store_open_today").eq("id", product.vendor_id).maybeSingle();
+      const vendorRow = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today").eq("id", product.vendor_id).maybeSingle();
+      if ((isCityWideBrandsVendor(vendorRow.data?.category) || isCityWideBrandsVendor(vendorRow.data?.vendor_type)) && fulfilment(String(body.mode || "Vendor delivery")) === "self_pickup") {
+        return NextResponse.json({ error: "Self pickup is not available for Food Brand vendors." }, { status: 400 });
+      }
       const fulfilmentMode = resolveFulfilmentMode(vendorRow.data, String(body.mode || "Vendor delivery"));
       if (!fulfilmentMode) return NextResponse.json({ error: "This vendor does not currently support delivery or pickup." }, { status: 409 });
       const requestedRecurrence = recurrence(String(body.recurrence || "once"));
@@ -2679,9 +2688,20 @@ export async function POST(request: Request) {
       if (!vendorRow) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
       if (!reqDoc) return NextResponse.json({ error: "No pending category change found." }, { status: 404 });
 
-      // Only the category changes; whether the shop is open stays with the vendor.
+      // Only the category changes; if switched to Food Brand, enforce no self pickup & Crown default.
       if (approved) {
-        const upd = await admin.from("vendors").update({ category: requestedCategory, updated_at: nowIso }).eq("id", vendorId);
+        const becomingFoodBrand = isCityWideBrandsVendor(requestedCategory);
+        let crownPlanId: string | null = null;
+        if (becomingFoodBrand) {
+          const crownRes = await admin.from("vendor_plans").select("id").eq("code", "crown").maybeSingle();
+          crownPlanId = crownRes.data?.id ? String(crownRes.data.id) : null;
+        }
+        const upd = await admin.from("vendors").update({
+          category: requestedCategory,
+          ...(becomingFoodBrand ? { vendor_type: "Food Brands", pickup_enabled: false, delivery_enabled: true, service_area: "chennai" } : {}),
+          ...(crownPlanId ? { plan_id: crownPlanId } : {}),
+          updated_at: nowIso,
+        }).eq("id", vendorId);
         if (upd.error) throw upd.error;
       }
 

@@ -159,6 +159,9 @@ export async function POST(request: Request) {
       fixedDeliveryCharge = chargeCheck.value;
     }
     const serviceArea = isCityWideBrand ? "chennai" : null;
+    if (isCityWideBrand && body.delivery === false) {
+      return NextResponse.json({ error: "Vendor delivery must be enabled for Food Brand vendors." }, { status: 400 });
+    }
     const address = String(body.principalAddress || body.address || body.locality || "").trim();
     const registeredAddress = String(body.registeredAddress || address).trim();
     const sameAsRegisteredAddress = body.sameAsRegisteredAddress === true;
@@ -166,7 +169,11 @@ export async function POST(request: Request) {
     const fssaiNumber = String(body.fssaiNumber || "").trim();
     const expiryDate = String(body.expiryDate || "").trim();
     const certificateStoragePath = String(body.certificateStoragePath || "").trim();
-    const selectedPlanCode = body.selectedPlanCode ? normalizePlanCode(String(body.selectedPlanCode)) : null;
+    const requestedPlanCode = body.selectedPlanCode ? normalizePlanCode(String(body.selectedPlanCode)) : null;
+    if (isCityWideBrand && requestedPlanCode && requestedPlanCode !== "crown") {
+      return NextResponse.json({ error: "Food Brand vendors must be on the Crown plan." }, { status: 400 });
+    }
+    const selectedPlanCode = isCityWideBrand ? "crown" : requestedPlanCode;
 
     if (vendorType && businessEntity) {
       const allowed = allowedBusinessEntitiesForVendorType(vendorType);
@@ -383,8 +390,8 @@ export async function POST(request: Request) {
       latitude: body.latitude != null ? Number(body.latitude) : null,
       longitude: body.longitude != null ? Number(body.longitude) : null,
       service_radius_km: body.radiusKm != null ? Number(body.radiusKm) : 5,
-      delivery_enabled: body.delivery !== false,
-      pickup_enabled: body.pickup !== false,
+      delivery_enabled: isCityWideBrand ? true : body.delivery !== false,
+      pickup_enabled: isCityWideBrand ? false : body.pickup !== false,
       store_open_today: false,
       verification_status: "submitted",
       operational_status: "inactive",
