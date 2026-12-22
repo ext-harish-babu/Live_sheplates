@@ -29,7 +29,7 @@ for (const who of ["customer", "vendor", "operations", "admin"] as const) {
       await open(page, who);
       const m = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth, bg: getComputedStyle(document.body).backgroundColor }));
       expect(m.scroll, "page scrolls sideways").toBeLessThanOrEqual(m.inner + 1);
-      expect(m.bg).toBe("rgb(247, 240, 228)");
+      expect(m.bg).toBe(who === "customer" && vp.name === "phone" ? "rgb(232, 232, 232)" : "rgb(247, 240, 228)"); // phones follow the app design: grey page
     });
   }
 }
