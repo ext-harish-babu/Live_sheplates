@@ -43,10 +43,20 @@ test("the opening animation: five brand colours, ends on coral, ends by itself, 
 
 test("the homepage uses the approved wording", () => {
   assert.match(read("components/sheplates-entry.tsx"), /<LandingPage /);
-  const page = read("components/landing/landing-page.tsx");
+  const page = read("components/landing/landing-page.tsx") + read("components/landing/site-chrome.tsx");
   for (const text of ["USER LOGIN", "VENDOR ONBOARD", "SHEPLATES", "LOCAL FOOD MARKETPLACE", "(01 — DISCOVER LOCAL)", "(02 — HOW IT WORKS)", "(03 — EXPLORE THE MARKETPLACE)",
     "(04 — FOR LOCAL FOOD BUSINESSES)", "(05 — REAL STORIES · REAL PEOPLE)", "(06 — GOOD FOOD IS CLOSER THAN YOU THINK)", "YOUR FOOD DESERVES TO BE DISCOVERED.", "JOIN AS A BUSINESS"]) {
     assert.ok(page.includes(text), text);
   }
   assert.doesNotMatch(page, /discovrr|ShePlates|She Plates/);
+});
+
+test("about, blog and contact are our own pages and nothing links back to the old website", () => {
+  for (const name of ["about", "blog", "contact"]) {
+    assert.match(read(`app/${name}/page.tsx`), new RegExp(`<${name[0].toUpperCase()}${name.slice(1)}Page />`), name);
+    assert.ok(read("components/landing/site-chrome.tsx").includes(`href="/${name}"`), `${name} is linked`);
+  }
+  for (const file of ["site-chrome", "landing-page", "about-page", "blog-page", "contact-page"]) {
+    assert.doesNotMatch(read(`components/landing/${file}.tsx`), /https?:\/\/(www\.)?sheplates\.com/, file);
+  }
 });

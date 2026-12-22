@@ -8,10 +8,7 @@
  * Narrower screens get the same content in one column.
  */
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
-
-const ART = "/design/landing";
-const SITE = "https://sheplates.com";
+import { ART, Arrow, SiteFooter, SiteHeader, soon } from "./site-chrome";
 
 const TICKER = ["DISCOVER FOOD", "PRE-ORDER MEALS", "SUBSCRIBE & SAVE", "CONNECT", "SUPPORT LOCAL", "SHOP LOCAL", "EXPLORE PRODUCTS", "SUPPORT VENDORS"];
 
@@ -54,18 +51,6 @@ const REVIEWS = [
   ["It was excellent. I enjoyed the variety", "of the menu. Quantity was sufficient.", "Taste was always good. Very satisfied", "overall."],
   ["Food was very good. Thank you for your", "service. … I have already recommended", "Sheplates to my friends in the", "apartment."],
 ];
-
-const SOCIAL = [
-  ["facebook", "icon_facebook", "https://www.facebook.com/sheplates/"],
-  ["Instagram", "icon-instagram", "https://www.instagram.com/sheplates_india/"],
-  ["LinkedIn", "icon-linkedin", "https://in.linkedin.com/company/sheplates-private-limited"],
-  ["YouTube", "icon-youtube", "https://www.youtube.com/channel/UC3H-ooU1jHohPNgO-hsQTlg"],
-  ["X", "icon-x", "https://twitter.com/sheplates"],
-];
-
-const soon = (what: string) => toast(`${what} is coming soon.`);
-const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
-const Arrow = () => <svg className="lp-arr" viewBox="0 0 25 14" aria-hidden="true"><path d="M0 7h23M17 1l7 6-7 6" /></svg>;
 
 function Ticker({ tone }: { tone: "orange" | "dark" }) {
   return (
@@ -117,19 +102,14 @@ function Hero({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void
 
 export function LandingPage({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void }) {
   const [review, setReview] = useState(0);
+  // Footer links on the other public pages point at sections here; this page renders after they are followed.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (id === "categories" || id === "how" || id === "vendors") document.getElementById(id)?.scrollIntoView();
+  }, []);
   return (
     <div className="lp">
-      <header className="lp-head">
-        <button type="button" className="lp-logo" aria-label="Sheplates home" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><img src="/design/logo-sheplates.svg" alt="Sheplates" /></button>
-        <nav className="lp-nav" aria-label="Site">
-          <button type="button" className="on" data-t="nav1" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>HOME</button>
-          <a data-t="nav2" href={`${SITE}/about-us/`}>ABOUT US</a>
-          <button type="button" data-t="nav3" onClick={() => soon("The blog")}>BLOG</button>
-          <a data-t="nav4" href={`${SITE}/#contact`}>CONTACT</a>
-        </nav>
-        <button type="button" className="lp-btn lp-login-btn" onClick={onLogin}><span data-t="login">USER LOGIN</span><Arrow /></button>
-        <button type="button" className="lp-btn lp-vendor-btn" onClick={onVendor}><span data-t="vend">VENDOR ONBOARD</span><Arrow /></button>
-      </header>
+      <SiteHeader active="home" onLogin={onLogin} onVendor={onVendor} />
 
       <main>
         <Hero onLogin={onLogin} onVendor={onVendor} />
@@ -254,46 +234,7 @@ export function LandingPage({ onLogin, onVendor }: { onLogin: () => void; onVend
         </section>
       </main>
 
-      <footer className="lp-foot">
-        <img className="lp-foot-logo" src="/design/logo-sheplates.svg" alt="Sheplates" />
-        <div className="lp-foot-col c1">
-          <h4 data-t="fh1">Explore</h4>
-          <button type="button" data-t="f11" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>Home</button>
-          <button type="button" data-t="f12" onClick={onLogin}>Marketplace</button>
-          <button type="button" data-t="f13" onClick={() => scrollTo("categories")}>Categories</button>
-          <button type="button" data-t="f14" onClick={() => scrollTo("how")}>How It Works</button>
-        </div>
-        <div className="lp-foot-col c2">
-          <h4 data-t="fh2">For Businesses</h4>
-          <button type="button" data-t="f21" onClick={onVendor}>Become a Vendor</button>
-          <button type="button" data-t="f22" onClick={() => scrollTo("vendors")}>Vendor Benefits</button>
-        </div>
-        <div className="lp-foot-col c3">
-          <h4 data-t="fh3">Company</h4>
-          <a data-t="f31" href={`${SITE}/about-us/`}>About Us</a>
-          <a data-t="f32" href={`${SITE}/about-us/`}>Our Story</a>
-          <button type="button" data-t="f33" onClick={() => soon("The blog")}>Blog</button>
-          <a data-t="f34" href={`${SITE}/#contact`}>Contact Us</a>
-        </div>
-        <div className="lp-foot-col c4">
-          <h4 data-t="fh4">Support</h4>
-          <a data-t="f41" href={`${SITE}/#contact`}>Help Centre</a>
-          <button type="button" data-t="f42" onClick={() => soon("The FAQ page")}>FAQs</button>
-          <a data-t="f43" href="/privacy">Privacy Policy</a>
-          <a data-t="f44" href="/terms">Terms &amp; Conditions</a>
-        </div>
-        <div className="lp-social">
-          <h4 data-t="so">Social Media</h4>
-          {SOCIAL.map(([label, icon, href], index) => <a key={icon} className={`s${index}`} href={href} target="_blank" rel="noreferrer" aria-label={`Sheplates on ${label}`}><img src={`${ART}/${icon}.svg`} alt="" /></a>)}
-        </div>
-        <div className="lp-get">
-          <h4 data-t="da">Download the app now</h4>
-          <button type="button" className="lp-play" onClick={() => soon("The Android app")}><img src={`${ART}/badge-play-sm.webp`} alt="Get it on Google Play" /></button>
-          <button type="button" className="lp-apple" onClick={() => soon("The iPhone app")}><img src={`${ART}/badge-apple-sm.webp`} alt="Download on the App Store" /></button>
-        </div>
-        <p className="lp-copy" data-t="cr">© 2026 Sheplates. All rights reserved.</p>
-        <img className="lp-agency" src={`${ART}/signatures.webp`} alt="Designed by Signatures" />
-      </footer>
+      <SiteFooter active="home" onLogin={onLogin} onVendor={onVendor} />
     </div>
   );
 }
