@@ -1147,4 +1147,5 @@ html.theme-customer .sp-agent-launcher > span:first-child { background: #2F8F5B 
   html.theme-customer .k-maps-map .leaflet-container { height: 100% !important; }
   html.theme-customer .k-maps-map .leaflet-tile-pane { filter: grayscale(1) invert(1) sepia(1) hue-rotate(175deg) saturate(2.2) brightness(.85) contrast(1.05); }
   html.theme-customer .k-maps-map .leaflet-container { background: #1B2B40; }
+  html.theme-customer .k-maps-map [data-map-engine="ola"] canvas.maplibregl-canvas { filter: grayscale(1) invert(.86) sepia(1) hue-rotate(175deg) saturate(2.4) brightness(.95); }
 }
