@@ -5,6 +5,7 @@ import { Search, X, SlidersHorizontal, RefreshCcw, Store, Sparkles, MapPin, Arro
 import { searchMarketplace, type CustomerLocationProfile, type MarketplaceSearchResults, calculateFinalPrice } from "@/lib/marketplace-search";
 import type { Product, Vendor } from "@/components/sheplates-v3";
 import { categoryVisual } from "@/lib/sheplates-data";
+import { DesignIcon } from "./design-icon";
 
 export interface CustomerSearchBarProps {
   query: string;
@@ -229,7 +230,7 @@ export function CustomerSearchBar({
         data-tour="search"
         className="k-search flex items-center gap-2.5 h-12 px-4 rounded-full bg-stone-100/90 border border-stone-200/80 focus-within:border-[#155F65] focus-within:ring-2 focus-within:ring-[#155F65]/15 focus-within:bg-white transition-all duration-150"
       >
-        <Search className="size-5 shrink-0 text-stone-500" aria-hidden="true" />
+        <DesignIcon name="search" className="k-sico shrink-0 text-stone-500" />
 
         <input
           ref={inputRef}
@@ -273,7 +274,7 @@ export function CustomerSearchBar({
           data-tour="filters"
           className="relative flex items-center justify-center p-1.5 rounded-full text-stone-600 hover:text-[#155F65] hover:bg-stone-200/60 transition"
         >
-          <SlidersHorizontal className="size-5 shrink-0" />
+          <DesignIcon name="search-filters" className="k-sico shrink-0" />
           {activeFilterCount > 0 && (
             <span className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-full bg-[#155F65] text-[10px] font-black text-white shadow-sm">
               {activeFilterCount}

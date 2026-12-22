@@ -23,6 +23,7 @@ import type { Vendor, V3State } from "@/components/sheplates-v3";
 import type { SocialApi } from "@/lib/social";
 import type { FoodShort, ShortsApi } from "@/lib/food-shorts";
 import type { PeopleApi } from "@/lib/people";
+import { DesignIcon } from "./design-icon";
 import { PeopleDistanceChips, PersonRow, usePeopleQuery } from "./people";
 import { EmptyState, PhotoTile, SectionHeader, SegTabs, Stars, categoryEmoji, haversineKm, money, shortArea, useIsMobile, useTicker, vendorPhoto, vendorRating } from "./kit";
 
@@ -46,6 +47,35 @@ const GROUP_ICON: Record<string, ComponentType<{ className?: string }>> = {
   "Home Bakery": Croissant, "Beverages & Dairy": Drop, Snacks: Cookie, "Premium & Artisan": Sparkles, "Food Brands": Sparkles,
 };
 
+/** Popular Categories from the design: eight picture tiles. Keys are the app's own category groups, so filtering is unchanged. */
+const HOME_TILES: { key: string; label: string; image: string }[] = [
+  { key: "Ready to Cook", label: "Ready to Cook", image: "cat1" },
+  { key: "Home Meals", label: "Meals", image: "cat2" },
+  { key: "Meat & Seafood", label: "Meat & Seafood", image: "cat3" },
+  { key: "Vegetables & Fruits", label: "Vegetables & Fruits", image: "cat4" },
+  { key: "Grocery & Staples", label: "Grocery & Staples", image: "cat5" },
+  { key: "Home Bakery", label: "Bakery & Desserts", image: "cat6" },
+  { key: "Beverages & Dairy", label: "Beverages & Dairy", image: "cat7" },
+  { key: "Snacks", label: "Snacks", image: "cat8" },
+];
+
+export function CategoryTiles({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
+  return <section data-tour="categories" aria-label="Browse categories" className="sh hm-cats">
+    <div className="hm-in">
+      <h2 className="hm-title">Popular Categories</h2>
+      <div className="hm-cat-row">
+        {HOME_TILES.map((tile) => {
+          const active = selected === tile.key;
+          return <button key={tile.key} type="button" aria-label={tile.key} aria-pressed={active} onClick={() => onSelect(active ? "All" : tile.key)} className={`hm-cat${active ? " on" : ""}`}>
+            <img src={`/design/home/${tile.image}.webp`} alt="" loading="lazy" width={240} height={265} />
+            <span>{tile.label}</span>
+          </button>;
+        })}
+      </div>
+    </div>
+  </section>;
+}
+
 export function CategoryGrid({ selected, onSelect }: { selected: string; onSelect: (key: string) => void }) {
   return <section data-tour="categories" aria-label="Browse categories" className="sh k-chips">
     {MARKET_GROUPS.map((group) => {
@@ -56,31 +86,36 @@ export function CategoryGrid({ selected, onSelect }: { selected: string; onSelec
   </section>;
 }
 
+const MENU_KINDS = ["Home food", "Caterer", "Cloud kitchen", "Ready to cook", "Bakery", "Snacks"];
+const compactCount = (n: number) => n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+
 export function VendorMiniCard({ state, vendor, profile, onOpen }: { state: V3State; vendor: Vendor; profile: Coords; onOpen: (id: string) => void }) {
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor);
   const planTags = vendor.category === "Home food" ? allVendorPlanTags(state.weeklyMenus || [], vendor.id) : { cuisineTags: [], healthTags: [] };
   const previewBadges = [...planTags.cuisineTags.slice(0, 2), ...planTags.healthTags.slice(0, 1)];
-  return <button type="button" onClick={() => onOpen(vendor.id)} aria-label={`Open ${vendor.businessName}`} className="sh k-kcard snap-start text-left">
-    <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="k-kimg" emojiSize={42} />
-    <span className="rate k-krate"><Star className="size-4" />{rating ? rating.average.toFixed(1) : "New"}</span>
-    <div className="k-kbody"><div className="h4" style={{ fontSize: 16 }}>{vendor.businessName}</div>
-      <div className="s m row g4" style={{ marginTop: 2 }}><MapPin className="size-4" />{isCityWideBrandsVendor(vendor.category) ? (vendor.fixedDeliveryCharge != null ? `Chennai · ₹${vendor.fixedDeliveryCharge} delivery` : "Chennai-wide") : (distance !== null ? `${distance.toFixed(1)} km` : vendor.category)}</div>
-      {previewBadges.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {previewBadges.map((tag) => (
-            <span key={tag} className="rounded-full bg-[#EAF4F2] px-2 py-0.5 text-[10px] font-bold text-[#155F65]">{tag}</span>
-          ))}
-        </div>
-      )}
+  const area = shortArea(vendor.address);
+  return <article className="sh hm-nb snap-start" onClick={() => onOpen(vendor.id)}>
+    <div className="hm-nb-img">
+      <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="hm-nb-photo" emojiSize={42} />
+      <span className="hm-nb-rate"><b aria-hidden="true">★</b>{rating ? rating.average.toFixed(1) : "New"}{rating ? <i>({compactCount(rating.count)})</i> : null}</span>
     </div>
-  </button>;
+    <div className="hm-nb-body">
+      <h3>{vendor.businessName}</h3>
+      <div className="hm-nb-meta">{isCityWideBrandsVendor(vendor.category) ? <span><MapPin className="size-3.5" />{vendor.fixedDeliveryCharge != null ? `Chennai · ₹${vendor.fixedDeliveryCharge} delivery` : "Chennai-wide"}</span> : (distance !== null && <span><DesignIcon name="clock" className="hm-ico" />{distance.toFixed(1)} km</span>)}</div>
+      {vendor.bio && <p className="hm-nb-tag">{vendor.bio}</p>}
+      {area && <p className="hm-nb-loc"><MapPin className="size-3.5" />{area}</p>}
+      {previewBadges.length > 0 && <div className="hm-nb-chips">{previewBadges.map((tag) => <span key={tag}>{tag}</span>)}</div>}
+      <button type="button" aria-label={`Open ${vendor.businessName}`} onClick={(event) => { event.stopPropagation(); onOpen(vendor.id); }} className="hm-nb-btn">{MENU_KINDS.includes(vendor.category) ? "View Menu" : "View Store"}</button>
+    </div>
+  </article>;
 }
 
 export function VendorRow({ title, vendors, state, profile, onOpen, onSeeAll }: { title: string; vendors: Vendor[]; state: V3State; profile: Coords; onOpen: (id: string) => void; onSeeAll?: () => void }) {
   if (!vendors.length) return null;
-  return <section><SectionHeader title={title} action={onSeeAll ? "See all" : undefined} onAction={onSeeAll} />
-    <div className="-mx-1 mt-3 flex snap-x gap-3 overflow-x-auto px-1 pb-2 hide-scrollbar">{vendors.map((vendor) => <VendorMiniCard key={vendor.id} state={state} vendor={vendor} profile={profile} onOpen={onOpen} />)}</div>
-  </section>;
+  return <section className="sh hm-row"><div className="hm-in">
+    <div className="hm-title-row"><h2 className="hm-title">{title}</h2>{onSeeAll && <button type="button" className="hm-see" onClick={onSeeAll}>See all</button>}</div>
+    <div className="hm-nb-row hide-scrollbar">{vendors.map((vendor) => <VendorMiniCard key={vendor.id} state={state} vendor={vendor} profile={profile} onOpen={onOpen} />)}</div>
+  </div></section>;
 }
 
 /* ---------- Vendor list card (Maps tab) ---------- */
@@ -96,21 +131,23 @@ export function VendorCard({ state, vendor, profile, onOpen, compact = false, co
     : orderStatus.tone === "amber"
       ? "text-amber-700"
       : "text-rose-700";
-  return <div className={`flex items-center gap-3 rounded-[22px] border border-stone-200/70 bg-white p-3 shadow-sm ${compact ? "" : "sm:p-4"}`}>
-    <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="size-18 shrink-0 rounded-2xl" emojiSize={30} />
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-1.5"><span className="truncate font-black">{vendor.businessName}</span>{vendor.verification === "Verified" && <BadgeCheck className="size-4 shrink-0 text-emerald-600" aria-label="Verified" />}</div>
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold text-stone-500">{rating ? <span className="flex items-center gap-1 text-amber-600"><Stars value={rating.average} size={12} />{rating.average.toFixed(1)} <span className="text-stone-400">({rating.count})</span></span> : <span>New on Sheplates</span>}{distance !== null && <span>· {distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}</span>}<span>· {shortArea(vendor.address)}</span></div>
-      <div className="mt-1.5 flex flex-wrap gap-1.5"><span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">{vendor.category}</span>{vendor.delivery && <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">Delivery</span>}{vendor.pickup && <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">Pickup</span>}</div>
-    </div>
-    <div className="flex shrink-0 flex-col items-end gap-2">{vendor.openToday ? <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-700">Open Now</span> : <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-black text-stone-500">Closed</span>}
-      <div className="flex items-center gap-2">
-        {connectVendor && connectNumber && onContact && (isTasterOrConnect ? <button type="button" disabled={contactPending} onClick={() => onContact(connectVendor, contactSource)} className="inline-flex items-center gap-1 rounded-full bg-[#155F65] px-3 py-1.5 text-xs font-black text-white disabled:opacity-60"><MessageCircle className="size-3" />{contactPending ? "Opening…" : "WhatsApp"}</button> : null)}
-        <button type="button" onClick={() => onOpen(vendor.id)} className="rounded-full bg-[#155F65] px-4 py-1.5 text-xs font-black text-white transition hover:bg-[#155F65]">View</button>
-      </div>
-      <p data-testid="map-vendor-order-status" className={`max-w-[165px] text-right text-[11px] font-medium italic leading-tight ${orderStatusClass}`}>
+  const isFoodBrand = isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType);
+  const kind = !isFoodBrand && vendor.delivery && vendor.pickup ? "Delivery & pickup" : !isFoodBrand && vendor.pickup ? "Pickup only" : "Delivery only";
+  return <div className={`mp-item${compact ? " compact" : ""}`}>
+    <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="mp-ph" emojiSize={34} />
+    <div className="mp-main">
+      <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 shrink-0" aria-label="Verified" />}</h3>
+      <p>{isFoodBrand ? <span><MapPin className="size-3.5" />{vendor.fixedDeliveryCharge != null ? `Chennai · ₹${vendor.fixedDeliveryCharge} delivery` : "Chennai-wide"}</span> : (distance !== null && <span><DesignIcon name="clock" className="hm-ico" />{distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}</span>)}{rating ? <span><b aria-hidden="true">★</b>{rating.average.toFixed(1)}<i>({rating.count})</i></span> : <span>New on Sheplates</span>}</p>
+      <p><span className={vendor.openToday ? "mp-open" : "mp-closed"}>{vendor.openToday ? "Open Now" : "Closed"}</span><span>{vendor.category} · {kind}</span></p>
+      <p className="mp-area"><MapPin className="size-3.5" />{shortArea(vendor.address)}</p>
+      <p data-testid="map-vendor-order-status" className={`mt-0.5 text-[11px] font-medium italic leading-tight ${orderStatusClass}`}>
         {orderStatus.label}
-      </p></div>
+      </p>
+      <div className="mp-act">
+        {connectVendor && connectNumber && onContact && (isTasterOrConnect ? <button type="button" disabled={contactPending} onClick={() => onContact(connectVendor, contactSource)} className="mp-wa"><MessageCircle className="size-3.5" />{contactPending ? "Opening…" : "WhatsApp"}</button> : null)}
+        <button type="button" aria-label={`Open ${vendor.businessName}`} onClick={() => onOpen(vendor.id)}>{MENU_KINDS.includes(vendor.category) ? "View Menu" : "View Store"}</button>
+      </div>
+    </div>
   </div>;
 }
 
@@ -296,7 +333,7 @@ const MAP_TABS = ["Nearby", "Following", "Trending", "Shorts", "People"] as cons
 const PEOPLE_FILTERS = ["Everyone", "Following", "With status"] as const;
 type PeopleFilter = (typeof PEOPLE_FILTERS)[number];
 
-function LazyMap(props: React.ComponentProps<typeof NearbyVendorsMapComponent>) {
+export function LazyMap(props: React.ComponentProps<typeof NearbyVendorsMapComponent>) {
   const [Component, setComponent] = useState<typeof NearbyVendorsMapComponent | null>(null);
   useEffect(() => { let alive = true; import("@/components/nearby-vendors-map").then((mod) => { if (alive) setComponent(() => mod.NearbyVendorsMap); }); return () => { alive = false; }; }, []);
   if (!Component) return <div className="grid h-[330px] place-items-center md:h-[460px] rounded-[26px] border border-stone-200/70 bg-stone-50 text-sm text-stone-400">Loading map…</div>;
@@ -316,6 +353,8 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
   const [selectedId, setSelectedId] = useState<string>("");
   const [query, setQuery] = useState("");
   const [peopleFilter, setPeopleFilter] = useState<PeopleFilter>("Everyone");
+  const [quick, setQuick] = useState<string[]>([]);
+  const toggleQuick = (name: string) => setQuick((cur) => cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]);
   const [pendingWhatsAppVendorId, setPendingWhatsAppVendorId] = useState<string | null>(null);
   const whatsappClickLocks = useRef(new Set<string>());
   const mobile = useIsMobile();
@@ -424,11 +463,19 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
     if (onPeople) vendors = [];
     const withDistance = vendors.map((vendor) => ({ vendor, distance: vendorDistanceKm(profile, vendor) ?? 0 }));
     const inRange = withDistance.filter((r) => tab === "Following" || r.distance <= vendorRadius || isCityWideBrandsVendor(r.vendor.category) || isCityWideBrandsVendor(r.vendor.vendorType));
-    const ordered = tab === "Trending"
-      ? inRange.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
-      : inRange.sort((a, b) => a.distance - b.distance);
+    const quickFiltered = inRange.filter((r) => {
+      if (quick.includes("Open Now") && !r.vendor.openToday) return false;
+      if (quick.includes("Grocery") && MENU_KINDS.includes(r.vendor.category)) return false; // stores, not kitchens
+      if (quick.includes("Food") && !MENU_KINDS.includes(r.vendor.category)) return false;
+      return true;
+    });
+    const ordered = quick.includes("Top Rated")
+      ? quickFiltered.sort((a, b) => (vendorRating(state, b.vendor.id)?.average ?? 0) - (vendorRating(state, a.vendor.id)?.average ?? 0) || a.distance - b.distance)
+      : tab === "Trending"
+        ? quickFiltered.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
+        : quickFiltered.sort((a, b) => a.distance - b.distance);
     return uniqueById(ordered, (row) => row.vendor.id);
-  }, [state.vendors, state.foodDrops, state.orders, social.followed, tab, query, vendorRadius, onPeople, profile, shortsByVendor]);
+  }, [state, state.vendors, state.foodDrops, state.orders, social.followed, tab, query, quick, vendorRadius, onPeople, profile, shortsByVendor]);
 
   // People who chose to be on the map, inside the radius (the database already limits what it returns)
   const peopleQuery = usePeopleQuery(() => people.nearby(peopleRadius, query), [peopleRadius, query, people.mode, people.hasPin, locationConfirmed], onPeople && locationConfirmed && people.hasPin);
@@ -529,8 +576,10 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
   if (!locationConfirmed) return <EmptyState emoji="📍" title="Confirm your location to see the map" body="We match vendors to your exact delivery pin, so the map only appears once it's set." action={<button type="button" onClick={onConfirmLocation} className="rounded-full bg-[#155F65] px-5 py-2 text-sm font-black text-white">Set my location</button>} />;
 
   return <div className={wide ? "k-maps space-y-4" : "space-y-4"}>
-    <div className="flex items-center gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-sm"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={onPeople ? "Search people on the map by handle" : "Search vendors on the map"} aria-label={onPeople ? "Search people on the map" : "Search vendors on the map"} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
-    <SegTabs tabs={MAP_TABS} value={tab} onChange={(next) => { setTab(next); setSelectedId(""); }} />
+    <div className="mp-top"><div className="mp-top-in">
+    <div className="mp-search"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={onPeople ? "Search people on the map by handle" : "Search vendors on the map"} aria-label={onPeople ? "Search people on the map" : "Search vendors on the map"} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
+    <div className="mp-chips"><SegTabs tabs={MAP_TABS} value={tab} onChange={(next) => { setTab(next); setSelectedId(""); }} />{!onPeople && <div role="group" aria-label="Quick filters" className="mp-quick">{["Top Rated", "Open Now", "Grocery", "Food"].map((name) => <button key={name} type="button" aria-pressed={quick.includes(name)} className={quick.includes(name) ? "on" : ""} onClick={() => toggleQuick(name)}>{name}</button>)}</div>}</div>
+    </div></div>
     {onPeople && <div className="space-y-2">
       <PeopleDistanceChips value={peopleRadius} onChange={onPeopleRadius} />
       <div role="tablist" aria-label="Who to show" className="flex gap-2 overflow-x-auto pb-1 hide-scrollbar">{PEOPLE_FILTERS.map((f) => <button key={f} role="tab" type="button" aria-selected={f === peopleFilter} onClick={() => setPeopleFilter(f)} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-bold transition ${f === peopleFilter ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-400"}`}>{f}</button>)}</div>
@@ -594,88 +643,27 @@ function DiscountDropCard({
 
   const priceWithGst = Math.round((drop.dropPrice + gstSummary.gstAmount) * 100) / 100;
 
+  const calories = product && product.calories > 0 ? `${product.calories} kcal . ${product.protein} g protein` : "";
   return (
-    <article className="overflow-hidden rounded-[26px] border border-stone-200/70 bg-white shadow-sm">
-      <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="h-48 sm:h-52" emojiSize={64}>
-        <span
-          className={`absolute left-3 top-3 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black text-white shadow-lg ${
-            status === "live" ? "bg-[#155F65]" : "bg-[#202827]/85"
-          }`}
-        >
-          <Timer className="size-3.5" />
-          <span>
-            {status === "live" ? (
-              <>
-                <span className="block text-[9px] font-bold uppercase leading-none opacity-80">Ends in</span>
-                {formatCountdown(drop.endsAt, new Date(now))}
-              </>
-            ) : (
-              <>
-                <span className="block text-[9px] font-bold uppercase leading-none opacity-80">Starts</span>
-                {formatDateShort(drop.startsAt)}
-              </>
-            )}
-          </span>
-        </span>
-        {pct > 0 && (
-          <span className="absolute bottom-3 right-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-black text-[#155F65] shadow">
-            {pct}% off
-          </span>
-        )}
-      </PhotoTile>
-      <div className="p-4">
-        <h3 className="font-black leading-snug">{drop.title}</h3>
-        <p className="mt-0.5 text-xs font-bold text-stone-500">
-          {vendor?.businessName || "Local vendor"}
-          {distance !== null ? ` · ${distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}` : ""}
-        </p>
-        <p className="mt-1 text-[11px] font-medium text-stone-500">
-          Valid: {formatDateShort(drop.startsAt)} – {formatDateShort(drop.endsAt)}
-        </p>
-        <div className="mt-3 flex items-end justify-between gap-3">
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-xl font-black">{money(drop.dropPrice)}</span>
-              {drop.originalPrice > drop.dropPrice && (
-                <span className="text-xs font-bold text-stone-400 line-through">{money(drop.originalPrice)}</span>
-              )}
-            </div>
-            <div className="mt-0.5 text-[11px] font-bold text-[#155F65]">
-              {gstSummary.gstAmount > 0
-                ? `+ ${money(gstSummary.gstAmount)} GST (${gstSummary.gstRate}%) · ${money(priceWithGst)} incl. GST`
-                : "0% GST"}
-            </div>
-            <div className="mt-0.5 text-xs font-bold text-stone-500">
-              {left <= 0 ? (
-                <span className="text-red-600">Sold Out</span>
-              ) : (
-                <>
-                  {left} pack{left === 1 ? "" : "s"} left
-                </>
-              )}
-              {" · "}
-              Max {Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1)} per customer
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label={`Preorder ${drop.title}`}
-            disabled={left <= 0 || status !== "live"}
-            onClick={() => onPreorder(drop)}
-            className={`rounded-full px-5 py-2.5 text-sm font-black text-white shadow-none transition disabled:cursor-not-allowed ${
-              left <= 0
-                ? "bg-stone-400"
-                : status === "live"
-                  ? "bg-[#155F65] hover:bg-[#0F4A4F]"
-                  : "bg-[#5F6F74]"
-            }`}
-          >
-            {left <= 0 ? "Sold Out" : status === "live" ? "Preorder" : "Upcoming"}
-          </button>
-        </div>
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
-          <div className="h-full rounded-full bg-[#155F65]" style={{ width: `${claimedPercent(drop)}%` }} />
-        </div>
+    <article className="fd-item">
+      <div className="fd-img">
+        <PhotoTile imageUrl={drop.imageUrl || product?.imageUrl} category={product?.category} className="fd-photo" emojiSize={48} />
+        {status !== "live" && <span className="fd-badge">Starts {formatDateShort(drop.startsAt)}</span>}
+      </div>
+      <div className="fd-main">
+        <h3>{drop.title}</h3>
+        {calories && <p>{calories}</p>}
+        <p>{product?.baseUnit || "Regular"}{distance !== null ? ` · ${distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}` : ""}</p>
+        <p className={left > 0 ? "ok" : "out"}>{left > 0 ? `${left} pack${left === 1 ? "" : "s"} left` : "Sold Out"} · Max {Math.max(1, drop.maxQuantityPerCustomer ?? drop.totalQuantity ?? 1)} per customer</p>
+        <p className="text-[11px] font-medium text-stone-500">Valid: {formatDateShort(drop.startsAt)} – {formatDateShort(drop.endsAt)}</p>
+        {status === "live" && <p className="fd-ends"><Timer className="size-3.5" />Ends in {formatCountdown(drop.endsAt, new Date(now))}</p>}
+        <button type="button" aria-label={`Preorder ${drop.title}`} disabled={left <= 0 || status !== "live"} onClick={() => onPreorder(drop)} className={`fd-btn${left <= 0 || status !== "live" ? " bg-stone-400 text-white" : ""}`}><DesignIcon name="schedules" className="hm-ico" />{left <= 0 ? "Sold Out" : status === "live" ? "Preorder" : "Upcoming"}</button>
+      </div>
+      <div className="fd-price">
+        <b>{money(drop.dropPrice)}</b>
+        {drop.originalPrice > drop.dropPrice && <s>{money(drop.originalPrice)}</s>}
+        {pct > 0 && <span>{pct}% off</span>}
+        <small>{gstSummary.gstAmount > 0 ? `+ ${money(gstSummary.gstAmount)} GST (${gstSummary.gstRate}%) · ${money(priceWithGst)} incl. GST` : "0% GST"}</small>
       </div>
     </article>
   );
@@ -722,25 +710,30 @@ export function FoodDropsTab({
     if (scope === "Trending") return [...active].sort((a, b) => claimedPercent(b) - claimedPercent(a) || discountPercent(b) - discountPercent(a));
     return [...active].sort((a, b) => new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime());
   }, [state.foodDrops, state.vendors, scope, social.followed, profile]);
+  const groups = useMemo(() => {
+    const byVendor = new Map<string, { vendorId: string; name: string; drops: FoodDrop[] }>();
+    for (const drop of drops) {
+      const entry = byVendor.get(drop.vendorId) ?? { vendorId: drop.vendorId, name: state.vendors.find((v) => v.id === drop.vendorId)?.businessName || "Local vendor", drops: [] };
+      entry.drops.push(drop);
+      byVendor.set(drop.vendorId, entry);
+    }
+    return [...byVendor.values()];
+  }, [drops, state.vendors]);
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-[28px] font-bold leading-tight">Food Drops</h1>
-          <p className="mt-1 text-sm text-[#55656A]">
-            Discounted products from nearby kitchens with applicable GST. Tap Preorder to schedule your order.
-          </p>
-        </div>
-        <span className="inline-flex w-max items-center gap-2 rounded-full bg-[#EAF4F2] px-3 py-1.5 text-xs font-semibold text-[#155F65]">
-          <Zap className="size-3.5" />
-          Discounted Preorders
-        </span>
+    <div className="fd-page">
+      <div className="fd-head">
+        <h1>Food Drops</h1>
+        <p>Discounted products from nearby kitchens with applicable GST. Tap Preorder to schedule your order.</p>
+        <span className="fd-tag"><Zap className="size-3.5" />Discounted Preorders</span>
       </div>
       <SegTabs tabs={DROP_SCOPES} value={scope} onChange={setScope} />
-      {drops.length ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {drops.map((drop) => (
-            <DiscountDropCard key={drop.id} drop={drop} state={state} profile={profile} onPreorder={onPreorder} />
+      {groups.length ? (
+        <div className="fd-groups">
+          {groups.map((group) => (
+            <section key={group.vendorId} className="fd-group" aria-label={group.name}>
+              <header><span className="fd-av">{group.name.slice(0, 2)}</span><h2>{group.name}</h2><span className="fd-count">{group.drops.length} Item{group.drops.length === 1 ? "" : "s"}</span></header>
+              <div className="fd-items">{group.drops.map((drop) => <DiscountDropCard key={drop.id} drop={drop} state={state} profile={profile} onPreorder={onPreorder} />)}</div>
+            </section>
           ))}
         </div>
       ) : (
