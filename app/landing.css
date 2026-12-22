@@ -161,7 +161,7 @@
 .lp .lp-explore { margin: 22px 18px 0 0; }
 
 .lp-foot { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 16px; padding: 40px 16px calc(32px + env(safe-area-inset-bottom, 0px)); background: var(--lp-night); color: #fff; font-family: "Inter", var(--lp-body); }
-.lp-foot-logo { width: 130px; filter: brightness(0) invert(1); grid-column: 1 / -1; }
+.lp-foot-logo { width: 130px; grid-column: 1 / -1; }
 .lp .lp-foot h4 { font-family: "Manrope", var(--lp-body); font-weight: 600; font-size: 16px; margin-bottom: 12px; }
 .lp .lp-foot-col :is(a, button) { display: block; font-size: 14px; line-height: 2; }
 .lp .lp-foot-col :is(a, button):hover { color: var(--lp-yellow); }
