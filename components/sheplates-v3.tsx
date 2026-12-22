@@ -146,7 +146,7 @@ import {
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
 import { CategoryGrid, CategoryTiles, FoodDropsTab, MapsTab, SchedulesTab, VendorMiniCard, VendorRow } from "@/components/customer-v2/discover";
-import { DesignIcon } from "@/components/customer-v2/design-icon";
+import { DesignIcon, designIcon } from "@/components/customer-v2/design-icon";
 import { AgentPicks, GroceryTiles, HomeMap, PopularToday, ProductRow, ProductTile, PromoBand, TrendingStories, type TileData } from "@/components/customer-v2/home-sections";
 import { MarketBanner, ResultsToggle, SubCategoryChips, VendorResultList, type VendorResult } from "@/components/customer-v2/market-vendors";
 import { matchesSub, realVendorRating, subCategoriesOf } from "@/lib/market-vendors";
@@ -2480,7 +2480,7 @@ export function SheplatesV3() {
     })} onPreorderDrop={preorderDrop} shorts={vendorProfileId ? shorts.forVendor(vendorProfileId, 30) : []} onOpenShorts={openShorts} />
 
     {!(role === "customer" && active === "She Agent") && <button data-tour="agent-desktop" onClick={() => setAgentOpen(true)} className={`${role === "customer" ? "sp-desktop-agent-launcher" : "sp-staff-agent-launcher"} sp-agent-launcher group fixed bottom-5 right-4 z-30 grid size-16 place-items-center rounded-full border border-white/70 bg-white/92 p-2 shadow-[0_22px_70px_rgba(25, 19, 21,.24)] backdrop-blur-xl transition hover:shadow-[0_28px_90px_rgba(25, 19, 21,.30)] sm:right-6`} aria-label="Open She Agent">
-      <span className="sp-agent-orb relative grid size-12 place-items-center rounded-full text-white"><Activity className="size-5" /></span>
+      <span className="sp-agent-orb relative grid size-12 place-items-center rounded-full text-white"><DesignIcon name="sheagent" className="size-6" /></span>
     </button>}
     <NotificationDrawerV4 open={notificationsOpen} setOpen={setNotificationsOpen} session={session} state={state} setState={setState} people={people} onNavigate={setActive} />
     <SheAgent open={agentOpen} setOpen={setAgentOpen} session={session} state={state} setState={setState} navigate={setActive} onPlan={(product, preset) => { setPlanPreset(preset); setPlanProduct(product); }} />
@@ -2612,7 +2612,7 @@ const METRIC_TONES = {
   amber: { bg: "bg-gradient-to-br from-[#FCF1C8] to-[#F9F4EA]", fg: "text-[#A67C00]" },
   violet: { bg: "bg-gradient-to-br from-[#FCF1C8] to-[#F3EBDA]", fg: "text-[#1E1F1A]" },
 } as const;
-function Metric({ label, value, icon: Icon, note }: { label: string; value: string; icon: typeof Store; note?: string; tone?: keyof typeof METRIC_TONES }) { const up = !!note && /^\+/.test(note); return <div className="surface-card sp-metric-card rounded-3xl p-5"><div className="flex items-start justify-between gap-3"><div className="text-[13px] font-medium text-[#565B50]">{label}</div><div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#FCF1C8] text-[#1E1F1A]"><Icon className="size-5" /></div></div><div className="mt-2 text-[28px] font-bold leading-none tracking-[-.01em] tabular-nums">{value}</div>{note && <div className={`mt-3 text-xs font-semibold ${up ? "text-[#21683B]" : "text-[#565B50]"}`}>{note}</div>}</div>; }
+function Metric({ label, value, icon: Icon, note }: { label: string; value: string; icon: React.ComponentType<{ className?: string }>; note?: string; tone?: keyof typeof METRIC_TONES }) { const up = !!note && /^\+/.test(note); return <div className="surface-card sp-metric-card rounded-3xl p-5"><div className="flex items-start justify-between gap-3"><div className="text-[13px] font-medium text-[#565B50]">{label}</div><div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#FCF1C8] text-[#1E1F1A]"><Icon className="size-5" /></div></div><div className="mt-2 text-[28px] font-bold leading-none tracking-[-.01em] tabular-nums">{value}</div>{note && <div className={`mt-3 text-xs font-semibold ${up ? "text-[#21683B]" : "text-[#565B50]"}`}>{note}</div>}</div>; }
 function Status({ children, className = "" }: { children: React.ReactNode; className?: string }) { return <span className={`sp-status inline-flex rounded-full border border-stone-200/80 bg-stone-50/90 px-3 py-1 text-[11px] font-black ${className}`}>{children}</span>; }
 export const STANDARD_DIETS = [
   "No preference",
@@ -3746,6 +3746,7 @@ function Marketplace({
   const initialDeliveryDate = savedFilters?.deliveryDate && savedFilters.deliveryDate >= tomorrow() ? savedFilters.deliveryDate : tomorrow();
   const initialPeriodDays = savedFilters?.periodDays ?? 1;
 
+  const [minPrice, setMinPrice] = useState<number>(0);
   const [maxPrice, setMaxPrice] = useState(initialMaxPrice);
   const [maxCalories, setMaxCalories] = useState(initialMaxCalories);
   const [minProtein, setMinProtein] = useState(initialMinProtein);
@@ -3755,6 +3756,7 @@ function Marketplace({
   const [periodDays, setPeriodDays] = useState(initialPeriodDays);
 
   const [draftCategory, setDraftCategory] = useState(category);
+  const [draftMinPrice, setDraftMinPrice] = useState<number>(0);
   const [draftMaxPrice, setDraftMaxPrice] = useState(initialMaxPrice);
   const [draftMaxCalories, setDraftMaxCalories] = useState(initialMaxCalories);
   const [draftMinProtein, setDraftMinProtein] = useState(initialMinProtein);
@@ -3782,6 +3784,7 @@ function Marketplace({
 }
     setDateFilterError("");
     setCategory(draftCategory);
+    setMinPrice(draftMinPrice);
     setMaxPrice(draftMaxPrice);
     setMaxCalories(draftMaxCalories);
     setMinProtein(draftMinProtein);
@@ -3818,6 +3821,7 @@ function Marketplace({
       // ignore storage errors
     }
     setDraftCategory("All");
+    setDraftMinPrice(0);
     setDraftMaxPrice(0);
     setDraftMaxCalories(0);
     setDraftMinProtein(0);
@@ -3825,6 +3829,7 @@ function Marketplace({
     setDraftSortBy("Recommended");
     setDraftDeliveryDate(defDate);
     setDraftPeriodDays(1);
+    setMinPrice(0);
     setMaxPrice(0);
     setMaxCalories(0);
     setMinProtein(0);
@@ -3842,6 +3847,7 @@ function Marketplace({
 
   const hasPendingFilterChanges =
     draftCategory !== category ||
+    draftMinPrice !== minPrice ||
     draftMaxPrice !== maxPrice ||
     draftMaxCalories !== maxCalories ||
     draftMinProtein !== minProtein ||
@@ -4105,6 +4111,7 @@ function Marketplace({
       && (!wantPickup || vendor.pickup)
       && (!(minRating > 0) || (vendorStars !== null && vendorStars.average >= minRating))
       && (!normQuery || text.includes(normQuery))
+      && (!(minPrice > 0) || finalPrice(product, state) >= minPrice)
       && (!(maxPrice > 0) || finalPrice(product, state) <= maxPrice)
       && (!(maxCalories > 0) || product.calories <= maxCalories)
       && (!(minProtein > 0) || product.protein >= minProtein)
@@ -4267,39 +4274,108 @@ function Marketplace({
           <label className="fg-opt"><input type="checkbox" checked={wantPickup} onChange={(e) => setWantPickup(e.target.checked)} /><span>Self pickup</span></label>
         </div></FilterGroup>
         <FilterGroup title="Customer Review"><FilterChoices name="Customer review" value={minRating} onChange={(r) => setMinRating(r)} options={[{ value: 0, label: "Any rating" }, ...[3.5, 4, 4.5].map((stars) => ({ value: stars, label: <>{stars} <b className="fg-star">★</b> &amp; above</> }))]} /></FilterGroup>
-        <FilterGroup title="Planning from">
-            <input
-              type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={draftDeliveryDate}
-              onChange={(e) => {
-                const nextDate = e.target.value;
-                setDraftDeliveryDate(nextDate);
-                const err = validatePlanningDate(nextDate);
-                setDateFilterError(err);
-                if (err) toast.error(err);
-          }}
-              aria-invalid={Boolean(dateFilterError)}
-              className={`${inputClass}${dateFilterError ? " border-red-500 focus-visible:ring-red-500/30" : ""}`}
-        />
+        <FilterGroup title="Planning">
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-stone-700">From</div>
+                <input
+                  type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={draftDeliveryDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDraftDeliveryDate(nextDate);
+                    const err = validatePlanningDate(nextDate);
+                    setDateFilterError(err);
+                    if (err) toast.error(err);
+                  }}
+                  aria-invalid={Boolean(dateFilterError)}
+                  className={`${inputClass} w-full${dateFilterError ? " border-red-500 focus-visible:ring-red-500/30" : ""}`}
+                />
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-stone-700">Period</div>
+                <Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}>
+                  <SelectTrigger className="h-9 w-full rounded-md"><SelectValue placeholder="Select Days" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">This date</SelectItem>
+                    <SelectItem value="7">Next 7 days</SelectItem>
+                    <SelectItem value="14">Next 14 days</SelectItem>
+                    <SelectItem value="30">Next 30 days</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
             {dateFilterError && (
-              <p className="mt-1 text-xs font-bold text-red-600" role="alert">{dateFilterError}</p>
-        )}
-    </FilterGroup>
-          <FilterGroup title="Planning period"><Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">This date</SelectItem><SelectItem value="7">Next 7 days</SelectItem><SelectItem value="14">Next 14 days</SelectItem><SelectItem value="30">Next 30 days</SelectItem></SelectContent></Select></FilterGroup>
-        <FilterGroup title="Max budget"><input type="number" inputMode="numeric" min="0" 
-max="10000" step="1" value={draftMaxPrice
-|| ""} onChange={(e) => 
-setDraftMaxPrice(clampFilter(e.target.value, 10000))}
-placeholder="Any ₹ (up to 10,000)" className={inputClass} /></FilterGroup>
-          {hasCalorieData && <FilterGroup title="Max calories / pack"><input type="number" inputMode="numeric" min="0" 
-max="3000" step="1" value={draftMaxCalories
-|| ""} onChange={(e) => 
-setDraftMaxCalories(clampFilter(e.target.value, 3000))}
-placeholder="Any kcal (up to 3,000)" className={inputClass} /></FilterGroup>}
-          {hasProteinData && <FilterGroup title="Min protein"><input type="number" inputMode="numeric" min="0" 
-max="150" step="1" value={draftMinProtein
-|| ""} onChange={(e) => 
-setDraftMinProtein(clampFilter(e.target.value, 150))}
-placeholder="Any grams (up to 150)" className={inputClass} /></FilterGroup>}
+              <p className="text-xs font-bold text-red-600" role="alert">{dateFilterError}</p>
+            )}
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-stone-700">Budget</div>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                <Select
+                  value={String(draftMinPrice)}
+                  onValueChange={(value) => {
+                    const nextMin = Number(value);
+                    setDraftMinPrice(nextMin);
+                    if (draftMaxPrice > 0 && nextMin > draftMaxPrice) setDraftMaxPrice(0);
+                  }}
+                >
+                  <SelectTrigger className="h-9 w-full rounded-md"><SelectValue placeholder="Min" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">Min</SelectItem>
+                    {[50, 100, 150, 300, 500, 1000, 2000].map((v) => (
+                      <SelectItem key={v} value={String(v)}>₹ {v}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="text-xs text-stone-500">to</span>
+                <Select
+                  value={String(draftMaxPrice)}
+                  onValueChange={(value) => {
+                    const nextMax = Number(value);
+                    setDraftMaxPrice(nextMax);
+                    if (nextMax > 0 && draftMinPrice > nextMax) setDraftMinPrice(0);
+                  }}
+                >
+                  <SelectTrigger className="h-9 w-full rounded-md"><SelectValue placeholder="₹ 10000 +" /></SelectTrigger>
+                  <SelectContent>
+                    {[100, 150, 300, 500, 1000, 2000, 5000].map((v) => (
+                      <SelectItem key={v} value={String(v)}>₹ {v}</SelectItem>
+                    ))}
+                    <SelectItem value="0">₹ 10000 +</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {(hasCalorieData || hasProteinData) && (
+              <div className="grid grid-cols-2 gap-3">
+                {hasCalorieData && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-stone-700">Max calories</div>
+                    <input
+                      type="number" inputMode="numeric" min="0" max="3000" step="1"
+                      value={draftMaxCalories || ""}
+                      onChange={(e) => setDraftMaxCalories(clampFilter(e.target.value, 3000))}
+                      placeholder="Any kcal (up to 3,000)"
+                      className={`${inputClass} w-full`}
+                    />
+                  </div>
+                )}
+                {hasProteinData && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-stone-700">Min protein</div>
+                    <input
+                      type="number" inputMode="numeric" min="0" max="350" step="1"
+                      value={draftMinProtein || ""}
+                      onChange={(e) => setDraftMinProtein(clampFilter(e.target.value, 350))}
+                      placeholder="Min gm (up to 350)"
+                      className={`${inputClass} w-full`}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </FilterGroup>
           {dietaryOptions.length > 0 && <FilterGroup title="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></FilterGroup>}
           <FilterGroup title="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></FilterGroup>
         <div className="flex flex-wrap items-center gap-2">
@@ -9240,7 +9316,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const customerSchedules = scope === "customer" ? state.schedules.filter((item) => item.customerEmail === session.email && (item.status || "Active") === "Active").length : 0;
   const customerOpenRequirements = scope === "customer" ? state.requirements.filter((item) => item.customerEmail === session.email && item.status !== "Awarded").length : 0;
 
-  return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid ord-stats grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={Package} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={CalendarDays} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={ListChecks} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={CreditCard} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[#202923] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
+  return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid ord-stats grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={designIcon("paid-orders")} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={designIcon("active-scehedules")} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={designIcon("open-requirements")} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={designIcon("order-value")} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[#202923] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
     {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[#202923] text-white" : "bg-white text-[#33362F]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
     {scope === "customer" && (() => {
       const live = orders.find((o) => o.status === "Out for delivery");
@@ -16471,7 +16547,7 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
   if (!open) return null;
   const scopeCopy = session.role === "customer" ? "Uses only your profile, nearby catalogue, basket, schedules and orders." : session.role === "vendor" ? "Uses only your vendor catalogue, staff and orders." : "Uses authorised platform operational data.";
   return <div className={page ? "k-agent-page" : "fixed inset-0 z-70 sm:pointer-events-none"}>{!page && <button onClick={() => setOpen(false)} className="absolute inset-0 bg-[#1E1F1A]/35 backdrop-blur-[2px] sm:hidden" aria-label="Close She Agent" />}<section className="sp-agent-panel pointer-events-auto absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col overflow-hidden rounded-t-[30px] border border-white/60 bg-[#F3EBDA] shadow-[0_-20px_80px_rgba(25, 19, 21,.22)] sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(790px,calc(100vh-36px))] sm:w-120 sm:rounded-4xl sm:shadow-[0_24px_90px_rgba(25, 19, 21,.28)]">
-    <div className="relative overflow-hidden bg-[#CC3A1E] px-5 pb-5 pt-5 text-white"><div className="absolute -right-12 -top-16 size-44 rounded-full bg-[#CC3A1E]/30 blur-3xl" /><div className="absolute -bottom-20 left-12 size-40 rounded-full bg-[#B42332]/20 blur-3xl" /><div className="relative flex items-center gap-3"><div className="sp-agent-orb sp-agent-orb-large relative grid size-12 place-items-center rounded-[18px] text-white"><Activity className="size-5" /><span className="sp-agent-orb-status absolute -right-1 -top-1 size-3 rounded-full" /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-lg font-black">She Agent</h2><span className="rounded-full border border-white/10 bg-white/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white/70">Commerce assistant</span></div><p className="mt-0.5 truncate text-xs text-white/55">{session.role === "customer" ? "Your local shopping copilot" : `${roleName[session.role]} copilot`}</p></div><button onClick={() => setOpen(false)} className="grid size-10 place-items-center rounded-full bg-white/10 transition hover:bg-white/15" aria-label="Close"><X className="size-4" /></button></div>{session.role === "customer" && <div className="relative mt-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2.5 text-xs"><ShoppingCart className="size-4 text-[#A33F27]" /><span className="font-bold">Review basket</span><span className="text-white/45">{cartItems.length} item{cartItems.length === 1 ? "" : "s"}</span><span className="ml-auto font-black">{money(cartTotal)}</span>{cartItems.length > 0 && <button onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="rounded-lg bg-white px-2.5 py-1.5 font-black text-[#1E1F1A]">View</button>}</div>}</div>
+    <div className="relative overflow-hidden bg-[#CC3A1E] px-5 pb-5 pt-5 text-white"><div className="absolute -right-12 -top-16 size-44 rounded-full bg-[#CC3A1E]/30 blur-3xl" /><div className="absolute -bottom-20 left-12 size-40 rounded-full bg-[#B42332]/20 blur-3xl" /><div className="relative flex items-center gap-3"><div className="sp-agent-orb sp-agent-orb-large relative grid size-12 place-items-center rounded-[18px] text-white"><DesignIcon name="sheagent" className="size-6" /><span className="sp-agent-orb-status absolute -right-1 -top-1 size-3 rounded-full" /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-lg font-black">She Agent</h2><span className="rounded-full border border-white/10 bg-white/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white/70">Commerce assistant</span></div><p className="mt-0.5 truncate text-xs text-white/55">{session.role === "customer" ? "Your local shopping copilot" : `${roleName[session.role]} copilot`}</p></div><button onClick={() => setOpen(false)} className="grid size-10 place-items-center rounded-full bg-white/10 transition hover:bg-white/15" aria-label="Close"><X className="size-4" /></button></div>{session.role === "customer" && <div className="relative mt-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2.5 text-xs"><ShoppingCart className="size-4 text-[#A33F27]" /><span className="font-bold">Review basket</span><span className="text-white/45">{cartItems.length} item{cartItems.length === 1 ? "" : "s"}</span><span className="ml-auto font-black">{money(cartTotal)}</span>{cartItems.length > 0 && <button onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="rounded-lg bg-white px-2.5 py-1.5 font-black text-[#1E1F1A]">View</button>}</div>}</div>
     <div className="border-b border-stone-200/70 bg-white/80 px-5 py-3 text-[11px] font-semibold leading-5 text-stone-500 backdrop-blur"><ShieldCheck className="mr-1.5 inline size-3.5 text-[#A33F27]" />{scopeCopy} Sensitive payments, refunds and approvals remain human-confirmed.</div>
     <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-5">{messages.length === 1 && session.role === "customer" && <div className="mb-5 grid grid-cols-2 gap-2">{[["Nearby now", "What products are available near me?"], ["Plan for me", "Plan something useful for me today"], ["Food preferences", "Show options that fit my preferences"], ["Track order", "Where is my next order?"]].map(([label, prompt]) => <button key={label} onClick={() => void send(prompt)} className="surface-card rounded-[22px] p-3 text-left transition hover:-translate-y-0.5 hover:border-[#202923]/40 hover:shadow-md"><Sparkles className="size-4 text-[#A33F27]" /><div className="mt-2 text-xs font-black">{label}</div><div className="mt-1 text-[10px] leading-4 text-stone-400">{prompt}</div></button>)}</div>}<div className="space-y-4">{messages.map((item, index) => <div key={index} className={`flex ${item.role === "user" ? "justify-end" : "justify-start"}`}><div className={`max-w-[92%] ${item.role === "user" ? "rounded-[22px_22px_8px_22px] bg-[#202923] text-white shadow-[0_16px_36px_rgba(22, 17, 18,.18)]" : "rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 text-stone-700 shadow-[0_16px_40px_rgba(35,26,21,.08)]"} px-4 py-3 text-sm leading-6`}><div>{item.text}</div>{item.productIds?.length ? <div className="mt-3 space-y-2">{item.productIds.map((productId) => { const product = state.products.find((p) => p.id === productId); const vendor = product ? state.vendors.find((v) => v.id === product.vendorId) : undefined; if (!product) return null; const inCart = state.cart.some((x) => x.customerEmail === session.email && x.productId === product.id); const isOutOfStock = product.stock <= 0; return <div key={product.id} className="surface-card-muted rounded-[22px] p-3"><div className="flex items-center gap-3"><div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-2xl shadow-sm ring-1 ring-stone-100" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[#1E1F1A]">{product.name}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{vendor?.businessName || "Verified kitchen"} · <span className="font-semibold text-stone-700">{product.baseUnit}</span></div><div className="mt-1 flex items-center gap-2"><span className="text-sm font-black text-[#1E1F1A]">{money(finalPrice(product, state))}</span><span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[9px] font-bold ${!isOutOfStock ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{!isOutOfStock ? (product.stock <= 5 ? `Only ${product.stock} left` : "In stock") : "Out of stock"}</span></div></div><button type="button" disabled={isOutOfStock} onClick={() => void addProduct(product.id)} className={`grid min-w-16 place-items-center rounded-xl px-2.5 py-2 text-[11px] font-black ${isOutOfStock ? "cursor-not-allowed bg-stone-200 text-stone-400" : inCart ? "bg-[#2F3B32] text-white" : "bg-[#202923] text-white transition hover:bg-[#2F3B32]"}`}>{isOutOfStock ? "Sold out" : inCart ? "Add +" : "+ Add"}</button></div></div>; })}{item.basketTotal !== undefined && <div className="flex items-center justify-between gap-2 pt-1"><span className="text-[11px] font-bold text-stone-400">Suggested total {money(item.basketTotal)}</span><button onClick={() => void addSuggestedBasket(item.productIds || [])} className="rounded-xl bg-[#CC3A1E] px-3 py-2 text-[11px] font-black text-white">Add suggested basket</button></div>}</div> : null}{item.selectableOrders?.length ? <div className="mt-3 space-y-2"><div className="text-[11px] font-bold text-stone-500">Other active orders:</div>{item.selectableOrders.map((ord) => <button type="button" onClick={() => void send(`Track order #${ord.orderNumber}`)} key={ord.id} className="surface-card-muted flex w-full items-center justify-between gap-3 rounded-2xl p-3 text-left transition hover:border-[#202923]/40 hover:bg-[#FCF1C8]"><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[#1E1F1A]">{ord.productNames.join(", ") || ord.orderNumber}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{ord.vendorName} · {ord.date}{ord.slot ? ` · ${ord.slot}` : ""}</div><div className="mt-1 text-xs font-bold text-[#A33F27]">{ord.status}</div></div><div className="text-right"><div className="text-xs font-black text-[#1E1F1A]">{money(ord.total)}</div><span className="mt-1 inline-block rounded-lg bg-[#CC3A1E] px-2 py-1 text-[10px] font-bold text-white">Track</span></div></button>)}</div> : null}{(item.text.includes("View cart") || item.text.includes("கூடையைப் பார்க்கவும்") || item.intent === "view_basket" || item.intent === "add_to_basket") && <div className="mt-2.5"><button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[#CC3A1E] px-3 py-1.5 text-xs font-black text-white shadow-xs transition hover:bg-[#A8301A]"><ShoppingCart className="size-3.5" />View cart</button></div>}{item.isError && item.retryText && <div className="mt-2.5"><button type="button" onClick={() => void send(item.retryText)} className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"><Sparkles className="size-3.5" />Try again</button></div>}</div></div>)}{kitchenConflict && <div className="surface-card rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 shadow-sm"><div className="flex items-center gap-1.5 font-black text-amber-900"><ShieldCheck className="size-4 text-amber-600" />One kitchen per order</div><p className="mt-1 leading-5">Your cart currently has items from <b>{kitchenConflict.currentVendorName}</b>. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => { const currName = kitchenConflict.currentVendorName; setKitchenConflict(null); setMessages((curr) => [...curr, { role: "agent", text: `Kept your current basket from ${currName}.` }]); }} className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 shadow-2xs hover:bg-amber-100">Keep current cart</button><button type="button" onClick={async () => { const { conflictingProductId, requestedQuantity, requestedVendorName } = kitchenConflict; setKitchenConflict(null); await startNewCartWithProduct(conflictingProductId, requestedQuantity, requestedVendorName); }} className="rounded-xl bg-[#CC3A1E] px-3 py-1.5 font-black text-white shadow-2xs hover:bg-[#A8301A]">Start new cart with {kitchenConflict.requestedVendorName}</button></div></div>}{busy && !messages.some((m) => m.streaming) && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 px-4 py-3 text-sm text-stone-500 shadow-[0_14px_36px_rgba(35,26,21,.08)]"><span className="flex gap-1"><span className="size-1.5 animate-bounce rounded-full bg-[#CC3A1E]" /><span className="size-1.5 animate-bounce rounded-full bg-[#CC3A1E] [animation-delay:120ms]" /><span className="size-1.5 animate-bounce rounded-full bg-[#CC3A1E] [animation-delay:240ms]" /></span>Working on the best options…</div></div>}<div ref={bottom} /></div></div>
     <div className="border-t border-stone-200/80 bg-white/96 p-3.5 backdrop-blur sm:p-4"><input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file && file.size <= 0) { toast.error(`"${file.name}" is empty (0 bytes). Please choose a valid image file.`); e.target.value = ""; return; } if (file) void handlePhotoSelected(file); e.target.value = ""; }} />{awaitingPhoto && <div className="mb-3 flex gap-2"><Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} className="flex-1 rounded-xl border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"><ImageUp />Attach photo for {awaitingPhoto.orderId}</Button><Button type="button" variant="ghost" onClick={() => setAwaitingPhoto(null)} className="rounded-xl">Cancel</Button></div>}<div className="mb-3 flex gap-2 overflow-x-auto pb-1">{agentPrompts(session.role).map((prompt) => <button key={prompt} onClick={() => void send(prompt)} disabled={busy} className="whitespace-nowrap rounded-full border border-stone-200 bg-[#F3EBDA] px-3 py-2 text-[11px] font-bold text-stone-600 transition hover:border-[#202923]/40 hover:bg-[#FCF1C8]">{prompt}</button>)}</div><div className="flex items-end gap-2 rounded-[20px] border border-stone-200 bg-[#F3EBDA] p-2 focus-within:border-[#202923]/50 focus-within:ring-4 focus-within:ring-[#CC3A1E]/10"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={session.role === "customer" ? "Ask naturally about food, products, orders or your plans…" : "Ask She Agent…"} className="min-h-10 max-h-28 resize-none border-0 bg-transparent px-2 py-2 shadow-none focus-visible:ring-0" /><Button onClick={() => void send()} disabled={busy || !message.trim()} className="size-10 shrink-0 rounded-xl bg-[#CC3A1E] p-0 hover:bg-[#A8301A]" aria-label="Send"><Send className="size-4" /></Button></div><p className="mt-2 px-1 text-[10px] leading-4 text-stone-400">She Agent can prepare and modify a proposal. You confirm checkout, payment and sensitive actions.</p></div>

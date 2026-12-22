@@ -3,6 +3,7 @@
 // a top bar (logo, delivery area, search, She Agent, wishlist, alerts, cart, account), a menu row on
 // desktop/tablet, a floating bottom pill on phones, and a footer with the legal and support details.
 import { Wordmark } from "@/components/brand";
+import { toast } from "sonner";
 import { Heart, Bell, ShoppingBag, MapPin, ChevronDown, Search, Sparkles, SlidersHorizontal, Home, Zap, Play, ReceiptText, UserRound, CalendarDays, ClipboardCheck, ListChecks, TicketCheck, HelpCircle, LogOut, Package, HeartPulse, MapPinned, Storefront, LocateFixed } from "@/components/icons";
 import type { ComponentType, ReactNode } from "react";
 import { CustomerSearchBar } from "./search-bar";
@@ -169,7 +170,7 @@ export function CustomerBottomNav({ active, onNavigate, onAgent }: { active: str
   const current = tabOf(active);
   const onProfile = PROFILE_PAGES.includes(current);
   return <>
-    <button type="button" data-tour="agent-mobile" onClick={onAgent} aria-label="Open She Agent" className="k-fab"><Sparkles className="size-6" /></button>
+    <button type="button" data-tour="agent-mobile" onClick={onAgent} aria-label="Open She Agent" className="k-fab"><DesignIcon name="sheagent" className="size-6" /></button>
     <nav data-tour="nav-tabs-mobile" aria-label="Primary" className="sh k-pill">
       {CUSTOMER_PHONE_TABS.map(({ key, label, icon: Icon }) => {
         const on = key === "Profile" ? onProfile : current === key;
@@ -179,19 +180,60 @@ export function CustomerBottomNav({ active, onNavigate, onAgent }: { active: str
   </>;
 }
 
+const CUSTOMER_SOCIAL = [
+  ["Facebook", "icon_facebook", "https://www.facebook.com/sheplates/"],
+  ["Instagram", "icon-instagram", "https://www.instagram.com/sheplates_india/"],
+  ["LinkedIn", "icon-linkedin", "https://in.linkedin.com/company/sheplates-private-limited"],
+  ["YouTube", "icon-youtube", "https://www.youtube.com/channel/UC3H-ooU1jHohPNgO-hsQTlg"],
+  ["X", "icon-x", "https://twitter.com/sheplates"],
+];
+
 export function CustomerFooter(): ReactNode {
-  // Company / Life at Sheplates columns join this footer when their pages exist; only working links are shown.
   return <footer className="sh k-foot">
     <div className="kf-in">
-      <div className="kf-brand"><Wordmark height={64} /><p>Home meals, made simple</p></div>
+      <div className="kf-brand"><Wordmark height={52} /><p>Home meals, made simple</p></div>
+      <div className="kf-col"><h4>Company</h4>
+        <a href="/about">About Us</a>
+        <button type="button" onClick={() => toast("Careers page is coming soon.")}>Careers</button>
+        <a href="/about#story">Team</a>
+      </div>
       <div className="kf-col"><h4>Contact us</h4>
-        <a href="mailto:support@sheplates.com">Help &amp; Support</a>
-        <a href="tel:+919600037836">9600037836</a>
-        <span>Every day, 9:30 AM to 7 PM</span>
+        <a href="/contact">Help &amp; Support</a>
+        <a href="/about">Partner with us</a>
+        <a href="/contact">Ride with us</a>
+      </div>
+      <div className="kf-col"><h4>Life at Sheplates</h4>
+        <a href="/blog">Blog</a>
+        <a href="/blog">News</a>
       </div>
       <div className="kf-col"><h4>Legal</h4>
         <a href="/terms" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>
+        <a href="/privacy" target="_blank" rel="noopener noreferrer">Cookie Policy</a>
         <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+      </div>
+      <div className="kf-social">
+        <h4>Social Media</h4>
+        <div className="kf-social-row">
+          {CUSTOMER_SOCIAL.map(([label, icon, href]) => (
+            <a key={icon} href={href} target="_blank" rel="noreferrer" aria-label={`Sheplates on ${label}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/design/landing/${icon}.svg`} alt="" />
+            </a>
+          ))}
+        </div>
+      </div>
+      <div className="kf-app">
+        <h4>Download the app now</h4>
+        <div className="kf-badges">
+          <button type="button" onClick={() => toast("The Android app is coming soon.")}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/design/landing/badge-play-sm.webp" alt="Get it on Google Play" />
+          </button>
+          <button type="button" onClick={() => toast("The iPhone app is coming soon.")}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/design/landing/badge-apple-sm.webp" alt="Download on the App Store" />
+          </button>
+        </div>
       </div>
     </div>
   </footer>;
