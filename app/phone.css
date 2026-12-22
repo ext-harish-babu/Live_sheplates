@@ -173,6 +173,9 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
   html.theme-customer .sp-customer-main:has(.mp-top) { display: flex; flex-direction: column; }
   html.theme-customer .sp-customer-main .mp-top { position: relative; z-index: 6; height: 0; margin: 0; padding: 0; overflow: visible; background: transparent; border: 0; }
   html.theme-customer .mp-top .mp-top-in { position: absolute; left: 0; right: 0; top: 10px; padding: 0 12px; }
+  /* People view has its own distance and "who to show" rows, so the search and tabs sit above them, not on top. */
+  html.theme-customer .sp-customer-main .mp-top:has(+ div [aria-label="Who to show"]) { height: auto; margin-bottom: 10px; }
+  html.theme-customer .mp-top:has(+ div [aria-label="Who to show"]) .mp-top-in { position: static; padding: 10px 0 0; }
   html.theme-customer .mp-top .mp-search { background: #FFFFFF; border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14); }
   html.theme-customer .mp-chips :is([role="tab"], button) { height: 32px; min-height: 0; padding: 0 16px; border: 0; border-radius: 8px; background: #FFFFFF; color: #202923; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.14); font-size: 12px; font-weight: 600; }
   html.theme-customer .mp-chips :is([role="tab"][aria-selected="true"], button.on, button[aria-pressed="true"]) { background: #174C3C; color: #FFFFFF; }
@@ -252,7 +255,7 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
   html.theme-customer .k-filters.open .k-filters-head h2 { margin: 0; font-size: 18px; }
 
   /* ---- store page ---- */
-  html.theme-customer [data-slot="dialog-content"].st-page { inset: 0; top: 0 !important; width: 100%; height: 100dvh; max-width: none !important; max-height: none; transform: none; translate: none; border: 0; border-radius: 0; background: #E8E8E8; align-content: start; }
+  html.theme-customer [data-slot="dialog-content"].st-page { inset: 0; top: 0 !important; width: 100%; height: 100dvh; max-width: none !important; max-height: none !important; transform: none; translate: none; border: 0; border-radius: 0; background: #E8E8E8; align-content: start; }
   html.theme-customer .st-page > [data-slot="dialog-close"] { display: none; }
   html.theme-customer .st-page > .st-head { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px; background: #FFF9F1; }
   html.theme-customer .st-head button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; background: transparent; color: #202923; }

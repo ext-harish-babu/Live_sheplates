@@ -21,7 +21,13 @@ async function openAsCustomer(page: Page, extra?: { socialPosts?: unknown[] }) {
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Stories", exact: true })).toBeVisible({ timeout: 15_000 });
 }
-const tab = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** Phone: Profile, Orders and the rest sit in the side menu behind the burger button. */
+async function fromMenu(page: Page, row: "me" | "Orders") {
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Menu" });
+  await (row === "me" ? sheet.locator(".k-row-me") : sheet.getByRole("button", { name: row, exact: true })).click();
+}
+const tab = (page: Page, name: string) => page.getByRole("button", { name: name === "Maps" ? "Map" : name, exact: true });
 /** Website: the menu row. Phone: the bottom pill has five tabs, so Food Drops comes from the Home promo and Schedules from Profile. */
 async function go(page: Page, name: "Food Drops" | "Schedules") {
   if ((page.viewportSize()?.width ?? 1280) >= 768) return tab(page, name).click();
@@ -30,7 +36,8 @@ async function go(page: Page, name: "Food Drops" | "Schedules") {
   return page.getByRole("button", { name: "My schedule", exact: true }).click();
 }
 async function openProfile(page: Page) {
-  if ((page.viewportSize()?.width ?? 1280) >= 768) await page.locator('[data-tour="account"]').click(); // desktop: Profile lives in the account menu
+  if ((page.viewportSize()?.width ?? 1280) < 768) return fromMenu(page, "me");
+  await page.locator('[data-tour="account"]').click(); // desktop: Profile lives in the account menu
   await tab(page, "Profile").click();
 }
 
@@ -42,7 +49,7 @@ test.describe("Customer portal — redesigned shell (demo data)", () => {
     await openAsCustomer(page);
     await expect(page.locator("html")).toHaveClass(/theme-customer/);
     const wide = (page.viewportSize()?.width ?? 1280) >= 768;
-    for (const name of wide ? ["Home", "Food Drops", "Stories", "Maps", "Schedules", "Orders", "Quotations"] : ["Home", "Maps", "Stories", "Orders", "Profile"]) await expect(tab(page, name)).toBeVisible();
+    for (const name of wide ? ["Home", "Food Drops", "Stories", "Maps", "Schedules", "Orders", "Quotations"] : ["Home", "Maps", "Stories", "Food Drop", "Schedules", "Menu"]) await expect(tab(page, name)).toBeVisible();
   });
 
   test("Marketplace: ten category tiles filter products, and vendor rows open the public vendor profile", async ({ page }) => {
@@ -110,10 +117,10 @@ test.describe("Customer portal — redesigned shell (demo data)", () => {
   test("Schedules and Orders are separate pages in the menu", async ({ page }) => {
     await openAsCustomer(page);
     await go(page, "Schedules");
-    await expect(page.getByRole("heading", { name: "My schedule" })).toBeVisible();
+    await expect((page.viewportSize()?.width ?? 1280) < 768 ? page.locator(".k-title") : page.getByRole("heading", { name: "My schedule" })).toContainText(/my schedule/i); // phones name the page in the top bar
     await expect(page.getByText("Mini Meals").first()).toBeVisible();
-    await tab(page, "Orders").click();
-    await expect(page.getByText("Orders & live tracking")).toBeVisible();
+    if ((page.viewportSize()?.width ?? 1280) < 768) { await fromMenu(page, "Orders"); await expect(page.locator(".k-title")).toContainText("Orders"); }
+    else { await tab(page, "Orders").click(); await expect(page.getByText("Orders & live tracking")).toBeVisible(); }
   });
 
   test("Stories: statuses rail on top, Food Shorts below with Nearby and Following, no posts feed", async ({ page }) => {

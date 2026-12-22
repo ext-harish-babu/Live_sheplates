@@ -34,7 +34,7 @@ async function openAs(page: Page, session: unknown, shorts: unknown[] | null = n
   if (ready) await expect(page.getByRole("button", { name: ready, exact: true })).toBeVisible({ timeout: 15_000 });
   else await expect(page.getByText("VENDOR WORKSPACE")).toBeVisible({ timeout: 15_000 });
 }
-const tab = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const tab = (page: Page, name: string) => page.getByRole("button", { name: name === "Maps" ? "Map" : name, exact: true });
 const thumb = (page: Page, title: string) => page.getByRole("button", { name: new RegExp(`^Watch ${title} from`) });
 
 async function openVendorShorts(page: Page) {
@@ -130,7 +130,7 @@ test.describe("Food Shorts: distance control (demo data)", () => {
     await expect(viewer).toHaveCount(0);
     const storeDialog = page.getByRole("dialog");
     await expect(storeDialog).toBeVisible({ timeout: 10_000 });
-    await expect(storeDialog.getByText("Your cart")).toBeVisible();
+    await expect((page.viewportSize()?.width ?? 1280) < 768 ? storeDialog.locator(".st-head") : storeDialog.getByText("Your cart")).toBeVisible(); // phones: store header; the cart bar appears only once something is in it
   });
 
   test("Stories shows the Food Shorts for the chosen distance", async ({ page }) => {

@@ -92,8 +92,9 @@ test("customers have no Cancel button on orders or schedules", async ({ page }) 
   await openAs(page, "customer");
   await dismissTourIfOpen(page);
   await expect(page.getByRole("button", { name: "Stories", exact: true })).toBeVisible({ timeout: 60_000 });
-  for (const name of (page.viewportSize()?.width ?? 1280) < 768 ? ["Orders", "Profile"] : ["Orders", "Schedules"]) {
-    await page.getByRole("button", { name, exact: true }).first().click({ timeout: 10_000 });
+  for (const name of ["Orders", "Schedules"]) {
+    if (name === "Orders" && (page.viewportSize()?.width ?? 1280) < 768) { await page.getByRole("button", { name: "Menu", exact: true }).click(); await page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name, exact: true }).click(); }
+    else await page.getByRole("button", { name, exact: true }).first().click({ timeout: 10_000 });
     await expect(page.getByRole("button", { name: /^Cancel( order| schedule)?$/ })).toHaveCount(0);
   }
 });
