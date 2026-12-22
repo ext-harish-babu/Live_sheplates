@@ -2,11 +2,11 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { Wordmark } from "@/components/brand";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { LandingPage } from "@/components/landing/landing-page";
+import { useEffect, useRef, useState } from "react";
 import type * as React from "react";
 import {
-  Activity, ArrowRight, BadgeCheck, ChevronRight, LocateFixed, MapPin,
-  Search, ShieldCheck, Sparkles, Upload, X, Milk, Soup, ShoppingBag, CalendarDays, Truck,
+  ArrowRight, BadgeCheck, CalendarDays, Truck,
 } from "@/components/icons";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,6 @@ import { Toaster } from "@/components/ui/sonner";
 import {clearLoginFailures, loginPausedForMinutes, noteLoginFailure } from "@/lib/login-throttle";
 import { TermsViewerDialog } from "@/components/vendor-compliance";
 import { VENDOR_TERMS_VERSION } from "@/lib/vendor-compliance";
-import {categories, categoryVisual, plans, vendors } from "@/lib/sheplates-data";
 import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
 import { passwordProblem } from "@/lib/password-rules";
 import {
@@ -206,11 +205,11 @@ export function SheplatesEntry({
   pendingVendorName?: string;
 }) {
   const [authAudience, setAuthAudience] = useState<Audience | null>(initialAudience);
-  const [location, setLocation] = useState("Ganapathy, Coimbatore");
-  const [locating, setLocating] = useState(false);
-  const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All");
-  const [agentOpen, setAgentOpen] = useState(false);
+  // Inside the phone apps there is no marketing page: a signed-out person lands on the sign-in screen.
+  const [inApp, setInApp] = useState(false);
+  useEffect(() => {
+    if (/SheplatesApp\//.test(navigator.userAgent) && !new URLSearchParams(window.location.search).has("vendor")) queueMicrotask(() => setInApp(true));
+  }, []);
 
   useEffect(() => {
     if (initialAudience !== undefined) {
@@ -331,90 +330,16 @@ export function SheplatesEntry({
     return () => { cancelled = true; };
   }, [onLogin]);
 
-  const filteredPlans = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return plans.filter((plan) =>
-      (selectedCategory === "All" || plan.category === selectedCategory) &&
-      (!query || `${plan.name} ${plan.category} ${plan.description}`.toLowerCase().includes(query)),
-    );
-  }, [search, selectedCategory]);
-
-  function detectLocation() {
-    if (!navigator.geolocation) {
-      toast.error("Location detection is not supported in this browser.");
-      return;
-    }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      () => {
-        setLocation("Ganapathy, Coimbatore");
-        setLocating(false);
-        toast.success("Showing verified vendors near your location");
-      },
-      () => {
-        setLocating(false);
-        toast.info("Location permission was not enabled. You can type your area instead.");
-      },
-      { enableHighAccuracy: true, timeout: 8000 },
-    );
-  }
-
-  const openCustomer = () => updateAudience("customer");
-  const steps: [string, string][] = [
-    ["Discover businesses near you", "Explore verified local food businesses and shops in your neighbourhood."],
-    ["Explore products and order", "Browse catalogues, discover offerings and place orders with local vendors."],
-    ["Choose how you receive your order", "Delivery or Pickup. Your Choice."],
-  ];
-  const tiles: [string, typeof Soup][] = [["Home food", Soup], ["Milk and dairy", Milk], ["Bakery", ShoppingBag], ["Vegetables", Activity], ["Fish and meat", Sparkles]];
   return (
-    <div className="sh e-page sp-entry">
+    <div className="sp-entry">
       <Toaster position="top-center" richColors />
-      <header className="e-head">
-        <button type="button" className="e-logo" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><Wordmark height={34} /></button>
-        <nav className="e-nav" aria-label="Site">
-          <button type="button" onClick={openCustomer}>Explore Marketplace</button>
-          <button type="button" onClick={() => document.getElementById("how-it-works")?.scrollIntoView({ behavior: "smooth" })}>How It Works</button>
-          <button type="button" onClick={() => updateAudience("team")}>Vendors &amp; Team</button>
-        </nav>
-        <button type="button" className="btn sm sec e-vendor" onClick={() => updateAudience("team")}>Vendor</button>
-        <button type="button" className="btn sm sec" onClick={openCustomer}>Sign In</button>
-        <button type="button" className="btn sm e-start" onClick={openCustomer}>Get Started</button>
-      </header>
-
-      <section className="e-hero">
-        <div className="e-hero-copy">
-          <span className="pill o"><BadgeCheck className="size-4" />Verified local food businesses near you</span>
-          <h1>Your neighbourhood marketplace for everything food.</h1>
-          <p>Discover home chefs, bakers, grocery stores, meat shops, fresh produce and more. Explore local businesses and order everything you need from your neighbourhood.</p>
-          <div className="e-cta"><button type="button" className="btn" onClick={openCustomer}>Explore Marketplace</button><button type="button" className="btn sec" onClick={openCustomer}>Sign In</button><button type="button" className="btn sec" onClick={() => setAgentOpen(true)}><Sparkles className="size-5" />Try She Agent</button></div>
-          <div className="s m">Sign in to discover businesses, explore products and place orders near you.</div>
-        </div>
-        <div className="e-hero-card">
-          <div className="e-hero-tiles"><span><Soup className="size-9" /></span><span><ShoppingBag className="size-9" /></span><span><Milk className="size-9" /></span></div>
-          <div><div className="h3">Everything Local. All in One Place.</div><div className="e-hero-cats">Home Chefs · Grocers · Fresh Produce · Meat &amp; Fish · Local Dairies</div><div className="s">Discover businesses around you and explore local favourites and everyday essentials on Sheplates.</div></div>
-        </div>
-      </section>
-
-      <section id="how-it-works" className="e-band">
-        <h2 className="h3">How Sheplates Works</h2>
-        <div className="e-steps">{steps.map(([title, body], i) => <div key={title} className="e-step"><span className="e-num">{String(i + 1).padStart(2, "0")}</span><h3>{title}</h3><p>{body}</p></div>)}</div>
-        <h2 className="h3 e-cat-h">Browse by category</h2>
-        <div className="e-tiles">{tiles.map(([label, Icon]) => <button type="button" key={label} onClick={openCustomer}><Icon className="size-8" />{label}</button>)}</div>
-      </section>
-
-      <footer className="sh k-foot">
-        <div className="row g8"><div><Wordmark height={34} /><div className="s" style={{ color: "#B6C0C2", marginTop: 4 }}>Home meals, made simple</div></div></div>
-        <div className="fl"><a href="/terms">Terms and Conditions</a><a href="/privacy">Privacy Policy</a><a href="tel:+919600037836">Support: 9600037836</a><a href="mailto:support@sheplates.com">support@sheplates.com</a><span>Every day, 9:30 AM to 7 PM</span></div>
-      </footer>
-
-      <AuthDialog audience={authAudience} close={() => updateAudience(null)} onLogin={onLogin} setAudience={updateAudience} pendingVendorName={pendingVendorName} />
-      <AgentPreview open={agentOpen} close={() => setAgentOpen(false)} login={() => { setAgentOpen(false); updateAudience("customer"); }} />
+      <LandingPage onLogin={() => updateAudience("customer")} onVendor={() => updateAudience("team")} />
+      <AuthDialog audience={authAudience ?? (inApp ? "customer" : null)} inApp={inApp} close={() => updateAudience(null)} onLogin={onLogin} setAudience={updateAudience} pendingVendorName={pendingVendorName} />
     </div>
   );
-
 }
 
-function AuthDialog({ audience, close, onLogin, setAudience, pendingVendorName }: { audience: Audience | null; close: () => void; onLogin: (session: DemoSession) => void; setAudience?: (audience: Audience | null) => void; pendingVendorName?: string }) {
+function AuthDialog({ audience, inApp, close, onLogin, setAudience, pendingVendorName }: { inApp?: boolean; audience: Audience | null; close: () => void; onLogin: (session: DemoSession) => void; setAudience?: (audience: Audience | null) => void; pendingVendorName?: string }) {
   const [mode, setMode] = useState<AuthMode>("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -787,7 +712,36 @@ useEffect(() => {
     }
   }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sp-auth-dialog max-h-[92vh] overflow-y-auto rounded-4xl p-0 sm:max-w-lg"><div className="sp-auth-hero p-6"><div className="k-auth-brand"><Wordmark height={32} /></div><DialogHeader><DialogTitle className="text-lg font-black">{verificationSent ? "Verify your email" : audience === "customer" ? (mode === "forgot" ? "Reset password" : mode === "create" ? "Create customer account" : "Customer access") : mode === "create" ? "Register as a Vendor" : "Vendor / Team access"}</DialogTitle><DialogDescription className="text-white/75">{verificationSent ? "Check your inbox to activate your account." : audience === "customer" ? (mode === "forgot" ? "Enter your registered email address to receive password reset instructions." : "Discover, request quotes and track scheduled orders.") : mode === "create" ? "Join Sheplates as a local food vendor or home chef." : "Vendors, operations and super admins use this secure entry."}</DialogDescription></DialogHeader><ul className="k-auth-feats"><li><BadgeCheck className="size-6" />Verified home chefs and shops</li><li><CalendarDays className="size-6" />Plan ahead, daily or weekly</li><li><Truck className="size-6" />Track every order to your door</li></ul></div>{pendingVendorName && <div className="mx-6 mt-3 rounded-2xl bg-[#EAF4F2] border border-[#C5E3E4] p-3 text-xs text-[#155F65]"><b>Ordering from {pendingVendorName}</b><p className="mt-0.5 text-stone-600">Sign in to add items to your cart and complete your order.</p></div>}<div className="k-auth-form p-6">
+  const customer = audience === "customer";
+  const title = verificationSent ? "Verify your email" : customer ? (mode === "forgot" ? "Reset password" : mode === "create" ? "Create your account" : "Welcome back.") : mode === "create" ? "Register as a Vendor" : "Vendor / Team access";
+  const blurb = verificationSent ? "Check your inbox to activate your account." : customer ? (mode === "forgot" ? "Enter your registered email address to receive password reset instructions." : mode === "create" ? "Discover trusted local food businesses around your neighbourhood." : "Sign in to discover, order and subscribe from kitchens and shops near you.") : mode === "create" ? "Join Sheplates as a local food vendor or home chef." : "Vendors, operations and super admins use this secure entry.";
+  const heading = <DialogHeader><DialogTitle className="text-lg font-black">{title === "Vendor / Team access" ? <>Vendor / Team <i>access</i></> : title}</DialogTitle><DialogDescription className="text-white/75">{blurb}</DialogDescription></DialogHeader>;
+  const ordering = pendingVendorName ? <div className="sp-ordering mx-6 mt-3 rounded-2xl bg-[#FCF1C8] border border-[#EBD596] p-3 text-xs text-[#A33F27]"><b>Ordering from {pendingVendorName}</b><p className="mt-0.5 text-stone-600">Sign in to add items to your cart and complete your order.</p></div> : null;
+
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }} showCloseButton={false} className={`sp-auth-dialog lp-login ${customer ? "" : "lp-team"} max-h-[92vh] overflow-y-auto rounded-4xl p-0 sm:max-w-lg`}>
+    {customer ? (
+      <div className="sp-auth-hero lp-login-art" aria-hidden="true">
+        <p className="lp-login-eyebrow">YOUR NEIGHBOURHOOD FOOD MARKETPLACE</p>
+        <p className="lp-login-title"><span>GOOD F<em>OO</em>D.</span> <span><b>GOOD</b> <i>MOOD.</i></span> <span className="l3">RIGHT AROUND <b>YOU.</b></span></p>
+        <img src="/design/landing/hero-collage.webp" alt="" />
+        <div className="lp-login-strip"><span>DISCOVER FOOD • PRE-ORDER MEALS • SUBSCRIBE &amp; SAVE • SUPPORT LOCAL • SHOP LOCAL</span></div>
+      </div>
+    ) : (
+      <div className="sp-auth-hero lp-login-art">
+        <Wordmark height={48} className="lp-team-logo" />
+        <p className="lp-login-eyebrow">FOR LOCAL FOOD BUSINESSES</p>
+        <p className="lp-team-title">Good food, <i>good business.</i></p>
+        <ul className="k-auth-feats"><li><BadgeCheck className="size-5" />Verified home chefs and shops</li><li><CalendarDays className="size-5" />Plan ahead, daily or weekly</li><li><Truck className="size-5" />Track every order to your door</li></ul>
+        <img className="lp-team-art" src="/design/landing/hero-collage.webp" alt="" />
+      </div>
+    )}
+    <div className="k-auth-form p-6">
+    <div className="lp-login-bar">
+      <img src="/design/logo-sheplates.svg" alt="Sheplates" />
+      {(!customer || !inApp) && <button type="button" onClick={close}>← Back</button>}
+    </div>
+    {heading}
+    {ordering}
     {mode !== "forgot" && !verificationSent && (
       <>
         <div className="grid grid-cols-2 rounded-2xl bg-stone-100 p-1">
@@ -826,7 +780,7 @@ useEffect(() => {
             {audience === "customer" && mode === "login" && (
               <p className="mt-2 text-center text-xs leading-5 text-stone-500">
                 New here? Continuing with Google creates your account and means you agree to the{" "}
-                <button type="button" onClick={() => setTermsOpen(true)} className="font-bold text-[#155F65] underline">Terms &amp; Conditions</button>.
+                <button type="button" onClick={() => setTermsOpen(true)} className="font-bold text-[#A33F27] underline">Terms &amp; Conditions</button>.
               </p>
             )}
           <div className="relative my-4 text-center">
@@ -862,7 +816,7 @@ useEffect(() => {
             type="button"
             disabled={resendingVerification || remainingResends === 0}
             onClick={handleResendVerification}
-            className="h-12 w-full rounded-xl bg-[#155F65] text-sm font-black text-white hover:bg-black disabled:opacity-50"
+            className="h-12 w-full rounded-xl bg-[#CC3A1E] text-sm font-black text-white hover:bg-black disabled:opacity-50"
           >
             {resendingVerification ? "Resending email…" : remainingResends !== null ? `Resend email (${remainingResends} left)` : "Resend email"}
           </Button>
@@ -884,7 +838,7 @@ useEffect(() => {
               <button
                 type="button"
                 onClick={() => setChangingEmail(true)}
-                className="py-1 text-center text-xs font-bold text-[#155F65] hover:underline"
+                className="py-1 text-center text-xs font-bold text-[#A33F27] hover:underline"
               >
                 Change email
               </button>
@@ -927,7 +881,7 @@ useEffect(() => {
             <Button
               type="button"
               onClick={() => { setMode("login"); setError(""); setResetSent(false); }}
-              className="h-12 w-full rounded-xl bg-[#155F65] text-sm font-black text-white hover:bg-black"
+              className="h-12 w-full rounded-xl bg-[#CC3A1E] text-sm font-black text-white hover:bg-black"
             >
               Back to sign in
             </Button>
@@ -961,7 +915,7 @@ useEffect(() => {
           {error && <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
           <Button
             disabled={busy}
-            className="h-12 w-full rounded-xl bg-[#155F65] text-base font-black hover:bg-black"
+            className="h-12 w-full rounded-xl bg-[#CC3A1E] text-base font-black hover:bg-black"
           >
             {busy ? "Sending reset link…" : "Send password reset link"}
             <ArrowRight />
@@ -998,7 +952,7 @@ mode === "login" ? (
                     setError("");
                     setResetSent(false);
                   }}
-                  className="text-xs font-bold text-[#155F65] hover:underline"
+                  className="text-xs font-bold text-[#A33F27] hover:underline"
                 >
                   Forgot password?
                 </button>
@@ -1009,21 +963,21 @@ mode === "login" ? (
             {mode === "create" && <p className="mt-1.5 text-xs text-stone-500">At least 8 characters; cannot be numbers only.</p>}
           </InputField>
           {/* Supported verification flow: autoComplete="one-time-code" */}
-          {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}
+          {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[#202923] bg-[#FCF1C8]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[#202923] bg-[#FCF1C8]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}
           {mode === "create" && audience === "customer" && (
             <label className="flex items-start gap-2.5 rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5 text-xs leading-5 text-stone-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={acceptedLegal}
                 onChange={(event) => setAcceptedLegal(event.target.checked)}
-                className="mt-0.5 size-4 shrink-0 rounded border-stone-300 accent-[#155F65]"
+                className="mt-0.5 size-4 shrink-0 rounded border-stone-300 accent-[#202923]"
               />
               <span>
                 I agree to the{" "}
                 <button
                   type="button"
                   onClick={(event) => { event.preventDefault(); event.stopPropagation(); setTermsOpen(true); }}
-                  className="font-bold text-[#155F65] underline hover:text-[#0F4A4F]"
+                  className="font-bold text-[#A33F27] underline hover:text-[#8F3520]"
                 >
                   Terms &amp; Conditions
                 </button>.
@@ -1039,31 +993,22 @@ mode === "login" ? (
                   type="button"
                   disabled={resendingVerification}
                   onClick={handleResendVerification}
-                  className="mt-2 block text-xs font-black text-[#155F65] underline hover:text-black disabled:opacity-50"
+                  className="mt-2 block text-xs font-black text-[#A33F27] underline hover:text-black disabled:opacity-50"
                 >
                   {resendingVerification ? "Resending email…" : "Click here to resend the verification email"}
                 </button>
               )}
             </div>
           )}
-          <Button disabled={busy} className="h-12 w-full rounded-xl bg-[#155F65] text-base font-black hover:bg-black">{busy ? "Please wait…" : mode === "login" ? "Sign in" : audience === "team" ? "Register vendor account" : "Create account"}<ArrowRight /></Button>
+          <Button disabled={busy} className="h-12 w-full rounded-xl bg-[#CC3A1E] text-base font-black hover:bg-black">{busy ? "Please wait…" : mode === "login" ? "Sign in" : audience === "team" ? "Register vendor account" : "Create account"}<ArrowRight /></Button>
         </form>
       </>
     )}
-    {audience === "team" && !verificationSent && <button onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setVerificationSent(false); }} className="mt-4 w-full text-center text-sm text-stone-500">{mode === "login" ? <>Not a vendor? <span className="font-black text-[#155F65]">Be part of our vendor team</span></> : <>Already registered? <span className="font-black text-[#155F65]">Sign in</span></>}</button>}
+    {audience === "team" && !verificationSent && <button onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setVerificationSent(false); }} className="mt-4 w-full text-center text-sm text-stone-500">{mode === "login" ? <>Not a vendor? <span className="font-black text-[#A33F27]">Be part of our vendor team</span></> : <>Already registered? <span className="font-black text-[#A33F27]">Sign in</span></>}</button>}
+    {customer && !verificationSent && <p className="lp-login-vendor">Selling on Sheplates? <button type="button" onClick={() => setAudience?.("team")}>Vendor sign in</button></p>}
   <TermsViewerDialog open={termsOpen} onClose={() => setTermsOpen(false)} title="Sheplates Terms & Conditions" onAccept={() => { setAcceptedLegal(true); setTermsOpen(false); }} />
   </div></DialogContent></Dialog>;
 }
 
-function AgentPreview({ open, close, login }: { open: boolean; close: () => void; login: () => void }) {
-  const [message, setMessage] = useState("Plan milk every morning and chicken on Sunday under ₹800");
-  if (!open) return null;
-  return <div className="fixed inset-0 z-80 sm:pointer-events-none"><button onClick={close} className="absolute inset-0 bg-[#202827]/45 backdrop-blur-[2px] sm:pointer-events-auto" aria-label="Close She Agent preview" /><section className="surface-card sp-agent-preview pointer-events-auto absolute inset-x-0 bottom-0 overflow-hidden rounded-t-[30px] border border-white/60 bg-[#EEF2F2] shadow-[0_-20px_80px_rgba(25, 19, 21,.25)] sm:bottom-6 sm:right-6 sm:left-auto sm:w-107.5 sm:rounded-[34px] sm:shadow-[0_24px_90px_rgba(25, 19, 21,.3)]">
-    <div className="surface-dark relative overflow-hidden p-5 text-white"><div className="absolute -right-12 -top-16 size-44 rounded-full bg-[#155F65]/30 blur-3xl" /><div className="relative flex items-center gap-3"><div className="sp-agent-orb grid size-12 place-items-center rounded-2xl shadow-lg"><Activity /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-lg font-black">She Agent</h2><span className="rounded-full bg-white/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white/70">Preview</span></div><p className="text-xs text-white/55">Your agentic local-commerce copilot</p></div><button onClick={close} className="grid size-10 place-items-center rounded-full bg-white/10"><X className="size-4" /></button></div></div>
-    <div className="p-5"><div className="surface-card-muted rounded-[22px_22px_22px_8px] p-4 text-sm leading-6 text-stone-600 shadow-sm">Tell me a meal, budget or recurring need. I can shortlist nearby verified options, build a review basket and help you schedule it after sign-in.</div><div className="mt-3 grid grid-cols-3 gap-2">{[{ Icon: Milk, tint: "#2f6fa8", label: "Daily milk" }, { Icon: Soup, tint: "#b1652f", label: "Meal plan" }, { Icon: ShoppingBag, tint: "#7847b8", label: "Budget basket" }].map(({ Icon, tint, label }) => <button key={label} onClick={() => setMessage(label === "Daily milk" ? "Plan milk every morning" : label === "Meal plan" ? "Plan a healthy dinner under ₹400" : "Build groceries under ₹500")} className="surface-card-muted rounded-[22px] p-3 text-center shadow-sm"><div className="mx-auto grid size-8 place-items-center rounded-full bg-white"><Icon className="size-4" style={{ color: tint }} /></div><div className="mt-1.5 text-[10px] font-black">{label}</div></button>)}</div><div className="surface-card-muted mt-4 flex items-end gap-2 rounded-[22px] bg-[#EEF2F2] p-2"><textarea value={message} onChange={(event) => setMessage(event.target.value)} className="min-h-16 flex-1 resize-none bg-transparent px-2 py-1 text-sm outline-none" /><button onClick={login} className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#155F65] text-white"><ArrowRight className="size-4" /></button></div><Button onClick={login} className="mt-3 h-12 w-full rounded-xl bg-[#155F65] font-black text-white hover:bg-black"><Sparkles />Sign in and let She Agent build it</Button><p className="mt-3 text-center text-[10px] leading-4 text-stone-400">Your private profile, nearby catalogue, schedules and orders are only used after sign-in.</p></div>
-  </section></div>;
-}
-
 function InputField({ label, rightAction, children }: { label: string; rightAction?: React.ReactNode; children: React.ReactNode }) { return <label className="block"><div className="mb-2 flex items-center justify-between"><span className="block text-xs font-black uppercase tracking-wider text-stone-500">{label}</span>{rightAction}</div>{children}</label>; }
 
-function Brand({ dark = false }: { dark?: boolean }) { return <Wordmark height={dark ? 34 : 38} />; }

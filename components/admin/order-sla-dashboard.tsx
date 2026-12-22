@@ -1,5 +1,6 @@
 "use client";
 
+import { TwoTone } from "@/components/two-tone";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -310,7 +311,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
       hint: canMessageVendors ? "Monitored across all Vendors" : "Orders under SLA monitoring",
       value: summary.totalOrders,
       icon: Layers,
-      tone: "border-[#C5E3E4] bg-[#EAF4F2] text-[#155F65]",
+      tone: "border-[#EBD596] bg-[#FCF1C8] text-[#A33F27]",
     },
     {
       key: "within_sla",
@@ -408,8 +409,8 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
     <div className="space-y-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-black uppercase tracking-[.16em] text-[#155F65]">Vendor service levels</p>
-          <h1 className="mt-1 text-2xl font-black tracking-tight text-[#202827]">Order SLA dashboard</h1>
+          <p className="sp-eyebrow">Vendor service levels</p>
+          <h1 className="sp-title"><TwoTone text="Order SLA dashboard" /></h1>
           <p className="mt-1 max-w-2xl text-sm text-stone-600">
             {canMessageVendors
               ? "Review Operations escalations, resolve escalated cases independently of SLA breaches, and message vendors directly in-app."
@@ -440,7 +441,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
               type="button"
               aria-pressed={active}
               onClick={() => selectFilter(card.key)}
-              className={`group rounded-2xl border p-3.5 text-left transition-all hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#155F65]/40 ${card.tone} ${active ? "ring-2 ring-[#155F65] shadow-sm" : ""}`}
+              className={`group rounded-2xl border p-3.5 text-left transition-all hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-[#CC3A1E]/40 ${card.tone} ${active ? "ring-2 ring-[#CC3A1E] shadow-sm" : ""}`}
             >
               <div className="flex items-start justify-between gap-2 text-xs font-bold leading-snug">
                 <span>{card.label}</span>
@@ -459,7 +460,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
       <section className="rounded-3xl border border-stone-200 bg-white p-4 shadow-sm" aria-label="Search and filter SLA records">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-black text-[#202827]">
+            <h2 className="text-lg font-black text-[#1E1F1A]">
               {canMessageVendors && activeFilter === "escalations_total"
                 ? "Escalations from Operations"
                 : FILTER_TITLES[activeFilter]}
@@ -477,7 +478,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
           <button
             type="button"
             onClick={() => selectFilter(showHistory ? "open_breaches" : "all_alerts")}
-            className="self-start rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-[#155F65] hover:bg-[#EAF4F2] sm:self-auto"
+            className="self-start rounded-full border border-stone-200 bg-white px-4 py-2 text-sm font-bold text-[#A33F27] hover:bg-[#FCF1C8] sm:self-auto"
           >
             {showHistory ? "Show open only" : "View history"}
           </button>
@@ -535,7 +536,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
             value={slaStatusFilter}
             onChange={(event) => { setSlaStatusFilter(event.target.value); setPage(0); }}
             disabled={isOrderListView}
-            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827] disabled:opacity-50"
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#1E1F1A] disabled:opacity-50"
           >
             <option value="all">SLA status: Default view</option>
             <option value="open">SLA status: Open</option>
@@ -548,7 +549,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
             value={escalationStatusFilter}
             onChange={(event) => { setEscalationStatusFilter(event.target.value); setPage(0); }}
             disabled={isOrderListView}
-            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827] disabled:opacity-50"
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#1E1F1A] disabled:opacity-50"
           >
             <option value="all">Escalation status: All</option>
             <option value="not_escalated">Not Escalated</option>
@@ -561,7 +562,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
             value={milestoneFilter}
             onChange={(event) => { setMilestoneFilter(event.target.value); setPage(0); }}
             disabled={isOrderListView}
-            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827] disabled:opacity-50"
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#1E1F1A] disabled:opacity-50"
           >
             <option value="all">Milestone: All</option>
             <option value="accept">Milestone: Accepted</option>
@@ -575,7 +576,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
             aria-label="Filter by fulfilment method"
             value={fulfilmentModeFilter}
             onChange={(event) => { setFulfilmentModeFilter(event.target.value); setPage(0); }}
-            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#202827]"
+            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-sm font-medium text-[#1E1F1A]"
           >
             <option value="all">Fulfilment: All methods</option>
             <option value="vendor_delivery">Vendor Delivery</option>
@@ -614,7 +615,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-black text-[#202827]">{order.orderNumber}</h3>
+                      <h3 className="font-black text-[#1E1F1A]">{order.orderNumber}</h3>
                       <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${order.withinSla ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-900"}`}>
                         {order.withinSla ? "Within SLA" : order.openBreaches > 0 ? `${order.openBreaches} open breach${order.openBreaches > 1 ? "es" : ""}` : `${order.totalBreaches} resolved breach${order.totalBreaches > 1 ? "es" : ""}`}
                       </span>
@@ -627,7 +628,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                       <p className="mt-1 text-xs text-stone-500">Delivery slot: {order.scheduledDate} · {order.scheduledSlot}</p>
                     )}
                     {order.nextMilestone && order.nextDeadlineAt && (
-                      <p className="mt-1 text-xs font-semibold text-[#155F65]">
+                      <p className="mt-1 text-xs font-semibold text-[#A33F27]">
                         Next SLA: {order.nextMilestone} by {dateLabel(order.nextDeadlineAt)}
                       </p>
                     )}
@@ -649,7 +650,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
         ) : (
           <div className="rounded-3xl border border-stone-200 bg-white p-8 text-center">
             <CheckCircle2 className="mx-auto size-8 text-emerald-600" />
-            <h3 className="mt-3 font-black text-[#202827]">
+            <h3 className="mt-3 font-black text-[#1E1F1A]">
               {vendorSearch ? `No monitored orders found for "${vendorSearch}"` : "No orders match this filter"}
             </h3>
             <p className="mt-1 text-sm text-stone-500">Monitored orders update automatically as orders progress.</p>
@@ -665,7 +666,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-black text-[#202827]">{alert.orderNumber}</h3>
+                      <h3 className="font-black text-[#1E1F1A]">{alert.orderNumber}</h3>
                       <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${alert.status === "open" ? "bg-amber-100 text-amber-900" : alert.status === "resolved" ? "bg-emerald-100 text-emerald-900" : "bg-stone-100 text-stone-600"}`}>
                         {statusLabel(alert.status)}
                       </span>
@@ -677,7 +678,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                       </span>
                     </div>
                     <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-stone-700"><Store className="size-4 shrink-0" />{alert.vendorName}</p>
-                    <p className="mt-2 text-sm font-bold text-[#155F65]">
+                    <p className="mt-2 text-sm font-bold text-[#A33F27]">
                       {milestoneLabel(alert)} · Current: {statusLabel(alert.currentStatus)} · Expected: {alert.expectedStatus}
                     </p>
                     <p className="mt-1 text-xs text-stone-500">
@@ -695,7 +696,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                   <div className="mt-4 space-y-3 border-t border-stone-100 pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wide text-stone-500">
-                        <MessageSquareText className="size-3.5 text-[#155F65]" />
+                        <MessageSquareText className="size-3.5 text-[#A33F27]" />
                         Operations–Admin Escalation History
                       </h4>
                       <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${escalationBadgeClasses(alert.escalationStatus)}`}>
@@ -704,9 +705,9 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                     </div>
 
                     {alert.escalations.map((esc) => (
-                      <div key={esc.id} className="rounded-2xl border border-stone-200/80 bg-[#EEF2F2] p-3 text-xs text-stone-600">
+                      <div key={esc.id} className="rounded-2xl border border-stone-200/80 bg-[#F3EBDA] p-3 text-xs text-stone-600">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-[#202827]">
+                          <span className="font-bold text-[#1E1F1A]">
                             Sender: {esc.senderName} · {dateLabel(esc.createdAt)}
                           </span>
                           <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${esc.status === "pending_admin_review" ? "bg-violet-100 text-violet-900" : "bg-emerald-100 text-emerald-900"}`}>
@@ -714,16 +715,16 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                           </span>
                         </div>
                         <div className="mt-2 grid gap-1 text-[11px] text-stone-600 sm:grid-cols-2">
-                          <p><b className="text-[#202827]">Order ID:</b> {esc.orderNumber} ({esc.orderId.slice(0, 8)})</p>
-                          <p><b className="text-[#202827]">Vendor:</b> {esc.vendorName}</p>
-                          <p><b className="text-[#202827]">Current order status:</b> {statusLabel(esc.currentOrderStatus)}</p>
-                          <p><b className="text-[#202827]">Expected order status:</b> {esc.expectedOrderStatus}</p>
-                          <p><b className="text-[#202827]">SLA deadline:</b> {dateLabel(esc.slaDeadlineAt)}</p>
-                          <p><b className="text-[#202827]">Overdue duration:</b> {alert.overdueLabel}</p>
+                          <p><b className="text-[#1E1F1A]">Order ID:</b> {esc.orderNumber} ({esc.orderId.slice(0, 8)})</p>
+                          <p><b className="text-[#1E1F1A]">Vendor:</b> {esc.vendorName}</p>
+                          <p><b className="text-[#1E1F1A]">Current order status:</b> {statusLabel(esc.currentOrderStatus)}</p>
+                          <p><b className="text-[#1E1F1A]">Expected order status:</b> {esc.expectedOrderStatus}</p>
+                          <p><b className="text-[#1E1F1A]">SLA deadline:</b> {dateLabel(esc.slaDeadlineAt)}</p>
+                          <p><b className="text-[#1E1F1A]">Overdue duration:</b> {alert.overdueLabel}</p>
                         </div>
-                        <p className="mt-1.5 text-[11px] text-stone-600"><b className="text-[#202827]">SLA breach details:</b> {esc.slaBreachDetails}</p>
-                        <p className="mt-1 rounded-xl bg-white/80 p-2 text-xs text-[#202827]">
-                          <b className="text-[#155F65]">Operations remarks:</b> {esc.remarks}
+                        <p className="mt-1.5 text-[11px] text-stone-600"><b className="text-[#1E1F1A]">SLA breach details:</b> {esc.slaBreachDetails}</p>
+                        <p className="mt-1 rounded-xl bg-white/80 p-2 text-xs text-[#1E1F1A]">
+                          <b className="text-[#A33F27]">Operations remarks:</b> {esc.remarks}
                         </p>
                         {esc.resolvedAt && (
                           <p className="mt-1.5 text-[11px] font-semibold text-emerald-800">
@@ -737,8 +738,8 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                     {alert.escalationMessages.length > 0 && (
                       <div className="space-y-2">
                         {alert.escalationMessages.map((entry) => (
-                          <div key={entry.id} className={`rounded-2xl p-3 ${entry.senderRole === "admin" ? "border border-emerald-200/70 bg-emerald-50/50" : "bg-[#EEF2F2]"}`}>
-                            <p className="whitespace-pre-wrap text-sm text-[#202827]">{entry.message}</p>
+                          <div key={entry.id} className={`rounded-2xl p-3 ${entry.senderRole === "admin" ? "border border-emerald-200/70 bg-emerald-50/50" : "bg-[#F3EBDA]"}`}>
+                            <p className="whitespace-pre-wrap text-sm text-[#1E1F1A]">{entry.message}</p>
                             <p className="mt-1 text-[11px] font-semibold text-stone-500">
                               {entry.senderRole === "admin" ? "Super Admin" : "Operations"} · {entry.senderName} · {dateLabel(entry.createdAt)}
                             </p>
@@ -749,7 +750,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
 
                     {canResolveEscalations && pendingEscalation && (
                       <div className="rounded-2xl border border-violet-200 bg-violet-50/50 p-3">
-                        <label htmlFor={`resolve-esc-${pendingEscalation.id}`} className="text-xs font-bold text-[#202827]">
+                        <label htmlFor={`resolve-esc-${pendingEscalation.id}`} className="text-xs font-bold text-[#1E1F1A]">
                           Admin escalation resolution (independent of SLA breach status)
                         </label>
                         <Textarea
@@ -767,7 +768,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                             type="button"
                             onClick={() => void resolveEscalation(pendingEscalation.id)}
                             disabled={resolving === pendingEscalation.id}
-                            className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"
+                            className="rounded-xl bg-[#CC3A1E] hover:bg-[#A8301A]"
                           >
                             <CheckCircle2 className="mr-2 size-4" />
                             {resolving === pendingEscalation.id ? "Resolving…" : "Mark Escalation as Resolved"}
@@ -780,7 +781,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
 
                 {!canMessageVendors && canEscalate && alert.status === "open" && (
                   <div className="mt-4 border-t border-stone-100 pt-4">
-                    <label htmlFor={`sla-escalation-${alert.id}`} className="text-sm font-bold text-[#202827]">
+                    <label htmlFor={`sla-escalation-${alert.id}`} className="text-sm font-bold text-[#1E1F1A]">
                       Escalate to Super Admin
                     </label>
                     <Textarea
@@ -798,7 +799,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                         type="button"
                         onClick={() => void submitEscalation(alert.id)}
                         disabled={escalating === alert.id || !escalationDraft.trim()}
-                        className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"
+                        className="rounded-xl bg-[#CC3A1E] hover:bg-[#A8301A]"
                       >
                         <Send className="mr-2 size-4" />
                         {escalating === alert.id ? "Sending…" : "Send to Admin"}
@@ -811,8 +812,8 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                   <div className="mt-4 space-y-2 border-t border-stone-100 pt-4">
                     <h4 className="text-xs font-black uppercase tracking-wide text-stone-500">Admin-to-Vendor communication history</h4>
                     {alert.messages.map((entry) => (
-                      <div key={entry.id} className="rounded-2xl bg-[#EEF2F2] p-3">
-                        <p className="whitespace-pre-wrap text-sm text-[#202827]">{entry.message}</p>
+                      <div key={entry.id} className="rounded-2xl bg-[#F3EBDA] p-3">
+                        <p className="whitespace-pre-wrap text-sm text-[#1E1F1A]">{entry.message}</p>
                         <p className="mt-1 text-[11px] font-semibold text-stone-500">{entry.senderName} · {dateLabel(entry.createdAt)}</p>
                       </div>
                     ))}
@@ -821,7 +822,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
 
                 {canMessageVendors && alert.status === "open" && (
                   <div className="mt-4 border-t border-stone-100 pt-4">
-                    <label htmlFor={`sla-message-${alert.id}`} className="text-sm font-bold text-[#202827]">Send an in-app message to the vendor</label>
+                    <label htmlFor={`sla-message-${alert.id}`} className="text-sm font-bold text-[#1E1F1A]">Send an in-app message to the vendor</label>
                     <Textarea
                       id={`sla-message-${alert.id}`}
                       value={drafts[alert.id] || ""}
@@ -833,7 +834,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
                     />
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-stone-500">{(drafts[alert.id] || "").length}/2000</span>
-                      <Button type="button" onClick={() => void sendMessage(alert.id)} disabled={sending === alert.id || !(drafts[alert.id] || "").trim()} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">
+                      <Button type="button" onClick={() => void sendMessage(alert.id)} disabled={sending === alert.id || !(drafts[alert.id] || "").trim()} className="rounded-xl bg-[#CC3A1E] hover:bg-[#A8301A]">
                         <Send className="mr-2 size-4" />{sending === alert.id ? "Sending…" : "Send to Vendor"}
                       </Button>
                     </div>
@@ -853,7 +854,7 @@ export function OrderSlaDashboard({ canMessageVendors = false }: { canMessageVen
       ) : (
         <div className="rounded-3xl border border-stone-200 bg-white p-8 text-center">
           <CheckCircle2 className="mx-auto size-8 text-emerald-600" />
-          <h3 className="mt-3 font-black text-[#202827]">
+          <h3 className="mt-3 font-black text-[#1E1F1A]">
             {vendorSearch ? `No SLA alerts found for "${vendorSearch}"` : activeFilter === "open_breaches" ? "No open SLA breaches" : "No SLA alerts match this filter"}
           </h3>
           <p className="mt-1 text-sm text-stone-500">{vendorSearch ? "Try another vendor name." : "The dashboard refreshes automatically as the minute-by-minute checks run."}</p>

@@ -43,16 +43,16 @@ export interface MarketplaceSearchOptions {
 
 export const MARKETPLACE_CATEGORIES = [
   { name: "Milk & dairy", emoji: "🥛", color: "#E9F2F8" },
-  { name: "Home food", emoji: "🍱", color: "#EAF4F2" },
-  { name: "Caterer", emoji: "🍽️", color: "#EAF4F2" },
-  { name: "Meat & fish", emoji: "🍗", color: "#EEEFF1" },
+  { name: "Home food", emoji: "🍱", color: "#FCF1C8" },
+  { name: "Caterer", emoji: "🍽️", color: "#FCF1C8" },
+  { name: "Meat & fish", emoji: "🍗", color: "#F5EEE1" },
   { name: "Vegetables", emoji: "🥬", color: "#E4F3EA" },
   { name: "Groceries", emoji: "🛍️", color: "#ECEEF4" },
   { name: "Eggs", emoji: "🥚", color: "#EAF5E4" },
-  { name: "Bakery", emoji: "🥖", color: "#EDF1F1" },
+  { name: "Bakery", emoji: "🥖", color: "#F5EDE0" },
   { name: "Snacks", emoji: "🍿", color: "#E6F4EE" },
-  { name: "Rice & staples", emoji: "🍚", color: "#EEF0EF" },
-  { name: "Other", emoji: "📦", color: "#EAF4F2" },
+  { name: "Rice & staples", emoji: "🍚", color: "#F5EDE0" },
+  { name: "Other", emoji: "📦", color: "#FCF1C8" },
 ];
 
 export function distanceKm(aLat?: number, aLng?: number, bLat?: number, bLng?: number): number | null {

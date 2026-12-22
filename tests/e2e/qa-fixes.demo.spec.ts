@@ -12,7 +12,7 @@ test("AUTH-007: pressing Sign in with an empty email and password shows a messag
   await page.goto("/");
   // the page may still be hydrating on the first click, so retry until the sign-in form opens
   await expect(async () => {
-    await page.getByRole("button", { name: /Customer login|^Sign in$/i }).first().click();
+    await page.getByRole("button", { name: /^User login$/i }).first().click();
     await expect(page.locator("form")).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 20_000 });
   await page.locator("form").getByRole("button", { name: "Sign in" }).click();

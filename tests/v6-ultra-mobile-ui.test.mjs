@@ -64,5 +64,5 @@ test('release inherits the v7 visual version', () => {
 test('public entry stays responsive for customer and vendor access', () => {
   assert.match(entry, /Vendor \/ Team/);
   assert.match(entry, />Sign in</);
-  assert.match(entry, /e-tiles/);
+  assert.match(entry, /<LandingPage /);
 });

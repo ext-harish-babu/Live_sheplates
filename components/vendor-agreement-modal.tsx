@@ -174,9 +174,9 @@ export function VendorAgreementSection({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <FileText className="size-5 text-[#155F65]" />
+          <FileText className="size-5 text-[#A33F27]" />
           <div>
-            <h3 className="text-base font-black text-[#202827]">
+            <h3 className="text-base font-black text-[#1E1F1A]">
               {filled.title} (v{filled.version})
             </h3>
             <p className="text-xs text-stone-500">
@@ -208,19 +208,19 @@ export function VendorAgreementSection({
       </div>
 
       {!alreadyAgreedForCurrent ? (
-        <div className="space-y-3 rounded-2xl border border-stone-200 bg-[#F7FAFA] p-4">
+        <div className="space-y-3 rounded-2xl border border-stone-200 bg-[#FBF8EF] p-4">
           {!scrolledToEnd && (
             <p className="text-xs font-semibold text-amber-700">
               Scroll to the end of the agreement above to enable the checkbox.
             </p>
           )}
-          <label className="flex items-start gap-2.5 text-xs font-semibold text-[#202827]">
+          <label className="flex items-start gap-2.5 text-xs font-semibold text-[#1E1F1A]">
             <input
               type="checkbox"
               disabled={!scrolledToEnd}
               checked={consent}
               onChange={(e) => setConsent(e.target.checked)}
-              className="mt-0.5 size-4 accent-[#155F65] disabled:opacity-40"
+              className="mt-0.5 size-4 accent-[#202923] disabled:opacity-40"
             />
             <span>
               I have read the full  Vendor Partnership Agreement (v{filled.version}) and I agree to be bound by them.
@@ -230,7 +230,7 @@ export function VendorAgreementSection({
             type="button"
             disabled={!scrolledToEnd || !consent || busy}
             onClick={() => void handleAgree()}
-            className="h-11 rounded-xl bg-[#155F65] font-black text-white hover:bg-[#0F4A4F]"
+            className="h-11 rounded-xl bg-[#CC3A1E] font-black text-white hover:bg-[#A8301A]"
           >
             <Check className="size-4 mr-1.5" />
             {busy ? "Recording agreement…" : "Agree and continue"}

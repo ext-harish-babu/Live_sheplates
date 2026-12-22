@@ -49,14 +49,14 @@ export function WeeklyStatements({ vendorId }: { vendorId?: string }) {
   }, [vendorId]);
   useEffect(() => { void load(); }, [load]);
   return <section className="surface-card rounded-[28px] p-5" aria-label="Weekly settlement statements" data-testid="weekly-statements">
-    <div className="flex items-center gap-2"><FileText className="size-5 text-[#155F65]" /><h3 className="text-lg font-semibold">Weekly settlement statements</h3></div>
-    <p className="mt-1 text-xs text-[#55656A]">A statement is made every Monday for the week before (Monday to Sunday) and emailed to you. It lists each order, the commission and what is paid on Wednesday.</p>
+    <div className="flex items-center gap-2"><FileText className="size-5 text-[#A33F27]" /><h3 className="text-lg font-semibold">Weekly settlement statements</h3></div>
+    <p className="mt-1 text-xs text-[#565B50]">A statement is made every Monday for the week before (Monday to Sunday) and emailed to you. It lists each order, the commission and what is paid on Wednesday.</p>
     {error && <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
-    {!list && !error && <p className="mt-3 text-sm text-[#55656A]">Loading…</p>}
-    {list && !list.length && <p className="mt-3 rounded-2xl bg-[#EEF2F2] p-4 text-sm text-[#55656A]">Your first statement arrives on the Monday after your first full week of paid orders.</p>}
+    {!list && !error && <p className="mt-3 text-sm text-[#565B50]">Loading…</p>}
+    {list && !list.length && <p className="mt-3 rounded-2xl bg-[#F3EBDA] p-4 text-sm text-[#565B50]">Your first statement arrives on the Monday after your first full week of paid orders.</p>}
     {list && list.length > 0 && <div className="mt-3 space-y-2">{list.map((s) => <div key={s.id} className="grid items-center gap-2 rounded-[18px] bg-white px-4 py-3 text-sm sm:grid-cols-[1.2fr_1fr_auto_auto]">
-      <div className="min-w-0"><b className="block">{day(s.weekStart)} to {day(s.weekEnd)}</b><span className="block truncate font-mono text-[11px] text-[#55656A]">{s.statementNo}</span></div>
-      <div className="text-xs text-[#55656A]">{s.orders} order{s.orders === 1 ? "" : "s"} · commission {rupees(s.commission)}<br />Paid on {day(s.payoutDate)}</div>
+      <div className="min-w-0"><b className="block">{day(s.weekStart)} to {day(s.weekEnd)}</b><span className="block truncate font-mono text-[11px] text-[#565B50]">{s.statementNo}</span></div>
+      <div className="text-xs text-[#565B50]">{s.orders} order{s.orders === 1 ? "" : "s"} · commission {rupees(s.commission)}<br />Paid on {day(s.payoutDate)}</div>
       <div className="font-black tabular-nums">{rupees(s.netPayable)}</div>
       <Button type="button" size="sm" variant="outline" className="rounded-xl" onClick={async () => { try { await saveFile(`/api/settlement-statements?id=${encodeURIComponent(s.id)}`, `Settlement-${s.statementNo.replace(/\//g, "-")}.pdf`); } catch (e) { toast.error(errorMessage(e, "The statement could not be downloaded")); } }}><Download className="size-4" />PDF</Button>
     </div>)}</div>}
