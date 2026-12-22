@@ -372,6 +372,25 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
 
   /* ---- quotations ---- */
 
+  /* live quotations: small stat tiles in one row, then My / Monthly, search and the filter */
+  html.theme-customer .rq .rq-head:not(#_) { display: none; }
+  html.theme-customer .rq .rq-stats:not(#_) { display: flex; gap: 8px; margin: 0; padding: 0; overflow-x: auto; border: 0; scrollbar-width: none; }
+  html.theme-customer .rq .rq-stat:not(#_) { flex: 1 0 82px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border: 0; border-radius: 10px; background: #FFFFFF; }
+  html.theme-customer .rq .rq-stat .rq-stat-ico:not(#_) { width: 18px; height: 18px; }
+  html.theme-customer .rq .rq-stat b:not(#_) { display: block; font-size: 16px; line-height: 20px; }
+  html.theme-customer .rq .rq-stat div span:not(#_) { display: block; font-size: 9px; line-height: 12px; }
+  html.theme-customer .rq .rq-bar:not(#_) { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin: 0; padding: 0; border: 0; }
+  html.theme-customer .rq .rq-bar-end:not(#_) { order: -1; display: flex; align-items: center; gap: 8px; width: 100%; margin: 0; }
+  html.theme-customer .rq .rq-bar-end .rq-toggle:not(#_) { flex: 1; min-width: 0; margin: 0; }
+  html.theme-customer .rq .rq-bar-end > button:not(#_) { flex: none; min-height: 40px; padding: 0 12px; border-radius: 8px; }
+  html.theme-customer .rq .rq-search:not(#_) { width: 100%; max-width: none; }
+  html.theme-customer .rq .rq-filters:not(#_) { display: flex; width: 100%; padding: 4px; border-radius: 8px; background: #DCDCDC; }
+  html.theme-customer .rq .rq-filters button:not(#_) { flex: 1; min-height: 34px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: #757575; font-size: 12px; }
+  html.theme-customer .rq .rq-filters button[aria-selected="true"]:not(#_) { background: #FFFFFF; color: #202923; }
+  html.theme-customer .rq .rq-card:not(#_) { border: 0; border-radius: 12px; background: #FFFFFF; box-shadow: none; }
+  /* banner dots stay dots; the 44px touch size was stretching them into bars */
+  html.theme-customer .hm-hero-dots button:not(#_) { min-height: 0; min-width: 0; height: 8px; }
+
   /* ---- pop-ups rise from the foot of the screen under a green header ---- */
   html.theme-customer [data-slot="dialog-content"]:has(> [data-slot="dialog-header"]:not(.sr-only), > .gd-bar):not(.st-page):not(.sch-page):not(#_) {
     background: #FFFFFF !important; }
