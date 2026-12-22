@@ -143,19 +143,21 @@ html.theme-customer .hm-btn { display: inline-flex; align-items: center; justify
 html.theme-customer .hm-btn:hover { background: var(--brand-primary-hover); }
 
 /* hero */
-html.theme-customer .hm-hero { position: relative; display: flex; align-items: center; height: 700px; background-color: var(--band-cream); background-size: cover; background-position: center; }
-html.theme-customer .hm-hero-in { width: 100%; max-width: 1632px; margin-inline: auto; padding: 0 24px; }
-html.theme-customer .hm-hero-in > * { max-width: 760px; }
-html.theme-customer .hm-hero-offer { display: inline-block; margin-bottom: 18px; padding: 6px 16px; border-radius: 20px; background: rgba(23, 76, 60, 0.1); color: var(--brand-primary); font: 600 13px var(--font-sub); letter-spacing: .08em; text-transform: uppercase; }
-html.theme-customer .hm-hero-h { font: 700 82px/100px var(--font-app); letter-spacing: -0.01em; color: var(--foreground); text-wrap: balance; }
-html.theme-customer .hm-hero-p { margin-top: 28px; font: 400 20px/25px var(--font-sub); color: #6B6B6B; }
-html.theme-customer .hm-hero-cta { display: flex; align-items: center; gap: 20px; margin-top: 40px; }
+html.theme-customer .hm-hero { position: relative; display: flex; align-items: center; width: min(100% - 48px, 1584px); margin: 12px auto 0; border-radius: 28px; overflow: hidden; aspect-ratio: 1920 / 700; min-height: 340px; max-height: 540px; background-color: var(--band-cream); background-size: cover; background-position: right center; background-repeat: no-repeat; }
+html.theme-customer .hm-hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(246, 238, 227, 0.92) 0%, rgba(246, 238, 227, 0.72) 48%, rgba(246, 238, 227, 0.12) 100%); pointer-events: none; }
+html.theme-customer .hm-hero-in { position: relative; z-index: 1; width: 100%; padding: 36px 48px 48px; }
+html.theme-customer .hm-hero-in > * { max-width: 560px; }
+html.theme-customer .hm-hero-offer { display: inline-block; margin-bottom: 12px; padding: 5px 14px; border-radius: 20px; background: rgba(23, 76, 60, 0.1); color: var(--brand-primary); font: 600 12px var(--font-sub); letter-spacing: .08em; text-transform: uppercase; }
+html.theme-customer .hm-hero-h { font: 700 clamp(32px, 3.8vw, 62px)/1.12 var(--font-app); letter-spacing: -0.01em; color: var(--foreground); text-wrap: balance; }
+html.theme-customer .hm-hero-p { margin-top: 16px; font: 400 clamp(14px, 1.25vw, 18px)/1.45 var(--font-sub); color: #57534E; }
+html.theme-customer .hm-hero-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 24px; }
+html.theme-customer .hm-hero-cta .hm-btn { height: 48px; padding: 0 36px; }
 html.theme-customer .hm-hero-ends { display: inline-flex; align-items: center; gap: 6px; color: #6B6B6B; font: 500 14px var(--font-sub); }
-html.theme-customer .hm-hero-dots { position: absolute; left: 50%; bottom: 28px; display: flex; gap: 8px; transform: translateX(-50%); }
+html.theme-customer .hm-hero-dots { position: absolute; left: 50%; bottom: 18px; z-index: 2; display: flex; gap: 8px; transform: translateX(-50%); }
 html.theme-customer .hm-hero-dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 4px; background: rgba(23, 76, 60, .25); cursor: pointer; transition: width .2s; }
 html.theme-customer .hm-hero-dots button.on { width: 28px; background: var(--brand-primary); }
-html.theme-customer .hm-hero-arrows { position: absolute; right: max(24px, calc(50% - 792px)); bottom: 24px; display: flex; gap: 10px; }
-html.theme-customer .hm-hero-arrows button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .8); color: var(--foreground); cursor: pointer; }
+html.theme-customer .hm-hero-arrows { position: absolute; right: 20px; bottom: 16px; z-index: 2; display: flex; gap: 10px; }
+html.theme-customer .hm-hero-arrows button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .88); color: var(--foreground); cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
 
 /* Nearby Business */
 html.theme-customer .hm-row { background: #fff; padding: 91px 0 82px; }
@@ -192,16 +194,21 @@ html.theme-customer .hm-cat.on img { box-shadow: 0 0 0 3px var(--brand-primary);
 
 /* tablet and phone: same design, scaled */
 @media (max-width: 1100px) {
-  html.theme-customer .hm-hero { height: clamp(380px, 52vw, 560px); }
-  html.theme-customer .hm-hero-h { font-size: clamp(36px, 6vw, 60px); line-height: 1.2; }
-  html.theme-customer .hm-hero-p { margin-top: 18px; font-size: 17px; line-height: 1.4; }
-  html.theme-customer .hm-btn { height: 52px; padding: 0 40px; }
+  html.theme-customer .hm-hero { min-height: 320px; border-radius: 24px; }
+  html.theme-customer .hm-hero-in { padding: 28px 32px 44px; }
+  html.theme-customer .hm-hero-h { font-size: clamp(28px, 4.5vw, 44px); line-height: 1.15; }
+  html.theme-customer .hm-hero-p { margin-top: 12px; font-size: 15px; line-height: 1.45; }
+  html.theme-customer .hm-btn { height: 48px; padding: 0 36px; }
 }
 @media (max-width: 767px) {
-  html.theme-customer .hm-in, html.theme-customer .hm-hero-in { padding-inline: 16px; }
-  html.theme-customer .hm-hero { height: 420px; background-position: 70% center; }
-  html.theme-customer .hm-hero-h { font-size: 34px; }
-  html.theme-customer .hm-hero-p { font-size: 15px; }
+  html.theme-customer .hm-in { padding-inline: 16px; }
+  html.theme-customer .hm-hero { width: calc(100% - 32px); aspect-ratio: auto; min-height: 300px; max-height: none; border-radius: 20px; background-position: 72% center; }
+  html.theme-customer .hm-hero::before { background: linear-gradient(180deg, rgba(246, 238, 227, 0.92) 0%, rgba(246, 238, 227, 0.84) 65%, rgba(246, 238, 227, 0.6) 100%); }
+  html.theme-customer .hm-hero-in { padding: 24px 20px 44px; }
+  html.theme-customer .hm-hero-h { font-size: 28px; line-height: 1.15; }
+  html.theme-customer .hm-hero-p { font-size: 14px; margin-top: 10px; }
+  html.theme-customer .hm-hero-cta { margin-top: 18px; }
+  html.theme-customer .hm-hero-cta .hm-btn { height: 44px; padding: 0 28px; font-size: 14px; }
   html.theme-customer .hm-title { font-size: 24px; line-height: 32px; }
   html.theme-customer .hm-row, html.theme-customer .hm-cats { padding: 40px 0 44px; }
   html.theme-customer .hm-nb-row { gap: 16px; margin-top: 24px; margin-inline: -16px; padding-inline: 16px; }
