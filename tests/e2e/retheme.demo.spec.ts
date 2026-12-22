@@ -16,7 +16,7 @@ async function open(page: Page, who: keyof typeof SESSIONS | null) {
     if (u) localStorage.setItem("sheplates-v3-session", JSON.stringify(u));
   }, [buildDemoState(), who ? SESSIONS[who] : null] as const);
   await page.goto("/");
-  await page.waitForSelector(who ? (who === "customer" ? ".k-head, .k-pill" : ".k-app") : ".e-page", { timeout: 30_000 });
+  await page.waitForSelector(who ? (who === "customer" ? ".k-head, .k-pill" : ".k-app") : ".lp-head", { timeout: 30_000 });
   if (who === "customer") await dismissTourIfOpen(page);
 }
 
@@ -69,10 +69,10 @@ for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 800 });
     await open(page, null);
     await page.waitForTimeout(1200);
-    const head = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, rights: Array.from(document.querySelector(".e-head")!.children).map((c) => Math.round(c.getBoundingClientRect().right)) }));
+    const head = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, rights: Array.from(document.querySelector(".lp-head")!.children).map((c) => Math.round(c.getBoundingClientRect().right)) }));
     expect(head.sw, "page scrolls sideways").toBeLessThanOrEqual(head.iw);
     for (const right of head.rights) expect(right, "header item runs off the screen").toBeLessThanOrEqual(head.iw);
-    await page.locator(".e-hero").getByRole("button", { name: "Sign In", exact: true }).first().click();
+    await page.getByRole("button", { name: /^User login$/i }).first().click();
     await page.waitForSelector("[data-slot='dialog-content']");
     await page.waitForTimeout(600);
     const dialog = await page.evaluate(() => { const d = document.querySelector("[data-slot='dialog-content']")!; const r = d.getBoundingClientRect(); const t = d.querySelector("[data-slot='dialog-title']")!; return { l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight, title: getComputedStyle(t).color }; });
@@ -80,7 +80,7 @@ for (const width of [320, 360, 390]) {
     expect(dialog.r).toBeLessThanOrEqual(dialog.vw);
     expect(dialog.t).toBeGreaterThanOrEqual(0);
     expect(dialog.b).toBeLessThanOrEqual(dialog.vh + 1);
-    expect(dialog.title, "heading is readable on the teal panel").toBe("rgb(255, 255, 255)");
+    expect(dialog.title, "heading is dark on the cream page").toBe("rgb(30, 31, 26)");
   });
 }
 

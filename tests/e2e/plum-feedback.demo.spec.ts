@@ -35,7 +35,7 @@ async function contrast(page: Page, locator: ReturnType<Page["locator"]>) {
 
 test("landing page secondary buttons are readable", async ({ page }) => {
   await openAs(page, null);
-  for (const name of ["Sign in", "Explore Marketplace", "Try She Agent"]) {
+  for (const name of ["Explore all products", "Explore local food", "Start selling with Sheplates"]) {
     const button = page.getByRole("button", { name }).first();
     await expect(button).toBeVisible();
     expect(await contrast(page, button), `${name} contrast`).toBeGreaterThan(4.5);

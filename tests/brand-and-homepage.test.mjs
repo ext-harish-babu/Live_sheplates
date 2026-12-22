@@ -42,11 +42,11 @@ test("the opening animation: five brand colours, ends on coral, ends by itself, 
 });
 
 test("the homepage uses the approved wording", () => {
-  const entry = read("components/sheplates-entry.tsx");
-  for (const text of ["Explore Marketplace", "How It Works", "Vendors &amp; Team", "Sign In", "Get Started", "Verified local food businesses near you", "Your neighbourhood marketplace for everything food.",
-    "Discover home chefs, bakers, grocery stores, meat shops, fresh produce and more.", "Try She Agent", "Everything Local. All in One Place.", "Home Chefs · Grocers · Fresh Produce · Meat &amp; Fish · Local Dairies",
-    "How Sheplates Works", "Discover businesses near you", "Explore products and order", "Choose how you receive your order", "Delivery or Pickup. Your Choice."]) {
-    assert.ok(entry.includes(text), text);
+  assert.match(read("components/sheplates-entry.tsx"), /<LandingPage /);
+  const page = read("components/landing/landing-page.tsx");
+  for (const text of ["USER LOGIN", "VENDOR ONBOARD", "SHEPLATES", "LOCAL FOOD MARKETPLACE", "(01 — DISCOVER LOCAL)", "(02 — HOW IT WORKS)", "(03 — EXPLORE THE MARKETPLACE)",
+    "(04 — FOR LOCAL FOOD BUSINESSES)", "(05 — REAL STORIES · REAL PEOPLE)", "(06 — GOOD FOOD IS CLOSER THAN YOU THINK)", "YOUR FOOD DESERVES TO BE DISCOVERED.", "JOIN AS A BUSINESS"]) {
+    assert.ok(page.includes(text), text);
   }
-  assert.doesNotMatch(entry, /discovrr/);
+  assert.doesNotMatch(page, /discovrr|ShePlates|She Plates/);
 });
