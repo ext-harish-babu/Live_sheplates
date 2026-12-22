@@ -153,3 +153,6 @@ html.theme-customer .sh .hm-hero-h, html.theme-customer .hm-hero-h { font-family
   html.theme-customer .hm-hero-p { font-size: 14px; line-height: 1.45; margin-top: 14px; }
   html.theme-customer .hm-hero-cta { margin-top: 22px; }
 }
+
+html.theme-customer .st-chip-g { color: #216B39; }
+html.theme-customer .st-band-in > * { min-width: 0; }

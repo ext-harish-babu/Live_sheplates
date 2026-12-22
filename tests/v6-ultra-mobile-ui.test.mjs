@@ -16,7 +16,7 @@ test('customer portal exposes the 2.0 navigation: top bar and menu row on the we
   assert.match(app, /<CustomerHeader/);
   assert.match(app, /<CustomerFooter/);
   for (const tab of ['Marketplace', 'Food Drops', 'Stories', 'Maps', 'My schedule', 'Orders', 'My quotations']) assert.match(shell, new RegExp(`key: "${tab}"`));
-  for (const tab of ['Marketplace', 'Maps', 'Stories', 'Orders', 'Profile']) assert.match(shell, new RegExp(`key: "${tab}", label`));
+  for (const tab of ['Maps', 'Marketplace', 'Stories', 'Food Drops', 'My schedule']) assert.match(shell, new RegExp(`key: "${tab}", label`));
   assert.match(css, /\.k-pill, \.k-fab \{ display: none; \}/); // bottom pill is phones only
   assert.match(shell, /account-mobile/);
   assert.match(shell, /Open She Agent/);

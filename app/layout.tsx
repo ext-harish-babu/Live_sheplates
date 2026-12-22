@@ -6,6 +6,7 @@ import "./shell-kit.css";
 import "./staff-kit.css";
 import "./theme-figma.css";
 import "./theme-brand.css";
+import "./phone.css";
 import "./landing.css";
 import "./pages.css";
 import { TableLabels } from "@/components/table-labels";

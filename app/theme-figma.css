@@ -471,6 +471,8 @@ html.theme-customer .fd-price s { color: #AEA790; font: 400 16px var(--font-sub)
 html.theme-customer .fd-price span { color: #2F8F5B; font: 500 15px var(--font-sub); }
 html.theme-customer .fd-price small { max-width: 160px; color: #6D6F62; font: 400 11px/14px var(--font-sub); }
 @media (max-width: 1280px) { .fd-items { grid-template-columns: repeat(2, minmax(0, 1fr)); } html.theme-customer .fd-items > .fd-item:nth-child(3n) { border-right: 1px solid #E9E0CD; } html.theme-customer .fd-items > .fd-item:nth-child(2n) { border-right: 0; } }
+/* tablets: one drop across, so the details are not squeezed into a sliver */
+@media (min-width: 768px) and (max-width: 1023px) { html.theme-customer .fd-items { grid-template-columns: minmax(0, 1fr); } html.theme-customer .fd-items > .fd-item { border-right: 0 !important; } }
 @media (max-width: 767px) {
   .fd-items { grid-template-columns: minmax(0, 1fr); }
   html.theme-customer .fd-item { grid-template-columns: 96px minmax(0, 1fr); padding: 18px; border-right: 0 !important; border-bottom: 1px solid #E9E0CD; }

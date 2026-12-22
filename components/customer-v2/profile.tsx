@@ -6,7 +6,7 @@ import { errorMessage } from "@/lib/error-message";
 import type * as React from "react";
 import Image from "next/image";
 import { BadgeCheck, CalendarDays, ChevronRight, ClipboardCheck, Heart, HelpCircle, ListChecks, LogOut, Package, ShoppingCart, TicketCheck, UserRound, Zap, FileText, MapPin } from "@/components/icons";
-import { QrCode } from "lucide-react";
+import { ArrowLeft, Heart as HeartOutline, QrCode, Search, ShoppingCart as CartOutline } from "lucide-react";
 import { VendorQrCode } from "@/components/vendor-qr-code";
 import { toast } from "sonner";
 import { FoodTypeMark } from "@/components/food-type-mark";
@@ -172,13 +172,14 @@ function VendorDropRow({ drop, product, vendor, onPreorder }: { drop: FoodDrop; 
   );
 }
 
-export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, social, profile, onAdd, onPlan, onToggleWishlist, onClaimDrop, onPreorderDrop, onFollowed, shorts = [], onOpenShorts, cartLines = [], onViewCart, tomorrow = "", isGuest = false, onRequireAuth }: {
+export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, social, profile, onAdd, onPlan, onToggleWishlist, onClaimDrop, onPreorderDrop, onFollowed, shorts = [], onOpenShorts, cartLines = [], onViewCart, tomorrow = "", isGuest = false, onRequireAuth, onGo }: {
   tomorrow?: string;
   cartLines?: { id: string; name: string; quantity: number; total: number }[]; onViewCart?: () => void; shorts?: FoodShort[]; onOpenShorts?: (list: FoodShort[], index: number) => void;
   vendorId: string | null; onClose: () => void; state: V3State; customerEmail: string; social: SocialApi; profile: Coords;
   onAdd: (p: Product) => void; onPlan: (p: Product, preset?: PlanPreset) => void; onToggleWishlist: (p: Product) => void; onClaimDrop?: (d: FoodDrop, q: number) => Promise<void>; onPreorderDrop?: (d: FoodDrop) => void; onFollowed?: (vendor: V3State["vendors"][number]) => void;
   isGuest?: boolean;
   onRequireAuth?: (action: { type: string; product?: Product; preset?: PlanPreset; drop?: FoodDrop }) => void;
+  onGo?: (page: "Wishlist" | "Search") => void;
 }) {
   const [tab, setTab] = useState<VendorTabKey>("Menu");
   const [qrOpen, setQrOpen] = useState(false);
@@ -241,6 +242,13 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
   const photo = vendorPhoto(state, vendor);
   return <Dialog open onOpenChange={(v) => !v && onClose()}><DialogContent className="st-page max-h-[94vh] gap-0 overflow-y-auto overflow-x-hidden rounded-[28px] p-0 sm:max-w-5xl [&>*]:min-w-0">
     <DialogHeader className="sr-only"><DialogDescription>{vendor.businessName} — public vendor profile</DialogDescription></DialogHeader>
+    <div className="st-head">
+      <button type="button" aria-label="Back" onClick={onClose}><ArrowLeft className="size-6" /></button>
+      <b>Store</b>
+      {onGo && <button type="button" aria-label="Wishlist" onClick={() => onGo("Wishlist")}><HeartOutline className="size-5" /></button>}
+      {onGo && <button type="button" aria-label="Search" onClick={() => onGo("Search")}><Search className="size-5" /></button>}
+      {onViewCart && <button type="button" aria-label="Cart" onClick={handleViewCart}><CartOutline className="size-5" /></button>}
+    </div>
     <div className="st-banner"><PhotoTile imageUrl={vendor.bannerUrl} category={vendor.category} className="h-full w-full" emojiSize={90} /></div>
     <div className="st-band"><div className="st-band-in">
       <div className="st-logo">

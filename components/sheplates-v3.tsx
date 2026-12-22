@@ -1289,6 +1289,11 @@ export function SheplatesV3() {
     return { email: syncEmail, name: syncName, role: syncRole, userId: syncUserId, vendorId: syncVendorId };
   }, [syncEmail, syncName, syncRole, syncUserId, syncVendorId]);
   const [active, setActive] = useState("Marketplace");
+  // The phone back arrow walks the pages the customer actually visited.
+  const pageTrail = useRef<string[]>([]);
+  const lastPage = useRef("Marketplace");
+  useEffect(() => { if (lastPage.current !== active) { pageTrail.current.push(lastPage.current); lastPage.current = active; } }, [active]);
+  const [menuRating, setMenuRating] = useState<Order | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [customerMenuOpen, setCustomerMenuOpen] = useState(false);
@@ -2349,6 +2354,12 @@ export function SheplatesV3() {
       profile={customer ? { latitude: customer.latitude, longitude: customer.longitude, address: customer.address, allergies: customer.allergies } : null}
       locationConfirmed={hasPin}
       markups={state.markups}
+      onBack={() => { const previous = pageTrail.current.pop() ?? "Marketplace"; lastPage.current = previous; setMapsStart(undefined); setActive(previous); }}
+      pastOrders={state.orders.filter((o) => o.customerEmail === session.email && (o.status === "Delivered" || o.status === "Completed")).sort((x, y) => y.date.localeCompare(x.date)).slice(0, 3).map((o) => {
+        const product = state.products.find((p) => p.id === o.productId);
+        return { id: o.id, name: product?.name ?? o.description, image: product?.imageUrl, status: o.status, rating: state.reviews.find((r) => r.productId === o.productId && r.customerEmail === session.email)?.rating ?? 0 };
+      })}
+      onRateOrder={(id) => setMenuRating(state.orders.find((o) => o.id === id) ?? null)}
     />}
 
     {role === "customer" ? <><main data-page={active} className="sp-customer-main mx-auto min-w-0 max-w-385 p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-28">
@@ -2359,6 +2370,7 @@ export function SheplatesV3() {
       {customerMenuOpen && <button className="fixed inset-0 z-30 hidden md:block" onClick={() => setCustomerMenuOpen(false)} aria-label="Close account menu" />}
       {shortsViewer.state && <ShortsViewer shorts={shortsViewer.state.shorts} startIndex={shortsViewer.state.start} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch((e) => toast.error(errorMessage(e, "Could not save your like")))} onView={(id) => { void shorts.recordView(id).catch((e) => { toast.error(errorMessage(e, "Could not record this view")); }); }} onOpenVendor={handleOpenVendor} onClose={shortsViewer.close} />}
       <ScheduleDialog product={planProduct} preset={planPreset} foodDrop={planDrop} close={() => { setPlanProduct(null); setPlanPreset(undefined); setPlanDrop(null); }} session={session} state={state} setState={setState} initialStartDate={tomorrow()} onCreated={() => { handleOpenVendor(null); setActive("Cart"); }} />
+      <RateOrderDialog key={menuRating?.id || "none"} order={menuRating} close={() => setMenuRating(null)} state={state} setState={setState} session={session} />
     </main><CustomerFooter /></> : <StaffShell role={role} roleLabel={roleName[role]} items={staffNavItems} disabledItems={vendorDisabledNavItems} icons={navIcons} active={active} onNavigate={setActive} unread={unread} name={session.name} email={session.email} menuOpen={menuOpen} onMenu={setMenuOpen} onNotifications={() => setActive("Notifications")} onSignOut={signOut} onReplayTour={role === "vendor" ? replayTour : undefined} counts={staffCounts}
       onOpenVendorProfile={() => { if (vendor) handleOpenVendor(vendor.id); else setActive("Vendor profile"); }}
       vendor={vendor}
@@ -2367,7 +2379,7 @@ export function SheplatesV3() {
         {isLiveSupabaseMode() && liveSync === "error" && <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="size-4" /><span className="min-w-0 flex-1"><b>Account sync paused.</b> {liveSyncError}</span><Button size="sm" variant="outline" onClick={() => setSyncVersion((value) => value + 1)}><RefreshCcw />Retry</Button></div>}
       </>}>{content}</StaffShell>}
 
-    <VendorProfileDialog vendorId={vendorProfileId} onClose={() => handleOpenVendor(null)} state={state} customerEmail={session.email} social={social} profile={{ latitude: customer?.latitude || vendor?.latitude, longitude: customer?.longitude || vendor?.longitude, address: customer?.address || vendor?.address }} onAdd={(product) => { void addProductToCart(state, setState, session, product); }} cartLines={state.cart.filter((item) => item.customerEmail === session.email).map((item) => { const product = state.products.find((x) => x.id === item.productId); return { id: item.id, name: product?.name || "Item", quantity: item.quantity, total: product ? finalPrice(product, state) * item.quantity : 0 }; })} onViewCart={() => { handleOpenVendor(null); if (role === "customer") setActive("Cart"); }} onPlan={(product, preset) => { setPlanPreset(preset); setPlanProduct(product); }} tomorrow={tomorrow()} onToggleWishlist={(product) => setState((current) => {
+    <VendorProfileDialog vendorId={vendorProfileId} onClose={() => handleOpenVendor(null)} onGo={role === "customer" ? (page) => { handleOpenVendor(null); setActive(page); } : undefined} state={state} customerEmail={session.email} social={social} profile={{ latitude: customer?.latitude || vendor?.latitude, longitude: customer?.longitude || vendor?.longitude, address: customer?.address || vendor?.address }} onAdd={(product) => { void addProductToCart(state, setState, session, product); }} cartLines={state.cart.filter((item) => item.customerEmail === session.email).map((item) => { const product = state.products.find((x) => x.id === item.productId); return { id: item.id, name: product?.name || "Item", quantity: item.quantity, total: product ? finalPrice(product, state) * item.quantity : 0 }; })} onViewCart={() => { handleOpenVendor(null); if (role === "customer") setActive("Cart"); }} onPlan={(product, preset) => { setPlanPreset(preset); setPlanProduct(product); }} tomorrow={tomorrow()} onToggleWishlist={(product) => setState((current) => {
       const alreadySaved = current.wishlist.some((item) => item.customerEmail === session.email && item.productId === product.id);
   return {
             ...current,
