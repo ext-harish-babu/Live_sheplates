@@ -31,9 +31,10 @@ test("ships the public marketplace and consolidated authentication entries", asy
   const entry = await readFile(path.join(root, "components/sheplates-entry.tsx"), "utf8");
   assert.match(entry, /Customer login/i);
   assert.match(entry, /Vendor \/ Team/i);
-  assert.match(entry, /navigator\.geolocation/i);
-  assert.match(entry, /Explore Marketplace/i);
-  assert.match(entry, /She Agent/i);
+  assert.match(entry, /<LandingPage onLogin=.*onVendor=/);
+  const page = await readFile(path.join(root, "components/landing/landing-page.tsx"), "utf8");
+  assert.match(page, /EXPLORE ALL PRODUCTS/);
+  assert.match(page, /START SELLING WITH SHEPLATES/);
   assert.match(entry, /Be part of our vendor team/i);
   assert.doesNotMatch(entry, /teamDemos\.map/);
   assert.doesNotMatch(entry, /Use customer demo credentials/i);

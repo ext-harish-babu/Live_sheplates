@@ -6,8 +6,8 @@ test.describe("Authentication", () => {
     await page.goto("/");
     await page.evaluate(() => localStorage.clear());
     await page.goto("/");
-    await page.getByRole("button", { name: /Customer login|^Sign in$/i }).first().click();
-    await expect(page.getByText("Customer access")).toBeVisible();
+    await page.getByRole("button", { name: /^User login$/i }).first().click();
+    await expect(page.getByText("Welcome back.")).toBeVisible();
     await page.getByLabel("Email").fill(DEMO.customer.email);
     await page.getByLabel("Password").fill(DEMO.customer.password);
     await page.locator("form").getByRole("button", { name: "Sign in" }).click();
@@ -22,7 +22,7 @@ test.describe("Authentication", () => {
     await page.goto("/");
     await page.evaluate(() => localStorage.clear());
     await page.goto("/");
-    await page.getByRole("button", { name: /Customer login|^Sign in$/i }).first().click();
+    await page.getByRole("button", { name: /^User login$/i }).first().click();
     await page.getByLabel("Email").fill(DEMO.customer.email);
     await page.getByLabel("Password").fill("WrongPassword123");
     await page.locator("form").getByRole("button", { name: "Sign in" }).click();

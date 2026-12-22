@@ -121,20 +121,20 @@ function P0PayContent() {
     Boolean(summary?.paymentLinkUrl) && !String(summary?.paymentLinkId || "").startsWith("plink_sim_");
 
   return (
-    <main className="min-h-screen bg-[#FAF8F5] px-4 py-10 text-[#202827]">
+    <main className="min-h-screen bg-[#FBF7ED] px-4 py-10 text-[#1E1F1A]">
       <div className="mx-auto max-w-xl space-y-6">
         <div className="flex items-center justify-between">
           <Wordmark />
-          <Link href="/" className="text-xs font-bold text-[#155F65] hover:underline">
+          <Link href="/" className="text-xs font-bold text-[#A33F27] hover:underline">
             Back to Sheplates
           </Link>
         </div>
 
         <section className="rounded-3xl border border-stone-200/80 bg-white p-6 shadow-sm sm:p-8">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#155F65]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#A33F27]">
             Taster Vendor Listing Fee
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-[#202827]">
+          <h1 className="mt-1 text-2xl font-bold text-[#1E1F1A]">
             Complete your Sheplates Taster payment
           </h1>
 
@@ -152,10 +152,10 @@ function P0PayContent() {
                 </div>
               )}
 
-              <div className="rounded-2xl bg-[#EEF2F2] p-4 text-sm">
+              <div className="rounded-2xl bg-[#F3EBDA] p-4 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-base font-bold text-[#202827]">{summary.vendorName}</p>
+                    <p className="text-base font-bold text-[#1E1F1A]">{summary.vendorName}</p>
                     <p className="text-xs text-stone-600">
                       {summary.locality} · {summary.maskedEmail}
                     </p>
@@ -163,11 +163,11 @@ function P0PayContent() {
                   <span
                     className={`rounded-full px-3 py-1 text-xs font-bold ${
                       summary.paymentStatus === "paid"
-                        ? "bg-[#eaf5ec] text-[#21683b]"
+                        ? "bg-[#EAF5EC] text-[#21683B]"
                         : summary.isExpired
-                          ? "bg-[#fdecef] text-[#b42332]"
+                          ? "bg-[#FDECEF] text-[#B42332]"
                           : summary.paymentStatus === "failed"
-                            ? "bg-[#fdecef] text-[#b42332]"
+                            ? "bg-[#FDECEF] text-[#B42332]"
                             : "bg-[#FFF4CF] text-[#795900]"
                     }`}
                   >
@@ -203,12 +203,12 @@ function P0PayContent() {
                   {summary.expiresAt && summary.paymentStatus !== "paid" && (
                     <div className="flex justify-between">
                       <dt className="text-stone-600">{summary.isExpired ? "Expired at" : "Valid until"}</dt>
-                      <dd className={`font-semibold ${summary.isExpired ? "text-[#b42332]" : ""}`}>
+                      <dd className={`font-semibold ${summary.isExpired ? "text-[#B42332]" : ""}`}>
                         {formatPaymentLinkExpiryIst(summary.expiresAt)}
                       </dd>
                     </div>
                   )}
-                  <div className="flex justify-between border-t border-stone-200 pt-1.5 text-sm font-bold text-[#202827]">
+                  <div className="flex justify-between border-t border-stone-200 pt-1.5 text-sm font-bold text-[#1E1F1A]">
                     <dt>Total Payable</dt>
                     <dd>₹{summary.totalAmountInr.toFixed(2)}</dd>
                   </div>
@@ -216,7 +216,7 @@ function P0PayContent() {
               </div>
 
               {summary.paymentStatus === "paid" ? (
-                <div className="rounded-2xl border border-emerald-200 bg-[#eaf5ec] p-4 text-sm text-[#21683b]">
+                <div className="rounded-2xl border border-emerald-200 bg-[#EAF5EC] p-4 text-sm text-[#21683B]">
                   <p className="font-bold">Payment Confirmed</p>
                   <p className="mt-1 text-xs">
                     {summary.operationalStatus === "active"
@@ -258,7 +258,7 @@ function P0PayContent() {
                       href={summary.paymentLinkUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#155F65] px-5 text-sm font-bold text-white transition hover:bg-[#0F4A4F]"
+                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#CC3A1E] px-5 text-sm font-bold text-white transition hover:bg-[#A8301A]"
                     >
                       Pay ₹{summary.totalAmountInr.toFixed(2)} via Razorpay
                     </a>
@@ -267,7 +267,7 @@ function P0PayContent() {
                       type="button"
                       disabled={busy || summary.cancelled}
                       onClick={() => void completeSimulatedPayment()}
-                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#155F65] px-5 text-sm font-bold text-white transition hover:bg-[#0F4A4F] disabled:opacity-50"
+                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#CC3A1E] px-5 text-sm font-bold text-white transition hover:bg-[#A8301A] disabled:opacity-50"
                     >
                       {busy
                         ? "Confirming payment…"
