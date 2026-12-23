@@ -580,6 +580,7 @@ html.theme-customer .ep-count { display: block; text-align: right; font: 400 11p
 html.theme-customer .ep-save { justify-self: start; height: 46px; padding: 0 44px; border-radius: 23px; background: var(--brand-primary); color: #fff; font: 500 15px var(--font-sub); }
 html.theme-customer .ep-save:disabled { opacity: .5; }
 .pf-photo { width: 96px; height: 96px; border: 3px solid #fff; border-radius: 50%; object-fit: cover; }
+@media (min-width: 1024px) { html.theme-customer .pf-av > .pf-photo { width: 200px; height: 200px; border: 0; } }
 
 /* ---- Kitchen page: Shorts tab, small cards four across ---- */
 html.theme-customer .st-vshorts { align-items: start; padding: 24px; border-radius: 16px; background: #fff; }
@@ -658,6 +659,13 @@ html.theme-customer main[data-page="Profile & food"] .surface-card button.w-full
   html.theme-customer .gd-bar { position: relative; }
   html.theme-customer .gd-bar [data-slot="dialog-title"] { padding-right: 40px; }
   html.theme-customer .gd-bar button[aria-label="Close order details"] { position: absolute; top: 20px; right: 16px; margin: 0; }
+}
+
+/* ---- Short pages: the footer stays at the bottom of the screen ---- */
+@media (min-width: 1024px) {
+  html.theme-customer .app-shell-bg:has(> footer) { display: flex; flex-direction: column; }
+  html.theme-customer .app-shell-bg:has(> footer) > main { width: 100%; box-sizing: border-box; }
+  html.theme-customer .app-shell-bg > footer { margin-top: auto; }
 }
 
 /* ---- Schedule form ---- */
