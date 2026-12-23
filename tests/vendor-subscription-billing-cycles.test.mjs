@@ -20,6 +20,7 @@ import {
   resolvePlanCyclePrices,
 } from "../lib/vendor-onboarding-config.ts";
 import {
+  applyDueScheduledPlanChanges,
   confirmVendorSubscriptionPayment,
   verifyRazorpayCheckoutSignature,
   verifyRazorpayPaymentLinkSignature,
@@ -32,6 +33,7 @@ import {
 import { PAYMENT_LINK_VALIDITY_HOURS } from "../lib/payment-link-expiry.ts";
 import {
   SUBSCRIPTION_GST_RATE,
+  calculateSubscriptionChangePreview,
   calculateSubscriptionPrice,
   inrToPaise,
   roundCurrency,
@@ -49,6 +51,7 @@ function createMockAdmin(seed = {}) {
       { id: "p4", code: "crown", name: "Crown", monthly_price: 999, quarterly_price: 2799, half_yearly_price: 5299, yearly_price: 9999, gst_percent: 18, active: true },
     ],
     vendors: seed.vendors ? [...seed.vendors] : [],
+    vendor_menu_items: seed.vendor_menu_items ? [...seed.vendor_menu_items] : [],
     vendor_subscription_payments: seed.vendor_subscription_payments ? [...seed.vendor_subscription_payments] : [],
     vendor_plan_changes: seed.vendor_plan_changes ? [...seed.vendor_plan_changes] : [],
     vendor_subscription_reminders: seed.vendor_subscription_reminders ? [...seed.vendor_subscription_reminders] : [],
@@ -727,4 +730,202 @@ test("H6: subscription payment verification validates amount, INR currency, owne
   const webhookRoute = fs.readFileSync(path.join(ROOT, "app/api/payments/razorpay/webhook/route.ts"), "utf8");
   assert.match(webhookRoute, /currency_mismatch/);
   assert.match(webhookRoute, /amount_mismatch/);
+});
+
+test("H7: plan upgrades, downgrades, and billing-cycle changes calculate full upfront totals with zero proration, stay Scheduled until current period end, and auto-activate when due", async () => {
+  const now = new Date("2026-06-10T06:00:00.000Z");
+  const currentPeriodEnd = "2026-06-25T06:00:00.000Z";
+
+  // 1. Mid-term upgrade preview (Crave Monthly -> Crown Yearly)
+  const upgPreview = calculateSubscriptionChangePreview({
+    currentPlanCode: "crave",
+    currentBillingCycle: "monthly",
+    currentPeriodEnd,
+    newPlanCode: "crown",
+    newBillingCycle: "yearly",
+    now,
+  });
+  assert.equal(upgPreview.changeType, "upgrade");
+  assert.equal(upgPreview.isImmediate, false);
+  assert.equal(upgPreview.adjustmentAmountInr, 0);
+  assert.equal(upgPreview.baseAmountInr, 999 * 12);
+  assert.equal(upgPreview.gstAmountInr, roundCurrency(999 * 12 * 0.18));
+  assert.equal(upgPreview.additionalPayableInr, roundCurrency(999 * 12 * 1.18));
+  assert.equal(upgPreview.effectiveDate, currentPeriodEnd);
+  assert.equal(upgPreview.revisedPeriodEnd, "2027-06-25T06:00:00.000Z");
+  assert.equal(upgPreview.remainingPeriodLabel, "15 days remaining");
+
+  // 2. Mid-term billing cycle change on same plan (Thrive Monthly -> Thrive Quarterly)
+  const cyclePreview = calculateSubscriptionChangePreview({
+    currentPlanCode: "thrive",
+    currentBillingCycle: "monthly",
+    currentPeriodEnd,
+    newPlanCode: "thrive",
+    newBillingCycle: "quarterly",
+    now,
+  });
+  assert.equal(cyclePreview.changeType, "cycle_change");
+  assert.equal(cyclePreview.isImmediate, false);
+  assert.equal(cyclePreview.adjustmentAmountInr, 0);
+  assert.equal(cyclePreview.additionalPayableInr, roundCurrency(799 * 3 * 1.18));
+  assert.equal(cyclePreview.effectiveDate, currentPeriodEnd);
+  assert.equal(cyclePreview.revisedPeriodEnd, "2026-09-25T06:00:00.000Z");
+
+  // 3. Mid-term downgrade preview (Crown Yearly -> Crave Monthly)
+  const downPreview = calculateSubscriptionChangePreview({
+    currentPlanCode: "crown",
+    currentBillingCycle: "yearly",
+    currentPeriodEnd,
+    newPlanCode: "crave",
+    newBillingCycle: "monthly",
+    now,
+  });
+  assert.equal(downPreview.changeType, "downgrade");
+  assert.equal(downPreview.isImmediate, false);
+  assert.equal(downPreview.adjustmentAmountInr, 0);
+  assert.equal(downPreview.additionalPayableInr, roundCurrency(699 * 1.18));
+  assert.equal(downPreview.effectiveDate, currentPeriodEnd);
+  assert.equal(downPreview.revisedPeriodEnd, "2026-07-25T06:00:00.000Z");
+
+  // 4. Backend payment verification for a mid-term downgrade schedules it WITHOUT overwriting current Crown plan until expiry
+  const activeFutureEnd = new Date(Date.now() + 5 * 86_400_000).toISOString();
+  const craving = calculateSubscriptionPrice({ planCode: "crave", billingCycle: "monthly" });
+  const admin = createMockAdmin({
+    vendors: [
+      {
+        id: "ven_h7",
+        owner_id: "usr_h7",
+        name: "H7 Kitchen",
+        plan_id: "p4", // Crown currently active
+        billing_cycle: "yearly",
+        period_start: "2025-12-28T06:00:00.000Z",
+        period_end: activeFutureEnd,
+        subscription_expires_at: activeFutureEnd,
+        operational_status: "active",
+      },
+    ],
+    vendor_menu_items: Array.from({ length: 105 }, (_, i) => ({
+      id: `item_${i + 1}`,
+      vendor_id: "ven_h7",
+      active: true,
+      created_at: new Date(Date.now() + i * 1000).toISOString(),
+    })),
+    vendor_subscription_payments: [
+      {
+        id: "pmt_h7_fail",
+        vendor_id: "ven_h7",
+        user_id: "usr_h7",
+        plan_code: "crave",
+        previous_plan_code: "crown",
+        billing_cycle: "monthly",
+        previous_billing_cycle: "yearly",
+        adjustment_amount: 0,
+        payment_reference: "SHP-CHG-FAIL",
+        change_type: "downgrade",
+        razorpay_order_id: "order_h7_fail",
+        amount_paise: craving.totalPayablePaise,
+        status: "failed",
+      },
+      {
+        id: "pmt_h7_sched",
+        vendor_id: "ven_h7",
+        user_id: "usr_h7",
+        plan_code: "crave",
+        previous_plan_code: "crown",
+        billing_cycle: "monthly",
+        previous_billing_cycle: "yearly",
+        adjustment_amount: 0,
+        payment_reference: "SHP-CHG-1",
+        change_type: "downgrade",
+        razorpay_order_id: "order_h7_sched",
+        amount_paise: craving.totalPayablePaise,
+        base_amount_inr: craving.baseAmountInr,
+        gst_percent: craving.gstRatePercent,
+        gst_amount_inr: craving.gstAmountInr,
+        total_amount_inr: craving.totalPayableInr,
+        status: "created",
+      },
+    ],
+  });
+
+  // Failed payment must NOT schedule or change plan
+  const failRes = await confirmVendorSubscriptionPayment(admin, {
+    razorpayOrderId: "order_h7_fail",
+    razorpayPaymentId: "pay_bad",
+    currency: "INR",
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(admin.tables.vendor_plan_changes.length, 0);
+  assert.equal(admin.tables.vendors[0].plan_id, "p4");
+
+  // Successful advance payment marks change as Scheduled and preserves current Crown plan until activeFutureEnd
+  const okRes = await confirmVendorSubscriptionPayment(admin, {
+    razorpayOrderId: "order_h7_sched",
+    razorpayPaymentId: "pay_h7_1",
+    amountPaise: craving.totalPayablePaise,
+    currency: "INR",
+    expectedUserId: "usr_h7",
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.periodStart, activeFutureEnd);
+  assert.equal(okRes.periodEnd, addBillingCycleDuration(activeFutureEnd, "monthly").toISOString());
+  assert.equal(admin.tables.vendors[0].plan_id, "p4"); // Still Crown!
+  assert.equal(admin.tables.vendors[0].billing_cycle, "yearly"); // Still Yearly!
+  assert.equal(admin.tables.vendors[0].scheduled_plan_code, "crave");
+  assert.equal(admin.tables.vendors[0].scheduled_billing_cycle, "monthly");
+  assert.equal(admin.tables.vendor_plan_changes.length, 1);
+  assert.equal(admin.tables.vendor_plan_changes[0].status, "scheduled");
+  assert.equal(admin.tables.vendor_plan_changes[0].previous_billing_cycle, "yearly");
+  assert.equal(admin.tables.vendor_plan_changes[0].new_billing_cycle, "monthly");
+  assert.equal(admin.tables.vendor_plan_changes[0].adjustment_amount, 0);
+  assert.equal(admin.tables.vendor_plan_changes[0].payment_reference, "SHP-CHG-1");
+
+  // Calling applyDueScheduledPlanChanges BEFORE activeFutureEnd does nothing
+  const earlyApply = await applyDueScheduledPlanChanges(admin, {
+    vendorId: "ven_h7",
+    now: new Date(Date.now() + 1000),
+  });
+  assert.equal(earlyApply.appliedCount, 0);
+  assert.equal(admin.tables.vendors[0].plan_id, "p4");
+
+  // Calling applyDueScheduledPlanChanges AFTER activeFutureEnd activates Crave Monthly and enforces plan limit (100 max products on Crave)
+  const dueApply = await applyDueScheduledPlanChanges(admin, {
+    vendorId: "ven_h7",
+    now: new Date(new Date(activeFutureEnd).getTime() + 60_000),
+  });
+  assert.equal(dueApply.appliedCount, 1);
+  assert.equal(admin.tables.vendors[0].plan_id, "p2"); // Now Crave!
+  assert.equal(admin.tables.vendors[0].billing_cycle, "monthly");
+  assert.equal(admin.tables.vendors[0].period_start, activeFutureEnd);
+  assert.equal(admin.tables.vendors[0].period_end, okRes.periodEnd);
+  assert.equal(admin.tables.vendors[0].scheduled_plan_code, null);
+  assert.equal(admin.tables.vendor_plan_changes[0].status, "applied");
+  const activeItemsLeft = admin.tables.vendor_menu_items.filter((i) => i.active).length;
+  assert.equal(activeItemsLeft, 100);
+
+  // Re-running auto-activation is idempotent
+  const repeatApply = await applyDueScheduledPlanChanges(admin, {
+    vendorId: "ven_h7",
+    now: new Date(new Date(activeFutureEnd).getTime() + 120_000),
+  });
+  assert.equal(repeatApply.appliedCount, 0);
+
+  // 5. Confirmation UI displays all 11 H7 fields & history + Operations/Admin visibility
+  const v3 = fs.readFileSync(path.join(ROOT, "components/sheplates-v3.tsx"), "utf8");
+  for (const label of [
+    "Current Plan:",
+    "New Plan:",
+    "Current Billing Cycle:",
+    "New Billing Cycle:",
+    "Remaining Subscription Period:",
+    "Current Subscription End Date:",
+    "Applicable Credit or Adjustment:",
+    "Additional Payable Amount:",
+    "Effective Date:",
+    "Revised Subscription End Date:",
+    "Subscription Change History",
+    "Scheduled Change Active",
+  ]) {
+    assert.ok(v3.includes(label), `Expected H7 UI label: ${label}`);
+  }
 });

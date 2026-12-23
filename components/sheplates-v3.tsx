@@ -73,6 +73,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toaster } from "@/components/ui/sonner";
 import { SheplatesEntry } from "@/components/sheplates-entry";
 import { VendorQrCode } from "@/components/vendor-qr-code";
+import {
+  calculateSubscriptionChangePreview,
+  type SubscriptionChangeKind,
+} from "@/lib/billing";
 import { P0VendorManagement } from "@/components/p0-vendor-management";
 import { P0UpgradeAcceptance } from "@/components/p0-upgrade-acceptance";
 import { OrderSlaDashboard } from "@/components/admin/order-sla-dashboard";
@@ -331,7 +335,12 @@ export type Vendor = {
   documents?: VendorComplianceDocument[];
   scheduledPlanChange?: {
     nextPlan: "Taster" | "Crave" | "Thrive" | "Crown";
+    nextCycle?: BillingCycle;
+    changeType?: string;
     effectiveDate: string;
+    revisedEndDate?: string;
+    amountPaidInr?: number;
+    paymentReference?: string;
     requestedAt: string;
 };
 };
@@ -1002,6 +1011,16 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     subscriptionStartedAt: row.subscription_started_at || undefined,
     subscriptionExpiresAt: row.subscription_expires_at || undefined,
     subscriptionRenewedAt: row.subscription_renewed_at || undefined,
+    scheduledPlanChange: row.scheduled_plan_code
+      ? {
+          nextPlan: planFromCode(row.scheduled_plan_code),
+          nextCycle: row.scheduled_billing_cycle ? normalizeBillingCycle(row.scheduled_billing_cycle) : undefined,
+          changeType: row.scheduled_change_type || undefined,
+          effectiveDate: row.scheduled_effective_date || "",
+          revisedEndDate: row.scheduled_period_end || undefined,
+          requestedAt: row.scheduled_effective_date || "",
+        }
+      : undefined,
     pendingCategory: pendingCategoryDoc?.document_number ? String(pendingCategoryDoc.document_number) : undefined,
     address: row.address || row.locality,
     latitude: row.latitude === null ? undefined : Number(row.latitude), longitude: row.longitude === null ? undefined : Number(row.longitude),
@@ -7098,16 +7117,29 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
       const outcome = applyScheduledPlanDowngrade(vendor, state.products, state.staff, state.deliverySlots);
       if (outcome.applied && outcome.newPlan) {
         const nextPlan = outcome.newPlan as Vendor["plan"];
+        const nextCycle = vendor.scheduledPlanChange.nextCycle || normalizeBillingCycle(vendor.billingCycle);
+        const nextStart = vendor.scheduledPlanChange.effectiveDate;
+        const nextEnd = vendor.scheduledPlanChange.revisedEndDate || addBillingCycleDuration(nextStart, nextCycle).toISOString();
         const deactSet = new Set(outcome.deactivatedProductIds);
         const deactStaff = new Set(outcome.deactivatedStaffIds || []);
         const deactSlots = new Set(outcome.deactivatedSlotIds || []);
       setState((s) => ({
         ...s,
-          vendors: s.vendors.map((v) => v.id === vendor.id ? { ...v, plan: nextPlan, scheduledPlanChange: undefined } : v),
+          vendors: s.vendors.map((v) => v.id === vendor.id ? {
+            ...v,
+            plan: nextPlan,
+            billingCycle: nextCycle,
+            periodStart: nextStart,
+            periodEnd: nextEnd,
+            subscriptionStartedAt: nextStart,
+            subscriptionExpiresAt: nextEnd,
+            subscriptionAmountInr: vendor.scheduledPlanChange?.amountPaidInr ?? v.subscriptionAmountInr,
+            scheduledPlanChange: undefined,
+          } : v),
           products: deactSet.size ? s.products.map((p) => deactSet.has(p.id) ? { ...p, active: false } : p) : s.products,
           staff: deactStaff.size ? s.staff.map((st) => deactStaff.has(st.id) ? { ...st, active: false } : st) : s.staff,
           deliverySlots: deactSlots.size ? (s.deliverySlots || []).map((sl) => deactSlots.has(sl.id) ? { ...sl, isActive: false } : sl) : s.deliverySlots,
-          audit: [audit(session, "Vendor plan changed", outcome.auditDetail || `${vendor.businessName} plan changed to ${nextPlan}`), ...s.audit],
+          audit: [audit(session, "Vendor plan changed", outcome.auditDetail || `${vendor.businessName} plan changed to ${nextPlan} (${getBillingCycleMeta(nextCycle).label})`), ...s.audit],
   }));
       if (isLiveSupabaseMode()) {
           void saveLiveVendorPlan(vendor.id, nextPlan.toLowerCase() as "taster" | "crave" | "thrive" | "crown");
@@ -7326,10 +7358,18 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 shadow-sm">
         <div className="flex items-center gap-3">
           <Clock3 className="size-5 shrink-0 text-amber-600" />
-          <span className="text-sm font-semibold">
-            Your plan changes to {vendor.scheduledPlanChange.nextPlan} on {formatIstEffectiveDate(vendor.scheduledPlanChange.effectiveDate)}
-              </span>
+          <div className="text-sm">
+            <span className="font-bold">
+              Scheduled Subscription: {vendor.scheduledPlanChange.nextPlan}
+              {vendor.scheduledPlanChange.nextCycle ? ` (${getBillingCycleMeta(vendor.scheduledPlanChange.nextCycle).label})` : ""}
+            </span>{" "}
+            activates on <b>{formatSubscriptionDateDisplay(vendor.scheduledPlanChange.effectiveDate) || formatIstEffectiveDate(vendor.scheduledPlanChange.effectiveDate)}</b>
+            {vendor.scheduledPlanChange.revisedEndDate && (
+              <> and runs until <b>{formatSubscriptionDateDisplay(vendor.scheduledPlanChange.revisedEndDate)}</b></>
+            )}. Your current {vendor.plan} features stay active until then.
+          </div>
       </div>
+            {vendor.scheduledPlanChange.amountPaidInr == null && (
             <Button
             variant="outline"
           size="sm"
@@ -7347,6 +7387,7 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
         >
           Cancel change
             </Button>
+            )}
       </div>
         )}
     <Heading eyebrow="VENDOR WORKSPACE" title={`${greeting}, ${session.name.split(" ")[0]}`} body={`${vendor.businessName} · ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}`} action={<div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[#EAF5EC] text-[#21683B]" : "bg-[#EAF5EC] text-[#B42332]"}`}>{vendor.openToday ? "Open today" : "Closed today"}</span><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#EAF5EC] text-[#21683B]" : "bg-[#EAF5EC] text-[#795900]"}`}>{vendor.verification}</span></div>} />
@@ -11998,7 +12039,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
   const [profileEditOpen, setProfileEditOpen] = useState(false);
   const [downgradeConfirmOpen, setDowngradeConfirmOpen] = useState(false);
   const [downgradeTarget, setDowngradeTarget] = useState<Vendor["plan"] | null>(null);
-  const [planAgreementTarget, setPlanAgreementTarget] = useState<{ plan: Vendor["plan"]; mode: "upgrade" | "downgrade" } | null>(null);
+  const [planAgreementTarget, setPlanAgreementTarget] = useState<{ plan: Vendor["plan"]; mode: "upgrade" | "downgrade" | "cycle_change" } | null>(null);
   const [upgradeCycle, setUpgradeCycle] = useState<BillingCycle>(() => normalizeBillingCycle(vendor.billingCycle));
   const [dbPlans, setDbPlans] = useState<PlanOffering[]>(() => getConfigurablePlans());
 
@@ -12014,13 +12055,19 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
       toast.error("Food Brand vendors must remain on the Crown plan.");
       return;
     }
-    if (vendor.plan === newPlan) return;
-    if (planRank[newPlan] < planRank[vendor.plan]) {
-      setDowngradeTarget(newPlan);
-      setDowngradeConfirmOpen(true);
-        return;
-}
-      setPlanAgreementTarget({ plan: newPlan, mode: "upgrade" });
+    if (vendor.scheduledPlanChange || flowSnapshot?.scheduledSubscription) {
+      toast.error("You already have a scheduled subscription change awaiting activation when your current period ends.");
+      return;
+    }
+    const currentCycle = normalizeBillingCycle(flowSnapshot?.subscriptionSummary?.billingCycle || vendor.billingCycle);
+    if (vendor.plan === newPlan && currentCycle === upgradeCycle) return;
+    const mode: "upgrade" | "downgrade" | "cycle_change" =
+      planRank[newPlan] > planRank[vendor.plan]
+        ? "upgrade"
+        : planRank[newPlan] < planRank[vendor.plan]
+          ? "downgrade"
+          : "cycle_change";
+    setPlanAgreementTarget({ plan: newPlan, mode });
 }
 
   function confirmDowngrade() {
@@ -12031,42 +12078,19 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
       setPlanAgreementTarget({ plan: target, mode: "downgrade" });
 }
 
-    async function finalizePlanChangeAfterAgreement(target: Vendor["plan"], mode: "upgrade" | "downgrade") {
-      if (mode === "downgrade") {
-    const effectiveDate = getNextMonthFirstIst();
-      if (isLiveSupabaseMode()) {
-      const token = await getAccessToken();
-    const res = await fetch("/api/vendor/onboarding-flow", {
-          method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({
-              action: "schedule_downgrade",
-      vendorId: vendor.id,
-              oldPlanCode: vendor.plan.toLowerCase(),
-              newPlanCode: target.toLowerCase(),
-    }),
+    async function finalizePlanChangeAfterAgreement(target: Vendor["plan"], mode: "upgrade" | "downgrade" | "cycle_change") {
+      const currentCycle = normalizeBillingCycle(flowSnapshot?.subscriptionSummary?.billingCycle || vendor.billingCycle);
+      const currentEndIso = flowSnapshot?.subscriptionSummary?.periodEnd || vendor.periodEnd || vendor.subscriptionExpiresAt || null;
+      const preview = calculateSubscriptionChangePreview({
+        currentPlanCode: vendor.plan.toLowerCase(),
+        currentBillingCycle: currentCycle,
+        currentPeriodEnd: currentEndIso,
+        newPlanCode: target.toLowerCase(),
+        newBillingCycle: upgradeCycle,
+        planPrices: dbPlans,
       });
-    if (!res.ok) {
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-            throw new Error(json.error || "Could not schedule downgrade.");
-}
-}
-      setState((s) => ({
-        ...s,
-      vendors: s.vendors.map((x) => x.id === vendor.id ? {
-        ...x,
-        scheduledPlanChange: {
-          nextPlan: target,
-          effectiveDate,
-          requestedAt: new Date().toISOString(),
-  },
-      } : x),
-      audit: [audit(session, "Scheduled plan downgrade", `${vendor.businessName} scheduled plan change to ${target} effective ${effectiveDate} by ${session.name} (${session.email})`), ...s.audit],
-  }));
-        setPlanAgreementTarget(null);
-    toast.success(`You can enjoy all ${vendor.plan} features until ${formatIstEffectiveDate(effectiveDate)}. Your plan will change to ${target} on ${formatIstEffectiveDate(effectiveDate)}.`);
-        return;
-}
+
+      let paymentRef = `SHP-CHG-${Date.now().toString(36).toUpperCase()}`;
 
       if (isLiveSupabaseMode()) {
       const token = await getAccessToken();
@@ -12075,32 +12099,113 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({
             action: "create_payment_order",
+            vendorId: vendor.id,
             planCode: target.toLowerCase(),
             billingCycle: upgradeCycle,
             previousPlanCode: vendor.plan.toLowerCase(),
-            changeType: "upgrade",
+            changeType: mode,
     }),
       });
-        const orderJson = (await orderRes.json().catch(() => ({}))) as { razorpayOrderId?: string; error?: string };
+        const orderJson = (await orderRes.json().catch(() => ({}))) as {
+          razorpayOrderId?: string;
+          amountPaise?: number;
+          keyId?: string | null;
+          payment?: { payment_reference?: string };
+          error?: string;
+        };
         if (!orderRes.ok || !orderJson.razorpayOrderId) {
-          throw new Error(orderJson.error || "Could not start upgrade payment.");
-}
+          throw new Error(orderJson.error || "Could not start subscription change payment.");
+        }
+        paymentRef = orderJson.payment?.payment_reference || orderJson.razorpayOrderId;
+
+        let rzpPaymentId = `pay_chg_${Date.now()}`;
+        let rzpSignature = "";
+
+        if (orderJson.keyId && !orderJson.razorpayOrderId.startsWith("order_sim_")) {
+          const loaded = await loadRazorpayScript();
+          if (!loaded || !(window as unknown as { Razorpay?: unknown }).Razorpay) {
+            throw new Error("Could not load Razorpay checkout. Please try again.");
+          }
+          const checkoutRes = await new Promise<{ razorpay_payment_id: string; razorpay_signature: string }>((resolve, reject) => {
+            const RazorpayCtor = (window as unknown as { Razorpay: new (opts: Record<string, unknown>) => { open: () => void; on: (e: string, cb: (r: { error?: { description?: string } }) => void) => void } }).Razorpay;
+            const rzp = new RazorpayCtor({
+              key: orderJson.keyId,
+              amount: orderJson.amountPaise || preview.additionalPayablePaise,
+              currency: "INR",
+              name: "Sheplates",
+              description: `${preview.newPlanName} (${preview.newBillingCycleLabel}) Subscription Change`,
+              order_id: orderJson.razorpayOrderId,
+              prefill: { name: vendor.ownerName, email: vendor.ownerEmail, contact: vendor.phone || "" },
+              handler: (resp: { razorpay_payment_id?: string; razorpay_signature?: string }) => {
+                if (resp.razorpay_payment_id) {
+                  resolve({ razorpay_payment_id: resp.razorpay_payment_id, razorpay_signature: resp.razorpay_signature || "" });
+                } else {
+                  reject(new Error("Missing payment confirmation from Razorpay."));
+                }
+              },
+              modal: {
+                ondismiss: () => reject(new Error("Payment cancelled. Your current subscription remains unchanged.")),
+              },
+            });
+            rzp.on("payment.failed", (resp) => {
+              reject(new Error(resp?.error?.description || "Payment failed. Your current subscription remains unchanged."));
+            });
+            rzp.open();
+          });
+          rzpPaymentId = checkoutRes.razorpay_payment_id;
+          rzpSignature = checkoutRes.razorpay_signature;
+        }
+
         const verifyRes = await fetch("/api/vendor/onboarding-flow", {
           method: "POST",
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({
             action: "verify_payment",
             razorpay_order_id: orderJson.razorpayOrderId,
-            razorpay_payment_id: `pay_upg_${Date.now()}`,
-            razorpay_signature: "",
+            razorpay_payment_id: rzpPaymentId,
+            razorpay_signature: rzpSignature,
     }),
       });
         if (!verifyRes.ok) {
           const verifyJson = (await verifyRes.json().catch(() => ({}))) as { error?: string };
-          throw new Error(verifyJson.error || "Upgrade payment verification failed.");
-}
-}
+          throw new Error(verifyJson.error || "Subscription change payment verification failed.");
+        }
+        await loadFlowState();
+      }
+
+      if (!preview.isImmediate) {
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === vendor.id ? {
+            ...x,
+            scheduledPlanChange: {
+              nextPlan: target,
+              nextCycle: upgradeCycle,
+              changeType: mode,
+              effectiveDate: preview.effectiveDate,
+              revisedEndDate: preview.revisedPeriodEnd,
+              amountPaidInr: preview.additionalPayableInr,
+              paymentReference: paymentRef,
+              requestedAt: new Date().toISOString(),
+            },
+          } : x),
+          audit: [
+            audit(
+              session,
+              "Scheduled subscription change",
+              `${vendor.businessName}: ${vendor.plan} (${preview.currentBillingCycleLabel}) → ${target} (${preview.newBillingCycleLabel}), Paid ₹${preview.additionalPayableInr.toFixed(2)} (Ref: ${paymentRef}), Effective ${formatSubscriptionDateDisplay(preview.effectiveDate)} to ${formatSubscriptionDateDisplay(preview.revisedPeriodEnd)}`,
+            ),
+            ...s.audit,
+          ],
+        }));
         setPlanAgreementTarget(null);
+        toast.success(
+          `Payment verified! Your ${target} (${preview.newBillingCycleLabel}) plan is scheduled to activate on ${formatSubscriptionDateDisplay(preview.effectiveDate)} and will remain valid until ${formatSubscriptionDateDisplay(preview.revisedPeriodEnd)}.`,
+        );
+        return;
+      }
+
+      setPlanAgreementTarget(null);
       await upgradePlan(target);
 }
 
@@ -12170,6 +12275,34 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     activationReadiness?: { agreementSigned?: boolean };
     plans?: PlanOffering[];
     subscriptionSummary?: { billingCycle?: string; planName?: string; periodStart?: string | null; periodEnd?: string | null; nextRenewalDate?: string | null; subscriptionStatus?: string; subscriptionAmountInr?: number | null } | null;
+    scheduledSubscription?: {
+      planCode?: string;
+      planName?: string;
+      billingCycle?: string;
+      billingCycleLabel?: string;
+      changeType?: string;
+      effectiveDate?: string | null;
+      revisedPeriodEnd?: string | null;
+      paymentReference?: string | null;
+      adjustmentAmountInr?: number;
+      status?: string;
+    } | null;
+    planChangeHistory?: Array<{
+      id: string;
+      old_plan_code?: string | null;
+      new_plan_code?: string | null;
+      previous_billing_cycle?: string | null;
+      new_billing_cycle?: string | null;
+      billing_cycle?: string | null;
+      adjustment_amount?: number | null;
+      payment_reference?: string | null;
+      change_type?: string | null;
+      effective_from?: string | null;
+      scheduled_period_start?: string | null;
+      scheduled_period_end?: string | null;
+      status?: string | null;
+      created_at?: string | null;
+    }>;
     activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; plan_code?: string; billing_cycle?: string; base_amount_inr?: number; gst_percent?: number; gst_amount_inr?: number; total_amount_inr?: number; expires_at?: string } | null;
     expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; expires_at?: string; status?: string } | null;
     paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
@@ -12664,7 +12797,7 @@ setCertError(certProblem); return toast.error(certProblem);
             <Button
           type="button"
                     onClick={() => handlePlanSelection(plan.name)}
-                    disabled={upgradingTo === plan.name || isFoodBrandPlanLock}
+                    disabled={upgradingTo === plan.name || isFoodBrandPlanLock || Boolean(vendor.scheduledPlanChange || flowSnapshot?.scheduledSubscription)}
                     className={`w-full rounded-xl font-black ${isHigher
                         ? "bg-[#202923] hover:bg-[#4D8B00] text-white shadow-sm"
                         : "bg-stone-900 hover:bg-stone-800 text-white"
@@ -12674,6 +12807,10 @@ setCertError(certProblem); return toast.error(certProblem);
                       "Updating…"
                     ) : isFoodBrandPlanLock ? (
                       "Crown plan required"
+                    ) : (vendor.scheduledPlanChange || flowSnapshot?.scheduledSubscription) ? (
+                      "Scheduled Change Active"
+                    ) : vendor.plan === plan.name ? (
+                      <>Switch Billing Cycle ({cycleMeta.label})</>
                     ) : isHigher ? (
                       <><Sparkles className="mr-1.5 size-4" />Upgrade to {plan.name}</>
             ) : (
@@ -12686,6 +12823,61 @@ setCertError(certProblem); return toast.error(certProblem);
           );
         })}
       </div>
+      {(vendor.scheduledPlanChange || flowSnapshot?.scheduledSubscription) && (() => {
+        const sc = flowSnapshot?.scheduledSubscription || vendor.scheduledPlanChange;
+        const planTitle = flowSnapshot?.scheduledSubscription?.planName || vendor.scheduledPlanChange?.nextPlan;
+        const cycleLabel = flowSnapshot?.scheduledSubscription?.billingCycleLabel || (vendor.scheduledPlanChange?.nextCycle ? getBillingCycleMeta(vendor.scheduledPlanChange.nextCycle).label : "Monthly");
+        const effDate = flowSnapshot?.scheduledSubscription?.effectiveDate || vendor.scheduledPlanChange?.effectiveDate;
+        const revEnd = flowSnapshot?.scheduledSubscription?.revisedPeriodEnd || vendor.scheduledPlanChange?.revisedEndDate;
+        const payRef = flowSnapshot?.scheduledSubscription?.paymentReference || vendor.scheduledPlanChange?.paymentReference;
+        return sc ? (
+          <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 space-y-1">
+            <div className="font-black text-sm">Scheduled Subscription Change</div>
+            <p>
+              <b>{planTitle} ({cycleLabel})</b> is paid and scheduled to activate on{" "}
+              <b>{effDate ? formatSubscriptionDateDisplay(effDate) : "—"}</b>
+              {revEnd ? <> (valid until <b>{formatSubscriptionDateDisplay(revEnd)}</b>)</> : null}.
+              Your current {vendor.plan} benefits stay active until your paid period ends.
+            </p>
+            {payRef && <div className="font-mono text-[11px] text-amber-900">Payment Ref: {payRef}</div>}
+          </div>
+        ) : null;
+      })()}
+      {(flowSnapshot?.planChangeHistory || []).length > 0 && (
+        <div className="mt-5 space-y-2">
+          <h4 className="text-xs font-black uppercase tracking-wider text-stone-500">Subscription Change History</h4>
+          <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-stone-50 text-[11px] uppercase text-stone-500">
+                <tr>
+                  <th className="px-3 py-2">Previous Plan</th>
+                  <th className="px-3 py-2">New Plan</th>
+                  <th className="px-3 py-2">Previous Cycle</th>
+                  <th className="px-3 py-2">New Cycle</th>
+                  <th className="px-3 py-2">Adjustment</th>
+                  <th className="px-3 py-2">Payment Ref</th>
+                  <th className="px-3 py-2">Effective Date</th>
+                  <th className="px-3 py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {(flowSnapshot?.planChangeHistory || []).map((chg) => (
+                  <tr key={chg.id}>
+                    <td className="px-3 py-2 capitalize">{chg.old_plan_code || "—"}</td>
+                    <td className="px-3 py-2 font-bold capitalize">{chg.new_plan_code || "—"}</td>
+                    <td className="px-3 py-2">{chg.previous_billing_cycle ? getBillingCycleMeta(chg.previous_billing_cycle).label : "—"}</td>
+                    <td className="px-3 py-2 font-semibold">{getBillingCycleMeta(chg.new_billing_cycle || chg.billing_cycle).label}</td>
+                    <td className="px-3 py-2">₹{Number(chg.adjustment_amount || 0).toFixed(2)}</td>
+                    <td className="px-3 py-2 font-mono">{chg.payment_reference || "—"}</td>
+                    <td className="px-3 py-2">{formatSubscriptionDateDisplay(chg.scheduled_period_start || chg.effective_from)}</td>
+                    <td className="px-3 py-2 font-bold capitalize">{chg.status || "applied"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       </div>
     {profileEditOpen && (
       <EditVendorProfileDialog
@@ -12729,25 +12921,49 @@ setCertError(certProblem); return toast.error(certProblem);
         <DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-2xl">
         <DialogHeader>
             <DialogTitle className="text-lg font-black">
-              {planAgreementTarget?.mode === "upgrade" ? `Upgrade to ${planAgreementTarget.plan}` : `Downgrade to ${planAgreementTarget?.plan}`} — Agreement
+              {planAgreementTarget?.mode === "upgrade"
+                ? `Confirm Subscription Upgrade to ${planAgreementTarget.plan}`
+                : planAgreementTarget?.mode === "downgrade"
+                  ? `Confirm Scheduled Plan Change to ${planAgreementTarget.plan}`
+                  : `Confirm Billing Cycle Change (${getBillingCycleMeta(upgradeCycle).label})`}
           </DialogTitle>
             <DialogDescription>
-              Review and agree to the updated Vendor Partnership Agreement for the {planAgreementTarget?.plan} plan before continuing.
+              Review all subscription change details, full payable amount (incl. 18% GST), and effective activation date before accepting and paying.
           </DialogDescription>
         </DialogHeader>
           {planAgreementTarget && (() => {
-            const modalBilling = calculatePlanBilling(planAgreementTarget.plan.toLowerCase(), undefined, upgradeCycle, dbPlans);
+            const currentCycle = normalizeBillingCycle(flowSnapshot?.subscriptionSummary?.billingCycle || vendor.billingCycle);
+            const currentEndIso = flowSnapshot?.subscriptionSummary?.periodEnd || vendor.periodEnd || vendor.subscriptionExpiresAt || null;
+            const preview = calculateSubscriptionChangePreview({
+              currentPlanCode: vendor.plan.toLowerCase(),
+              currentBillingCycle: currentCycle,
+              currentPeriodEnd: currentEndIso,
+              newPlanCode: planAgreementTarget.plan.toLowerCase(),
+              newBillingCycle: upgradeCycle,
+              planPrices: dbPlans,
+            });
             return (
               <div className="space-y-4">
-                {planAgreementTarget.mode === "upgrade" && (
-                  <div className="grid grid-cols-2 gap-2 rounded-2xl border border-stone-200 bg-[#FBF8EF] p-3.5 text-xs sm:grid-cols-5">
-                    <div><span className="text-stone-500">Subscription Plan</span><div className="font-black text-[#1E1F1A]">{modalBilling.planName}</div></div>
-                    <div><span className="text-stone-500">Billing Cycle</span><div className="font-black text-[#1E1F1A]">{modalBilling.billingCycleLabel}</div></div>
-                    <div><span className="text-stone-500">Base Amount</span><div className="font-black text-[#1E1F1A]">₹{modalBilling.baseInr.toFixed(2)}</div></div>
-                    <div><span className="text-stone-500">GST ({modalBilling.gstPercent}%)</span><div className="font-black text-[#1E1F1A]">₹{modalBilling.gstInr.toFixed(2)}</div></div>
-                    <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[#A33F27]">₹{modalBilling.totalInr.toFixed(2)}</div></div>
+                <div className="rounded-2xl border border-stone-200 bg-[#FBF8EF] p-4 space-y-3 text-xs" data-testid="subscription-change-confirmation">
+                  <div className="font-black uppercase tracking-wider text-[#A33F27]">Subscription Change Summary</div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div><span className="text-stone-500">Current Plan:</span> <b>{preview.currentPlanName}</b></div>
+                    <div><span className="text-stone-500">New Plan:</span> <b className="text-[#004D4D]">{preview.newPlanName}</b></div>
+                    <div><span className="text-stone-500">Current Billing Cycle:</span> <b>{preview.currentBillingCycleLabel}</b></div>
+                    <div><span className="text-stone-500">New Billing Cycle:</span> <b className="text-[#004D4D]">{preview.newBillingCycleLabel} ({preview.newDurationLabel})</b></div>
+                    <div><span className="text-stone-500">Remaining Subscription Period:</span> <b>{preview.remainingPeriodLabel}</b></div>
+                    <div><span className="text-stone-500">Current Subscription End Date:</span> <b>{preview.currentPeriodEnd ? formatSubscriptionDateDisplay(preview.currentPeriodEnd) : "Expired / None"}</b></div>
+                    <div><span className="text-stone-500">Applicable Credit or Adjustment:</span> <b>₹{preview.adjustmentAmountInr.toFixed(2)}</b></div>
+                    <div><span className="text-stone-500">Base Amount:</span> <b>₹{preview.baseAmountInr.toFixed(2)}</b></div>
+                    <div><span className="text-stone-500">GST Amount ({preview.gstRatePercent}%):</span> <b>₹{preview.gstAmountInr.toFixed(2)}</b></div>
+                    <div><span className="text-stone-500">Additional Payable Amount:</span> <b className="text-[#CC3A1E]">₹{preview.additionalPayableInr.toFixed(2)}</b></div>
+                    <div><span className="text-stone-500">Effective Date:</span> <b>{preview.isImmediate ? "Immediate on payment" : formatSubscriptionDateDisplay(preview.effectiveDate)}</b></div>
+                    <div><span className="text-stone-500">Revised Subscription End Date:</span> <b>{formatSubscriptionDateDisplay(preview.revisedPeriodEnd)}</b></div>
                   </div>
-                )}
+                  <p className="rounded-xl border border-amber-200 bg-white px-3 py-2 text-[11px] font-semibold text-stone-700">
+                    {preview.policyNote}
+                  </p>
+                </div>
                 <VendorAgreementSection
                   isPlanChange
                   details={{
@@ -14211,6 +14427,27 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; billing_cycle?: string; status?: string; total_amount_inr?: number; expires_at?: string } | null;
     expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; status?: string; expires_at?: string } | null;
     paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
+    scheduledSubscription?: {
+      planCode?: string;
+      planName?: string;
+      billingCycleLabel?: string;
+      effectiveDate?: string | null;
+      revisedPeriodEnd?: string | null;
+      paymentReference?: string | null;
+    } | null;
+    planChangeHistory?: Array<{
+      id: string;
+      old_plan_code?: string | null;
+      new_plan_code?: string | null;
+      previous_billing_cycle?: string | null;
+      new_billing_cycle?: string | null;
+      billing_cycle?: string | null;
+      adjustment_amount?: number | null;
+      payment_reference?: string | null;
+      effective_from?: string | null;
+      scheduled_period_start?: string | null;
+      status?: string | null;
+    }>;
     activationReadiness?: { docsVerified: boolean; agreementSigned: boolean; adminReviewDone: boolean; paymentConfirmed: boolean; canActivate: boolean };
   } | null>(null);
   const [actionBusy, setActionBusy] = useState("");
@@ -14712,6 +14949,19 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                     <div><span className="text-stone-500">Subscription Amount:</span> <b>₹{Number(fd?.subscriptionSummary?.subscriptionAmountInr ?? fd?.paidPayment?.total_amount_inr ?? picked.subscriptionAmountInr ?? calculatePlanBilling(picked.plan, undefined, normalizeBillingCycle(fd?.subscriptionSummary?.billingCycle || picked.billingCycle)).totalInr).toFixed(2)}</b></div>
                     <div><span className="text-stone-500">Period Start:</span> <b>{(fd?.subscriptionSummary?.periodStart || picked.periodStart || picked.subscriptionStartedAt) ? formatSubscriptionDateDisplay(fd?.subscriptionSummary?.periodStart || picked.periodStart || picked.subscriptionStartedAt) : "—"}</b></div>
                     <div><span className="text-stone-500">Period End / Next Renewal:</span> <b>{(fd?.subscriptionSummary?.periodEnd || picked.periodEnd || picked.subscriptionExpiresAt) ? formatSubscriptionDateDisplay(fd?.subscriptionSummary?.periodEnd || picked.periodEnd || picked.subscriptionExpiresAt) : "—"}</b></div>
+                    {(fd?.scheduledSubscription || picked.scheduledPlanChange) && (
+                      <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
+                        <span className="font-black">Scheduled Change:</span>{" "}
+                        <b>{fd?.scheduledSubscription?.planName || picked.scheduledPlanChange?.nextPlan} ({fd?.scheduledSubscription?.billingCycleLabel || (picked.scheduledPlanChange?.nextCycle ? getBillingCycleMeta(picked.scheduledPlanChange.nextCycle).label : "Monthly")})</b>{" "}
+                        activates on <b>{formatSubscriptionDateDisplay(fd?.scheduledSubscription?.effectiveDate || picked.scheduledPlanChange?.effectiveDate)}</b>
+                        {(fd?.scheduledSubscription?.revisedPeriodEnd || picked.scheduledPlanChange?.revisedEndDate) && (
+                          <> · Valid until <b>{formatSubscriptionDateDisplay(fd?.scheduledSubscription?.revisedPeriodEnd || picked.scheduledPlanChange?.revisedEndDate)}</b></>
+                        )}
+                        {(fd?.scheduledSubscription?.paymentReference || picked.scheduledPlanChange?.paymentReference) && (
+                          <> · Ref: <span className="font-mono">{fd?.scheduledSubscription?.paymentReference || picked.scheduledPlanChange?.paymentReference}</span></>
+                        )}
+                      </div>
+                    )}
                     <div><span className="text-stone-500">Payment Status:</span> <b className={payConfirmed ? "text-emerald-700" : fd?.expiredPaymentLink && !fd?.activePaymentLink ? "text-rose-700" : "text-amber-700"}>{fd?.paidPayment ? "Paid" : fd?.activePaymentLink ? "Link Sent (Pending)" : fd?.expiredPaymentLink ? "Link Expired" : picked.plan === "Taster" ? "Taster Plan" : "Awaiting Payment"}</b></div>
                     <div><span className="text-stone-500">Subscription Status:</span> <b>{fd?.subscriptionSummary?.subscriptionStatus || deriveVendorSubscriptionStatus({ onboardingStatus: picked.onboardingStatus, operationalStatus: picked.operational, verificationStatus: picked.verification, billingStatus: picked.billingStatus, periodEnd: picked.periodEnd || picked.subscriptionExpiresAt })}</b></div>
                     {(fd?.activePaymentLink?.expires_at || fd?.expiredPaymentLink?.expires_at) && !fd?.paidPayment && (
@@ -15953,6 +16203,13 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
             <div>Amount: <b>₹{subMeta.amountInr.toFixed(2)}</b> · Pay: <b>{subMeta.payStatus}</b></div>
             <div>Start: <b>{subMeta.pStart ? formatSubscriptionDateDisplay(subMeta.pStart) : "—"}</b></div>
             <div>End / Next Renewal: <b>{subMeta.pEnd ? formatSubscriptionDateDisplay(subMeta.pEnd) : "—"}</b></div>
+            {vendor.scheduledPlanChange && (
+              <div className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                Scheduled: {vendor.scheduledPlanChange.nextPlan}
+                {vendor.scheduledPlanChange.nextCycle ? ` (${getBillingCycleMeta(vendor.scheduledPlanChange.nextCycle).label})` : ""}
+                {" · "}on {formatSubscriptionDateDisplay(vendor.scheduledPlanChange.effectiveDate)}
+              </div>
+            )}
           </div></TableCell>
           <TableCell><Select value={vendor.plan} onValueChange={(value) => {
             const plan = value as Vendor["plan"];

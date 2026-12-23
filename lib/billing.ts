@@ -18,6 +18,8 @@ import {
 } from "./city-wide-brands.ts";
 import {
   PLAN_LIMITS,
+  addBillingCycleDuration,
+  computeRemainingSubscriptionDays,
   getBillingCycleMeta,
   normalizeBillingCycle,
   normalizePlanCode,
@@ -471,5 +473,125 @@ export function calculateSubscriptionPrice(input: {
     monthlyEquivalentInr,
     savingsInr,
     savingsPercent,
+  };
+}
+
+export type SubscriptionChangeKind = "upgrade" | "downgrade" | "cycle_change" | "no_change";
+
+export type SubscriptionChangePreview = {
+  changeType: SubscriptionChangeKind;
+  isImmediate: boolean;
+  currentPlanCode: PlanCode;
+  currentPlanName: PlanName;
+  newPlanCode: PlanCode;
+  newPlanName: PlanName;
+  currentBillingCycle: BillingCycle;
+  currentBillingCycleLabel: string;
+  newBillingCycle: BillingCycle;
+  newBillingCycleLabel: string;
+  newDurationLabel: string;
+  remainingDays: number | null;
+  remainingPeriodLabel: string;
+  currentPeriodEnd: string | null;
+  adjustmentAmountInr: number;
+  baseAmountInr: number;
+  gstRatePercent: number;
+  gstAmountInr: number;
+  additionalPayableInr: number;
+  additionalPayablePaise: number;
+  effectiveDate: string;
+  revisedPeriodEnd: string;
+  policyNote: string;
+};
+
+const PLAN_TIER_ORDER: Record<PlanCode, number> = {
+  taster: 0,
+  crave: 1,
+  thrive: 2,
+  crown: 3,
+};
+
+/**
+ * Founder-approved H7 subscription plan / billing-cycle change calculation:
+ * - No mid-term proration, unused-period credits, refunds, or balance adjustments (adjustmentAmountInr = 0).
+ * - Full new subscription amount (including 18% GST) is collected upfront before scheduling.
+ * - If current paid period is active (`currentPeriodEnd > now`), the new subscription stays Scheduled
+ *   and activates when the current period expires (`effectiveDate = currentPeriodEnd`), keeping current benefits active until then.
+ * - If current period has expired or is absent, it applies immediately from `now`.
+ */
+export function calculateSubscriptionChangePreview(input: {
+  currentPlanCode: string;
+  currentBillingCycle?: string | null;
+  currentPeriodEnd?: string | null;
+  newPlanCode: string;
+  newBillingCycle?: string | null;
+  gstRatePercent?: number;
+  planPrices?: PlanPriceRowInput | PlanPriceRowInput[] | null;
+  now?: Date;
+}): SubscriptionChangePreview {
+  const now = input.now || new Date();
+  const currentPlanCode = normalizePlanCode(input.currentPlanCode);
+  const newPlanCode = normalizePlanCode(input.newPlanCode);
+  const currentCycleMeta = getBillingCycleMeta(input.currentBillingCycle);
+  const newCycleMeta = getBillingCycleMeta(input.newBillingCycle);
+
+  const rankDiff = PLAN_TIER_ORDER[newPlanCode] - PLAN_TIER_ORDER[currentPlanCode];
+  const changeType: SubscriptionChangeKind =
+    rankDiff > 0
+      ? "upgrade"
+      : rankDiff < 0
+        ? "downgrade"
+        : currentCycleMeta.code !== newCycleMeta.code
+          ? "cycle_change"
+          : "no_change";
+
+  const currentEndMs = input.currentPeriodEnd ? new Date(input.currentPeriodEnd).getTime() : NaN;
+  const hasActivePeriod = Number.isFinite(currentEndMs) && currentEndMs > now.getTime();
+  const currentPeriodEndIso = Number.isFinite(currentEndMs) ? new Date(currentEndMs).toISOString() : null;
+  const remainingDays = computeRemainingSubscriptionDays(currentPeriodEndIso, now);
+
+  let remainingPeriodLabel = "No active paid period";
+  if (remainingDays !== null) {
+    if (remainingDays < 0) remainingPeriodLabel = "Expired";
+    else if (remainingDays === 0) remainingPeriodLabel = "Ends today";
+    else if (remainingDays === 1) remainingPeriodLabel = "1 day remaining";
+    else remainingPeriodLabel = `${remainingDays} days remaining`;
+  }
+
+  const effectiveDate = hasActivePeriod && currentPeriodEndIso ? currentPeriodEndIso : now.toISOString();
+  const revisedPeriodEnd = addBillingCycleDuration(effectiveDate, newCycleMeta.code).toISOString();
+  const pricing = calculateSubscriptionPrice({
+    planCode: newPlanCode,
+    billingCycle: newCycleMeta.code,
+    gstRatePercent: input.gstRatePercent,
+    planPrices: input.planPrices,
+  });
+
+  return {
+    changeType,
+    isImmediate: !hasActivePeriod,
+    currentPlanCode,
+    currentPlanName: PLAN_LIMITS[currentPlanCode].name,
+    newPlanCode,
+    newPlanName: pricing.planName,
+    currentBillingCycle: currentCycleMeta.code,
+    currentBillingCycleLabel: currentCycleMeta.label,
+    newBillingCycle: newCycleMeta.code,
+    newBillingCycleLabel: pricing.billingCycleLabel,
+    newDurationLabel: pricing.durationLabel,
+    remainingDays,
+    remainingPeriodLabel,
+    currentPeriodEnd: currentPeriodEndIso,
+    adjustmentAmountInr: 0,
+    baseAmountInr: pricing.baseAmountInr,
+    gstRatePercent: pricing.gstRatePercent,
+    gstAmountInr: pricing.gstAmountInr,
+    additionalPayableInr: pricing.totalPayableInr,
+    additionalPayablePaise: pricing.totalPayablePaise,
+    effectiveDate,
+    revisedPeriodEnd,
+    policyNote: hasActivePeriod
+      ? `Current ${PLAN_LIMITS[currentPlanCode].name} (${currentCycleMeta.label}) benefits stay active until your paid period ends. Your new ${pricing.planName} (${pricing.billingCycleLabel}) subscription will activate automatically on that date.`
+      : `Current subscription is inactive/expired. Paying now activates ${pricing.planName} (${pricing.billingCycleLabel}) immediately.`,
   };
 }

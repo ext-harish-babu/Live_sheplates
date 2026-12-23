@@ -19,7 +19,10 @@ import {
   getSubscriptionGstRatePercent,
   type PlanPriceRowInput,
 } from "./billing.ts";
-import { confirmVendorSubscriptionPayment } from "./vendor-subscription-server.ts";
+import {
+  applyDueScheduledPlanChanges,
+  confirmVendorSubscriptionPayment,
+} from "./vendor-subscription-server.ts";
 
 export const SUBSCRIPTION_REMINDER_DAYS_BEFORE = 3;
 export {
@@ -602,6 +605,7 @@ export async function runVendorSubscriptionExpiryReminders(
   options: { now?: Date; vendorId?: string } = {},
 ) {
   const now = options.now || new Date();
+  await applyDueScheduledPlanChanges(admin, { vendorId: options.vendorId, now }).catch(() => null);
   const reconciledPaid = await reconcilePendingRenewalLinks(admin).catch(() => 0);
 
   let query = admin
