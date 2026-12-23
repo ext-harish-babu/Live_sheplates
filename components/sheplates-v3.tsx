@@ -103,7 +103,10 @@ import {
   addBillingCycleMonth,
   addBillingCycleDuration,
   computeSubscriptionPeriod,
+  computeGracePeriodEndIso,
+  computeRemainingGraceDays,
   deriveVendorSubscriptionStatus,
+  isVendorSubscriptionCustomerBlocked,
   computeRemainingSubscriptionDays,
   formatSubscriptionDateDisplay,
 } from "@/lib/plans";
@@ -311,6 +314,7 @@ export type Vendor = {
   legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
   onboardingStatus?: string; gstRegistered?: boolean; adminReviewRequired?: boolean; adminReviewStatus?: string; activatedAt?: string;
   billingCycle?: BillingCycle; periodStart?: string; periodEnd?: string; subscriptionAmountInr?: number; billingStatus?: string; subscriptionDateVerificationStatus?: string;
+  subscriptionStatus?: string; gracePeriodEnd?: string; subscriptionHiddenAt?: string; lastReminderSentAt?: string; lastReminderDays?: number; adminSuspended?: boolean; baseAmountInr?: number; gstAmountInr?: number; marketplaceVisible?: boolean;
   subscriptionStartedAt?: string; subscriptionExpiresAt?: string; subscriptionRenewedAt?: string;
   pendingCategory?: string;
   ownerRole?: string;
@@ -1007,7 +1011,16 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     periodStart: row.period_start || row.subscription_started_at || undefined,
     periodEnd: row.period_end || row.subscription_expires_at || undefined,
     subscriptionAmountInr: row.subscription_amount_inr != null ? Number(row.subscription_amount_inr) : undefined,
+    baseAmountInr: row.base_amount_inr != null ? Number(row.base_amount_inr) : undefined,
+    gstAmountInr: row.gst_amount_inr != null ? Number(row.gst_amount_inr) : undefined,
     billingStatus: row.billing_status || undefined,
+    subscriptionStatus: row.subscription_status || undefined,
+    gracePeriodEnd: row.grace_period_end || undefined,
+    subscriptionHiddenAt: row.subscription_hidden_at || undefined,
+    lastReminderSentAt: row.last_reminder_sent_at || undefined,
+    lastReminderDays: row.last_reminder_days != null ? Number(row.last_reminder_days) : undefined,
+    adminSuspended: row.admin_suspended === true,
+    marketplaceVisible: row.marketplace_visible,
     subscriptionDateVerificationStatus: row.subscription_date_verification_status || undefined,
     subscriptionStartedAt: row.subscription_started_at || undefined,
     subscriptionExpiresAt: row.subscription_expires_at || undefined,
@@ -2324,8 +2337,19 @@ export function SheplatesV3() {
   const hasPin = Boolean(customer && Number.isFinite(customer.latitude) && Number.isFinite(customer.longitude));
   function preorderDrop(drop: FoodDrop) {
     const product = state.products.find((p) => p.id === drop.productId);
-    if (!product) {
-      toast.error("This discounted product is no longer available.");
+    const dropVendor = state.vendors.find((v) => v.id === drop.vendorId);
+    if (!product || !dropVendor || dropVendor.marketplaceVisible === false || dropVendor.operational !== "Active" || isVendorSubscriptionCustomerBlocked({
+      vendorKind: dropVendor.vendorKind,
+      periodEnd: dropVendor.periodEnd || dropVendor.subscriptionExpiresAt,
+      gracePeriodEnd: dropVendor.gracePeriodEnd,
+      subscriptionStatus: dropVendor.subscriptionStatus,
+      operationalStatus: dropVendor.operational,
+      verificationStatus: dropVendor.verification,
+      onboardingStatus: dropVendor.onboardingStatus,
+      billingStatus: dropVendor.billingStatus,
+      subscriptionDateVerificationStatus: dropVendor.subscriptionDateVerificationStatus,
+    }).blocked) {
+      toast.error("This store is temporarily unavailable for new orders.");
       return;
     }
     if (drop.remainingQuantity <= 0) {
@@ -4031,7 +4055,18 @@ function Marketplace({
       : (distance !== null && distance <= (vendor?.radiusKm ?? 0));
     const allergyText = `${product.name} ${product.dietaryTags.join(" ")}`.toLowerCase();
     const obviousAllergyConflict = profile.allergies.some((allergy) => allergy && allergyText.includes(allergy.toLowerCase()));
-    return product.active && product.stock > 0 && vendor?.verification === "Verified" && vendor.operational === "Active" && vendor.openToday && locationEligible && !obviousAllergyConflict;
+    const subBlocked = vendor ? isVendorSubscriptionCustomerBlocked({
+      vendorKind: vendor.vendorKind,
+      periodEnd: vendor.periodEnd || vendor.subscriptionExpiresAt,
+      gracePeriodEnd: vendor.gracePeriodEnd,
+      subscriptionStatus: vendor.subscriptionStatus,
+      operationalStatus: vendor.operational,
+      verificationStatus: vendor.verification,
+      onboardingStatus: vendor.onboardingStatus,
+      billingStatus: vendor.billingStatus,
+      subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
+    }).blocked : false;
+    return product.active && product.stock > 0 && vendor?.verification === "Verified" && vendor.operational === "Active" && vendor.marketplaceVisible !== false && !subBlocked && vendor.openToday && locationEligible && !obviousAllergyConflict;
   }) : [], [locationConfirmed, state.products, state.vendors, profile.latitude, profile.longitude, profile.allergies]);
 
   const serviceableSignature = serviceable.map((product) => `${product.id}:${product.stock}:${finalPrice(product, state)}`).sort().join("|");
@@ -7042,6 +7077,13 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
     nextRenewalDate?: string | null;
     expiryDateLabel: string | null;
     remainingDays: number | null;
+    gracePeriodDays?: number;
+    gracePeriodEnd?: string | null;
+    gracePeriodEndLabel?: string | null;
+    remainingGraceDays?: number | null;
+    shopVisibilityStatus?: string;
+    lastReminderSentAt?: string | null;
+    lastReminderDays?: number | null;
     renewedAt: string | null;
     subscriptionStatus?: string;
     subscriptionAmountInr?: number | null;
@@ -7214,6 +7256,13 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
   const effectivePeriodStart = subSummary?.periodStart ?? subSummary?.startedAt ?? vendor.periodStart ?? vendor.subscriptionStartedAt ?? null;
   const effectiveExpiresAt = subSummary?.periodEnd ?? subSummary?.expiresAt ?? vendor.periodEnd ?? vendor.subscriptionExpiresAt ?? null;
   const effectiveRemainingDays = subSummary?.remainingDays ?? computeRemainingSubscriptionDays(effectiveExpiresAt);
+  const effectiveGracePeriodEnd = subSummary?.gracePeriodEnd ?? vendor.gracePeriodEnd ?? computeGracePeriodEndIso(effectiveExpiresAt, subSummary?.gracePeriodDays);
+  const effectiveGraceEndLabel = subSummary?.gracePeriodEndLabel ?? (effectiveGracePeriodEnd ? formatSubscriptionDateDisplay(effectiveGracePeriodEnd) : null);
+  const effectiveRemainingGraceDays = subSummary?.remainingGraceDays ?? computeRemainingGraceDays({
+    periodEnd: effectiveExpiresAt,
+    gracePeriodEnd: effectiveGracePeriodEnd,
+    gracePeriodDays: subSummary?.gracePeriodDays,
+  });
   const effectivePeriodStartLabel = effectivePeriodStart ? formatSubscriptionDateDisplay(effectivePeriodStart) : null;
   const effectiveExpiryLabel = subSummary?.expiryDateLabel ?? (effectiveExpiresAt ? formatSubscriptionDateDisplay(effectiveExpiresAt) : null);
   const effectivePlanName = subSummary?.planName ?? vendor.plan;
@@ -7223,12 +7272,17 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
     operationalStatus: vendor.operational,
     verificationStatus: vendor.verification,
     billingStatus: vendor.billingStatus,
+    gracePeriodEnd: effectiveGracePeriodEnd,
+    gracePeriodDays: subSummary?.gracePeriodDays,
+    subscriptionStatus: vendor.subscriptionStatus,
     periodEnd: effectiveExpiresAt,
     subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
   });
+  const isGracePeriod = effectiveSubStatus === "Grace Period";
+  const isSubscriptionExpired = effectiveSubStatus === "Expired";
   const activeRenewalLink = subSummary?.activeRenewalLink || null;
   const renewalLinkMatchesCycle = !activeRenewalLink?.billing_cycle || normalizeBillingCycle(activeRenewalLink.billing_cycle) === renewalCycle;
-  const renewalUrgent = effectiveRemainingDays !== null && effectiveRemainingDays <= 3;
+  const renewalUrgent = isGracePeriod || isSubscriptionExpired || (effectiveRemainingDays !== null && effectiveRemainingDays <= 3);
 
   async function handleRenewSubscription() {
     setRenewBusy(true);
@@ -7255,9 +7309,13 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
             subscriptionExpiresAt: nextExp,
             subscriptionRenewedAt: nowDate.toISOString(),
             subscriptionAmountInr: renewalBilling.totalInr,
+            subscriptionStatus: "active",
+            gracePeriodEnd: undefined,
+            subscriptionHiddenAt: undefined,
+            marketplaceVisible: x.adminSuspended ? x.marketplaceVisible : true,
           } : x),
           notifications: [
-            notice(vendor.ownerEmail, "vendor", `Subscription renewed — ${effectivePlanName}`, `Your ${effectivePlanName} (${renewalCycleMeta.label}) subscription has been renewed and is valid until ${formatSubscriptionDateDisplay(nextExp)}.`, { entityType: "vendor_subscription", entityId: vendor.id, type: "vendor_subscription_renewed" }),
+            notice(vendor.ownerEmail, "vendor", `Subscription renewed — ${effectivePlanName}`, "Your subscription has been successfully renewed. Your eligible shop visibility and subscription benefits have been restored. Thank you for continuing your journey with Sheplates.", { entityType: "vendor_subscription", entityId: vendor.id, type: "vendor_subscription_renewed" }),
             ...s.notifications,
           ],
           audit: [audit(session, "Renewed vendor subscription", `${vendor.businessName} · ${effectivePlanName} (${renewalCycleMeta.label}) until ${formatSubscriptionDateDisplay(nextExp)}`), ...s.audit],
@@ -7399,6 +7457,8 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
                 <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${
                   effectiveSubStatus === "Expired"
                     ? "bg-[#B42332] text-white"
+                    : effectiveSubStatus === "Grace Period"
+                      ? "bg-[#B42332] text-white"
                     : effectiveSubStatus === "Expiring Soon"
                       ? "bg-amber-700 text-white"
                       : effectiveSubStatus === "Active"
@@ -7432,6 +7492,26 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
             {effectiveExpiryLabel && <div>Period End / Next Renewal: <b>{effectiveExpiryLabel}</b></div>}
           </div>
         </div>
+        {(isGracePeriod || isSubscriptionExpired) && (
+          <div role="alert" className="rounded-2xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-950 space-y-2" data-testid="vendor-subscription-expiry-warning">
+            {isGracePeriod ? (
+              <>
+                <div className="font-black text-sm text-[#B42332]">Subscription in Grace Period — Shop Temporarily Hidden</div>
+                <p>Your subscription period has ended without renewal. During the grace period, your shop is hidden from customers and new orders are paused, while you can continue managing existing orders.</p>
+                <div className="grid gap-2 sm:grid-cols-3 rounded-xl bg-white p-2.5 border border-rose-200">
+                  <div><span className="text-stone-500">Subscription Expiry Date</span><div className="font-bold">{effectiveExpiryLabel || "—"}</div></div>
+                  <div><span className="text-stone-500">Grace Period End Date</span><div className="font-bold">{effectiveGraceEndLabel || "—"}</div></div>
+                  <div><span className="text-stone-500">Remaining Grace Period</span><div className="font-bold text-[#B42332]">{effectiveRemainingGraceDays !== null ? `${Math.max(0, effectiveRemainingGraceDays)} ${effectiveRemainingGraceDays === 1 ? "day" : "days"}` : "—"}</div></div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="font-black text-sm text-[#B42332]">Subscription Expired</div>
+                <p className="font-semibold">Your subscription has expired, and your shop is temporarily unavailable to customers. Kindly renew your subscription to restore your shop visibility.</p>
+              </>
+            )}
+          </div>
+        )}
         {(renewalUrgent || Boolean(activeRenewalLink) || vendor.plan !== "Taster") && (
           <div className={`space-y-3 rounded-2xl p-3.5 text-xs ${renewalUrgent ? "bg-white border border-amber-200 text-[#1E1F1A]" : "bg-white/10 text-white"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -14961,7 +15041,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       toast.error(errorMessage(error, "Verification decision could not be saved"));
     }
   }
-  const [opsViewMode, setOpsViewMode] = useState<"queue" | "migration">("queue");
+  const [opsViewMode, setOpsViewMode] = useState<"queue" | "migration" | "subscriptions">("queue");
   const [stageFilter, setStageFilter] = useState<string>("All");
   const [pickedId, setPickedId] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -15325,8 +15405,11 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       <button type="button" role="tab" aria-selected={opsViewMode === "migration"} onClick={() => setOpsViewMode("migration")} className={`h-9 rounded-full px-4 text-xs font-bold ${opsViewMode === "migration" ? "bg-[#202923] text-white" : "bg-white text-[#33362F] ring-1 ring-[#E4DAC6]"}`}>
         Subscription Date Migration (Dry-Run &amp; Verify)
       </button>
+      <button type="button" role="tab" aria-selected={opsViewMode === "subscriptions"} onClick={() => setOpsViewMode("subscriptions")} className={`h-9 rounded-full px-4 text-xs font-bold ${opsViewMode === "subscriptions" ? "bg-[#202923] text-white" : "bg-white text-[#33362F] ring-1 ring-[#E4DAC6]"}`}>
+        Subscriptions Overview ({vendors.length})
+      </button>
     </div>
-    {opsViewMode === "migration" ? <OperationsSubscriptionMigration session={session} state={state} setState={setState} /> : vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+    {opsViewMode === "migration" ? <OperationsSubscriptionMigration session={session} state={state} setState={setState} /> : opsViewMode === "subscriptions" ? <AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} readOnlyPlanEdit /> : vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
       <div className="space-y-3"><div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Onboarding status">{stageTabs.map((name) => { const count = name === "All" ? vendors.length : vendors.filter((vendor) => vendorStageOf(vendor) === name).length; return <button key={name} type="button" role="tab" aria-selected={stageFilter === name} onClick={() => { setStageFilter(name); setPickedId(""); }} className={`h-9 rounded-full px-3 text-xs font-semibold ${stageFilter === name ? "bg-[#202923] text-white" : "bg-white text-[#33362F]"}`}>{name} · {count}</button>; })}</div>
           {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#CC3A1E]" : "ring-1 ring-[#E4DAC6]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#FCF1C8] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#A33F27]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[#EAF5EC] text-[#21683B]" : stageLabel === "Correction Required" ? "bg-[#FDECEF] text-[#B42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#EDF3FD] text-[#285FBA]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[#565B50]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[#565B50]">No vendors in this status.</p>}</div>
       {picked && (() => {
@@ -16534,12 +16617,13 @@ function CreateUserDialog({ open, close, session, setState, live }: { open: bool
     </div>}
   </DialogContent></Dialog>;
 }
-function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void; dbPlans?: PlanOffering[] }) {
+function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans, readOnlyPlanEdit = false }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void; dbPlans?: PlanOffering[]; readOnlyPlanEdit?: boolean }) {
   const allVendors = state.vendors.filter((vendor) => vendor.vendorKind !== "p0_connect");
   const [vTab, setVTab] = useState<"All" | "Verified" | "Under review">("All");
   const [vQuery, setVQuery] = useState("");
   const [billingCycleFilter, setBillingCycleFilter] = useState<"all" | BillingCycle>("all");
-  const [subStatusFilter, setSubStatusFilter] = useState<"all" | "Active" | "Expiring Soon" | "Expired" | "Pending Payment" | "Awaiting Activation">("all");
+  const [planFilter, setPlanFilter] = useState<"all" | "Taster" | "Crave" | "Thrive" | "Crown">("all");
+  const [subStatusFilter, setSubStatusFilter] = useState<"all" | "Active" | "Expiring Soon" | "Grace Period" | "Expired" | "Pending Payment" | "Awaiting Activation">("all");
   const [editingProfileVendor, setEditingProfileVendor] = useState<Vendor | null>(null);
     const [decidingCategoryVendorId, setDecidingCategoryVendorId] = useState("");
     async function decideAdminCategoryChange(targetVendor: Vendor, approved: boolean) {
@@ -16590,11 +16674,16 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
       const billing = calculatePlanBilling(vendor.plan, undefined, cycle, dbPlans);
       const pStart = vendor.periodStart || vendor.subscriptionStartedAt || null;
       const pEnd = vendor.periodEnd || vendor.subscriptionExpiresAt || null;
+      const graceEnd = vendor.gracePeriodEnd || computeGracePeriodEndIso(pEnd);
+      const remainingDays = computeRemainingSubscriptionDays(pEnd);
+      const remainingGraceDays = computeRemainingGraceDays({ periodEnd: pEnd, gracePeriodEnd: graceEnd });
       const subStatus = deriveVendorSubscriptionStatus({
         onboardingStatus: vendor.onboardingStatus,
         operationalStatus: vendor.operational,
         verificationStatus: vendor.verification,
         billingStatus: vendor.billingStatus,
+        subscriptionStatus: vendor.subscriptionStatus,
+        gracePeriodEnd: graceEnd,
         periodEnd: pEnd,
         subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
       });
@@ -16603,24 +16692,52 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
         : vendor.onboardingStatus === "payment_link_sent"
           ? "Payment Link Sent"
           : "Pending Payment";
+      const isVisibleToCustomers =
+        vendor.verification === "Verified" &&
+        vendor.operational === "Active" &&
+        vendor.marketplaceVisible !== false &&
+        !isVendorSubscriptionCustomerBlocked({
+          vendorKind: vendor.vendorKind,
+          periodEnd: pEnd,
+          gracePeriodEnd: graceEnd,
+          subscriptionStatus: vendor.subscriptionStatus,
+          operationalStatus: vendor.operational,
+          verificationStatus: vendor.verification,
+          onboardingStatus: vendor.onboardingStatus,
+          billingStatus: vendor.billingStatus,
+          subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
+        }).blocked;
       return {
         cycle,
         cycleLabel: cycleMeta.label,
+        baseInr: vendor.baseAmountInr ?? billing.baseInr,
+        gstInr: vendor.gstAmountInr ?? billing.gstInr,
         amountInr: vendor.subscriptionAmountInr ?? billing.totalInr,
         pStart,
         pEnd,
+        remainingDays,
+        graceEnd,
+        remainingGraceDays,
         subStatus,
         payStatus,
+        shopVisibilityStatus: isVisibleToCustomers ? "Visible" : "Hidden",
+        lastReminderSentAt: vendor.lastReminderSentAt || null,
+        lastReminderDays: vendor.lastReminderDays ?? null,
       };
     };
     const vendors = allVendors
       .filter((vendor) => {
         const tabMatch = vTab === "All" || (vTab === "Verified" ? vendor.verification === "Verified" : vTab === "Under review" ? ["Submitted", "Under review", "Changes required"].includes(vendor.verification) : true);
-        const queryMatch = !vQuery.trim() || `${vendor.businessName} ${vendor.ownerEmail}`.toLowerCase().includes(vQuery.trim().toLowerCase());
+        const queryMatch = !vQuery.trim() || `${vendor.businessName} ${vendor.ownerName} ${vendor.ownerEmail}`.toLowerCase().includes(vQuery.trim().toLowerCase());
         const meta = getVendorSubMeta(vendor);
         const cycleMatch = billingCycleFilter === "all" || meta.cycle === billingCycleFilter;
-        const subMatch = subStatusFilter === "all" || meta.subStatus === subStatusFilter;
-        return tabMatch && queryMatch && cycleMatch && subMatch;
+        const planMatch = planFilter === "all" || vendor.plan === planFilter;
+        const subMatch = subStatusFilter === "all"
+          ? true
+          : subStatusFilter === "Expiring Soon"
+            ? (meta.subStatus === "Expiring Soon" || (meta.subStatus === "Active" && meta.remainingDays !== null && meta.remainingDays >= 0 && meta.remainingDays <= 7))
+            : meta.subStatus === subStatusFilter;
+        return tabMatch && queryMatch && cycleMatch && planMatch && subMatch;
       })
       .sort((a, b) => (b.pendingCategory ? 1 : 0) - (a.pendingCategory ? 1 : 0));
   return <div className="space-y-6">
@@ -16638,15 +16755,25 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
           {BILLING_CYCLES.map((c) => <SelectItem key={c.code} value={c.code}>{c.label}</SelectItem>)}
         </SelectContent>
       </Select>
+      <Select value={planFilter} onValueChange={(v) => setPlanFilter(v as typeof planFilter)}>
+        <SelectTrigger aria-label="Filter by subscription plan" className="h-10 w-36 rounded-full bg-white text-xs font-semibold">
+          <SelectValue placeholder="All plans" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All plans</SelectItem>
+          {(["Taster", "Crave", "Thrive", "Crown"] as const).map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+        </SelectContent>
+      </Select>
       <Select value={subStatusFilter} onValueChange={(v) => setSubStatusFilter(v as typeof subStatusFilter)}>
-        <SelectTrigger aria-label="Filter by subscription status" className="h-10 w-48 rounded-full bg-white text-xs font-semibold">
+        <SelectTrigger aria-label="Filter by subscription status" className="h-10 w-52 rounded-full bg-white text-xs font-semibold">
           <SelectValue placeholder="All statuses" />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All sub statuses</SelectItem>
-          <SelectItem value="Active">Active</SelectItem>
-          <SelectItem value="Expiring Soon">Expiring Soon</SelectItem>
-          <SelectItem value="Expired">Expired</SelectItem>
+          <SelectItem value="Active">Active Subscriptions</SelectItem>
+          <SelectItem value="Expiring Soon">Expiring Subscriptions</SelectItem>
+          <SelectItem value="Grace Period">Grace Period</SelectItem>
+          <SelectItem value="Expired">Expired Subscriptions</SelectItem>
           <SelectItem value="Pending Payment">Pending Payment</SelectItem>
           <SelectItem value="Awaiting Activation">Awaiting Activation</SelectItem>
         </SelectContent>
@@ -16680,19 +16807,25 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
               <Button type="button" size="sm" variant="outline" onClick={() => setEditingProfileVendor(vendor)} className="h-8 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="mr-1 size-3.5 text-[#A33F27]" />Edit Branding</Button>
       </div>
           </div></TableCell>
-          <TableCell><div className="min-w-52 space-y-1 text-xs">
+          <TableCell><div className="min-w-64 space-y-1 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-black text-[#1E1F1A]">{vendor.plan} · {subMeta.cycleLabel}</span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
                 subMeta.subStatus === "Active" ? "bg-emerald-100 text-emerald-800"
                 : subMeta.subStatus === "Expiring Soon" ? "bg-amber-100 text-amber-900"
+                : subMeta.subStatus === "Grace Period" ? "bg-orange-100 text-orange-900"
                 : subMeta.subStatus === "Expired" ? "bg-rose-100 text-rose-800"
                 : "bg-stone-100 text-stone-700"
               }`}>{subMeta.subStatus}</span>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${subMeta.shopVisibilityStatus === "Visible" ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"}`}>
+                Shop Visibility: {subMeta.shopVisibilityStatus}
+              </span>
             </div>
-            <div>Amount: <b>₹{subMeta.amountInr.toFixed(2)}</b> · Pay: <b>{subMeta.payStatus}</b></div>
-            <div>Start: <b>{subMeta.pStart ? formatSubscriptionDateDisplay(subMeta.pStart) : "—"}</b></div>
-            <div>End / Next Renewal: <b>{subMeta.pEnd ? formatSubscriptionDateDisplay(subMeta.pEnd) : "—"}</b></div>
+            <div>Base: <b>₹{subMeta.baseInr.toFixed(2)}</b> · GST: <b>₹{subMeta.gstInr.toFixed(2)}</b> · Total: <b>₹{subMeta.amountInr.toFixed(2)}</b></div>
+            <div>Payment Status: <b>{subMeta.payStatus}</b></div>
+            <div>Period Start: <b>{subMeta.pStart ? formatSubscriptionDateDisplay(subMeta.pStart) : "—"}</b> · Period End: <b>{subMeta.pEnd ? formatSubscriptionDateDisplay(subMeta.pEnd) : "—"}</b></div>
+            <div>Remaining Days: <b>{subMeta.remainingDays !== null ? `${subMeta.remainingDays}d` : "—"}</b> · Grace Period End Date: <b>{subMeta.graceEnd ? formatSubscriptionDateDisplay(subMeta.graceEnd) : "—"}</b></div>
+            <div>Last Reminder Sent: <b>{subMeta.lastReminderSentAt ? `${formatSubscriptionDateDisplay(subMeta.lastReminderSentAt)}${subMeta.lastReminderDays != null ? ` (${subMeta.lastReminderDays}d left)` : ""}` : "None"}</b></div>
             {vendor.scheduledPlanChange && (
               <div className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900">
                 Scheduled: {vendor.scheduledPlanChange.nextPlan}
@@ -16701,7 +16834,7 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
               </div>
             )}
           </div></TableCell>
-          <TableCell><Select value={vendor.plan} onValueChange={(value) => {
+          <TableCell>{readOnlyPlanEdit ? <span className="text-xs font-bold text-stone-700">{vendor.plan}</span> : <Select value={vendor.plan} onValueChange={(value) => {
             const plan = value as Vendor["plan"];
             const oldPlan = vendor.plan;
             if (plan === oldPlan) return;
@@ -16776,7 +16909,7 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
     } else {
                 toast.success(`${vendor.businessName} moved to ${plan}`);
 }
-          }}><SelectTrigger className="w-32 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{["Taster", "Crave", "Thrive", "Crown"].map((x) => <SelectItem key={x} value={x} disabled={(isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)) && x !== "Crown"}>{x}</SelectItem>)}</SelectContent></Select></TableCell>
+          }}><SelectTrigger className="w-32 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{["Taster", "Crave", "Thrive", "Crown"].map((x) => <SelectItem key={x} value={x} disabled={(isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType)) && x !== "Crown"}>{x}</SelectItem>)}</SelectContent></Select>}</TableCell>
         </TableRow>;
         })}</TableBody>
           </Table>
@@ -17305,7 +17438,20 @@ function findRelevantOrderForComplaint(state: V3State, session: DemoSession): Or
   return [...pool].sort((a, b) => b.date.localeCompare(a.date))[0];
 }
 function availableCommerceProducts(state: V3State) {
-  return state.products.filter((product) => product.active && product.stock > 0 && state.vendors.some((vendor) => vendor.id === product.vendorId && vendor.verification === "Verified" && vendor.operational === "Active" && vendor.openToday));
+  return state.products.filter((product) => product.active && product.stock > 0 && state.vendors.some((vendor) => {
+    if (vendor.id !== product.vendorId || vendor.verification !== "Verified" || vendor.operational !== "Active" || vendor.marketplaceVisible === false || !vendor.openToday) return false;
+    return !isVendorSubscriptionCustomerBlocked({
+      vendorKind: vendor.vendorKind,
+      periodEnd: vendor.periodEnd || vendor.subscriptionExpiresAt,
+      gracePeriodEnd: vendor.gracePeriodEnd,
+      subscriptionStatus: vendor.subscriptionStatus,
+      operationalStatus: vendor.operational,
+      verificationStatus: vendor.verification,
+      onboardingStatus: vendor.onboardingStatus,
+      billingStatus: vendor.billingStatus,
+      subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
+    }).blocked;
+  }));
 }
 function withAgentMemory(state: V3State, email: string, patch: Partial<AgentMemory>): V3State {
   return { ...state, customers: state.customers.map((customer) => customer.email === email ? { ...customer, agentMemory: { ...customer.agentMemory, ...patch } } : customer) };

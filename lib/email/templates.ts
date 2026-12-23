@@ -149,8 +149,27 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
       const planName = s(d.planName, "Sheplates");
       const expiryDate = s(d.expiryDate);
       const remainingDays = Number(d.remainingDays ?? 3);
-      const remainingText = remainingDays === 3 ? "in 3 days" : remainingDays === 1 ? "in 1 day" : remainingDays <= 0 ? "today" : `in ${remainingDays} days`;
       const renewalUrl = s(d.paymentLinkUrl);
+      const leadHtml =
+        remainingDays === 7
+          ? `Your Sheplates <b>${escapeHtml(planName)}</b> subscription is due to expire in 7 days, on <b>${escapeHtml(expiryDate)}</b>. Kindly renew your subscription to continue enjoying uninterrupted access to Sheplates vendor services.`
+          : remainingDays === 1
+            ? `Your Sheplates <b>${escapeHtml(planName)}</b> subscription expires tomorrow. Kindly renew your subscription to avoid any interruption to your shop visibility and vendor services.`
+            : remainingDays <= 0
+              ? `Your Sheplates <b>${escapeHtml(planName)}</b> subscription expired on <b>${escapeHtml(expiryDate)}</b>. Kindly renew your subscription to restore your shop visibility and vendor services.`
+              : `Your Sheplates <b>${escapeHtml(planName)}</b> subscription is due to expire on <b>${escapeHtml(expiryDate)}</b>, in 3 days.`;
+      const followUpHtml =
+        remainingDays === 3
+          ? "Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services. Please renew your subscription to ensure uninterrupted business operations. You may also choose another billing cycle (Monthly, Quarterly, Half-Yearly, or Yearly) in your Vendor Dashboard."
+          : "You may keep your current plan or choose another billing cycle (Monthly, Quarterly, Half-Yearly, or Yearly) in your Vendor Dashboard.";
+      const leadText =
+        remainingDays === 7
+          ? `Dear ${vendorName}, your ${planName} subscription is due to expire in 7 days, on ${expiryDate}. Kindly renew your subscription to continue enjoying uninterrupted access to Sheplates vendor services.`
+          : remainingDays === 1
+            ? `Dear ${vendorName}, your ${planName} subscription expires tomorrow. Kindly renew your subscription to avoid any interruption to your shop visibility and vendor services.`
+            : remainingDays <= 0
+              ? `Dear ${vendorName}, your ${planName} subscription expired on ${expiryDate}. Kindly renew your subscription to restore your shop visibility and vendor services.`
+              : `Dear ${vendorName}, your ${planName} subscription will expire in 3 days, on ${expiryDate}. Please renew your subscription to ensure uninterrupted business operations.`;
       const summaryRows = [
         row("Current Plan", escapeHtml(planName)),
         ...(d.billingCycle ? [row("Billing Cycle", escapeHtml(s(d.billingCycle)))] : []),
@@ -164,27 +183,24 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
         html: layout(
           "Upcoming Subscription Renewal – Sheplates",
           p(`Dear ${escapeHtml(vendorName)},`) +
-            p(`Your Sheplates <b>${escapeHtml(planName)}</b> subscription is due to expire on <b>${escapeHtml(expiryDate)}</b>, ${escapeHtml(remainingText)}.`) +
+            p(leadHtml) +
             table(summaryRows) +
-            p("Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services. You may also choose another billing cycle (Monthly, Quarterly, Half-Yearly, or Yearly) in your Vendor Dashboard.") +
+            p(followUpHtml) +
             (renewalUrl ? button("Renew Subscription", renewalUrl) : "") +
             p("Thank you for being a valued Sheplates partner.") +
             p("Regards,<br><b>Team Sheplates</b>"),
           `Questions? Write to ${BRAND.partnerSupport}.`,
         ),
         text: [
-          `Dear ${vendorName},`,
+          leadText,
           "",
-          `Your Sheplates ${planName} subscription is due to expire on ${expiryDate}, ${remainingText}.`,
           `Current Plan: ${planName}`,
           ...(d.billingCycle ? [`Billing Cycle: ${s(d.billingCycle)}`] : []),
           `Subscription Expiry Date: ${expiryDate}`,
           `Remaining Days: ${Math.max(0, remainingDays)}`,
           `Renewal Amount: ${s(d.renewalAmountDisplay || rupees(d.renewalAmount))}`,
           "",
-          "Kindly renew your subscription before the expiry date to ensure uninterrupted access to your plan benefits and services. You can also select a different billing cycle during renewal.",
-          ...(renewalUrl ? ["", `Renew Subscription: ${renewalUrl}`] : []),
-          "",
+          ...(renewalUrl ? [`Renew Subscription: ${renewalUrl}`, ""] : []),
           "Thank you for being a valued Sheplates partner.",
           "",
           "Regards,",

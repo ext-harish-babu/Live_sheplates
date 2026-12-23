@@ -199,7 +199,7 @@ export async function confirmVendorSubscriptionPayment(
     periodStartIso = period.periodStart;
     nextExpiryIso = period.periodEnd;
     // Payment confirmation MUST NOT automatically activate the vendor or open the shop.
-    await admin
+    const onboardingUpdateRes = await admin
       .from("vendors")
       .update({
         plan_id: planLookup.data?.id || undefined,
@@ -213,11 +213,38 @@ export async function confirmVendorSubscriptionPayment(
         period_end: nextExpiryIso,
         subscription_started_at: periodStartIso,
         subscription_expires_at: nextExpiryIso,
+        base_amount_inr: paymentRow.base_amount_inr ?? null,
+        gst_amount_inr: paymentRow.gst_amount_inr ?? null,
         subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+        subscription_status: "awaiting_activation",
+        grace_period_end: null,
+        subscription_hidden_at: null,
         subscription_reminder_sent_for_expiry: null,
+        last_reminder_days: null,
         updated_at: paidAt,
       })
       .eq("id", vendorId);
+    if (onboardingUpdateRes?.error && /base_amount_inr|gst_amount_inr|subscription_status|grace_period_end|subscription_hidden_at|last_reminder/i.test(onboardingUpdateRes.error.message || "")) {
+      await admin
+        .from("vendors")
+        .update({
+          plan_id: planLookup.data?.id || undefined,
+          billing_cycle: billingCycle,
+          billing_status: "paid",
+          onboarding_status: "payment_confirmed_awaiting_activation",
+          operational_status: "inactive",
+          marketplace_visible: false,
+          store_open_today: false,
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          subscription_started_at: periodStartIso,
+          subscription_expires_at: nextExpiryIso,
+          subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+          subscription_reminder_sent_for_expiry: null,
+          updated_at: paidAt,
+        })
+        .eq("id", vendorId);
+    }
   } else if (vendorId && (changeType === "upgrade" || changeType === "downgrade" || changeType === "cycle_change")) {
     const vendorSel = await admin
       .from("vendors")
@@ -324,13 +351,15 @@ export async function confirmVendorSubscriptionPayment(
   } else if (vendorId && changeType === "renewal") {
     const vendorSel = await admin
       .from("vendors")
-      .select("name,billing_cycle,period_start,period_end,subscription_started_at,subscription_expires_at")
+      .select(
+        "name,billing_cycle,period_start,period_end,subscription_started_at,subscription_expires_at,verification_status,operational_status,onboarding_status,marketplace_visible,subscription_status,subscription_hidden_at,admin_suspended",
+      )
       .eq("id", vendorId)
       .maybeSingle();
-    const currentVendor = vendorSel.error && /billing_cycle|period_/i.test(vendorSel.error.message || "")
+    const currentVendor = vendorSel.error && /billing_cycle|period_|subscription_status|subscription_hidden_at|admin_suspended/i.test(vendorSel.error.message || "")
       ? (await admin
           .from("vendors")
-          .select("name,subscription_started_at,subscription_expires_at")
+          .select("name,subscription_started_at,subscription_expires_at,verification_status,operational_status,onboarding_status,marketplace_visible")
           .eq("id", vendorId)
           .maybeSingle()).data
       : vendorSel.data;
@@ -340,6 +369,13 @@ export async function confirmVendorSubscriptionPayment(
       period_end?: string | null;
       subscription_started_at?: string | null;
       subscription_expires_at?: string | null;
+      verification_status?: string | null;
+      operational_status?: string | null;
+      onboarding_status?: string | null;
+      marketplace_visible?: boolean | null;
+      subscription_status?: string | null;
+      subscription_hidden_at?: string | null;
+      admin_suspended?: boolean | null;
     };
     const period = computeSubscriptionPeriod({
       billingCycle,
@@ -351,22 +387,73 @@ export async function confirmVendorSubscriptionPayment(
     periodStartIso = period.periodStart;
     nextExpiryIso = period.periodEnd;
 
-    await admin
+    // Task H9 D5–D7: Restore shop visibility ONLY if previously hidden by grace/expiry
+    // AND vendor still satisfies verification/activation AND is NOT suspended by Admin/Operations.
+    // Never modifies vendor_menu_items.active (unpublished drafts stay unpublished; published stay published).
+    const wasHiddenByLifecycle =
+      Boolean(cv.subscription_hidden_at) ||
+      cv.subscription_status === "grace_period" ||
+      cv.subscription_status === "expired";
+    const eligibleToRestore =
+      wasHiddenByLifecycle &&
+      cv.admin_suspended !== true &&
+      cv.verification_status === "verified" &&
+      cv.operational_status === "active" &&
+      ["active", "live"].includes(String(cv.onboarding_status || "live"));
+
+    const h9RenewalPatch: Record<string, unknown> = {
+      plan_id: planLookup.data?.id || undefined,
+      billing_cycle: billingCycle,
+      billing_status: "paid",
+      period_start: periodStartIso,
+      period_end: nextExpiryIso,
+      subscription_started_at: periodStartIso,
+      subscription_expires_at: nextExpiryIso,
+      subscription_renewed_at: paidAt,
+      base_amount_inr: paymentRow.base_amount_inr ?? null,
+      gst_amount_inr: paymentRow.gst_amount_inr ?? null,
+      subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+      subscription_status: "active",
+      grace_period_end: null,
+      subscription_hidden_at: null,
+      subscription_reminder_sent_for_expiry: null,
+      last_reminder_days: null,
+      updated_at: paidAt,
+      ...(eligibleToRestore ? { marketplace_visible: true } : {}),
+    };
+
+    const renewalUpdateRes = await admin
       .from("vendors")
-      .update({
-        plan_id: planLookup.data?.id || undefined,
-        billing_cycle: billingCycle,
-        billing_status: "paid",
-        period_start: periodStartIso,
-        period_end: nextExpiryIso,
-        subscription_started_at: periodStartIso,
-        subscription_expires_at: nextExpiryIso,
-        subscription_renewed_at: paidAt,
-        subscription_amount_inr: paymentRow.total_amount_inr ?? null,
-        subscription_reminder_sent_for_expiry: null,
-        updated_at: paidAt,
-      })
+      .update(h9RenewalPatch)
       .eq("id", vendorId);
+    if (renewalUpdateRes?.error && /base_amount_inr|gst_amount_inr|subscription_status|grace_period_end|subscription_hidden_at|last_reminder/i.test(renewalUpdateRes.error.message || "")) {
+      await admin
+        .from("vendors")
+        .update({
+          plan_id: planLookup.data?.id || undefined,
+          billing_cycle: billingCycle,
+          billing_status: "paid",
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          subscription_started_at: periodStartIso,
+          subscription_expires_at: nextExpiryIso,
+          subscription_renewed_at: paidAt,
+          subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+          subscription_reminder_sent_for_expiry: null,
+          updated_at: paidAt,
+          ...(eligibleToRestore ? { marketplace_visible: true } : {}),
+        })
+        .eq("id", vendorId);
+    }
+
+    // Stop any pending/failed reminders from the previous subscription period
+    try {
+      await admin
+        .from("vendor_subscription_reminders")
+        .update({ delivery_status: "cancelled", cancelled_at: paidAt })
+        .eq("vendor_id", vendorId)
+        .in("delivery_status", ["pending", "failed", "retrying"]);
+    } catch { /* non-blocking if columns not migrated yet */ }
 
     // Expire any remaining uncompleted renewal links for this vendor so they cannot be paid twice
     await admin
@@ -377,13 +464,26 @@ export async function confirmVendorSubscriptionPayment(
       .neq("id", paymentRow.id)
       .in("status", ["created", "pending"]);
 
-    const expiryLabel = formatSubscriptionDateDisplay(nextExpiryIso);
+    if (eligibleToRestore) {
+      try {
+        await admin.from("vendor_subscription_lifecycle_logs").insert({
+          vendor_id: vendorId,
+          event_type: "restored_after_renewal",
+          previous_status: cv.subscription_status || "expired",
+          next_status: "active",
+          period_end: nextExpiryIso,
+          grace_period_end: null,
+          details: { paymentId: paymentRow.id, planCode, billingCycle },
+        });
+      } catch { /* non-blocking */ }
+    }
+
     try {
       await admin.from("notifications").insert({
         recipient_id: userId,
         kind: "vendor_subscription_renewed",
         title: `Subscription renewed — ${limits.name} (${cycleMeta.label})`,
-        body: `Your ${limits.name} (${cycleMeta.label}) subscription has been renewed (₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)}) and is now valid until ${expiryLabel}.`,
+        body: "Your subscription has been successfully renewed. Your eligible shop visibility and subscription benefits have been restored. Thank you for continuing your journey with Sheplates.",
         entity_type: "vendor_subscription",
         entity_id: vendorId,
       });

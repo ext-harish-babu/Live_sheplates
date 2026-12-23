@@ -25,6 +25,7 @@ import {
   getCustomerPurchasedFoodDropQuantities,
   validateFoodDropPurchaseBeforePayment,
 } from "@/lib/food-drop-server";
+import { assertVendorSubscriptionAllowsCustomerOrders } from "@/lib/vendor-subscription-guard";
 import {
   SAME_DAY_LEAD_ERROR,
   SHOP_CLOSED_SAME_DAY_ERROR,
@@ -1125,6 +1126,10 @@ export async function POST(request: Request) {
       const scheduledSlot = String(body.slot || "07:00–08:00 AM");
       const vendorFulfilments = new Map<string, string>();
       for (const vendorId of grouped.keys()) {
+        const subGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, vendorId);
+        if (!subGuard.allowed) {
+          return NextResponse.json({ error: subGuard.error || "This store is temporarily unavailable for new orders." }, { status: subGuard.status || 409 });
+        }
         const vendor = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today").eq("id", vendorId).maybeSingle();
         if (scheduledDate === todayIst && !containsFoodDrop && vendor.data?.store_open_today !== true) {
           return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
@@ -1314,6 +1319,10 @@ export async function POST(request: Request) {
       const foodDropId = body.foodDropId ? String(body.foodDropId) : "";
       const { data: product, error: productError } = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").eq("id", productId).maybeSingle();
       if (productError || !product || !product.active || (!foodDropId && Number(product.stock_quantity) <= 0)) return NextResponse.json({ error: "This product is no longer available." }, { status: 409 });
+      const schedSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(product.vendor_id));
+      if (!schedSubGuard.allowed) {
+        return NextResponse.json({ error: schedSubGuard.error || "This store is temporarily unavailable for new orders." }, { status: schedSubGuard.status || 409 });
+      }
       const vendorRow = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today").eq("id", product.vendor_id).maybeSingle();
       if ((isCityWideBrandsVendor(vendorRow.data?.category) || isCityWideBrandsVendor(vendorRow.data?.vendor_type)) && fulfilment(String(body.mode || "Vendor delivery")) === "self_pickup") {
         return NextResponse.json({ error: "Self pickup is not available for Food Brand vendors." }, { status: 400 });
@@ -1480,6 +1489,10 @@ export async function POST(request: Request) {
       if (!dropLimitCheck.ok) {
         return NextResponse.json({ error: dropLimitCheck.message }, { status: dropLimitCheck.status });
       }
+      const dropSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(drop.vendor_id));
+      if (!dropSubGuard.allowed) {
+        return NextResponse.json({ error: dropSubGuard.error || "This store is not taking claims right now." }, { status: dropSubGuard.status || 409 });
+      }
       const [productResult, vendorResult] = await Promise.all([
         admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active").eq("id", String(drop.product_id)).maybeSingle(),
         admin.from("vendors").select("id,owner_id,name,verification_status,operational_status").eq("id", String(drop.vendor_id)).maybeSingle(),
@@ -1584,6 +1597,10 @@ export async function POST(request: Request) {
       const orderId = String(body.orderId || "");
       const { data: order } = await admin.from("orders").select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      const paySubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
+      if (!paySubGuard.allowed) {
+        return NextResponse.json({ error: paySubGuard.error || "This store is temporarily unavailable for new orders." }, { status: paySubGuard.status || 409 });
+      }
       if (order.fulfilment_mode === "vendor_delivery") {
         const vCategory = await admin.from("vendors").select("category").eq("id", order.vendor_id).maybeSingle();
         if (isCityWideBrandsVendor(vCategory.data?.category)) {

@@ -13,6 +13,7 @@ import {
   getCustomerPurchasedFoodDropQuantities,
   validateFoodDropPurchaseBeforePayment,
 } from "@/lib/food-drop-server";
+import { assertVendorSubscriptionAllowsCustomerOrders } from "@/lib/vendor-subscription-guard";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -271,6 +272,10 @@ export async function POST(request: Request) {
       }
 
       const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
+      const rzpSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
+      if (!rzpSubGuard.allowed) {
+        return NextResponse.json({ error: rzpSubGuard.error || "This store's subscription has expired and is temporarily unavailable for new orders." }, { status: rzpSubGuard.status || 409 });
+      }
       if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
         const addrCheck = validateChennaiDeliveryAddress({
           latitude: order.tracking_latitude != null ? Number(order.tracking_latitude) : undefined,
@@ -588,6 +593,10 @@ export async function POST(request: Request) {
       }
 
       const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
+      const rzpSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
+      if (!rzpSubGuard.allowed) {
+        return NextResponse.json({ error: rzpSubGuard.error || "This store's subscription has expired and is temporarily unavailable for new orders." }, { status: rzpSubGuard.status || 409 });
+      }
       if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
         const addrCheck = validateChennaiDeliveryAddress({ deliveryAddress: order.delivery_address });
         if (!addrCheck.ok) {

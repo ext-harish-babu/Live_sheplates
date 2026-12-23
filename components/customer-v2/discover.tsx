@@ -18,7 +18,7 @@ import { getMapVendorOrderStatus } from "@/lib/same-day-scheduling";
 import { allVendorPlanTags } from "@/lib/weekly-menu";
 import { calculateBillingSummary } from "@/lib/billing";
 import { claimedPercent, discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
-import { canCreateFoodDrop } from "@/lib/plans";
+import { canCreateFoodDrop, isVendorSubscriptionCustomerBlocked } from "@/lib/plans";
 import type { NearbyVendorsMap as NearbyVendorsMapComponent, MapVendor, MapPerson } from "@/components/nearby-vendors-map";
 import type { Vendor, V3State } from "@/components/sheplates-v3";
 import type { SocialApi } from "@/lib/social";
@@ -457,7 +457,22 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
     const activity = (vendorId: string) => {
       return (shortsByVendor.get(vendorId)?.length || 0) * 2 + state.foodDrops.filter((d) => d.vendorId === vendorId && dropDisplayStatus(d) === "live").length * 3 + state.orders.filter((o) => o.vendorId === vendorId).length * 0.2;
     };
-    let vendors = state.vendors.filter((v) => Number.isFinite(v.latitude) && Number.isFinite(v.longitude));
+    let vendors = state.vendors.filter((v) => {
+      if (!Number.isFinite(v.latitude) || !Number.isFinite(v.longitude)) return false;
+      if (v.marketplaceVisible === false || v.operational !== "Active") return false;
+      const blocked = isVendorSubscriptionCustomerBlocked({
+        vendorKind: v.vendorKind,
+        periodEnd: v.periodEnd || v.subscriptionExpiresAt,
+        gracePeriodEnd: v.gracePeriodEnd,
+        subscriptionStatus: v.subscriptionStatus,
+        operationalStatus: v.operational,
+        verificationStatus: v.verification,
+        onboardingStatus: v.onboardingStatus,
+        billingStatus: v.billingStatus,
+        subscriptionDateVerificationStatus: v.subscriptionDateVerificationStatus,
+      });
+      return !blocked.blocked;
+    });
     const q = query.trim().toLowerCase(); if (q) vendors = vendors.filter((v) => `${v.businessName} ${v.category}`.toLowerCase().includes(q));
     if (tab === "Following") vendors = vendors.filter((v) => social.followed.includes(v.id));
     if (tab === "Shorts") vendors = vendors.filter((v) => shortsByVendor.has(v.id));
@@ -694,6 +709,19 @@ export function FoodDropsTab({
     const known = (d: FoodDrop) => {
       const v = state.vendors.find((item) => item.id === d.vendorId);
       if (!v || !canCreateFoodDrop(v.plan).allowed) return null;
+      if (v.verification !== "Verified" || v.operational !== "Active" || v.marketplaceVisible === false) return null;
+      const blocked = isVendorSubscriptionCustomerBlocked({
+        vendorKind: v.vendorKind,
+        periodEnd: v.periodEnd || v.subscriptionExpiresAt,
+        gracePeriodEnd: v.gracePeriodEnd,
+        subscriptionStatus: v.subscriptionStatus,
+        operationalStatus: v.operational,
+        verificationStatus: v.verification,
+        onboardingStatus: v.onboardingStatus,
+        billingStatus: v.billingStatus,
+        subscriptionDateVerificationStatus: v.subscriptionDateVerificationStatus,
+      });
+      if (blocked.blocked) return null;
       return v;
     };
     const nowMs = Date.now();

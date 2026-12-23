@@ -4,6 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 import { fssaiFieldProblem, maskNumber, normalizeIndianMobile, phoneFieldProblem } from "@/lib/vendor-compliance";
 import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "@/lib/city-wide-brands";
 import {
+  computeGracePeriodEndIso,
+  computeRemainingGraceDays,
   deriveVendorSubscriptionStatus,
   getBillingCycleMeta,
   normalizeBillingCycle,
@@ -11,6 +13,7 @@ import {
   getPlanLimits,
   type PlanCode,
 } from "@/lib/plans";
+import { loadSubscriptionLifecycleConfig } from "@/lib/vendor-subscription-guard";
 import {
   buildFilledAgreement,
   calculatePlanBilling,
@@ -536,9 +539,21 @@ export async function GET(request: Request) {
       ? String(vendorData.subscription_expires_at)
       : null;
   const remainingDays = computeRemainingSubscriptionDays(expiresAtIso);
+  const lifecycleCfg = await loadSubscriptionLifecycleConfig(ctx.admin);
+  const gracePeriodEndIso = vendorData?.grace_period_end
+    ? String(vendorData.grace_period_end)
+    : computeGracePeriodEndIso(expiresAtIso, lifecycleCfg.gracePeriodDays);
+  const remainingGraceDays = computeRemainingGraceDays({
+    periodEnd: expiresAtIso,
+    gracePeriodEnd: gracePeriodEndIso,
+    gracePeriodDays: lifecycleCfg.gracePeriodDays,
+  });
   const subscriptionStatus = vendorData
     ? deriveVendorSubscriptionStatus({
         periodEnd: expiresAtIso,
+        gracePeriodEnd: gracePeriodEndIso,
+        gracePeriodDays: lifecycleCfg.gracePeriodDays,
+        subscriptionStatus: (vendorData.subscription_status as string | null) || null,
         operationalStatus: vendorData.operational_status as string | null,
         verificationStatus: vendorData.verification_status as string | null,
         onboardingStatus: vendorData.onboarding_status as string | null,
@@ -639,6 +654,13 @@ export async function GET(request: Request) {
           nextRenewalDateLabel: expiresAtIso ? formatSubscriptionDateDisplay(expiresAtIso) : null,
           expiryDateLabel: expiresAtIso ? formatSubscriptionDateDisplay(expiresAtIso) : null,
           remainingDays,
+          gracePeriodDays: lifecycleCfg.gracePeriodDays,
+          gracePeriodEnd: gracePeriodEndIso,
+          gracePeriodEndLabel: gracePeriodEndIso ? formatSubscriptionDateDisplay(gracePeriodEndIso) : null,
+          remainingGraceDays,
+          shopVisibilityStatus: vendorData.marketplace_visible === false ? "Hidden" : "Visible",
+          lastReminderSentAt: vendorData.last_reminder_sent_at ? String(vendorData.last_reminder_sent_at) : null,
+          lastReminderDays: vendorData.last_reminder_days != null ? Number(vendorData.last_reminder_days) : null,
           renewedAt: vendorData.subscription_renewed_at ? String(vendorData.subscription_renewed_at) : null,
           subscriptionAmountInr: vendorData.subscription_amount_inr != null
             ? Number(vendorData.subscription_amount_inr)
@@ -655,7 +677,7 @@ export async function GET(request: Request) {
           savingsPercent: subscriptionBilling.savingsPercent,
           activeRenewalLink,
           latestRenewalPaid,
-          reminderActive: remainingDays !== null && remainingDays <= 3,
+          reminderActive: remainingDays !== null && remainingDays <= 7,
         }
       : null,
   });

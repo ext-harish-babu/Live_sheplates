@@ -552,10 +552,65 @@ export function computeSubscriptionPeriod(input: {
   };
 }
 
-export type VendorSubscriptionStatusLabel = "Active" | "Expiring Soon" | "Expired" | "Pending Payment" | "Awaiting Activation";
+export const SUBSCRIPTION_REMINDER_INTERVALS = [7, 3, 1] as const;
+
+/** Founder-approved H9 grace period rules: 3 calendar days after period_end; shop hidden & ordering blocked immediately. */
+export const SUBSCRIPTION_GRACE_PERIOD_DAYS = 3;
+
+export type SubscriptionLifecycleConfig = {
+  gracePeriodDays: number;
+  gracePeriodShopVisible: boolean;
+  gracePeriodOrderingEnabled: boolean;
+  reminderIntervalsDays: number[];
+};
+
+export const DEFAULT_SUBSCRIPTION_LIFECYCLE_CONFIG: SubscriptionLifecycleConfig = {
+  gracePeriodDays: SUBSCRIPTION_GRACE_PERIOD_DAYS,
+  gracePeriodShopVisible: false,
+  gracePeriodOrderingEnabled: false,
+  reminderIntervalsDays: [...SUBSCRIPTION_REMINDER_INTERVALS],
+};
+
+export type VendorSubscriptionStatusLabel =
+  | "Active"
+  | "Expiring Soon"
+  | "Grace Period"
+  | "Expired"
+  | "Pending Payment"
+  | "Awaiting Activation";
+
+/** Computes grace_period_end by adding whole calendar days to period_end. */
+export function computeGracePeriodEndIso(
+  periodEndIso?: string | null,
+  gracePeriodDays: number = SUBSCRIPTION_GRACE_PERIOD_DAYS,
+): string | null {
+  if (!periodEndIso) return null;
+  const base = new Date(periodEndIso);
+  if (Number.isNaN(base.getTime())) return null;
+  const days = Math.max(0, Math.trunc(Number(gracePeriodDays) || 0));
+  base.setUTCDate(base.getUTCDate() + days);
+  return base.toISOString();
+}
+
+/** Remaining whole IST calendar days in the grace period (0 on final grace day, negative once expired). */
+export function computeRemainingGraceDays(input: {
+  periodEnd?: string | null;
+  gracePeriodEnd?: string | null;
+  gracePeriodDays?: number;
+  now?: Date;
+}): number | null {
+  const effectiveGraceEnd =
+    input.gracePeriodEnd ||
+    computeGracePeriodEndIso(input.periodEnd, input.gracePeriodDays ?? SUBSCRIPTION_GRACE_PERIOD_DAYS);
+  if (!effectiveGraceEnd) return null;
+  return computeRemainingSubscriptionDays(effectiveGraceEnd, input.now);
+}
 
 export function deriveVendorSubscriptionStatus(input: {
   periodEnd?: string | null;
+  gracePeriodEnd?: string | null;
+  gracePeriodDays?: number;
+  subscriptionStatus?: string | null;
   operationalStatus?: string | null;
   verificationStatus?: string | null;
   onboardingStatus?: string | null;
@@ -569,18 +624,62 @@ export function deriveVendorSubscriptionStatus(input: {
   const ver = String(input.verificationStatus || "").toLowerCase();
   const ob = String(input.onboardingStatus || "").toLowerCase();
   const bill = String(input.billingStatus || "").toLowerCase();
+  const storedSub = String(input.subscriptionStatus || "").toLowerCase();
+  const graceDays = Math.max(0, Math.trunc(input.gracePeriodDays ?? SUBSCRIPTION_GRACE_PERIOD_DAYS));
 
   if (ob === "payment_confirmed_awaiting_activation") return "Awaiting Activation";
   if (op === "active" || ob === "live" || ob === "active") {
     // Vendors awaiting Operations date confirmation must NEVER be marked Expired or hidden automatically.
     if (dateVer === "pending_review" || dateVer === "incomplete_payment_record") return "Active";
-    if (rem !== null && rem < 0) return "Expired";
+    if (rem !== null && rem < 0) {
+      const graceRem = computeRemainingGraceDays({
+        periodEnd: input.periodEnd,
+        gracePeriodEnd: input.gracePeriodEnd,
+        gracePeriodDays: graceDays,
+        now: input.now,
+      });
+      if (graceDays > 0 && graceRem !== null && graceRem >= 0) return "Grace Period";
+      return "Expired";
+    }
+    if (rem === null && storedSub === "grace_period") return "Grace Period";
+    if (rem === null && storedSub === "expired") return "Expired";
     if (rem !== null && rem <= 3) return "Expiring Soon";
     return "Active";
   }
   if (bill === "paid" || ob === "paid") return "Awaiting Activation";
   if (ver === "verified" || ob === "payment_link_sent" || ob === "verified_awaiting_payment") return "Pending Payment";
   return "Pending Payment";
+}
+
+/**
+ * Single source of truth for whether a vendor's store/products are blocked from customers
+ * under Founder-approved Grace Period & Expiry rules (hidden & ordering blocked during Grace Period and Expired).
+ */
+export function isVendorSubscriptionCustomerBlocked(input: {
+  vendorKind?: string | null;
+  periodEnd?: string | null;
+  gracePeriodEnd?: string | null;
+  gracePeriodDays?: number;
+  gracePeriodShopVisible?: boolean;
+  subscriptionStatus?: string | null;
+  operationalStatus?: string | null;
+  verificationStatus?: string | null;
+  onboardingStatus?: string | null;
+  billingStatus?: string | null;
+  subscriptionDateVerificationStatus?: string | null;
+  now?: Date;
+}): { blocked: boolean; reason: "grace_period" | "expired" | null } {
+  if (input.vendorKind === "p0_connect") return { blocked: false, reason: null };
+  const dateVer = String(input.subscriptionDateVerificationStatus || "").toLowerCase();
+  if (dateVer === "pending_review" || dateVer === "incomplete_payment_record") {
+    return { blocked: false, reason: null };
+  }
+  const status = deriveVendorSubscriptionStatus(input);
+  if (status === "Expired") return { blocked: true, reason: "expired" };
+  if (status === "Grace Period" && input.gracePeriodShopVisible !== true) {
+    return { blocked: true, reason: "grace_period" };
+  }
+  return { blocked: false, reason: null };
 }
 
 /** Signed difference in whole IST calendar days (`expiryIstDay - nowIstDay`). */

@@ -4,12 +4,17 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
+  SUBSCRIPTION_GRACE_PERIOD_DAYS,
+  SUBSCRIPTION_REMINDER_INTERVALS,
   BILLING_CYCLES,
   addBillingCycleDuration,
   addBillingCycleMonth,
+  computeGracePeriodEndIso,
+  computeRemainingGraceDays,
   computeSubscriptionPeriod,
   deriveVendorSubscriptionStatus,
   getBillingCycleMeta,
+  isVendorSubscriptionCustomerBlocked,
   normalizeBillingCycle,
 } from "../lib/plans.ts";
 import {
@@ -29,7 +34,9 @@ import crypto from "node:crypto";
 import {
   ensureVendorRenewalPaymentLink,
   maybeSendSubscriptionRenewalReminderForVendor,
+  runVendorSubscriptionLifecycle,
 } from "../lib/vendor-subscription-expiry.ts";
+import { assertVendorSubscriptionAllowsCustomerOrders } from "../lib/vendor-subscription-guard.ts";
 import { PAYMENT_LINK_VALIDITY_HOURS } from "../lib/payment-link-expiry.ts";
 import {
   SUBSCRIPTION_GST_RATE,
@@ -84,6 +91,7 @@ function createMockAdmin(seed = {}) {
       if (op === "neq") return row[col] !== val;
       if (op === "in") return Array.isArray(val) && val.includes(row[col]);
       if (op === "gt") return String(row[col] || "") > String(val);
+      if (op === "not") return val === null ? row[col] !== null && row[col] !== undefined : row[col] !== val;
       return true;
     });
 
@@ -93,7 +101,13 @@ function createMockAdmin(seed = {}) {
         const inserted = [];
         for (const item of items) {
           if (tableName === "vendor_subscription_reminders") {
-            const dup = rows.find((r) => r.vendor_id === item.vendor_id && r.expiry_date === item.expiry_date);
+            const intervalKey = item.reminder_interval_days ?? 3;
+            const dup = rows.find(
+              (r) =>
+                r.vendor_id === item.vendor_id &&
+                r.expiry_date === item.expiry_date &&
+                (r.reminder_interval_days ?? 3) === intervalKey,
+            );
             if (dup) {
               return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" } };
             }
@@ -144,6 +158,7 @@ function createMockAdmin(seed = {}) {
       neq(col, val) { filters.push(["neq", col, val]); return builder; },
       in(col, val) { filters.push(["in", col, val]); return builder; },
       gt(col, val) { filters.push(["gt", col, val]); return builder; },
+      not(col, _op, val) { filters.push(["not", col, val]); return builder; },
       order(col, opts) { orderKey = col; orderAsc = opts?.ascending !== false; return builder; },
       limit(n) { limitCount = n; return builder; },
       maybeSingle() { singleMode = "maybeSingle"; return execute(); },
@@ -1145,4 +1160,285 @@ test("Task H8: monthly vendor migration dry-run report, incomplete-record flaggi
   const v3 = fs.readFileSync(path.join(ROOT, "components/sheplates-v3.tsx"), "utf8");
   assert.ok(v3.includes("Subscription Date Migration (Dry-Run &amp; Verify)"));
   assert.ok(v3.includes("Download Dry-Run CSV"));
+});
+
+test("Task H9: 7/3/1-day reminders, 3-day grace period, shop hiding/order blocking, restoration on renewal & admin-suspension safety", async () => {
+  assert.deepEqual([...SUBSCRIPTION_REMINDER_INTERVALS], [7, 3, 1]);
+  assert.equal(SUBSCRIPTION_GRACE_PERIOD_DAYS, 3);
+
+  const expiryIso = "2026-12-20T06:00:00.000Z"; // IST 2026-12-20
+  const expectedGraceEnd = computeGracePeriodEndIso(expiryIso, 3);
+  assert.equal(expectedGraceEnd?.slice(0, 10), "2026-12-23");
+
+  // Status derivation across lifecycle in IST
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: expiryIso,
+      now: new Date("2026-12-13T06:00:00.000Z"), // 7 days left
+    }),
+    "Active",
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: expiryIso,
+      now: new Date("2026-12-17T06:00:00.000Z"), // 3 days left
+    }),
+    "Expiring Soon",
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: expiryIso,
+      gracePeriodEnd: expectedGraceEnd,
+      now: new Date("2026-12-21T06:00:00.000Z"), // 1 day past expiry -> Grace Period
+    }),
+    "Grace Period",
+  );
+  assert.equal(
+    computeRemainingGraceDays({
+      periodEnd: expiryIso,
+      gracePeriodEnd: expectedGraceEnd,
+      now: new Date("2026-12-21T06:00:00.000Z"),
+    }),
+    2,
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: expiryIso,
+      gracePeriodEnd: expectedGraceEnd,
+      now: new Date("2026-12-24T06:00:00.000Z"), // 4 days past expiry -> Expired
+    }),
+    "Expired",
+  );
+  assert.equal(
+    isVendorSubscriptionCustomerBlocked({
+      vendorKind: "subscription",
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: expiryIso,
+      gracePeriodEnd: expectedGraceEnd,
+      now: new Date("2026-12-21T06:00:00.000Z"),
+    }).reason,
+    "grace_period",
+  );
+
+  // Full lifecycle simulation with mock DB
+  const unpublishedProduct = { id: "prod_unpub", vendor_id: "ven_h9_active", active: false, name: "Draft Spice" };
+  const publishedProduct = { id: "prod_pub", vendor_id: "ven_h9_active", active: true, name: "Idli Batter" };
+  const admin = createMockAdmin({
+    platform_settings: [
+      {
+        id: "ps_sub",
+        setting_key: "subscription_lifecycle",
+        config: {
+          grace_period_days: 3,
+          grace_period_shop_visible: false,
+          grace_period_ordering_enabled: false,
+          reminder_intervals_days: [7, 3, 1],
+        },
+      },
+    ],
+    vendors: [
+      {
+        id: "ven_h9_active",
+        owner_id: "usr_h9_1",
+        name: "Madurai Kitchen",
+        vendor_kind: "subscription",
+        verification_status: "verified",
+        operational_status: "active",
+        onboarding_status: "active",
+        marketplace_visible: true,
+        admin_suspended: false,
+        plan_id: "p2",
+        billing_cycle: "monthly",
+        billing_status: "paid",
+        subscription_status: "active",
+        period_start: "2026-11-20T06:00:00.000Z",
+        period_end: expiryIso,
+        subscription_started_at: "2026-11-20T06:00:00.000Z",
+        subscription_expires_at: expiryIso,
+        vendor_plans: { code: "crave", name: "Crave", monthly_price: 699, quarterly_price: 1899, half_yearly_price: 3599, yearly_price: 6799, gst_percent: 18 },
+      },
+      {
+        id: "ven_h9_admin_susp",
+        owner_id: "usr_h9_2",
+        name: "Suspended Bakery",
+        vendor_kind: "subscription",
+        verification_status: "verified",
+        operational_status: "inactive",
+        onboarding_status: "active",
+        marketplace_visible: false,
+        admin_suspended: true,
+        plan_id: "p3",
+        billing_cycle: "monthly",
+        billing_status: "paid",
+        subscription_status: "expired",
+        subscription_hidden_at: "2026-12-10T00:00:00.000Z",
+        period_start: "2026-11-01T06:00:00.000Z",
+        period_end: "2026-12-01T06:00:00.000Z",
+        subscription_started_at: "2026-11-01T06:00:00.000Z",
+        subscription_expires_at: "2026-12-01T06:00:00.000Z",
+        vendor_plans: { code: "thrive", name: "Thrive", monthly_price: 799, quarterly_price: 2199, half_yearly_price: 4199, yearly_price: 7999, gst_percent: 18 },
+      },
+    ],
+    vendor_menu_items: [publishedProduct, unpublishedProduct],
+    profiles: [
+      { id: "usr_h9_1", full_name: "Priya", phone: "9876543210" },
+      { id: "usr_h9_2", full_name: "Ravi", phone: "9876543211" },
+    ],
+    vendor_compliance_profiles: [
+      { vendor_id: "ven_h9_active", business_email: "madurai@sheplates.test", contact_phone: "9876543210", authorised_rep_name: "Priya" },
+    ],
+  });
+
+  // 1) 7-day reminder
+  const r7 = await runVendorSubscriptionLifecycle(admin, { now: new Date("2026-12-13T06:00:00.000Z") });
+  assert.equal(r7.remindedByInterval.days7, 1);
+  assert.match(admin.tables.notifications[0].body, /due to expire in 7 days, on 20 Dec 2026/);
+
+  // Re-run on same 7-day mark -> idempotent (no duplicate)
+  const r7Dup = await runVendorSubscriptionLifecycle(admin, { now: new Date("2026-12-13T10:00:00.000Z") });
+  assert.equal(r7Dup.reminded, 0);
+  assert.equal(r7Dup.skippedAlreadyReminded, 1);
+
+  // 2) 3-day reminder
+  const r3 = await runVendorSubscriptionLifecycle(admin, { now: new Date("2026-12-17T06:00:00.000Z") });
+  assert.equal(r3.remindedByInterval.days3, 1);
+  assert.match(admin.tables.notifications[admin.tables.notifications.length - 1].body, /will expire in 3 days, on 20 Dec 2026/);
+
+  // 3) 1-day reminder
+  const r1 = await runVendorSubscriptionLifecycle(admin, { now: new Date("2026-12-19T06:00:00.000Z") });
+  assert.equal(r1.remindedByInterval.days1, 1);
+  assert.match(admin.tables.notifications[admin.tables.notifications.length - 1].body, /expires tomorrow\./);
+
+  // Customer ordering STILL allowed on Dec 19 before expiry
+  const preExpOrder = await assertVendorSubscriptionAllowsCustomerOrders(admin, "ven_h9_active", new Date("2026-12-19T10:00:00.000Z"));
+  assert.equal(preExpOrder.allowed, true);
+
+  // 4) Enter 3-day Grace Period on Dec 21 -> shop hidden immediately & orders blocked
+  const rGrace = await runVendorSubscriptionLifecycle(admin, { now: new Date("2026-12-21T06:00:00.000Z") });
+  assert.equal(rGrace.movedToGracePeriod, 1);
+  assert.equal(rGrace.shopsHidden, 1);
+  assert.equal(admin.tables.vendors[0].subscription_status, "grace_period");
+  assert.equal(admin.tables.vendors[0].marketplace_visible, false);
+  assert.ok(admin.tables.vendors[0].subscription_hidden_at);
+  const graceOrderGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, "ven_h9_active", new Date("2026-12-21T10:00:00.000Z"));
+  assert.equal(graceOrderGuard.allowed, false);
+  assert.equal(graceOrderGuard.reason, "grace_period");
+
+  // 5) Move to Expired after grace period ends on Dec 24 -> stays hidden, orders blocked, existing products untouched
+  const rExp = await runVendorSubscriptionLifecycle(admin, { now: new Date("2026-12-24T06:00:00.000Z") });
+  assert.equal(rExp.movedToExpired, 1);
+  assert.equal(admin.tables.vendors[0].subscription_status, "expired");
+  assert.equal(admin.tables.vendors[0].marketplace_visible, false);
+  assert.equal(admin.tables.vendor_menu_items[0].active, true);
+  assert.equal(admin.tables.vendor_menu_items[1].active, false);
+  const expMsg = admin.tables.notifications.find((n) => n.kind === "vendor_subscription_expired");
+  assert.ok(expMsg);
+  assert.match(expMsg.body, /Your subscription has expired, and your shop is temporarily unavailable to customers\. Kindly renew your subscription to restore your shop visibility\./);
+  const expOrderGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, "ven_h9_active", new Date("2026-12-24T10:00:00.000Z"));
+  assert.equal(expOrderGuard.allowed, false);
+
+  // 6) Renewal payment restores shop visibility automatically (without auto-publishing unpublished products)
+  const renewPrice = calculateSubscriptionPrice({ planCode: "crave", billingCycle: "monthly", gstRatePercent: 18 });
+  admin.tables.vendor_subscription_payments.push({
+    id: "pmt_h9_restore",
+    vendor_id: "ven_h9_active",
+    user_id: "usr_h9_1",
+    plan_code: "crave",
+    previous_plan_code: "crave",
+    billing_cycle: "monthly",
+    change_type: "renewal",
+    razorpay_order_id: "order_h9_restore",
+    payment_link_id: "plink_h9_restore",
+    amount_paise: renewPrice.totalPayablePaise,
+    base_amount_inr: renewPrice.baseAmountInr,
+    gst_percent: renewPrice.gstRatePercent,
+    gst_amount_inr: renewPrice.gstAmountInr,
+    total_amount_inr: renewPrice.totalPayableInr,
+    status: "pending",
+  });
+  const restoreRes = await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_h9_restore",
+    razorpayOrderId: "order_h9_restore",
+    razorpayPaymentId: "pay_h9_restore",
+    amountPaise: renewPrice.totalPayablePaise,
+    currency: "INR",
+    expectedUserId: "usr_h9_1",
+  });
+  assert.equal(restoreRes.ok, true);
+  assert.equal(admin.tables.vendors[0].subscription_status, "active");
+  assert.equal(admin.tables.vendors[0].grace_period_end, null);
+  assert.equal(admin.tables.vendors[0].subscription_hidden_at, null);
+  assert.equal(admin.tables.vendors[0].marketplace_visible, true);
+  // Unpublished products remain unpublished!
+  assert.equal(admin.tables.vendor_menu_items[0].active, true);
+  assert.equal(admin.tables.vendor_menu_items[1].active, false);
+  const restoredNotice = admin.tables.notifications.find(
+    (n) => n.recipient_id === "usr_h9_1" && n.kind === "vendor_subscription_renewed",
+  );
+  assert.ok(restoredNotice);
+  assert.equal(
+    restoredNotice.body,
+    "Your subscription has been successfully renewed. Your eligible shop visibility and subscription benefits have been restored. Thank you for continuing your journey with Sheplates.",
+  );
+
+  // 7) Administratively suspended vendor MUST NOT be reopened after renewal payment!
+  const suspPrice = calculateSubscriptionPrice({ planCode: "thrive", billingCycle: "monthly", gstRatePercent: 18 });
+  admin.tables.vendor_subscription_payments.push({
+    id: "pmt_h9_susp",
+    vendor_id: "ven_h9_admin_susp",
+    user_id: "usr_h9_2",
+    plan_code: "thrive",
+    previous_plan_code: "thrive",
+    billing_cycle: "monthly",
+    change_type: "renewal",
+    razorpay_order_id: "order_h9_susp",
+    payment_link_id: "plink_h9_susp",
+    amount_paise: suspPrice.totalPayablePaise,
+    base_amount_inr: suspPrice.baseAmountInr,
+    gst_percent: suspPrice.gstRatePercent,
+    gst_amount_inr: suspPrice.gstAmountInr,
+    total_amount_inr: suspPrice.totalPayableInr,
+    status: "pending",
+  });
+  await confirmVendorSubscriptionPayment(admin, {
+    paymentLinkId: "plink_h9_susp",
+    razorpayOrderId: "order_h9_susp",
+    razorpayPaymentId: "pay_h9_susp",
+    amountPaise: suspPrice.totalPayablePaise,
+    currency: "INR",
+    expectedUserId: "usr_h9_2",
+  });
+  assert.equal(admin.tables.vendors[1].operational_status, "inactive");
+  assert.equal(admin.tables.vendors[1].marketplace_visible, false);
+
+  // 8) Verify H9 SQL migration, UI labels, and Admin/Operations dashboard filters
+  const h9Sql = fs.readFileSync(path.join(ROOT, "supabase/migrations/20261223000300_vendor_subscription_lifecycle_h9.sql"), "utf8");
+  for (const needle of ["subscription_lifecycle", "grace_period_end", "subscription_hidden_at", "vendor_subscription_lifecycle_logs", "uq_vendor_sub_reminder_cycle_interval"]) {
+    assert.ok(h9Sql.includes(needle), `Expected H9 SQL identifier: ${needle}`);
+  }
+  const v3Src = fs.readFileSync(path.join(ROOT, "components/sheplates-v3.tsx"), "utf8");
+  for (const label of [
+    "Subscription in Grace Period",
+    "Grace Period End Date",
+    "Remaining Grace Period",
+    "Your subscription has expired, and your shop is temporarily unavailable to customers. Kindly renew your subscription to restore your shop visibility.",
+    "Shop Visibility:",
+    "Last Reminder Sent:",
+    "Grace Period End Date:",
+    "Remaining Days:",
+    "Active Subscriptions",
+    "Expiring Subscriptions",
+    "Expired Subscriptions",
+  ]) {
+    assert.ok(v3Src.includes(label), `Expected H9 UI text: ${label}`);
+  }
 });
