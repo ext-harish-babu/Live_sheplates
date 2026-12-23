@@ -21,7 +21,7 @@ import {
   WalletCards, X, MapPinned, TicketCheck, ShoppingCart, Building2, ImageUp,
   FileSpreadsheet, Download, CreditCard, UserCog, CheckCircle2, Lightbulb, Eye, EyeOff, Copy,
   ChevronDown, Filter, Megaphone, Star, Flame, CircleUserRound, Pencil, Trash2, FileUp, Volume2, Clock3, HelpCircle,
-  Heart, MessagesSquare, ThumbsUp, ThumbsDown, SlidersHorizontal, Zap, Timer, Clapperboard, ReceiptText, Compass, PhoneCall, FileText, ExternalLink, Crown, MessageCircle, KeyRound, QrCode, Coins,
+  Heart, MessagesSquare, ThumbsUp, ThumbsDown, SlidersHorizontal, Zap, Timer, Clapperboard, ReceiptText, Compass, PhoneCall, FileText, ExternalLink, Crown, MessageCircle, KeyRound, QrCode, Coins, UserRound, ChevronRight,
 } from "lucide-react";
 import { downloadWorkbook } from "@/lib/excel-export";
 import { accessOf, canDownload as staffCanDownload, reportsFor, MODULE_OF_NAV, STAFF_TEAMS, STAFF_LEVELS, TEAM_LABEL, LEVEL_LABEL, type StaffAccess } from "@/lib/staff-access";
@@ -3861,9 +3861,19 @@ function Marketplace({
     return preferenceScore(b) - preferenceScore(a);
       });
   // One result per vendor who supplies what is in view, nearest and best-matching first.
+  const menuCells = state.weeklyMenus || [];
+  const homeChefTags = popularVendors.filter((v) => v.category === "Home food").map((v) => allVendorPlanTags(menuCells, v.id));
+  const availableHomeCuisine = [...new Set(homeChefTags.flatMap((tags) => tags.cuisineTags))];
+  const availableHomeHealth = [...new Set(homeChefTags.flatMap((tags) => tags.healthTags))];
+  const matchesHomeChefTags = (vendorId: string) => {
+    if (homeChefCuisine === "all" && homeChefHealth === "all") return true;
+    const tags = allVendorPlanTags(menuCells, vendorId);
+    return (homeChefCuisine === "all" || tags.cuisineTags.includes(homeChefCuisine)) && (homeChefHealth === "all" || tags.healthTags.includes(homeChefHealth));
+  };
+  const shownProducts = visible.filter((product) => matchesHomeChefTags(product.vendorId));
   const vendorResults: VendorResult[] = (() => {
     const byVendor = new Map<string, Product[]>();
-    for (const product of visible) byVendor.set(product.vendorId, [...(byVendor.get(product.vendorId) ?? []), product]);
+    for (const product of shownProducts) byVendor.set(product.vendorId, [...(byVendor.get(product.vendorId) ?? []), product]);
     const rows = [...byVendor.entries()].flatMap(([vendorId, products]) => {
       const vendor = state.vendors.find((item) => item.id === vendorId);
       if (!vendor) return [];
@@ -3912,6 +3922,7 @@ function Marketplace({
       description: product.description?.trim() || undefined,
       distance: distance != null ? `${distance.toFixed(1)} km` : undefined,
       vendorLine: vendor ? `${vendor.businessName} · ${product.baseUnit} · ${fulfilmentLabel}` : undefined,
+      unit: product.baseUnit,
       rating: rating ? { average: rating.average.toFixed(1), count: compactCount(rating.count) } : null,
       wishlisted: isWishlisted,
       onWish: () => setState((st) => ({ ...st, wishlist: isWishlisted ? st.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...st.wishlist] })),
@@ -3970,21 +3981,12 @@ function Marketplace({
       <div className="k-search-layout">
       <aside className={`k-filters sh${filtersOpen ? " open" : ""}`} aria-label="Filters"><div className="k-filters-head"><h2>Filters</h2><button type="button" className="k-filters-x" onClick={() => setFiltersOpen(false)} aria-label="Close filters"><X className="size-5" /></button></div>
       <div className="grid gap-3">
-        <FilterGroup title="Category">
-            <Select value={draftCategory} onValueChange={handleDraftCategoryChange}>
-              <SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="All">All categories</SelectItem>
-                {MARKET_GROUPS.map((group) => <SelectItem key={group.key} value={group.key}>{group.key}</SelectItem>)}
-                {draftCategory !== "All" && !MARKET_GROUPS.some((g) => g.key === draftCategory) && <SelectItem value={draftCategory}>{draftCategory}</SelectItem>}
-              </SelectContent>
-            </Select>
-          </FilterGroup>
           <FilterGroup title="Distance"><FilterChoices name="Distance" value={radiusKm} onChange={(km) => setRadiusKm(km)} options={[{ value: 0, label: "Any distance" }, ...[1, 2, 5, 10].map((km) => ({ value: km, label: `Within ${km} km` }))]} /></FilterGroup>
         <FilterGroup title="Delivery / Fulfilment"><div className="fg-list">
           <label className="fg-opt"><input type="checkbox" checked={wantDelivery} onChange={(e) => setWantDelivery(e.target.checked)} /><span>Home delivery</span></label>
           <label className="fg-opt"><input type="checkbox" checked={wantPickup} onChange={(e) => setWantPickup(e.target.checked)} /><span>Self pickup</span></label>
         </div></FilterGroup>
+          <FilterGroup title="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></FilterGroup>
         <FilterGroup title="Customer Review"><FilterChoices name="Customer review" value={minRating} onChange={(r) => setMinRating(r)} options={[{ value: 0, label: "Any rating" }, ...[3.5, 4, 4.5].map((stars) => ({ value: stars, label: <>{stars} <b className="fg-star">★</b> &amp; above</> }))]} /></FilterGroup>
         <FilterGroup title="Planning from">
             <input
@@ -4020,7 +4022,23 @@ max="150" step="1" value={draftMinProtein
 setDraftMinProtein(clampFilter(e.target.value, 150))}
 placeholder="Any grams (up to 150)" className={inputClass} /></FilterGroup>}
           {dietaryOptions.length > 0 && <FilterGroup title="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></FilterGroup>}
-          <FilterGroup title="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></FilterGroup>
+        <FilterGroup title="Category">
+            <Select value={draftCategory} onValueChange={handleDraftCategoryChange}>
+              <SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All categories</SelectItem>
+                {MARKET_GROUPS.map((group) => <SelectItem key={group.key} value={group.key}>{group.key}</SelectItem>)}
+                {draftCategory !== "All" && !MARKET_GROUPS.some((g) => g.key === draftCategory) && <SelectItem value={draftCategory}>{draftCategory}</SelectItem>}
+              </SelectContent>
+            </Select>
+          </FilterGroup>
+          {(availableHomeCuisine.length > 0 || availableHomeHealth.length > 0) && <FilterGroup title="Home chefs">
+            <div className="grid gap-2" data-testid="marketplace-homechef-tag-filters">
+              {availableHomeCuisine.length > 0 && <select aria-label="Filter Home Chefs by cuisine" value={homeChefCuisine} onChange={(e) => setHomeChefCuisine(e.target.value)} className="mk-select"><option value="all">All cuisines</option>{availableHomeCuisine.map((tag) => <option key={tag} value={tag}>{tag}</option>)}</select>}
+              {availableHomeHealth.length > 0 && <select aria-label="Filter Home Chefs by health tag" value={homeChefHealth} onChange={(e) => setHomeChefHealth(e.target.value)} className="mk-select"><option value="all">All health tags</option>{availableHomeHealth.map((tag) => <option key={tag} value={tag}>{tag}</option>)}</select>}
+              {(homeChefCuisine !== "all" || homeChefHealth !== "all") && <button type="button" onClick={() => { setHomeChefCuisine("all"); setHomeChefHealth("all"); }} className="mk-reset">Reset</button>}
+            </div>
+          </FilterGroup>}
         <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-black text-stone-500">Quick:</span>
             {quickBudgetOptions.map((budget) => {
@@ -4058,63 +4076,14 @@ placeholder="Any grams (up to 150)" className={inputClass} /></FilterGroup>}
       </div>
       </div>
       </aside>
-    <div className="k-results"><div className="mk-head"><div><h1 className="mk-title">{query ? `Result for ${query}` : "Browse the marketplace"}</h1><p className="mk-count">{`${visible.length + kitchenHits.length + dropHits.length} result${visible.length + kitchenHits.length + dropHits.length === 1 ? "" : "s"} (${visible.length} product${visible.length === 1 ? "" : "s"}${searchWords ? `, ${kitchenHits.length} kitchen${kitchenHits.length === 1 ? "" : "s"}, ${dropHits.length} Food Drop${dropHits.length === 1 ? "" : "s"}` : ""}) near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`}</p></div><div className="mk-head-act"><ResultsToggle mode={resultsMode} onChange={setResultsMode} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="mk-refresh"><RefreshCcw className={refreshing ? "animate-spin" : ""} />Refresh</Button></div></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
+    <div className="k-results"><div className="mk-head"><div><h1 className="mk-title">{query ? `Result for ${query}` : category !== "All" ? `Result for ${category}` : "Browse the marketplace"}</h1><p className="mk-count sr-only">{`${visible.length + kitchenHits.length + dropHits.length} result${visible.length + kitchenHits.length + dropHits.length === 1 ? "" : "s"} (${visible.length} product${visible.length === 1 ? "" : "s"}${searchWords ? `, ${kitchenHits.length} kitchen${kitchenHits.length === 1 ? "" : "s"}, ${dropHits.length} Food Drop${dropHits.length === 1 ? "" : "s"}` : ""}) near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`}</p></div><div className="mk-head-act"><ResultsToggle mode={resultsMode} onChange={setResultsMode} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="mk-refresh" title="Refresh"><RefreshCcw className={refreshing ? "animate-spin" : ""} /><span className="sr-only">Refresh</span></Button></div></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
       <div className="mk-taste">
 <TasteOnboardingBanner state={state} setState={setState} session={session} />
       </div>
-      {resultsMode === "vendors" && !searchWords && category === "All" && <div className="mk-homemeals">
-    {(() => {
-      const homeChefs = popularVendors.filter((v) => v.category === "Home food");
-      const allMenuCells = state.weeklyMenus || [];
-      const availableHomeCuisine = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).cuisineTags))];
-      const availableHomeHealth = [...new Set(homeChefs.flatMap((v) => allVendorPlanTags(allMenuCells, v.id).healthTags))];
-      const filteredHomeChefs = homeChefs.filter((v) => {
-        const vt = allVendorPlanTags(allMenuCells, v.id);
-        if (homeChefCuisine !== "all" && !vt.cuisineTags.includes(homeChefCuisine)) return false;
-        if (homeChefHealth !== "all" && !vt.healthTags.includes(homeChefHealth)) return false;
-        return true;
-      });
-      return (
-        <div className="space-y-2.5">
-          {(availableHomeCuisine.length > 0 || availableHomeHealth.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--s-faf6ec,#EAEAEA)] p-2.5" data-testid="marketplace-homechef-tag-filters">
-              <span className="text-xs font-black uppercase tracking-wider text-[var(--s-a33f27,#174C3C)] px-1">Filter Home Chefs</span>
-              {availableHomeCuisine.length > 0 && (
-                <select
-                  aria-label="Filter Home Chefs by cuisine"
-                  value={homeChefCuisine}
-                  onChange={(e) => setHomeChefCuisine(e.target.value)}
-                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[var(--s-1e1f1a,#202923)] outline-none focus:border-[var(--s-202923,#174C3C)]"
-                >
-                  <option value="all">All cuisines</option>
-                  {availableHomeCuisine.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-                </select>
-              )}
-              {availableHomeHealth.length > 0 && (
-                <select
-                  aria-label="Filter Home Chefs by health tag"
-                  value={homeChefHealth}
-                  onChange={(e) => setHomeChefHealth(e.target.value)}
-                  className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[var(--s-1e1f1a,#202923)] outline-none focus:border-[var(--s-202923,#174C3C)]"
-                >
-                  <option value="all">All health tags</option>
-                  {availableHomeHealth.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-                </select>
-              )}
-              {(homeChefCuisine !== "all" || homeChefHealth !== "all") && (
-                <button type="button" onClick={() => { setHomeChefCuisine("all"); setHomeChefHealth("all"); }} className="text-xs font-bold text-[var(--s-a33f27,#174C3C)] hover:underline px-2">Reset</button>
-              )}
-            </div>
-          )}
-          <VendorRow title="Home Meals" vendors={filteredHomeChefs} state={state} profile={profile} onOpen={openVendor} />
-        </div>
-      );
-    })()}
-      </div>}
       {searchWords && kitchenHits.length > 0 && <section aria-label="Kitchens matching your search" className="mt-4"><h2 className="mb-2 text-sm font-black uppercase tracking-wider text-stone-500">Kitchens</h2><div className="grid gap-2 sm:grid-cols-2">{kitchenHits.map((vendor) => { const km = distanceKm(profile.latitude, profile.longitude, vendor.latitude, vendor.longitude); return <button key={vendor.id} type="button" onClick={() => openVendor(vendor.id)} className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3 text-left hover:border-[var(--s-202923,#174C3C)]"><span className="min-w-0"><b className="block truncate">{vendor.businessName}</b><span className="block truncate text-xs text-stone-500">{vendor.category}{km !== null ? ` · ${km.toFixed(1)} km` : ""}</span></span><span className="shrink-0 text-xs font-black text-[var(--s-a33f27,#174C3C)]">View kitchen</span></button>; })}</div></section>}
       {searchWords && dropHits.length > 0 && <section aria-label="Food Drops matching your search" className="mt-4"><h2 className="mb-2 text-sm font-black uppercase tracking-wider text-stone-500">Food Drops</h2><div className="grid gap-2 sm:grid-cols-2">{dropHits.map((drop) => { const vendor = state.vendors.find((item) => item.id === drop.vendorId); const live = dropDisplayStatus(drop) === "live"; return <div key={drop.id} className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3"><span className="min-w-0"><b className="block truncate">{drop.title}</b><span className="block truncate text-xs text-stone-500">{vendor?.businessName} · {money(drop.dropPrice)} <s>{money(drop.originalPrice)}</s> · {drop.remainingQuantity} left</span></span><button type="button" disabled={!live || drop.remainingQuantity <= 0 || !onClaimDrop} onClick={() => void onClaimDrop?.(drop, 1)} className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-black text-white ${live ? "bg-[var(--s-cc3a1e,#174C3C)]" : "bg-[#E1AE9B]"}`}>{live ? "Claim now" : "Available at 12 PM"}</button></div>; })}</div></section>}
       {searchWords && visible.length > 0 && <h2 className="mb-2 mt-4 text-sm font-black uppercase tracking-wider text-stone-500">Products</h2>}
-      <div data-tour="products" className="mt-3">{resultsMode === "vendors" ? <VendorResultList state={state} results={vendorResults} onOpen={openVendor} renderRow={(r) => <div className="mk-vrow"><VendorMiniCard state={state} vendor={r.vendor} profile={profile} onOpen={openVendor} />{r.products.slice(0, 3).map((product) => <ProductTile key={product.id} tile={tileOf(product)} variant="row" />)}</div>} /> : <div className="mk-grid">{visible.map((product) => <ProductTile key={product.id} tile={tileOf(product)} variant="row" />)}</div>}</div>
+      <div data-tour="products" className="mt-3">{resultsMode === "vendors" ? <VendorResultList state={state} results={vendorResults} onOpen={openVendor} renderRow={(r) => <div className="mk-vrow"><VendorMiniCard state={state} vendor={r.vendor} profile={profile} onOpen={openVendor} />{r.products.slice(0, 3).map((product) => <ProductTile key={product.id} tile={tileOf(product)} variant="shop" />)}</div>} /> : <div className="mk-grid">{shownProducts.map((product) => <ProductTile key={product.id} tile={tileOf(product)} variant="shop" />)}</div>}</div>
       {!visible.length && !kitchenHits.length && !dropHits.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => 
 clearAllFilters(true)} 
 variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><LocateFixed />Detect my location</Button>} />)}
@@ -4134,7 +4103,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     </div>}
 
     <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} initialStartDate={deliveryDate} onCreated={() => navigate("Cart")} />
-    <Dialog open={locationOpen} onOpenChange={setLocationOpen}><DialogContent className="gd gd-loc max-h-[92vh] overflow-x-hidden overflow-y-auto rounded-[28px] sm:max-w-5xl *:min-w-0"><DialogHeader><DialogTitle className="flex items-center gap-3"><MapPin />Delivery Location</DialogTitle></DialogHeader><div className="gd-intro"><h2>Confirm your delivery location</h2><DialogDescription>Use fresh GPS for your actual position, or search a complete address. Products are matched using the saved coordinates—not the address text.</DialogDescription></div><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-3"><Field label="Full delivery address"><Textarea value={draftAddress} onChange={(event) => setDraftAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" /></Field><LocationSuggestions query={draftAddress} onSelect={(place) => { setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detectLocation} disabled={locating} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Getting fresh GPS…" : "Use my actual GPS location"}</Button><Button onClick={findTypedLocation} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Searching…" : "Find typed address"}</Button></div><Button onClick={saveLocation} className="h-12 w-full"><Check />Save this delivery pin</Button></div><div className="min-w-0"><MapPreview lat={draftCoords.lat} lng={draftCoords.lng} radius={2} label="Customer delivery pin" onPinChange={async (point) => { const next = { lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) }; setDraftCoords(next); try { const place = await findLocation(next); if (place?.address) setDraftAddress(place.address); } catch { setDraftAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`); } }} /></div></div></DialogContent></Dialog>  </div>;
+    <Dialog open={locationOpen} onOpenChange={setLocationOpen}><DialogContent className="gd gd-loc max-h-[92vh] overflow-x-hidden overflow-y-auto rounded-[28px] sm:max-w-5xl *:min-w-0"><DialogHeader><DialogTitle className="flex items-center gap-3"><MapPin />Delivery Location</DialogTitle></DialogHeader><div className="gd-intro"><h2>Confirm your delivery location</h2><DialogDescription>Use fresh GPS for your actual position, or search a complete address. Products are matched using the saved coordinates—not the address text.</DialogDescription></div><div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,360px)]"><div className="space-y-3 md:order-2"><Field label="Full delivery address"><Textarea value={draftAddress} onChange={(event) => setDraftAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" /></Field><LocationSuggestions query={draftAddress} onSelect={(place) => { setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detectLocation} disabled={locating} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Getting fresh GPS…" : "Use my actual GPS location"}</Button><Button onClick={findTypedLocation} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Searching…" : "Find typed address"}</Button></div><Button onClick={saveLocation} className="h-12 w-full"><Check />Save this delivery pin</Button></div><div className="min-w-0 md:order-1"><MapPreview lat={draftCoords.lat} lng={draftCoords.lng} radius={2} label="Customer delivery pin" onPinChange={async (point) => { const next = { lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) }; setDraftCoords(next); try { const place = await findLocation(next); if (place?.address) setDraftAddress(place.address); } catch { setDraftAddress(`Selected map location ${next.lat.toFixed(6)}, ${next.lng.toFixed(6)}`); } }} /></div></div></DialogContent></Dialog>  </div>;
 }
 
 function ScheduleDialog({ product, preset, foodDrop, close, session, state, setState, initialStartDate, onCreated }: { product: Product | null; preset?: PlanPreset; foodDrop?: FoodDrop | null; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialStartDate?: string; onCreated?: () => void }) {
@@ -4156,6 +4125,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const [scheduleAddressId, setScheduleAddressId] = useState(scheduleAddresses.find((a) => a.isDefault)?.id || scheduleAddresses[0]?.id || "");
   const [scheduleNewAddress, setScheduleNewAddress] = useState("");
   const [scheduleUseNew, setScheduleUseNew] = useState(false);
+  const [showAllDates, setShowAllDates] = useState(false);
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
   const supportsVendorDelivery = product ? state.vendors.find((item) => item.id === product.vendorId)?.delivery === true : false;
   const supportsPickup = product ? state.vendors.find((item) => item.id === product.vendorId)?.pickup === true : false;
@@ -4274,7 +4244,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[var(--s-fcf1c8,#EAEAEA)] p-6 text-[var(--s-1e1f1a,#202923)]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[var(--s-33362f,#202923)]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} /></Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || tomorrow()} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-202923,#174C3C)] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" onClick={() => setQuantity(quantity + 1)} className="size-11 rounded-xl">+</Button></div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[var(--s-fcf1c8,#EAEAEA)] p-6 text-[var(--s-1e1f1a,#202923)]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[var(--s-33362f,#202923)]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="sch-product"><div className="sch-product-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-10" />}</div><div className="min-w-0"><h3>{product.name}</h3><p>{vendor.businessName}</p><p>{product.baseUnit}</p><b>{money(finalPrice(product, state))}</b>{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}</div></div><div className="sch-section"><h3>Delivery schedule</h3><p>Set when and where you&apos;d like your order delivered.</p></div><div><div className="sch-label">Repeat</div><div className="sch-tabs">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" aria-pressed={recurrence === item} onClick={() => setRecurrence(item)}>{item}</button>)}</div></div><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "Starting delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} /></Field><Field label="End delivery date (optional)"><input type="date" {...pickDateOnly} min={startDate || tomorrow()} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div>{recurrence === "Custom" && <div><div className="sch-label">Delivery days</div><div className="sch-days">{weekdays.map((day) => <button type="button" key={day} aria-pressed={days.includes(day)} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])}>{day}</button>)}</div><p className="sch-hint">Your first delivery stays fixed. These days apply to repeat deliveries.</p></div>}<div className="sch-two"><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><div><div className="sch-label">Number of packs per delivery</div><div className="sch-packs"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="One pack fewer">−</button><span>{quantity} × {product.baseUnit}</span><button type="button" onClick={() => setQuantity(quantity + 1)} aria-label="One pack more">+</button></div></div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -4313,35 +4283,41 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     </Field>
         )}
       </div>
-  )}{mode !== "Self pickup" && <div className="grid gap-2" data-testid="schedule-address"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Deliver to</div>{scheduleAddresses.map((address) => (
+  )}{mode !== "Self pickup" && <div className="grid gap-2" data-testid="schedule-address"><div className="sch-to"><div className="sch-label">Deliver to</div><button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)}>Add New Address</button></div>{scheduleAddresses.map((address) => (
     <button type="button" key={address.id} aria-pressed={!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id} onClick={() => { setScheduleAddressId(address.id); setScheduleUseNew(false); }} className={`w-full rounded-2xl border p-3 text-left transition ${!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-f3ebda,#EAEAEA)]" : "border-stone-200 bg-white"}`}>
       <span className="flex items-center justify-between gap-3"><span className="font-black">{address.label}{address.isDefault ? " · Default" : ""}</span><MapPin className="size-4 shrink-0 text-[var(--s-a33f27,#174C3C)]" /></span>
       <span className="mt-1 block text-sm text-stone-600">{address.address}</span>
     </button>))}
-    <button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)} className={`w-full rounded-2xl border p-3 text-left font-black ${scheduleUseNew ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-f3ebda,#EAEAEA)]" : "border-stone-200 bg-white"}`}><span className="flex items-center gap-2"><Plus className="size-4" /> Use a new address</span></button>
-    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[var(--s-f3ebda,#EAEAEA)] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p>{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}<div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
+    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div><div className="sch-confirm-head"><div className="sch-label">Confirmed delivery</div><span>{deliveryDates.length} Confirmed</span></div><div className="sch-dates">{(showAllDates ? deliveryDates.slice(0, 120) : deliveryDates.slice(0, 8)).map((date) => <span key={date}>{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>)}{deliveryDates.length > 8 && <button type="button" onClick={() => setShowAllDates(!showAllDates)}>{showAllDates ? "Show Fewer Dates" : "Show All Dates"}</button>}</div></div></div><div className="sch-side p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><h3 className="sch-summary">Order Summary</h3><div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><div className="sch-total"><Review label="Total to activate schedule" value={money(price)} /></div></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [selected, setSelected] = useState<Product | null>(null);
   const items = state.wishlist.filter((w) => w.customerEmail === session.email);
   function remove(productId: string) {
     setState((s) => ({ ...s, wishlist: s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === productId)) }));
-}
-  return <div className="space-y-6"><Heading eyebrow="SAVED FOR LATER" title="Your wishlist" body="Products you've liked while browsing the marketplace, all in one place." />
-    {items.length ? <div className="k-plist">{items.map((item) => {
-      const product = state.products.find((x) => x.id === item.productId);
-      if (!product) return null;
+  }
+  const tiles: TileData[] = items.flatMap((item) => {
+    const product = state.products.find((x) => x.id === item.productId);
+    if (!product) return [];
     const vendor = state.vendors.find((v) => v.id === product.vendorId);
     const rating = productRating(product.id, state.reviews);
-      return <article key={item.productId} className="sh k-pr">
-        <div className="k-pr-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-9" />}</div>
-        <div className="k-pr-body"><h3 className="break-words [overflow-wrap:anywhere]"><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</h3><p className="s m">{vendor?.businessName || "Vendor"} · {product.baseUnit}</p>
-          {rating && <div className="k-pr-tags"><span className="rate"><Star className="size-4" />{rating.average.toFixed(1)} ({rating.count})</span></div>}</div>
-        <div className="k-pr-act"><div className="k-pr-price"><b>{money(finalPrice(product, state))}</b><span>per pack</span></div>
-          <div className="k-pr-btns"><button type="button" className="btn xs" onClick={() => setSelected(product)}>Schedule</button><button type="button" onClick={() => remove(product.id)} aria-label="Remove from wishlist" className="ibtn sm round o"><Heart className="size-5" /></button></div></div>
-    </article>;
-    })}</div> : <Empty icon={Heart} title="Your wishlist is empty" body="Tap the heart on any product in Marketplace to save it here for later." />}
-  <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} />
+    return [{
+      id: product.id,
+      name: product.name,
+      media: product.imageUrl ? <img src={product.imageUrl} alt={product.name} loading="lazy" /> : <div className="hm-pt-glyph" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-9" /></div>,
+      mark: <FoodTypeMark type={product.foodType} hideLabel />,
+      price: `₹ ${finalPrice(product, state).toFixed(2)}`,
+      nutrition: "",
+      unit: vendor ? `${product.baseUnit} · ${vendor.businessName}` : product.baseUnit,
+      rating: rating ? { average: rating.average.toFixed(1), count: String(rating.count) } : null,
+      wishlisted: true,
+      onWish: () => remove(product.id),
+      onSchedule: () => setSelected(product),
+    }];
+  });
+  return <div className="wl-page"><header className="wl-head"><h1>Your wishlist</h1><p>Products you&apos;ve liked while browsing the marketplace, all in one place.</p></header>
+    {tiles.length ? <div className="wl-grid">{tiles.map((tile) => <ProductTile key={tile.id} tile={tile} variant="wish" />)}</div> : <Empty icon={Heart} title="Your wishlist is empty" body="Tap the heart on any product in Marketplace to save it here for later." />}
+    <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} />
   </div>;
 }
 function Schedules({ session, state }: { session: DemoSession; state: V3State }) { const items = state.schedules.filter((x) => x.customerEmail === session.email); return <div className="space-y-6"><Heading eyebrow="RECURRING PLAN" title="My product schedules" body="Each product keeps its own quantity unit, recurrence, dates and time window." />{items.length ? <div className="grid gap-4 lg:grid-cols-2">{items.map((schedule) => { const product = state.products.find((x) => x.id === schedule.productId); return <div key={schedule.id} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-3"><div className="grid size-12 place-items-center rounded-2xl" style={{ background: product ? categoryVisual(product.category).bg : "var(--s-f5ede0,#EAEAEA)" }}>{product ? <ProductGlyph category={product.category} /> : <Package className="size-6 text-stone-400" />}</div><div className="flex-1"><div className="font-black">{product?.name || "Product"}</div><div className="text-xs text-stone-500">{schedule.id}</div></div><Status>{schedule.recurrence}</Status></div><div className="mt-5 grid grid-cols-2 gap-3 text-sm"><Review label="Starts" value={schedule.startDate} /><Review label="Quantity" value={`${schedule.quantity} ${schedule.unit}`} /><Review label="Time" value={schedule.timeSlot} /><Review label="Mode" value={schedule.mode} /></div></div>; })}</div> : <Empty icon={CalendarDays} title="No schedules yet" body="Open Marketplace and schedule a product from a verified vendor." />}</div>; }
@@ -4663,7 +4639,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     {items.length ? <div className="ct-grid grid gap-5 lg:grid-cols-[1fr_340px]">
       <div className="space-y-4">
         <section className="surface-card ct-kitchen rounded-3xl p-5">
-          {(() => { const first = state.products.find((x) => x.id === items[0]?.productId); const kitchen = state.vendors.find((v) => v.id === first?.vendorId); return <div className="ct-khead"><span className="ct-kav">{(kitchen?.businessName || "K").slice(0, 2)}</span><div><h3>{kitchen?.businessName || "Your basket"}</h3><p>{items.length} item{items.length === 1 ? "" : "s"} from this store</p></div><span className="ct-kone">One kitchen per order</span></div>; })()}
+          {(() => { const first = state.products.find((x) => x.id === items[0]?.productId); const kitchen = state.vendors.find((v) => v.id === first?.vendorId); return <div className="ct-khead"><span className="ct-kav">{(kitchen?.businessName || "K").slice(0, 2)}</span><div><h3>{kitchen?.businessName || "Your basket"}</h3><p>{items.length} item{items.length === 1 ? "" : "s"} from this store</p></div><span className="ct-kone" title="One kitchen per order">{kitchen?.verification === "Verified" ? <><Check className="size-3.5" />Verified vendor</> : "One kitchen per order"}</span></div>; })()}
           <div className="mt-3 divide-y divide-[var(--s-e4dac6,#E8EDE8)]">{items.map((item) => {
       const product = state.products.find((x) => x.id === item.productId);
         const drop = item.foodDropId ? state.foodDrops.find((x) => x.id === item.foodDropId) : undefined;
@@ -4672,26 +4648,22 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
             const displayName = drop?.title || product?.name || "Flash Drop item";
             const displayUnit = drop ? (product ? `${product.baseUnit} · Food Drop` : "Food Drop") : (product?.baseUnit || "pack");
             const category = product?.category || "Pantry";
-            return <div key={item.id} className="ct-item relative flex flex-wrap items-center gap-3 sm:flex-nowrap sm:gap-4">
-        <button
-          type="button"
-                disabled={savingCart}
-                onClick={() => void removeItem(item)}
-                aria-label={`Remove ${displayName} from cart`}
-                title={`Remove ${displayName}`}
-          className="absolute right-3 top-3 grid size-7 place-items-center rounded-full text-stone-400 transition hover:bg-red-50 hover:text-red-600 focus:outline-hidden"
-        >
-          <X className="size-4" />
-            </button>
-              <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-2xl" style={{ background: product?.imageUrl ? undefined : categoryVisual(category).bg }}>{product?.imageUrl ? <img src={product.imageUrl} alt={displayName} className="h-full w-full object-cover" /> : <ProductGlyph category={category} />}</div>
-              <div className="min-w-35 flex-1 pr-2">
-                <b className="text-[15px]">{product ? <FoodTypeMark type={product.foodType} className="mr-1.5" /> : null}{displayName}</b>
-                {product?.description?.trim() ? <div className="text-xs text-stone-600 my-0.5 line-clamp-2">{product.description.trim()}</div> : null}
-                <div className="text-xs text-[var(--s-565b50,#69756E)]">{displayUnit} · {money(price)} each</div>
-      </div>
-              <div className="flex items-center gap-1 rounded-full bg-white p-1"><button type="button" aria-label={`Decrease ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, -1)} className="grid size-9 place-items-center rounded-full bg-[var(--s-f3ebda,#EAEAEA)] text-lg font-semibold disabled:opacity-50">−</button><b className="min-w-8 text-center tabular-nums">{item.quantity}</b><button type="button" aria-label={`Increase ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, 1)} className="grid size-9 place-items-center rounded-full bg-[var(--s-f3ebda,#EAEAEA)] text-lg font-semibold disabled:opacity-50">+</button></div>
-              <b className="w-20 text-right tabular-nums">{money(price * item.quantity)}</b>
-  </div>;
+            const inStock = drop ? drop.remainingQuantity > 0 : (product?.stock ?? 0) > 0;
+            return <div key={item.id} className="ct-item">
+              <div className="ct-img" style={{ background: product?.imageUrl ? undefined : categoryVisual(category).bg }}>{product?.imageUrl ? <img src={product.imageUrl} alt={displayName} className="h-full w-full object-cover" /> : <ProductGlyph category={category} iconClassName="size-9" />}</div>
+              <div className="ct-info">
+                <b className="ct-name">{displayName}</b>
+                <b className="text-[15px]">{product ? <FoodTypeMark type={product.foodType} hideLabel /> : null}</b>
+                {product?.description?.trim() ? <div className="ct-desc">{product.description.trim()}</div> : null}
+                <div className="ct-unit">{displayUnit} · {money(price)} each</div>
+                <div className={inStock ? "ct-stock" : "ct-stock out"}>{inStock ? "In Stock" : "Out of stock"}</div>
+                <div className="ct-buy">
+                  <div className="ct-qty"><button type="button" aria-label={`Decrease ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, -1)}>−</button><b>{item.quantity}</b><button type="button" aria-label={`Increase ${displayName}`} disabled={savingCart} onClick={() => void changeQuantity(item, 1)}>+</button></div>
+                  <button type="button" disabled={savingCart} onClick={() => void removeItem(item)} aria-label={`Remove ${displayName} from cart`} title={`Remove ${displayName}`} className="ct-trash"><Trash2 className="size-5" /></button>
+                  <b className="ct-price">{money(price * item.quantity)}</b>
+                </div>
+              </div>
+            </div>;
           })}</div>
         </section>
         <section className="surface-card ct-how rounded-3xl p-5"><h3>How would you like your order?</h3><p>Choose delivery or collect it from the kitchen.</p><div className="ct-modes" role="group" aria-label="Order method">{(["Vendor delivery", "Self pickup"] as const).map((mode) => <button key={mode} type="button" aria-pressed={checkoutMode === mode} onClick={() => setCheckoutMode(mode)} className="ct-mode"><DesignIcon name={mode === "Self pickup" ? "selfpickup" : "delivery"} className="ct-mode-ico" /><span><b>{mode === "Self pickup" ? "Store Pickup" : "Home delivery"}</b><i>{mode === "Self pickup" ? "Collect from the kitchen" : "Delivered to your saved address"}</i></span><em>{mode === "Self pickup" ? "Free" : (billingSummary.isPickup ? "" : money(billingSummary.deliveryFee))}</em></button>)}</div></section>
@@ -4700,8 +4672,6 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       </div>
       <aside className="surface-card ct-sum h-fit rounded-3xl p-5 lg:sticky lg:top-40"><h3 className="text-lg font-semibold">Order summary</h3>
         <div className="mt-3 space-y-2 text-sm">
-          <div className="flex justify-between"><span className="text-[var(--s-33362f,#202923)]">Products</span><b>{items.length}</b></div>
-          <div className="flex justify-between"><span className="text-[var(--s-33362f,#202923)]">Items</span><b>{items.reduce((sum, item) => sum + item.quantity, 0)}</b></div>
           <div className="flex justify-between"><span className="text-[var(--s-33362f,#202923)]">Item subtotal</span><b className="tabular-nums">{money(billingSummary.subtotal)}</b></div>
           <div className="flex justify-between">
             <span className="text-[var(--s-33362f,#202923)]">
@@ -4740,7 +4710,7 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         >
           <CreditCard />{savingCart ? "Saving…" : "Continue to payment"}
             </Button>
-        <p className="ct-secure"><DesignIcon name="tick-secure-checkout" className="ct-secure-ico" />Secure checkout · Tax invoice included</p>
+        <p className="ct-secure"><img src="/design/icons/tick-secure-checkout.svg" alt="" className="ct-secure-ico" />Secure checkout · Tax invoice included</p>
       </aside>
     </div> : pendingOrders.length === 0 ? <Empty icon={ShoppingCart} title="Your cart is empty" body="Ask She Agent to add products or add them from the marketplace. The same saved basket appears everywhere." /> : null}
     <Dialog open={addressDialogOpen} onOpenChange={setAddressDialogOpen}>
@@ -5743,7 +5713,7 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
         title="Addresses, food preferences & She Agent memory"
         body="Your explicit profile settings and She Agent's learned preferences stay separate, private and always within your control."
         action={
-          <Button variant="outline" onClick={addAddress}>
+          <Button variant="outline" className="pfood-add" onClick={addAddress}>
             <Plus />Add address
             </Button>
 }
@@ -7599,12 +7569,12 @@ function OrderDetailsDialog({
       </div>
 
         <div className="space-y-6 p-6">
-          {order.payment === "Paid" && order.status !== "Cancelled" && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-sm"><span className="font-semibold text-[var(--s-33362f,#202923)]">Your invoice for this order</span><DownloadInvoiceButton orderId={order.id} orderNumber={order.orderNumber} className="rounded-xl bg-white" /></div>}
+          {order.payment === "Paid" && order.status !== "Cancelled" && <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-sm"><span className="od-inv font-semibold text-[var(--s-33362f,#202923)]"><i><ReceiptText className="size-4" aria-hidden="true" /></i>Your invoice for this order</span><DownloadInvoiceButton orderId={order.id} orderNumber={order.orderNumber} className="rounded-xl bg-white" /></div>}
           {/* Vendor Details */}
           <div className="rounded-2xl border border-stone-200/80 bg-stone-50/60 p-4">
       <div className="flex items-start justify-between gap-3">
           <div>
-                <div className="text-[11px] font-black uppercase tracking-wider text-stone-400">Store & Kitchen</div>
+                <div className="od-h"><Store className="size-4" aria-hidden="true" />Store & Kitchen</div>
                 <h4 className="mt-1 font-black text-stone-900 text-base">{vendor?.businessName || "Sheplates Kitchen Partner"}</h4>
                 {vendor?.address && (
                   <p className="mt-1 text-xs text-stone-600 flex items-center gap-1.5">
@@ -7626,7 +7596,7 @@ function OrderDetailsDialog({
           {/* Delivery & Schedule Information */}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-2xl border border-stone-200/80 bg-white p-4">
-              <div className="text-[11px] font-black uppercase tracking-wider text-stone-400">Scheduled Fulfilment</div>
+              <div className="od-h"><CalendarDays className="size-4" aria-hidden="true" />Scheduled Fulfilment</div>
               <div className="mt-2 space-y-1 text-sm">
                 <div className="flex items-center gap-2 font-bold text-stone-900">
                   <CalendarDays className="size-4 text-stone-500" />
@@ -7643,7 +7613,7 @@ function OrderDetailsDialog({
       </div>
 
             <div className="rounded-2xl border border-stone-200/80 bg-white p-4">
-              <div className="text-[11px] font-black uppercase tracking-wider text-stone-400">Delivery Address</div>
+              <div className="od-h"><MapPin className="size-4" aria-hidden="true" />Delivery Address</div>
               <div className="mt-2 text-xs leading-5 text-stone-700 flex items-start gap-1.5">
                 <MapPin className="size-4 shrink-0 text-stone-400 mt-0.5" />
                 <span>{deliveryAddress}</span>
@@ -7653,7 +7623,7 @@ function OrderDetailsDialog({
 
           {/* Delivery Partner */}
           <div className="rounded-2xl border border-stone-200/80 bg-stone-50/60 p-4">
-            <div className="text-[11px] font-black uppercase tracking-wider text-stone-400">Delivery Partner</div>
+            <div className="od-h"><Truck className="size-4" aria-hidden="true" />Delivery Partner</div>
             {person ? (
               <div className="mt-2 flex items-center justify-between gap-3">
           <div>
@@ -7679,7 +7649,7 @@ function OrderDetailsDialog({
 
           {/* Items breakdown */}
             <div className="rounded-2xl border border-stone-200/80 bg-white p-4">
-            <div className="text-[11px] font-black uppercase tracking-wider text-stone-400">Ordered Items</div>
+            <div className="od-h"><ShoppingBag className="size-4" aria-hidden="true" />Ordered Items</div>
             <div className="mt-3 divide-y divide-stone-100">
               {order.items && order.items.length > 0 ? (
                 order.items.map((it, idx) => {
@@ -7824,6 +7794,28 @@ function OrderDetailsDialog({
           );
 }
 
+const TRACKING_STEPS: Record<string, { icon: string; text: string }> = {
+  scheduled: { icon: "scheduled", text: "Your order is recorded." },
+  confirmed: { icon: "confirmed", text: "The vendor accepts your order and slot." },
+  preparing: { icon: "preparing", text: "The kitchen prepares your order." },
+  ready: { icon: "readyfor-pickup", text: "Your order is packed and ready." },
+  ready_for_pickup: { icon: "readyfor-pickup", text: "Your order will be ready for collection." },
+  out_for_delivery: { icon: "delivery", text: "Your order is on the way to you." },
+  delivered: { icon: "pickedup", text: "Order completed." },
+};
+
+function VerticalDeliveryTimeline({ timeline }: { timeline: TimelineStep[] }) {
+  const chip = { completed: "Completed", current: "Current", upcoming: "Pending", cancelled: "Cancelled" } as const;
+  return <ol className="tl-list">{timeline.map((step) => {
+    const info = TRACKING_STEPS[step.key] ?? { icon: "clock", text: "" };
+    return <li key={step.key} className={`tl-step ${step.state}`} aria-current={step.state === "current" ? "step" : undefined}>
+      <span className="tl-dot">{step.state === "completed" ? <Check className="tl-ico" /> : <DesignIcon name={info.icon} className="tl-ico" />}</span>
+      <span className="tl-text"><b>{step.label}</b><i>{step.caption || info.text}</i></span>
+      <em>{chip[step.state]}</em>
+    </li>;
+  })}</ol>;
+}
+
 function OrderTrackingDialog({
   order,
   close,
@@ -7839,6 +7831,7 @@ function OrderTrackingDialog({
   const assignment = state.assignments.find((item) => item.orderId === order.id);
   const person = state.staff.find((item) => item.id === assignment?.staffId);
   const timeline = getOrderTimeline(order);
+  const currentStep = timeline.find((step) => step.state === "current") ?? [...timeline].reverse().find((step) => step.state === "completed");
   const displayOrderNo = order.orderNumber ? `#${order.orderNumber}` : `#${order.id.slice(0, 8)}`;
 
   // Hero status message
@@ -7875,7 +7868,7 @@ function OrderTrackingDialog({
         <DialogHeader>
             <div className="flex flex-wrap items-center justify-between gap-3 pr-10">
               <DialogTitle className="flex items-center gap-2 text-lg font-black">
-                <Compass className="size-5 text-emerald-400" />
+                <Send className="size-5" />
                 Live Order Tracking
           </DialogTitle>
             <div className="flex items-center gap-2">
@@ -7893,7 +7886,7 @@ function OrderTrackingDialog({
 
         <div className="space-y-6 p-6">
           {/* Hero status box */}
-          <div className="rounded-2xl bg-gradient-to-br from-emerald-50 via-emerald-100/40 to-white p-5 border border-emerald-200/80">
+          <div className="tl-hero">
         <div className="flex items-start gap-3">
               <div className="grid size-10 place-items-center rounded-xl bg-emerald-600 text-white shrink-0">
                 {order.status === "Delivered" || order.status === "Completed" ? (
@@ -7905,17 +7898,15 @@ function OrderTrackingDialog({
           <div>
                 <h3 className="font-black text-emerald-950 text-base">{heroTitle}</h3>
                 <p className="mt-0.5 text-xs text-emerald-800 leading-relaxed font-medium">{heroSubtitle}</p>
-                <div className="mt-2 text-xs font-bold text-emerald-900">
-                  {order.quantity} × {orderItemLabel(product?.name, order.description)}
       </div>
-      </div>
+      <span className="tl-qty">{order.quantity} × {orderItemLabel(product?.name, order.description)}</span>
       </div>
       </div>
 
           {/* Progress Timeline */}
-          <div className="rounded-2xl border border-stone-200/80 bg-stone-50/60 p-5">
-            <div className="text-xs font-black uppercase tracking-wider text-stone-400 mb-4">Delivery Progress</div>
-            <CompactDeliveryTimeline timeline={timeline} />
+          <div className="tl-card">
+            <div className="tl-head"><h3>Delivery Progress</h3>{currentStep && <span>Step {timeline.indexOf(currentStep) + 1} of {timeline.length}</span>}</div>
+            <VerticalDeliveryTimeline timeline={timeline} />
       </div>
 
           {/* Delivery Partner Details (if assigned) */}
@@ -7958,7 +7949,7 @@ function OrderTrackingDialog({
       </p>
       </div>
 
-          <Button onClick={close} className="w-full h-11 rounded-xl bg-stone-900 font-bold text-white hover:bg-stone-800">
+          <Button onClick={close} className="tl-back w-full h-11 rounded-full bg-[var(--s-cc3a1e,#174C3C)] font-bold text-white">
             Back to Orders
             </Button>
       </div>
@@ -8788,7 +8779,7 @@ function OrderRescheduleDialog({ order, close, state, setState }: { order: Order
       toast.error(errorMessage(error, "Order could not be rescheduled"));
 }
 }
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="gd rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Reschedule order</DialogTitle><DialogDescription>Choose a new delivery date within the next 15 days and a time window for {order.id}.</DialogDescription></DialogHeader><div className="space-y-4"><Field label="New delivery date"><input type="date" {...pickDateOnly} min={tomorrow()} max={maxDate} value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} /></Field><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{rescheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><Button onClick={save} className="h-11 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black"><Check />Save new date</Button></div></DialogContent></Dialog>;
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="gd gd-resched rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle className="flex items-center gap-3 text-xl font-black"><CalendarDays />Reschedule order</DialogTitle><DialogDescription>Choose a new delivery date within the next 15 days and a time window for {order.id}.</DialogDescription></DialogHeader><div className="space-y-4"><Field label="New delivery date"><input type="date" {...pickDateOnly} min={tomorrow()} max={maxDate} value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} /></Field><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{rescheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><Button onClick={save} className="h-11 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black">Save New Date</Button></div></DialogContent></Dialog>;
 }
 
 function loadRazorpayScript(): Promise<boolean> {
@@ -9657,7 +9648,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
           ) : (
             <Empty
               icon={TicketCheck}
-              title={ticketFilter === "all" ? "No tickets in your scope" : "No tickets match this filter"}
+              title={ticketFilter === "all" ? (isCustomerView ? "No tickets yet" : "No tickets in your scope") : "No tickets match this filter"}
               body={ticketFilter === "awaiting-approval"
                 ? "Tickets in this workflow state will appear here."
                 : ticketFilter === "all" ? "New support requests will appear here." : "Choose another dashboard card or view all tickets."}
@@ -14954,31 +14945,25 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void handleNotificationClick(item); } }}
       className={`np-card group relative rounded-2xl border p-4 cursor-pointer transition-all duration-150 hover:border-[var(--s-202923,#174C3C)] hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/40 active:scale-[0.99] ${item.read ? "bg-white" : "border-[var(--s-202923,#174C3C)]/30 bg-[var(--s-fcf1c8,#EAEAEA)]"}`}
         >
-      <div className="flex items-start justify-between gap-2">
-        <b className="text-sm text-[var(--s-1e1f1a,#202923)] group-hover:text-[var(--s-a33f27,#174C3C)] transition-colors">{item.title}</b>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!item.read && <span className="size-2 rounded-full bg-[#b42332]" />}
-          <button
-            type="button"
-            aria-label={`Remove notification ${item.title}`}
-            title="Remove notification"
-            onClick={(e) => {
-              e.stopPropagation();
-              void removeOne(item.id);
-            }}
-            className="grid size-6 place-items-center rounded-full text-stone-400 transition hover:bg-rose-50 hover:text-rose-600"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      </div>
-              <p className="mt-1 text-sm leading-6 text-stone-600">{item.body}</p>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-stone-400">
-                <span>{item.at}</span>
-                <span className="text-[10px] font-bold text-[var(--s-a33f27,#174C3C)] opacity-0 group-hover:opacity-100 transition-opacity">Open update →</span>
+      {(() => {
+        const [kind, Icon] = notificationKind(item);
+        return <>
+          <Icon className="np-ico" aria-hidden="true" />
+          <div className="np-text">
+            <span className="np-kind">{kind}</span>
+            <b>{item.title}</b>
+            <p>{item.body}</p>
+            <time>{/^\d{4}-\d\d-\d\dT/.test(item.at) ? new Date(item.at).toLocaleString("en-IN") : item.at}</time>
+          </div>
+        </>;
+      })()}
+      <div className="np-side">
+        {!item.read && <span className="np-dot" />}
+        <button type="button" aria-label={`Remove notification ${item.title}`} title="Remove notification" onClick={(e) => { e.stopPropagation(); void removeOne(item.id); }} className="np-remove"><X className="size-3.5" /></button>
+        <ArrowRight className="np-go" aria-hidden="true" />
       </div>
       {session.role === "customer" && item.entityType === "customer_follow_request" && item.entityId && people?.requests?.some?.((request) => request.id === item.entityId) && (
-        <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
+        <div className="np-reply flex gap-2" onClick={(e) => e.stopPropagation()}>
           <Button type="button" size="sm" disabled={busyRequest === item.id} onClick={(e) => { e.stopPropagation(); void respondToFollowRequest(item, true); }} className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] font-black text-white">Accept</Button>
           <Button type="button" size="sm" variant="outline" disabled={busyRequest === item.id} onClick={(e) => { e.stopPropagation(); void respondToFollowRequest(item, false); }} className="rounded-full font-black">Decline</Button>
       </div>
@@ -14995,7 +14980,7 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
       className={`mb-5 w-full rounded-xl transition ${deviceStatus === "granted" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : deviceStatus === "denied" ? "border-rose-200 bg-rose-50 text-rose-800" : ""}`}
         >
       {deviceStatus === "granted" ? (
-        <><Check className="size-4 text-emerald-600" /><span>Device notifications active</span></>
+        <><Check className="size-4 text-emerald-600" /><span className="np-on"><b>Device notifications active</b><small>You&apos;ll receive important order and quotation updates on this device.</small></span></>
       ) : deviceStatus === "denied" ? (
         <><Bell className="size-4 text-rose-600" /><span>Notifications blocked in settings</span></>
       ) : deviceStatus === "ios_pwa_required" ? (
@@ -15058,6 +15043,14 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
           );
 }
 
+function notificationKind(item: Notification): [string, typeof Bell] {
+  const text = `${item.entityType || ""} ${item.type || ""} ${item.title}`;
+  if (/quot|rfq|rfp|requirement/i.test(text)) return ["Vendor quotation", FileText];
+  if (/payment confirmed|order|deliver|pick|accept|schedule/i.test(text) && !/complete payment|payment reminder/i.test(item.title)) return ["Order update", CheckCircle2];
+  if (/pay|refund|invoice|subscription/i.test(text)) return ["Payment", WalletCards];
+  if (/follow/i.test(text)) return ["People", UserRound];
+  return ["Update", Bell];
+}
 function notice(recipient: string, recipientRole: Role, title: string, body: string, extra?: { entityType?: string; entityId?: string; href?: string; type?: string }): Notification {
   return { id: id("NOT"), recipient, recipientRole, title, body, at: now(), read: false, ...extra };
 }
@@ -15460,10 +15453,10 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
   if (!open) return null;
   const scopeCopy = session.role === "customer" ? "Uses only your profile, nearby catalogue, basket, schedules and orders." : session.role === "vendor" ? "Uses only your vendor catalogue, staff and orders." : "Uses authorised platform operational data.";
   return <div className={page ? "k-agent-page" : "fixed inset-0 z-70 sm:pointer-events-none"}>{!page && <button onClick={() => setOpen(false)} className="absolute inset-0 bg-[var(--s-1e1f1a,#202923)]/35 backdrop-blur-[2px] sm:hidden" aria-label="Close She Agent" />}<section className="sp-agent-panel pointer-events-auto absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col overflow-hidden rounded-t-[30px] border border-white/60 bg-[var(--s-f3ebda,#EAEAEA)] shadow-[0_-20px_80px_rgba(25, 19, 21,.22)] sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(790px,calc(100vh-36px))] sm:w-120 sm:rounded-4xl sm:shadow-[0_24px_90px_rgba(25, 19, 21,.28)]">
-    <div className="relative overflow-hidden bg-[var(--s-cc3a1e,#174C3C)] px-5 pb-5 pt-5 text-white"><div className="absolute -right-12 -top-16 size-44 rounded-full bg-[var(--s-cc3a1e,#174C3C)]/30 blur-3xl" /><div className="absolute -bottom-20 left-12 size-40 rounded-full bg-[#b42332]/20 blur-3xl" /><div className="relative flex items-center gap-3"><div className="sp-agent-orb sp-agent-orb-large relative grid size-12 place-items-center rounded-[18px] text-white"><Activity className="size-5" /><span className="sp-agent-orb-status absolute -right-1 -top-1 size-3 rounded-full" /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-lg font-black">She Agent</h2><span className="rounded-full border border-white/10 bg-white/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white/70">Commerce assistant</span></div><p className="mt-0.5 truncate text-xs text-white/55">{session.role === "customer" ? "Your local shopping copilot" : `${roleName[session.role]} copilot`}</p></div><button onClick={() => setOpen(false)} className="grid size-10 place-items-center rounded-full bg-white/10 transition hover:bg-white/15" aria-label="Close"><X className="size-4" /></button></div>{session.role === "customer" && <div className="relative mt-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2.5 text-xs"><ShoppingCart className="size-4 text-[var(--s-a33f27,#174C3C)]" /><span className="font-bold">Review basket</span><span className="text-white/45">{cartItems.length} item{cartItems.length === 1 ? "" : "s"}</span><span className="ml-auto font-black">{money(cartTotal)}</span>{cartItems.length > 0 && <button onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="rounded-lg bg-white px-2.5 py-1.5 font-black text-[var(--s-1e1f1a,#202923)]">View</button>}</div>}</div>
+    <div className="relative overflow-hidden bg-[var(--s-cc3a1e,#174C3C)] px-5 pb-5 pt-5 text-white"><div className="absolute -right-12 -top-16 size-44 rounded-full bg-[var(--s-cc3a1e,#174C3C)]/30 blur-3xl" /><div className="absolute -bottom-20 left-12 size-40 rounded-full bg-[#b42332]/20 blur-3xl" /><div className="relative flex items-center gap-3"><div className="sp-agent-orb sp-agent-orb-large relative grid size-12 place-items-center rounded-[18px] text-white"><DesignIcon name="sheagent" className="ag-bot" /><span className="sp-agent-orb-status absolute -right-1 -top-1 size-3 rounded-full" /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-lg font-black">She Agent</h2><span className="rounded-full border border-white/10 bg-white/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white/70">Commerce assistant</span></div><p className="mt-0.5 truncate text-xs text-white/55">{session.role === "customer" ? "Your local shopping copilot" : `${roleName[session.role]} copilot`}</p></div><button onClick={() => setOpen(false)} className="grid size-10 place-items-center rounded-full bg-white/10 transition hover:bg-white/15" aria-label="Close"><X className="size-4" /></button></div>{session.role === "customer" && <div className="ag-basket relative mt-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2.5 text-xs"><ShoppingCart className="size-4" /><span className="font-bold">Review basket</span><span className="ag-count">{cartItems.length} item{cartItems.length === 1 ? "" : "s"}</span><span className="ag-total font-black">{money(cartTotal)}</span>{cartItems.length > 0 && <button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} aria-label="View" className="ag-view"><ChevronRight className="size-4" /></button>}</div>}</div>
     <div className="border-b border-stone-200/70 bg-white/80 px-5 py-3 text-[11px] font-semibold leading-5 text-stone-500 backdrop-blur"><ShieldCheck className="mr-1.5 inline size-3.5 text-[var(--s-a33f27,#174C3C)]" />{scopeCopy} Sensitive payments, refunds and approvals remain human-confirmed.</div>
-    <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-5">{messages.length === 1 && session.role === "customer" && <div className="mb-5 grid grid-cols-2 gap-2">{[["Nearby now", "What products are available near me?"], ["Plan for me", "Plan something useful for me today"], ["Food preferences", "Show options that fit my preferences"], ["Track order", "Where is my next order?"]].map(([label, prompt]) => <button key={label} onClick={() => void send(prompt)} className="surface-card rounded-[22px] p-3 text-left transition hover:-translate-y-0.5 hover:border-[var(--s-202923,#174C3C)]/40 hover:shadow-md"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><div className="mt-2 text-xs font-black">{label}</div><div className="mt-1 text-[10px] leading-4 text-stone-400">{prompt}</div></button>)}</div>}<div className="space-y-4">{messages.map((item, index) => <div key={index} className={`flex ${item.role === "user" ? "justify-end" : "justify-start"}`}><div className={`max-w-[92%] ${item.role === "user" ? "rounded-[22px_22px_8px_22px] bg-[var(--s-202923,#174C3C)] text-white shadow-[0_16px_36px_rgba(22, 17, 18,.18)]" : "rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 text-stone-700 shadow-[0_16px_40px_rgba(35,26,21,.08)]"} px-4 py-3 text-sm leading-6`}><div>{item.text}</div>{item.productIds?.length ? <div className="mt-3 space-y-2">{item.productIds.map((productId) => { const product = state.products.find((p) => p.id === productId); const vendor = product ? state.vendors.find((v) => v.id === product.vendorId) : undefined; if (!product) return null; const inCart = state.cart.some((x) => x.customerEmail === session.email && x.productId === product.id); const isOutOfStock = product.stock <= 0; return <div key={product.id} className="surface-card-muted rounded-[22px] p-3"><div className="flex items-center gap-3"><div className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-2xl shadow-sm ring-1 ring-stone-100" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[var(--s-1e1f1a,#202923)]">{product.name}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{vendor?.businessName || "Verified kitchen"} · <span className="font-semibold text-stone-700">{product.baseUnit}</span></div><div className="mt-1 flex items-center gap-2"><span className="text-sm font-black text-[var(--s-1e1f1a,#202923)]">{money(finalPrice(product, state))}</span><span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[9px] font-bold ${!isOutOfStock ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{!isOutOfStock ? (product.stock <= 5 ? `Only ${product.stock} left` : "In stock") : "Out of stock"}</span></div></div><button type="button" disabled={isOutOfStock} onClick={() => void addProduct(product.id)} className={`grid min-w-16 place-items-center rounded-xl px-2.5 py-2 text-[11px] font-black ${isOutOfStock ? "cursor-not-allowed bg-stone-200 text-stone-400" : inCart ? "bg-[var(--s-2f3b32,#174C3C)] text-white" : "bg-[var(--s-202923,#174C3C)] text-white transition hover:bg-[var(--s-2f3b32,#174C3C)]"}`}>{isOutOfStock ? "Sold out" : inCart ? "Add +" : "+ Add"}</button></div></div>; })}{item.basketTotal !== undefined && <div className="flex items-center justify-between gap-2 pt-1"><span className="text-[11px] font-bold text-stone-400">Suggested total {money(item.basketTotal)}</span><button onClick={() => void addSuggestedBasket(item.productIds || [])} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-2 text-[11px] font-black text-white">Add suggested basket</button></div>}</div> : null}{item.selectableOrders?.length ? <div className="mt-3 space-y-2"><div className="text-[11px] font-bold text-stone-500">Other active orders:</div>{item.selectableOrders.map((ord) => <button type="button" onClick={() => void send(`Track order #${ord.orderNumber}`)} key={ord.id} className="surface-card-muted flex w-full items-center justify-between gap-3 rounded-2xl p-3 text-left transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]"><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[var(--s-1e1f1a,#202923)]">{ord.productNames.join(", ") || ord.orderNumber}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{ord.vendorName} · {ord.date}{ord.slot ? ` · ${ord.slot}` : ""}</div><div className="mt-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">{ord.status}</div></div><div className="text-right"><div className="text-xs font-black text-[var(--s-1e1f1a,#202923)]">{money(ord.total)}</div><span className="mt-1 inline-block rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-2 py-1 text-[10px] font-bold text-white">Track</span></div></button>)}</div> : null}{(item.text.includes("View cart") || item.text.includes("கூடையைப் பார்க்கவும்") || item.intent === "view_basket" || item.intent === "add_to_basket") && <div className="mt-2.5"><button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 text-xs font-black text-white shadow-xs transition hover:bg-[var(--s-a8301a,#174C3C)]"><ShoppingCart className="size-3.5" />View cart</button></div>}{item.isError && item.retryText && <div className="mt-2.5"><button type="button" onClick={() => void send(item.retryText)} className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"><Sparkles className="size-3.5" />Try again</button></div>}</div></div>)}{kitchenConflict && <div className="surface-card rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 shadow-sm"><div className="flex items-center gap-1.5 font-black text-amber-900"><ShieldCheck className="size-4 text-amber-600" />One kitchen per order</div><p className="mt-1 leading-5">Your cart currently has items from <b>{kitchenConflict.currentVendorName}</b>. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => { const currName = kitchenConflict.currentVendorName; setKitchenConflict(null); setMessages((curr) => [...curr, { role: "agent", text: `Kept your current basket from ${currName}.` }]); }} className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 shadow-2xs hover:bg-amber-100">Keep current cart</button><button type="button" onClick={async () => { const { conflictingProductId, requestedQuantity, requestedVendorName } = kitchenConflict; setKitchenConflict(null); await startNewCartWithProduct(conflictingProductId, requestedQuantity, requestedVendorName); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 font-black text-white shadow-2xs hover:bg-[var(--s-a8301a,#174C3C)]">Start new cart with {kitchenConflict.requestedVendorName}</button></div></div>}{busy && !messages.some((m) => m.streaming) && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 px-4 py-3 text-sm text-stone-500 shadow-[0_14px_36px_rgba(35,26,21,.08)]"><span className="flex gap-1"><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:120ms]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:240ms]" /></span>Working on the best options…</div></div>}<div ref={bottom} /></div></div>
-    <div className="border-t border-stone-200/80 bg-white/96 p-3.5 backdrop-blur sm:p-4"><input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file && file.size <= 0) { toast.error(`"${file.name}" is empty (0 bytes). Please choose a valid image file.`); e.target.value = ""; return; } if (file) void handlePhotoSelected(file); e.target.value = ""; }} />{awaitingPhoto && <div className="mb-3 flex gap-2"><Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} className="flex-1 rounded-xl border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"><ImageUp />Attach photo for {awaitingPhoto.orderId}</Button><Button type="button" variant="ghost" onClick={() => setAwaitingPhoto(null)} className="rounded-xl">Cancel</Button></div>}<div className="mb-3 flex gap-2 overflow-x-auto pb-1">{agentPrompts(session.role).map((prompt) => <button key={prompt} onClick={() => void send(prompt)} disabled={busy} className="whitespace-nowrap rounded-full border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] px-3 py-2 text-[11px] font-bold text-stone-600 transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]">{prompt}</button>)}</div><div className="flex items-end gap-2 rounded-[20px] border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] p-2 focus-within:border-[var(--s-202923,#174C3C)]/50 focus-within:ring-4 focus-within:ring-[var(--s-cc3a1e,#174C3C)]/10"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={session.role === "customer" ? "Ask naturally about food, products, orders or your plans…" : "Ask She Agent…"} className="min-h-10 max-h-28 resize-none border-0 bg-transparent px-2 py-2 shadow-none focus-visible:ring-0" /><Button onClick={() => void send()} disabled={busy || !message.trim()} className="size-10 shrink-0 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] p-0 hover:bg-[var(--s-a8301a,#174C3C)]" aria-label="Send"><Send className="size-4" /></Button></div><p className="mt-2 px-1 text-[10px] leading-4 text-stone-400">She Agent can prepare and modify a proposal. You confirm checkout, payment and sensitive actions.</p></div>
+    <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-5">{messages.length === 1 && session.role === "customer" && <div className="mb-5 grid grid-cols-2 gap-2">{[["Nearby now", "What products are available near me?"], ["Plan for me", "Plan something useful for me today"], ["Food preferences", "Show options that fit my preferences"], ["Track order", "Where is my next order?"]].map(([label, prompt]) => <button key={label} onClick={() => void send(prompt)} className="surface-card rounded-[22px] p-3 text-left transition hover:-translate-y-0.5 hover:border-[var(--s-202923,#174C3C)]/40 hover:shadow-md"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><div className="mt-2 text-xs font-black">{label}</div><div className="mt-1 text-[10px] leading-4 text-stone-400">{prompt}</div></button>)}</div>}<div className="space-y-4">{messages.map((item, index) => <div key={index} className={`ag-row ag-${item.role} flex ${item.role === "user" ? "justify-end" : "justify-start"}`}>{item.role !== "user" && <span className="ag-face" aria-hidden="true"><DesignIcon name="sheagent" className="ag-face-ico" /></span>}<div className={`ag-bubble max-w-[92%] ${item.role === "user" ? "rounded-[22px_22px_8px_22px] bg-[var(--s-202923,#174C3C)] text-white shadow-[0_16px_36px_rgba(22, 17, 18,.18)]" : "rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 text-stone-700 shadow-[0_16px_40px_rgba(35,26,21,.08)]"} px-4 py-3 text-sm leading-6`}>{item.role !== "user" && <b className="ag-name">She Agent</b>}<div>{item.text}</div>{item.productIds?.length ? <div className="mt-3 space-y-2"><div className="ag-cards">{item.productIds.map((productId) => { const product = state.products.find((p) => p.id === productId); if (!product) return null; const vendor = state.vendors.find((v) => v.id === product.vendorId); const inCart = state.cart.some((x) => x.customerEmail === session.email && x.productId === product.id); const isOutOfStock = product.stock <= 0; const rating = productRating(product.id, state.reviews); const wished = state.wishlist.some((w) => w.customerEmail === session.email && w.productId === product.id); return <article key={product.id} className="ag-card"><div className="ag-card-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-9" />}{session.role === "customer" && <button type="button" aria-pressed={wished} aria-label={wished ? "Remove from wishlist" : "Save to wishlist"} onClick={() => setState((s) => ({ ...s, wishlist: wished ? s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...s.wishlist] }))} className={`ag-heart${wished ? " on" : ""}`}><Heart className="size-4" /></button>}</div><div className="ag-card-body"><div className="ag-card-name"><h4>{product.name}</h4><FoodTypeMark type={product.foodType} hideLabel /></div><p>{product.baseUnit} · {vendor?.businessName || "Verified kitchen"}</p>{rating && <p className="ag-rate"><b aria-hidden="true">★</b>{rating.average.toFixed(1)} ({rating.count})</p>}{(isOutOfStock || product.stock <= 5) && <p className="ag-stock">{isOutOfStock ? "Out of stock" : `Only ${product.stock} left`}</p>}<b className="ag-price">{money(finalPrice(product, state))}</b><div className="ag-card-btns"><button type="button" disabled={isOutOfStock} onClick={() => void addProduct(product.id)} className="ag-add">{isOutOfStock ? "Sold out" : inCart ? "Add +" : <><ShoppingCart className="size-3.5" />Add</>}</button>{session.role === "customer" && onPlan && <button type="button" disabled={isOutOfStock} onClick={() => { onPlan(product, { startDate: tomorrow(), recurrence: "Once", weekdays: [], quantity: 1 }); if (!page) setOpen(false); }} className="ag-plan"><CalendarDays className="size-3.5" />Schedule</button>}</div></div></article>; })}</div>{item.basketTotal !== undefined && <div className="flex items-center justify-between gap-2 pt-1"><span className="text-[11px] font-bold text-stone-400">Suggested total {money(item.basketTotal)}</span><button onClick={() => void addSuggestedBasket(item.productIds || [])} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-2 text-[11px] font-black text-white">Add suggested basket</button></div>}</div> : null}{item.selectableOrders?.length ? <div className="mt-3 space-y-2"><div className="text-[11px] font-bold text-stone-500">Other active orders:</div>{item.selectableOrders.map((ord) => <button type="button" onClick={() => void send(`Track order #${ord.orderNumber}`)} key={ord.id} className="surface-card-muted flex w-full items-center justify-between gap-3 rounded-2xl p-3 text-left transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]"><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[var(--s-1e1f1a,#202923)]">{ord.productNames.join(", ") || ord.orderNumber}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{ord.vendorName} · {ord.date}{ord.slot ? ` · ${ord.slot}` : ""}</div><div className="mt-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">{ord.status}</div></div><div className="text-right"><div className="text-xs font-black text-[var(--s-1e1f1a,#202923)]">{money(ord.total)}</div><span className="mt-1 inline-block rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-2 py-1 text-[10px] font-bold text-white">Track</span></div></button>)}</div> : null}{(item.text.includes("View cart") || item.text.includes("கூடையைப் பார்க்கவும்") || item.intent === "view_basket" || item.intent === "add_to_basket") && <div className="mt-2.5"><button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 text-xs font-black text-white shadow-xs transition hover:bg-[var(--s-a8301a,#174C3C)]"><ShoppingCart className="size-3.5" />View cart</button></div>}{item.isError && item.retryText && <div className="mt-2.5"><button type="button" onClick={() => void send(item.retryText)} className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"><Sparkles className="size-3.5" />Try again</button></div>}</div></div>)}{kitchenConflict && <div className="surface-card rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 shadow-sm"><div className="flex items-center gap-1.5 font-black text-amber-900"><ShieldCheck className="size-4 text-amber-600" />One kitchen per order</div><p className="mt-1 leading-5">Your cart currently has items from <b>{kitchenConflict.currentVendorName}</b>. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => { const currName = kitchenConflict.currentVendorName; setKitchenConflict(null); setMessages((curr) => [...curr, { role: "agent", text: `Kept your current basket from ${currName}.` }]); }} className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 shadow-2xs hover:bg-amber-100">Keep current cart</button><button type="button" onClick={async () => { const { conflictingProductId, requestedQuantity, requestedVendorName } = kitchenConflict; setKitchenConflict(null); await startNewCartWithProduct(conflictingProductId, requestedQuantity, requestedVendorName); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 font-black text-white shadow-2xs hover:bg-[var(--s-a8301a,#174C3C)]">Start new cart with {kitchenConflict.requestedVendorName}</button></div></div>}{busy && !messages.some((m) => m.streaming) && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 px-4 py-3 text-sm text-stone-500 shadow-[0_14px_36px_rgba(35,26,21,.08)]"><span className="flex gap-1"><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:120ms]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:240ms]" /></span>Working on the best options…</div></div>}<div ref={bottom} /></div></div>
+    <div className="border-t border-stone-200/80 bg-white/96 p-3.5 backdrop-blur sm:p-4"><input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file && file.size <= 0) { toast.error(`"${file.name}" is empty (0 bytes). Please choose a valid image file.`); e.target.value = ""; return; } if (file) void handlePhotoSelected(file); e.target.value = ""; }} />{awaitingPhoto && <div className="mb-3 flex gap-2"><Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} className="flex-1 rounded-xl border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"><ImageUp />Attach photo for {awaitingPhoto.orderId}</Button><Button type="button" variant="ghost" onClick={() => setAwaitingPhoto(null)} className="rounded-xl">Cancel</Button></div>}<div className="mb-3 flex gap-2 overflow-x-auto pb-1">{agentPrompts(session.role).map((prompt) => <button key={prompt} onClick={() => void send(prompt)} disabled={busy} className="ag-chip whitespace-nowrap rounded-full border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] px-3 py-2 text-[11px] font-bold text-stone-600 transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]"><AgentChipIcon prompt={prompt} />{prompt}</button>)}</div><div className="ag-input flex items-end gap-2 rounded-[20px] border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] p-2 focus-within:border-[var(--s-202923,#174C3C)]/50 focus-within:ring-4 focus-within:ring-[var(--s-cc3a1e,#174C3C)]/10"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={session.role === "customer" ? "Ask naturally about food, products, orders or your plans…" : "Ask She Agent…"} className="min-h-10 max-h-28 resize-none border-0 bg-transparent px-2 py-2 shadow-none focus-visible:ring-0" /><Button onClick={() => void send()} disabled={busy || !message.trim()} className="size-10 shrink-0 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] p-0 hover:bg-[var(--s-a8301a,#174C3C)]" aria-label="Send"><Send className="size-4" /></Button></div><p className="ag-foot mt-2 px-1 text-[10px] leading-4 text-stone-400"><Info className="mr-1 inline size-3" />She Agent can prepare and modify a proposal. You confirm checkout, payment and sensitive actions.</p></div>
   </section></div>;
 }
 function scopedContext(session: DemoSession, state: V3State) {
@@ -15529,4 +15522,8 @@ function scopedContext(session: DemoSession, state: V3State) {
 };
 }
 
-function agentPrompts(role: Role) { return role === "customer" ? ["What’s available near me?", "Plan something for me", "Healthy options", "Track my next order"] : role === "vendor" ? ["What must I fulfil next?", "Summarise my inventory", "Create a delivery issue ticket"] : role === "operations" ? ["Show operational risks", "Prioritise open tickets", "Find unassigned deliveries"] : ["Summarise marketplace health", "Detect governance risks", "Compare vendor plan adoption"]; }
+function AgentChipIcon({ prompt }: { prompt: string }) {
+  const Icon = /near me/i.test(prompt) ? MapPin : /healthy/i.test(prompt) ? Check : /basket/i.test(prompt) ? ShoppingCart : /track|order/i.test(prompt) ? Truck : Sparkles;
+  return <Icon className="size-3.5" aria-hidden="true" />;
+}
+function agentPrompts(role: Role) { return role === "customer" ? ["What’s available near me?", "Plan something for me", "Healthy options", "What’s in my basket?", "Track my next order"] : role === "vendor" ? ["What must I fulfil next?", "Summarise my inventory", "Create a delivery issue ticket"] : role === "operations" ? ["Show operational risks", "Prioritise open tickets", "Find unassigned deliveries"] : ["Summarise marketplace health", "Detect governance risks", "Compare vendor plan adoption"]; }

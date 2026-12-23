@@ -5,8 +5,8 @@ import { useState } from "react";
 import { errorMessage } from "@/lib/error-message";
 import type * as React from "react";
 import Image from "next/image";
-import { BadgeCheck, CalendarDays, ChevronRight, ClipboardCheck, Heart, HelpCircle, ListChecks, LogOut, Package, ShoppingCart, TicketCheck, UserRound, Zap, FileText, MapPin } from "@/components/icons";
-import { ArrowLeft, Heart as HeartOutline, QrCode, Search, ShoppingCart as CartOutline } from "lucide-react";
+import { BadgeCheck, Camera, CalendarDays, ChevronRight, ClipboardCheck, Heart, HelpCircle, ListChecks, LogOut, Package, ShoppingCart, TicketCheck, UserRound, Zap, FileText, MapPin } from "@/components/icons";
+import { ArrowLeft, Heart as HeartOutline, ShoppingBag, Store, UserPlus, Users, QrCode, Search, ShoppingCart as CartOutline } from "lucide-react";
 import { VendorQrCode } from "@/components/vendor-qr-code";
 import { toast } from "sonner";
 import { FoodTypeMark } from "@/components/food-type-mark";
@@ -17,7 +17,8 @@ import type { Product, V3State } from "@/components/sheplates-v3";
 import { StoreMenuFilterBar, WeeklyMenuTab, type PlanPreset } from "@/components/weekly-menu";
 import { filterStoreProducts, getAvailableStoreMenuFilters } from "@/lib/store-menu-filters";
 import { plansOffered } from "@/lib/weekly-menu";
-import type { SocialApi } from "@/lib/social";
+import { compressImage, type SocialApi } from "@/lib/social";
+import { GENDERS, saveOwnPhone, useProfileExtras, type ProfileExtras } from "@/lib/profile-extras";
 import { Avatar, EmptyState, PhotoTile, SegTabs, Stars, money, priceOf, shortArea, useTicker, vendorPhoto, vendorRating } from "./kit";
 import { LazyMap, vendorDistanceKm } from "./discover";
 import { DesignIcon } from "./design-icon";
@@ -28,19 +29,41 @@ import type { PeopleApi } from "@/lib/people";
 import type { StatusesApi } from "@/lib/statuses";
 
 type Coords = { latitude?: number; longitude?: number; address?: string };
-function EditProfileDialog({ open, onClose, social, name }: { open: boolean; onClose: () => void; social: SocialApi; name: string }) {
+function CameraPick({ label, onFile }: { label: string; onFile: (file: File) => void }) {
+  return <label className="ep-cam" title={label}><Camera className="size-6" aria-hidden="true" /><input type="file" accept="image/*" aria-label={label} onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file); e.target.value = ""; }} /></label>;
+}
+
+function EditProfileDialog({ onClose, social, name, email, phone, details, onPhone }: { onClose: () => void; social: SocialApi; name: string; email: string; phone: string; details: ReturnType<typeof useProfileExtras>; onPhone: (phone: string) => void }) {
   const [handle, setHandle] = useState(social.profile.handle); const [bio, setBio] = useState(social.profile.bio); const [busy, setBusy] = useState(false);
-  async function save() {
-    setBusy(true);
-    try { await social.saveProfile({ handle, bio }); toast.success("Profile updated"); onClose(); }
-    catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); } finally { setBusy(false); }
+  const [mobile, setMobile] = useState(phone);
+  const [draft, setDraft] = useState<ProfileExtras>(details.extras);
+  async function pick(field: "photo" | "cover", file: File) {
+    try { const image = await compressImage(file, field === "photo" ? 480 : 1400, 0.78); setDraft((current) => ({ ...current, [field]: image })); }
+    catch (error) { toast.error(errorMessage(error, "That photo could not be used")); }
   }
-  return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="rounded-[28px] sm:max-w-md">
-    <DialogHeader><DialogTitle className="text-lg font-black">Edit profile</DialogTitle><DialogDescription>Only your name, handle and bio are public. Diet, allergies and addresses never appear here.</DialogDescription></DialogHeader>
-    <div className="flex items-center gap-3"><Avatar name={name} size={56} /><div className="text-sm font-black">{name}</div></div>
-    <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Handle<div className="mt-1.5 flex items-center rounded-xl border border-stone-200 px-3 focus-within:border-[var(--s-202923,#174C3C)]"><span className="text-stone-400">@</span><input value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} aria-label="Handle" className="h-11 min-w-0 flex-1 bg-transparent px-1 text-sm font-bold normal-case tracking-normal text-stone-800 outline-none" /></div></label>
-    <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Bio<textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={160} rows={3} aria-label="Bio" placeholder="Exploring local food & home kitchens" className="mt-1.5 w-full rounded-xl border border-stone-200 p-3 text-sm font-medium normal-case tracking-normal text-stone-800 outline-none focus:border-[var(--s-202923,#174C3C)]" /><span className="mt-1 block text-right text-[10px] font-bold text-stone-400">{bio.length}/160</span></label>
-    <button type="button" disabled={busy} onClick={() => void save()} className="h-12 w-full rounded-full bg-[var(--s-cc3a1e,#174C3C)] font-black text-white disabled:opacity-50">{busy ? "Saving…" : "Save changes"}</button>
+  async function save() {
+    const number = mobile.replace(/[\s-]/g, "");
+    if (number && number !== phone && !/^\+?\d{10,13}$/.test(number)) { toast.error("Enter a 10 digit phone number"); return; }
+    setBusy(true);
+    try {
+      await social.saveProfile({ handle, bio });
+      if (number && number !== phone) { await saveOwnPhone(number); onPhone(number); }
+      if (details.available) await details.save(draft);
+      toast.success("Profile updated"); onClose();
+    } catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); } finally { setBusy(false); }
+  }
+  return <Dialog open onOpenChange={(v) => !v && onClose()}><DialogContent className="ep max-h-[92vh] overflow-y-auto rounded-2xl sm:max-w-md">
+    <DialogHeader><DialogTitle className="ep-title">Edit profile</DialogTitle><DialogDescription>Only your name, handle and bio are public. Diet, allergies and addresses never appear here.</DialogDescription></DialogHeader>
+    <div className="ep-who"><span className="ep-photo">{draft.photo ? <img src={draft.photo} alt="Your profile photo" /> : <Avatar name={name} size={96} />}{details.available && <CameraPick label="Change profile photo" onFile={(file) => void pick("photo", file)} />}</span><b>{name}</b></div>
+    <div className="ep-field"><span>@</span><input value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} aria-label="Handle" placeholder="User name" /></div>
+    <div className="ep-field off"><input value={email} readOnly aria-label="Email" /></div>
+    <div className="ep-field"><input value={mobile} onChange={(e) => setMobile(e.target.value.replace(/[^\d+ -]/g, ""))} inputMode="tel" maxLength={16} aria-label="Phone number" placeholder="Phone number" /></div>
+    {details.available && <>
+      <div className="ep-field"><select value={draft.gender} onChange={(e) => setDraft((current) => ({ ...current, gender: e.target.value }))} aria-label="Gender"><option value="">Gender</option>{GENDERS.map((gender) => <option key={gender} value={gender}>{gender}</option>)}</select></div>
+      <div><p className="ep-label">Cover Photo</p><div className="ep-cover"><img src={draft.cover || "/design/profile/banner.webp"} alt="Your cover photo" /><CameraPick label="Change cover photo" onFile={(file) => void pick("cover", file)} /></div></div>
+    </>}
+    <div><textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={160} rows={4} aria-label="Bio" placeholder="Bio" className="ep-bio" /><span className="ep-count">{bio.length}/160</span></div>
+    <button type="button" disabled={busy} onClick={() => void save()} className="ep-save">{busy ? "Saving…" : "Save changes"}</button>
   </DialogContent></Dialog>;
 }
 
@@ -49,6 +72,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
 }) {
   const [editing, setEditing] = useState(false); const [list, setList] = useState<null | "followers" | "following">(null); const [vendorListOpen, setVendorListOpen] = useState(false); const [privacyBusy, setPrivacyBusy] = useState(false);
   const customer = state.customers.find((c) => c.email === session.email);
+  const details = useProfileExtras(session.email);
   async function setAccountPrivacy(privateAccount: boolean) {
     setPrivacyBusy(true);
     try {
@@ -63,18 +87,18 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
   const active = statuses.mine.length;
   return <div className="pf mx-auto max-w-3xl space-y-5">
     <section className="k-prof pf-hero">
-      <div className="pf-banner" aria-hidden="true"><img src="/design/profile/banner.webp" alt="" /></div>
-      <div className="k-prof-head pf-head"><span className="pf-av"><Avatar name={session.name} size={96} ring /></span>
+      <div className="pf-banner" aria-hidden="true"><img src={details.extras.cover || "/design/profile/banner.webp"} alt="" /></div>
+      <div className="k-prof-head pf-head"><span className="pf-av">{details.extras.photo ? <img className="pf-photo" src={details.extras.photo} alt="" /> : <Avatar name={session.name} size={96} ring />}</span>
         <div className="min-w-0 flex-1"><h1 className="truncate text-[22px] font-bold">{session.name}</h1><div className="pf-contact text-sm text-[var(--s-565b50,#69756E)]"><span>@{social.profile.handle} · {session.email}</span>{customer?.phone ? <span>{customer.phone.startsWith("+") ? customer.phone : `+91 ${customer.phone}`}</span> : null}</div>
           <div className="mt-1 text-xs font-bold text-stone-500">{shortArea(customer?.address)}</div></div></div>
       <div className="pf-about"><h2>About</h2><p className="mt-3 text-sm leading-6 text-stone-600">{social.profile.bio || "Add a bio so neighbours know what you love to eat."}</p></div>
       <div className="pf-stats mt-4 grid gap-3 sm:grid-cols-2" data-testid="profile-stats">
         <section className="rounded-2xl bg-stone-50 p-3" aria-label="People followers and following"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">People</h2><div className="mt-1 grid grid-cols-3 gap-1 text-center">
-          <button type="button" onClick={() => setList("followers")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People followers ${people.followCounts.followers}`}><div className="text-lg font-black">{people.followCounts.followers}</div><div className="text-[11px] font-bold text-stone-500">Followers</div></button>
-          <button type="button" onClick={() => setList("following")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People following ${people.followCounts.following}`}><div className="text-lg font-black">{people.followCounts.following}</div><div className="text-[11px] font-bold text-stone-500">Following</div></button>
-          <button type="button" onClick={() => onNavigate("Orders")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`Orders ${state.orders.filter((o) => o.customerEmail === session.email).length}`}><div className="text-lg font-black">{state.orders.filter((o) => o.customerEmail === session.email).length}</div><div className="text-[11px] font-bold text-stone-500">Orders</div></button>
+          <button type="button" onClick={() => setList("followers")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People followers ${people.followCounts.followers}`}><Users className="pf-sico" aria-hidden="true" /><div className="text-lg font-black">{people.followCounts.followers}</div><div className="text-[11px] font-bold text-stone-500">Followers</div></button>
+          <button type="button" onClick={() => setList("following")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`People following ${people.followCounts.following}`}><UserPlus className="pf-sico" aria-hidden="true" /><div className="text-lg font-black">{people.followCounts.following}</div><div className="text-[11px] font-bold text-stone-500">Following</div></button>
+          <button type="button" onClick={() => onNavigate("Orders")} className="rounded-xl py-1 transition hover:bg-white" aria-label={`Orders ${state.orders.filter((o) => o.customerEmail === session.email).length}`}><ShoppingBag className="pf-sico" aria-hidden="true" /><div className="text-lg font-black">{state.orders.filter((o) => o.customerEmail === session.email).length}</div><div className="text-[11px] font-bold text-stone-500">Orders</div></button>
         </div></section>
-        <section className="rounded-2xl bg-stone-50 p-3" aria-label="Vendors you follow"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Vendors</h2><button type="button" onClick={() => setVendorListOpen(true)} className="mt-1 w-full rounded-xl py-1 text-center transition hover:bg-white" aria-label={`Vendors following ${social.followed.length}`}><div className="text-lg font-black">{social.followed.length}</div><div className="text-[11px] font-bold text-stone-500">Vendors I follow</div></button></section>
+        <section className="rounded-2xl bg-stone-50 p-3" aria-label="Vendors you follow"><h2 className="px-1 text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Vendors</h2><button type="button" onClick={() => setVendorListOpen(true)} className="mt-1 w-full rounded-xl py-1 text-center transition hover:bg-white" aria-label={`Vendors following ${social.followed.length}`}><Store className="pf-sico" aria-hidden="true" /><div className="text-lg font-black">{social.followed.length}</div><div className="text-[11px] font-bold text-stone-500">Vendors I follow</div></button></section>
       </div>
       <button type="button" onClick={() => setEditing(true)} className="pf-edit mt-4 h-11 w-full rounded-xl border border-stone-300 text-sm font-black transition hover:border-[var(--s-202923,#174C3C)] hover:text-[var(--s-a33f27,#174C3C)]">Edit Profile</button>
     </section>
@@ -97,7 +121,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
       <div className="k-row"><FileText className="size-5" /><span className="grow">Terms and Conditions · Privacy Policy</span></div>
       <button type="button" onClick={onSignOut} className="k-signout"><LogOut className="size-5" />Sign out</button>
     </section>
-    {editing && <EditProfileDialog open onClose={() => setEditing(false)} social={social} name={session.name} />}
+    {editing && <EditProfileDialog onClose={() => setEditing(false)} social={social} name={session.name} email={session.email} phone={customer?.phone || ""} details={details} onPhone={(phone) => setState((current) => ({ ...current, customers: current.customers.map((item) => item.email === session.email ? { ...item, phone } : item) }))} />}
     <FollowListDialog open={list !== null} kind={list || "followers"} onClose={() => setList(null)} people={people} />
     <Dialog open={vendorListOpen} onOpenChange={(value) => !value && setVendorListOpen(false)}><DialogContent className="max-h-[85vh] overflow-y-auto rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Vendors I follow</DialogTitle><DialogDescription>The stores you follow on Sheplates appear here.</DialogDescription></DialogHeader>{social.followed.length ? <div className="space-y-2">{social.followed.map((vendorId) => { const vendor = state.vendors.find((item) => item.id === vendorId); if (!vendor) return null; return <button key={vendorId} type="button" onClick={() => { setVendorListOpen(false); onOpenVendor(vendorId); }} className="flex w-full items-center gap-3 rounded-2xl border border-stone-200/70 bg-white p-3 text-left transition hover:bg-stone-50"><span className="grid size-10 place-items-center rounded-xl bg-[var(--s-fcf1c8,#EAEAEA)] text-sm font-black text-[var(--s-a33f27,#174C3C)]">{vendor.businessName.slice(0, 1)}</span><span className="min-w-0 flex-1"><b className="block truncate text-sm">{vendor.businessName}</b><span className="block truncate text-xs text-stone-500">{vendor.category}</span></span><span className="text-xs font-black text-[var(--s-a33f27,#174C3C)]">View</span></button>; })}</div> : <EmptyState emoji="🏪" title="No followed vendors yet" body="Open a vendor profile from Marketplace and tap Follow to save a store here." />}</DialogContent></Dialog>
   </div>;
@@ -340,7 +364,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
               )}
             </div>
           )}
-          {tab === "Shorts" && <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-testid="vendor-shorts">{shorts.map((s, i) => <ShortThumb key={s.id} short={s} onOpen={() => { onClose(); onOpenShorts?.(shorts, i); }} />)}</div>}
+          {tab === "Shorts" && <div className="st-vshorts grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="vendor-shorts">{shorts.map((s, i) => <ShortThumb key={s.id} short={s} onOpen={() => { onClose(); onOpenShorts?.(shorts, i); }} />)}</div>}
           {tab === "Reviews" && (reviews.length ? reviews.slice(0, 20).map((r) => { const product = state.products.find((p) => p.id === r.productId); const verified = !/^demo\d+@sheplates\.demo$/.test(r.customerEmail); return <div key={r.id} className="rounded-2xl border border-stone-200/70 bg-white p-3.5"><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2"><Avatar name={r.customerName} size={30} /><div><div className="text-sm font-black">{r.customerName}</div><div className="text-[11px] font-bold text-stone-400">{product?.name || "Product"} · {r.createdAt}</div></div></div><Stars value={r.rating} /></div>{verified && <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-700"><BadgeCheck className="size-3" />Verified Purchase</span>}<p className="mt-1.5 text-sm text-stone-600">{r.comment || "No written feedback."}</p></div>; }) : <EmptyState emoji="⭐" title="No reviews yet" body="Reviews appear after customers receive an order." />)}
         </div>
       </div>

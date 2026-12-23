@@ -3,6 +3,7 @@
 // a top bar (logo, delivery area, search, She Agent, wishlist, alerts, cart, account), a menu row on
 // desktop/tablet, a floating bottom pill on phones, and a footer with the legal and support details.
 import { Wordmark } from "@/components/brand";
+import { ART, SOCIAL, soon } from "@/components/landing/site-chrome";
 import { Heart, Bell, ShoppingBag, MapPin, ChevronDown, Search, Sparkles, SlidersHorizontal, Home, UserRound, CalendarDays, ClipboardCheck, TicketCheck, HelpCircle, LogOut, Package, HeartPulse, Storefront, LocateFixed, ArrowLeft, Menu, Star, CheckCircle2, ShoppingCart } from "@/components/icons";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { CustomerSearchBar } from "./search-bar";
@@ -248,18 +249,29 @@ export function CustomerBottomNav({ active, onNavigate, onAgent }: { active: str
 }
 
 export function CustomerFooter(): ReactNode {
-  // Company / Life at Sheplates columns join this footer when their pages exist; only working links are shown.
+  // Pages that are not built yet say "coming soon" instead of linking to nothing.
+  const later = (label: string) => <button type="button" onClick={() => soon(label)}>{label}</button>;
+  const page = (href: string, label: string) => <a href={href} target="_blank" rel="noopener noreferrer">{label}</a>;
   return <footer className="sh k-foot">
     <div className="kf-in">
-      <div className="kf-brand"><Wordmark height={64} /><p>Home meals, made simple</p></div>
+      <div className="kf-brand"><Wordmark height={80} /><p>Home meals, made simple</p></div>
+      <div className="kf-col"><h4>Company</h4>{page("/about", "About Us")}{later("Careers")}{page("/about#team", "Team")}</div>
       <div className="kf-col"><h4>Contact us</h4>
         <a href="mailto:support@sheplates.com">Help &amp; Support</a>
-        <a href="tel:+919600037836">9600037836</a>
-        <span>Every day, 9:30 AM to 7 PM</span>
+        <a href="tel:+919600037836">96000 37836</a>
+        {page("/contact", "Partner with us")}
+        {later("Ride with us")}
       </div>
-      <div className="kf-col"><h4>Legal</h4>
-        <a href="/terms" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>
-        <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+      <div className="kf-col"><h4>Life at Sheplates</h4>{page("/blog", "Blog")}{later("News")}</div>
+      <div className="kf-col"><h4>Legal</h4>{page("/terms", "Terms & Conditions")}{later("Cookie Policy")}{page("/privacy", "Privacy Policy")}</div>
+      <div className="kf-social"><h4>Social Media</h4>
+        <div>{SOCIAL.map(([label, icon, href]) => <a key={icon} href={href} target="_blank" rel="noopener noreferrer" aria-label={`Sheplates on ${label}`}><img src={`${ART}/${icon}.svg`} alt="" /></a>)}</div>
+      </div>
+      <div className="kf-apps"><h4>Download the app now</h4>
+        <div>
+          <button type="button" onClick={() => soon("The Android app")}><img src={`${ART}/badge-play-sm.webp`} alt="Get it on Google Play" /></button>
+          <button type="button" onClick={() => soon("The iPhone app")}><img src={`${ART}/badge-apple-sm.webp`} alt="Download on the App Store" /></button>
+        </div>
       </div>
     </div>
   </footer>;

@@ -73,8 +73,9 @@ test.describe("Statuses: one-time view, gone after 24 hours (demo data)", () => 
     await page.getByRole("button", { name: "Add a status", exact: true }).first().click(); // the + on your own circle
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText(/disappears after 24 hours and each person can watch it once/)).toBeVisible();
-    await dialog.getByLabel("Choose a photo").setInputFiles({ name: "thali.svg", mimeType: "image/svg+xml", buffer: RED_SVG });
+    await dialog.getByLabel("Choose a photo or a video").setInputFiles({ name: "thali.svg", mimeType: "image/svg+xml", buffer: RED_SVG });
     await expect(dialog.getByRole("img", { name: "Preview of your photo" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByLabel("Status caption").fill("Sunday thali");
     await dialog.getByLabel("Tag a vendor").selectOption("v-meena");
     await dialog.getByRole("button", { name: "Post status" }).click();
@@ -124,12 +125,11 @@ test.describe("Statuses: one-time view, gone after 24 hours (demo data)", () => 
     await tab(page, "Stories").click();
     await page.getByRole("button", { name: "Add a status", exact: true }).first().click(); // the + on your own circle
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("Video, up to 30 s")).toBeVisible();
+    await expect(dialog.getByText("Photo, or a video of up to 30 seconds", { exact: true })).toBeVisible();
     // a file that is not a video is refused before posting
-    await dialog.getByLabel("Choose a video").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    await dialog.getByLabel("Choose a photo or a video").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
     await expect(dialog.getByRole("alert")).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Post status" })).toHaveCount(1);
-    await expect(dialog.getByRole("button", { name: "Post status" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 });
 

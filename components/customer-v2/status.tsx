@@ -5,13 +5,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/error-message";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, Eye, Heart, MapPin, Plus, Trash2, Volume2, VolumeX, X } from "@/components/icons";
+import { ArrowLeft, ArrowRight, Eye, Heart, MapPin, Plus, Trash2, Volume2, VolumeX, X, Camera } from "@/components/icons";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { inspectVideo, type VideoInspection } from "@/lib/food-shorts-media";
 import { formatDuration } from "@/lib/food-shorts-rules";
 import { formatPeopleDistance, statusTimeLeft } from "@/lib/people-rules";
 import type { MyStatus, Status, StatusViewer } from "@/lib/statuses";
+import { CircleDashed } from "lucide-react";
 import { Avatar } from "./kit";
 
 type Group = { authorId: string; source: "following" | "nearby"; items: Status[] };
@@ -149,6 +150,8 @@ export function StatusComposer({ open, onClose, onPost, vendors }: {
   const [caption, setCaption] = useState(""); const [vendorId, setVendorId] = useState("");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [checking, setChecking] = useState(false);
   const isVideo = Boolean(file?.type.startsWith("video/"));
+  // The design asks in two steps: pick the file, then add the words.
+  const [step, setStep] = useState<1 | 2>(1);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   async function choose(next: File | undefined) {
@@ -171,22 +174,22 @@ export function StatusComposer({ open, onClose, onPost, vendors }: {
     catch (e) { setError(errorMessage(e, "The status could not be posted")); } finally { setBusy(false); }
   }
   return <Dialog open={open} onOpenChange={(v) => !v && onClose()}><DialogContent className="gd gd-status max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-md">
-    <DialogHeader><DialogTitle>Add to your status</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>A photo, or a video of up to 30 seconds. It disappears after 24 hours and each person can watch it once.</DialogDescription></div>
-    {!file ? <div className="grid grid-cols-2 gap-3">
-      <input id="status-photo" type="file" accept="image/*" className="sr-only" aria-label="Choose a photo" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
-      <input id="status-video" type="file" accept="video/mp4,video/quicktime,video/webm,video/*" className="sr-only" aria-label="Choose a video" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
-      <label htmlFor="status-photo" className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border border-dashed border-stone-300 p-5 text-sm font-black transition hover:border-[var(--s-202923,#174C3C)]"><span className="text-3xl" aria-hidden>📷</span>Photo</label>
-      <label htmlFor="status-video" className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border border-dashed border-stone-300 p-5 text-sm font-black transition hover:border-[var(--s-202923,#174C3C)]"><span className="text-3xl" aria-hidden>🎬</span>Video, up to 30 s</label>
-      {checking && <p className="col-span-2 text-sm font-bold text-stone-500" role="status">Checking your file…</p>}
+    <DialogHeader><DialogTitle className="flex items-center gap-3"><CircleDashed />Add to your status</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>A photo, or a video of up to 30 seconds. It disappears after 24 hours and each person can watch it once.</DialogDescription></div>
+    {step === 1 ? <div>
+      <input id="status-file" type="file" accept="image/*,video/mp4,video/quicktime,video/webm,video/*" className="peer sr-only" aria-label="Choose a photo or a video" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
+      <label htmlFor="status-file" className="as-drop">{file
+        ? (isVideo ? <video src={preview} muted playsInline aria-label="Preview of your video" /> : <img src={preview} alt="Preview of your photo" />)
+        : <><span className="as-cam"><Camera className="size-6" aria-hidden="true" /></span><span>Photo, or a video of up to 30 seconds</span></>}</label>
+      {checking && <p className="mt-2 text-center text-sm font-bold text-stone-500" role="status">Checking your file…</p>}
     </div>
     : <div className="overflow-hidden rounded-2xl bg-black">{isVideo ? <video src={preview} controls playsInline muted className="max-h-72 w-full object-contain" aria-label="Preview of your video" /> : <img src={preview} alt="Preview of your photo" className="max-h-72 w-full object-contain" />}</div>}
-    {file && <>
+    {step === 2 && <>
       <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Caption (optional)<textarea value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={200} rows={2} aria-label="Status caption" placeholder="What are you eating?" className="mt-1.5 w-full rounded-xl border border-stone-200 p-3 text-sm font-medium normal-case tracking-normal text-stone-800 outline-none focus:border-[var(--s-202923,#174C3C)]" /></label>
       <label className="block text-xs font-black uppercase tracking-[.1em] text-stone-500">Tag a vendor (optional)<select value={vendorId} onChange={(e) => setVendorId(e.target.value)} aria-label="Tag a vendor" className="mt-1.5 h-11 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm font-bold normal-case tracking-normal text-stone-800"><option value="">No vendor</option>{vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
       {isVideo && info && <p className="text-xs font-bold text-stone-500">Length {formatDuration(info.durationS)} of 0:30</p>}
     </>}
     {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
-    <div className="flex gap-2">{file && <button type="button" onClick={() => { setFile(null); setInfo(null); setError(""); }} disabled={busy} className="h-12 rounded-full border border-stone-300 px-5 text-sm font-black">Choose another</button>}
-      <button type="button" disabled={!file || busy} onClick={() => void submit()} className="h-12 flex-1 rounded-full bg-[var(--s-cc3a1e,#174C3C)] text-base font-black text-white shadow-none transition hover:bg-[var(--s-cc3a1e,#174C3C)] disabled:opacity-40">{busy ? "Posting…" : "Post status"}</button></div>
+    {step === 1 ? <button type="button" disabled={!file || checking} onClick={() => setStep(2)} className="as-next">Next</button>
+      : <button type="button" disabled={!file || busy} onClick={() => void submit()} className="as-post">{busy ? "Posting…" : "Post status"}</button>}
   </DialogContent></Dialog>;
 }

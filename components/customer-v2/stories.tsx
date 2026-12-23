@@ -64,7 +64,7 @@ export function StoriesTab({ state, social, shorts, people, statuses, shortsRadi
     {watching && <StatusViewer items={watching.items} own={watching.own} onClose={() => setWatching(null)} onViewed={statuses.markViewed} onLike={statuses.toggleLike} onReport={statuses.report} loadViewers={statuses.viewers} onOpenVendor={onOpenVendor}
       onDelete={watching.own ? async (id) => { await statuses.remove(id); setWatching((w) => (w ? { ...w, items: w.items.filter((i) => i.id !== id) } : w)); } : undefined} />}
     <Dialog open={finder} onOpenChange={setFinder}><DialogContent className="gd gd-people max-h-[88vh] overflow-y-auto rounded-[28px] sm:max-w-md">
-      <DialogHeader><DialogTitle>Find people</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>Follow customers to see their statuses first.</DialogDescription></div>
+      <DialogHeader><DialogTitle className="flex items-center gap-3"><Search aria-hidden="true" />Find people</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>Follow customers to see their statuses first.</DialogDescription></div>
       <PeoplePanel people={people} radius={peopleRadius} onRadius={onPeopleRadius} onSetLocation={() => { setFinder(false); onSetLocation?.(); }} />
     </DialogContent></Dialog>
     {statuses.mode === "local" && <p className="text-center text-[11px] font-bold text-stone-400">Statuses are stored on this device until the community database is enabled.</p>}

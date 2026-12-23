@@ -8,7 +8,7 @@ import type { ComponentType } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isLiveSupabaseMode, loadConnectVendorsNearby, normalizeWhatsAppNumber, trackLiveVendorWhatsAppClick, type ConnectVendor, type WhatsAppClickSource } from "@/lib/supabase";
 import { mergeMarketplaceAndConnectPins, uniqueById } from "@/lib/connect-map";
-import { BadgeCheck, InfoIcon as Info, List, MapPin, Search, Timer, Zap, MessageCircle, Soup, BowlFood, Fish, Carrot, Basket, Croissant, ChefHat, Drop, Cookie, Sparkles, Star } from "@/components/icons";
+import { BadgeCheck, InfoIcon as Info, List, MapPin, Search, Timer, MessageCircle, Soup, BowlFood, Fish, Carrot, Basket, Croissant, ChefHat, Drop, Cookie, Sparkles, Star } from "@/components/icons";
 import { toast } from "sonner";
 import { MARKET_GROUPS } from "@/lib/market-groups";
 import { allVendorPlanTags } from "@/lib/weekly-menu";
@@ -22,7 +22,7 @@ import type { FoodShort, ShortsApi } from "@/lib/food-shorts";
 import type { PeopleApi } from "@/lib/people";
 import { DesignIcon } from "./design-icon";
 import { PeopleDistanceChips, PersonRow, usePeopleQuery } from "./people";
-import { EmptyState, PhotoTile, SectionHeader, SegTabs, Stars, categoryEmoji, haversineKm, money, shortArea, useIsMobile, useTicker, vendorPhoto, vendorRating } from "./kit";
+import { EmptyState, PhotoTile, SectionHeader, SegTabs, Stars, categoryEmoji, haversineKm, money, shortArea, useIsMobile, useTicker, vendorPhoto, vendorRating, priceOf } from "./kit";
 
 /** True from 1024 px up, where the Maps tab shows the list and the map side by side (W21). */
 function useIsWide() {
@@ -119,6 +119,7 @@ export function VendorRow({ title, vendors, state, profile, onOpen, onSeeAll }: 
 
 export function VendorCard({ state, vendor, profile, onOpen, compact = false, connectVendor, onContact, contactPending = false, contactSource = "map" }: { state: V3State; vendor: Vendor; profile: Coords; onOpen: (id: string) => void; compact?: boolean; connectVendor?: ConnectVendor; onContact?: (vendor: ConnectVendor, source: WhatsAppClickSource) => void; contactPending?: boolean; contactSource?: WhatsAppClickSource }) {
   const rating = vendorRating(state, vendor.id); const distance = vendorDistanceKm(profile, vendor);
+  const from = startingPrice(state, vendor.id);
   const isTasterOrConnect = !vendor.plan || vendor.plan === "Taster" || vendor.vendorKind === "p0_connect";
   const connectNumber = connectVendor?.whatsapp_number ? normalizeWhatsAppNumber(connectVendor.whatsapp_number) : null;
   const kind = vendor.delivery && vendor.pickup ? "Delivery & pickup" : vendor.pickup ? "Pickup only" : "Delivery only";
@@ -126,7 +127,7 @@ export function VendorCard({ state, vendor, profile, onOpen, compact = false, co
     <PhotoTile imageUrl={vendorPhoto(state, vendor)} category={vendor.category} initial={vendor.businessName?.[0]} className="mp-ph" emojiSize={34} />
     <div className="mp-main">
       <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 shrink-0" aria-label="Verified" />}</h3>
-      <p>{distance !== null && <span><DesignIcon name="clock" className="hm-ico" />{distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}</span>}{rating ? <span><b aria-hidden="true">★</b>{rating.average.toFixed(1)}<i>({rating.count})</i></span> : <span>New on Sheplates</span>}</p>
+      <p>{distance !== null && <span><DesignIcon name="clock" className="hm-ico" />{distance < 1 ? `${Math.round(distance * 1000)} m` : `${distance.toFixed(1)} km`}</span>}{from !== null && <span>₹ {Math.round(from)} onwards</span>}{rating ? <span><b aria-hidden="true">★</b>{rating.average.toFixed(1)}<i>({rating.count})</i></span> : <span>New on Sheplates</span>}</p>
       <p><span className={vendor.openToday ? "mp-open" : "mp-closed"}>{vendor.openToday ? "Open Now" : "Closed"}</span><span>{vendor.category} · {kind}</span></p>
       <p className="mp-area"><MapPin className="size-3.5" />{shortArea(vendor.address)}</p>
       <div className="mp-act">
@@ -181,8 +182,16 @@ function ConnectVendorDetails({ vendor, onContact, contactPending, source }: {
 
 /* ---------- Maps tab ---------- */
 
-type MapTab = "Nearby" | "Following" | "Trending" | "Shorts" | "People";
-const MAP_TABS = ["Nearby", "Following", "Trending", "Shorts", "People"] as const;
+type MapTab = "Nearby" | "Following" | "Price" | "People" | "Trending" | "Shorts";
+// The design's buttons come first; Trending and Shorts follow the quick filters.
+const MAP_TABS = ["Nearby", "Following", "Price", "People"] as const;
+const MORE_MAP_TABS = ["Trending", "Shorts"] as const;
+
+/** The cheapest thing a vendor sells, for the map list and the Price order. */
+const startingPrice = (state: V3State, vendorId: string) => {
+  const prices = state.products.filter((product) => product.vendorId === vendorId).map((product) => priceOf(product, state));
+  return prices.length ? Math.min(...prices) : null;
+};
 const PEOPLE_FILTERS = ["Everyone", "Following", "With status"] as const;
 type PeopleFilter = (typeof PEOPLE_FILTERS)[number];
 
@@ -324,9 +333,11 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
     });
     const ordered = quick.includes("Top Rated")
       ? quickFiltered.sort((a, b) => (vendorRating(state, b.vendor.id)?.average ?? 0) - (vendorRating(state, a.vendor.id)?.average ?? 0) || a.distance - b.distance)
-      : tab === "Trending"
-        ? quickFiltered.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
-        : quickFiltered.sort((a, b) => a.distance - b.distance);
+      : tab === "Price"
+        ? quickFiltered.sort((a, b) => (startingPrice(state, a.vendor.id) ?? Infinity) - (startingPrice(state, b.vendor.id) ?? Infinity) || a.distance - b.distance)
+        : tab === "Trending"
+          ? quickFiltered.sort((a, b) => activity(b.vendor.id) - activity(a.vendor.id))
+          : quickFiltered.sort((a, b) => a.distance - b.distance);
     return uniqueById(ordered, (row) => row.vendor.id);
   }, [state, state.vendors, state.foodDrops, state.orders, social.followed, tab, query, quick, vendorRadius, onPeople, profile, shortsByVendor]);
 
@@ -431,7 +442,7 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
   return <div className={wide ? "k-maps space-y-4" : "space-y-4"}>
     <div className="mp-top"><div className="mp-top-in">
     <div className="mp-search"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={onPeople ? "Search people on the map by handle" : "Search vendors on the map"} aria-label={onPeople ? "Search people on the map" : "Search vendors on the map"} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
-    <div className="mp-chips"><SegTabs tabs={MAP_TABS} value={tab} onChange={(next) => { setTab(next); setSelectedId(""); }} />{!onPeople && <div role="group" aria-label="Quick filters" className="mp-quick">{["Top Rated", "Open Now", "Grocery", "Food"].map((name) => <button key={name} type="button" aria-pressed={quick.includes(name)} className={quick.includes(name) ? "on" : ""} onClick={() => toggleQuick(name)}>{name}</button>)}</div>}</div>
+    <div className="mp-chips"><SegTabs tabs={MAP_TABS} value={tab} onChange={(next) => { setTab(next); setSelectedId(""); }} />{!onPeople && <div role="group" aria-label="Quick filters" className="mp-quick">{["Top Rated", "Open Now", "Grocery", "Food"].map((name) => <button key={name} type="button" aria-pressed={quick.includes(name)} className={quick.includes(name) ? "on" : ""} onClick={() => toggleQuick(name)}>{name}</button>)}</div>}<SegTabs tabs={MORE_MAP_TABS} value={tab as (typeof MORE_MAP_TABS)[number]} onChange={(next) => { setTab(next); setSelectedId(""); }} /></div>
     </div></div>
     {onPeople && <div className="space-y-2">
       <PeopleDistanceChips value={peopleRadius} onChange={onPeopleRadius} />
@@ -452,7 +463,7 @@ export function MapsTab({ state, profile, social, shorts, people, peopleRadius, 
     {onPeople ? (view === "map" && (selectedPerson ? <PersonRow person={selectedPerson} onFollow={people.follow} onUnfollow={people.unfollow} />
       : peopleQuery.error ? <p role="alert" className="text-sm font-bold text-red-600">{peopleQuery.error}</p>
         : !peopleQuery.loading && <EmptyState emoji="🧭" title={peopleFilter === "Following" ? "Nobody you follow is on the map here" : `Nobody on the map within ${peopleRadius} km`} body="People appear here only when they choose to be on the map. Try a wider distance, or search a handle from Stories." />))
-      : view === "map" && (selectedMarketplaceVendor ? <div className="space-y-2"><VendorCard state={state} vendor={selectedMarketplaceVendor.vendor} profile={profile} onOpen={onOpenVendor} connectVendor={selectedConnectVendor} onContact={contactConnectVendor} contactPending={pendingWhatsAppVendorId === selectedMarketplaceVendor.vendor.id} contactSource={query.trim() ? "search" : "map"} />{(() => { const list = shortsByVendor.get(selectedMarketplaceVendor.vendor.id) || []; return list.length ? <button type="button" onClick={() => onOpenShorts(list, 0)} data-testid="watch-shorts" className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] px-4 py-3 text-sm font-black text-[var(--s-a33f27,#174C3C)] transition hover:bg-[var(--s-fcf1c8,#EAEAEA)]">▶ Watch {list.length} Food Short{list.length === 1 ? "" : "s"} from {selectedMarketplaceVendor.vendor.businessName}</button> : null; })()}</div> : selectedConnectVendor ? <ConnectVendorDetails vendor={selectedConnectVendor} onContact={contactConnectVendor} contactPending={pendingWhatsAppVendorId === selectedConnectVendor.vendor_id} source={query.trim() ? "search" : "map"} /> : connectLoading ? null : connectError ? null : <EmptyState emoji={tab === "Following" ? "💛" : tab === "Shorts" ? "🎬" : "🗺️"} title={tab === "Following" ? "You're not following any vendors yet" : tab === "Shorts" ? "No Food Shorts in this range" : "No vendors in this range"} body={tab === "Following" ? "Open a vendor and tap Follow — they'll show up here and in your Following feed." : tab === "Shorts" ? "Vendors with a Food Short that reaches you appear here. Try widening the radius with the + button." : "Try widening the radius with the + button."} />)}
+      : view === "map" && (selectedMarketplaceVendor ? <div className="space-y-2">{!wide && <VendorCard state={state} vendor={selectedMarketplaceVendor.vendor} profile={profile} onOpen={onOpenVendor} connectVendor={selectedConnectVendor} onContact={contactConnectVendor} contactPending={pendingWhatsAppVendorId === selectedMarketplaceVendor.vendor.id} contactSource={query.trim() ? "search" : "map"} />}{(() => { const list = shortsByVendor.get(selectedMarketplaceVendor.vendor.id) || []; return list.length ? <button type="button" onClick={() => onOpenShorts(list, 0)} data-testid="watch-shorts" className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] px-4 py-3 text-sm font-black text-[var(--s-a33f27,#174C3C)] transition hover:bg-[var(--s-fcf1c8,#EAEAEA)]">▶ Watch {list.length} Food Short{list.length === 1 ? "" : "s"} from {selectedMarketplaceVendor.vendor.businessName}</button> : null; })()}</div> : selectedConnectVendor ? <ConnectVendorDetails vendor={selectedConnectVendor} onContact={contactConnectVendor} contactPending={pendingWhatsAppVendorId === selectedConnectVendor.vendor_id} source={query.trim() ? "search" : "map"} /> : connectLoading ? null : connectError ? null : <EmptyState emoji={tab === "Following" ? "💛" : tab === "Shorts" ? "🎬" : "🗺️"} title={tab === "Following" ? "You're not following any vendors yet" : tab === "Shorts" ? "No Food Shorts in this range" : "No vendors in this range"} body={tab === "Following" ? "Open a vendor and tap Follow — they'll show up here and in your Following feed." : tab === "Shorts" ? "Vendors with a Food Short that reaches you appear here. Try widening the radius with the + button." : "Try widening the radius with the + button."} />)}
     {onPeople && <p className="px-1 text-[11px] font-bold text-stone-400">Shown to the nearest half kilometre. You appear here only if you switch on “Let people nearby find me” in your profile.</p>}
     {!wide && <div className="flex justify-center"><button type="button" onClick={() => setView((v) => (v === "map" ? "list" : "map"))} className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-5 py-2 text-sm font-black shadow-sm transition hover:border-[var(--s-ebd596,#E8EDE8)]">{view === "map" ? <><List className="size-4" />List ({onPeople ? nearbyPeople.length : mapVendors.length})</> : <><MapPin className="size-4" />Map</>}</button></div>}
   </div>;
@@ -571,7 +582,6 @@ export function FoodDropsTab({
       <div className="fd-head">
         <h1 className="sp-title"><TwoTone text="Food Drops" /></h1>
         <p>Discounted products from nearby kitchens with applicable GST. Tap Schedule to plan your order.</p>
-        <span className="fd-tag"><Zap className="size-3.5" />Discounted Preorders</span>
       </div>
       <SegTabs tabs={DROP_SCOPES} value={scope} onChange={setScope} />
       {groups.length ? (

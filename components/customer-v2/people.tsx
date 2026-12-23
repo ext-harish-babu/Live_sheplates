@@ -32,7 +32,7 @@ export function PersonRow({ person, onFollow, onUnfollow, selected, onSelect, hi
     }
     catch (e) { toast.error(errorMessage(e, "Could not update")); } finally { setBusy(false); }
   }
-  return <div data-testid="person-row" data-handle={person.handle} className={`flex items-center gap-3 rounded-2xl border bg-white p-3 shadow-sm ${selected ? "border-[var(--s-202923,#174C3C)]" : "border-stone-200/70"}`}>
+  return <div data-testid="person-row" data-handle={person.handle} className={`pp-row flex items-center gap-3 rounded-2xl border bg-white p-3 shadow-sm ${selected ? "border-[var(--s-202923,#174C3C)]" : "border-stone-200/70"}`}>
     <button type="button" onClick={onSelect} disabled={!onSelect} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={`@${person.handle}`}>
       <span className="relative shrink-0"><Avatar name={person.handle} size={46} ring={Boolean(person.hasStatus)} />{person.sample && <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-stone-800 px-1.5 text-[8px] font-black text-white">Sample</span>}</span>
       <span className="min-w-0"><span className="block truncate text-sm font-black">@{person.handle}</span>
@@ -107,15 +107,18 @@ export function PeoplePanel({ people, radius, onRadius, onSetLocation, initialSc
   const active = scope === "Find" ? find : near;
   const withFollow = active.rows.map((p) => ({ ...p, following: people.followingIds.has(p.id), requested: people.requestedIds.has(p.id) }));
   return <div className="space-y-3">
-    <div role="tablist" aria-label="People" className="grid grid-cols-2 gap-1 rounded-full bg-stone-100 p-1">
-      {(["Find", "Nearby"] as const).map((s) => <button key={s} role="tab" type="button" aria-selected={scope === s} onClick={() => setScope(s)} className={`rounded-full py-2 text-sm font-black transition ${scope === s ? "bg-white text-[var(--s-a33f27,#174C3C)] shadow" : "text-stone-500"}`}>{s === "Find" ? "Search by handle" : "People nearby"}</button>)}
+    <div role="tablist" aria-label="People" className="pp-scope grid grid-cols-2 gap-1 rounded-full bg-stone-100 p-1">
+      {(["Find", "Nearby"] as const).map((s) => <button key={s} role="tab" type="button" aria-selected={scope === s} onClick={() => setScope(s)} className={`rounded-full py-2 text-sm font-black transition ${scope === s ? "bg-white text-[var(--s-a33f27,#174C3C)] shadow" : "text-stone-500"}`}>{s === "Find" ? <><span className="pp-at" aria-hidden="true">@</span>Search by handle</> : <><MapPin className="size-4" aria-hidden="true" />People nearby</>}</button>)}
     </div>
     <div className="flex items-center gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 shadow-sm"><Search className="size-4 text-stone-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={scope === "Find" ? "Search a handle, e.g. priya" : "Filter nearby people by handle"} aria-label="Search people" autoCapitalize="none" className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
-    {scope === "Nearby" && (people.hasPin ? <PeopleDistanceChips value={radius} onChange={onRadius} /> : null)}
+    {scope === "Nearby" && (people.hasPin ? <div className="pp-distance"><p>Distance</p><PeopleDistanceChips value={radius} onChange={onRadius} /></div> : null)}
     {scope === "Find" && !searchReady(query) && <p className="px-1 text-xs font-bold text-stone-400">Type at least two letters of someone&apos;s handle. Anyone can be found this way, even if they are not on the map.</p>}
     {scope === "Nearby" && !people.hasPin && <EmptyState emoji="📍" title="Set your location to see people nearby" body="People who chose to appear on the map are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />}
     {active.error && <p role="alert" className="text-sm font-bold text-red-600">{active.error}</p>}
-    {withFollow.length > 0 && <div className="space-y-2" data-testid="people-results">{withFollow.map((p) => <PersonRow key={p.id} person={p} hideDistance={scope === "Find"} onFollow={people.follow} onUnfollow={people.unfollow} />)}</div>}
+    {withFollow.length > 0 && <div className="pp-results">
+      {scope === "Nearby" && <div className="pp-results-head"><h3>People nearby</h3><span>{withFollow.length} {withFollow.length === 1 ? "person" : "people"} · {radius} km</span></div>}
+      <div className="space-y-2" data-testid="people-results">{withFollow.map((p) => <PersonRow key={p.id} person={p} hideDistance={scope === "Find"} onFollow={people.follow} onUnfollow={people.unfollow} />)}</div>
+    </div>}
     {!active.loading && !active.error && !withFollow.length && ((scope === "Find" && searchReady(query)) || (scope === "Nearby" && people.hasPin)) && <EmptyState emoji={scope === "Find" ? "🔎" : "🧭"} title={scope === "Find" ? `Nobody found for “${query.trim().replace(/^@+/, "")}”` : `Nobody on the map within ${radius} km`} body={scope === "Find" ? "Check the spelling. Handles start with the letters you type." : radius < 30 ? "Try a wider distance. People appear here only when they choose to be on the map." : "People appear here only when they choose to be on the map."} />}
     <p className="px-1 text-[11px] font-bold text-stone-400">People nearby are shown to the nearest half kilometre. Nobody&apos;s exact location is ever shown.</p>
   </div>;

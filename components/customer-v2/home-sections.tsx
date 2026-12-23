@@ -21,15 +21,18 @@ export type TileData = {
   description?: string;
   distance?: string;                // "2.3 km"
   vendorLine?: string;              // "Harish Bakery · 1 piece · Delivery only"
+  unit?: string;                    // "5 kg"
   rating?: { average: string; count: string } | null;
   wishlisted: boolean;
   onWish: () => void;
   onSchedule: () => void;
 };
 
-/** One product card. `pick` and `row` are the small cards; `popular` is the large one with the price and rating. */
-export function ProductTile({ tile, variant }: { tile: TileData; variant: "pick" | "row" | "popular" }) {
+/** One product card. `pick` and `row` are the Home cards, `popular` the large one, `shop` the Marketplace card and `wish` the wishlist card. */
+export function ProductTile({ tile, variant }: { tile: TileData; variant: "pick" | "row" | "popular" | "shop" | "wish" }) {
   const popular = variant === "popular";
+  const shop = variant === "shop" || variant === "wish";
+  const schedule = <button type="button" onClick={tile.onSchedule} className="hm-pt-btn"><DesignIcon name="schedules" className="hm-ico" />Schedule</button>;
   return <article className={`sh hm-pt hm-pt-${variant}`}>
     <div className="hm-pt-img">
       {tile.media}
@@ -37,7 +40,11 @@ export function ProductTile({ tile, variant }: { tile: TileData; variant: "pick"
     </div>
     <div className="hm-pt-body">
       <div className="hm-pt-name"><h3>{tile.name}</h3>{tile.mark}</div>
-      {popular ? <>
+      {shop ? <>
+        {tile.unit && <p className="hm-pt-unit">{tile.unit}</p>}
+        {tile.rating && <p className="hm-pt-rate"><b aria-hidden="true">★</b>{tile.rating.average}<i>({tile.rating.count})</i></p>}
+        {variant === "wish" ? <div className="hm-pt-foot"><p className="hm-pt-price">{tile.price}</p>{schedule}</div> : <><p className="hm-pt-price">{tile.price}</p>{schedule}</>}
+      </> : popular ? <>
         <div className="hm-pt-meta">{tile.distance && <span><DesignIcon name="clock" className="hm-ico" />{tile.distance}</span>}<span className="hm-pt-nut">{tile.nutrition}</span></div>
         {tile.vendorLine && <p className="hm-pt-line">{tile.vendorLine}</p>}
         {tile.rating && <p className="hm-pt-rate"><b aria-hidden="true">★</b>{tile.rating.average}<i>({tile.rating.count})</i></p>}
@@ -46,7 +53,7 @@ export function ProductTile({ tile, variant }: { tile: TileData; variant: "pick"
         <div className="hm-pt-meta"><span>{tile.price}</span><span>{tile.nutrition}</span></div>
         {tile.description && <p className="hm-pt-desc">{tile.description}</p>}
       </>}
-      <button type="button" onClick={tile.onSchedule} className="hm-pt-btn"><DesignIcon name="schedules" className="hm-ico" />Schedule</button>
+      {!shop && schedule}
     </div>
   </article>;
 }

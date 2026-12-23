@@ -38,7 +38,8 @@ export function MarketBanner({ category, vendorCount }: { category: string; vend
 }
 
 export function SubCategoryChips({ category, subs, sub, total, onSelect }: { category: string; subs: SubCategory[]; sub: string; total: number; onSelect: (key: string) => void }) {
-  if (subs.length < 1) return null;
+  // A single group is the same list as "All", so there is nothing to choose.
+  if (subs.length < 2) return null;
   const allLabel = category === "All" ? "All items" : `All ${category}`;
   return <section className="sh k-subchips" aria-label="Sub-categories">
     <button type="button" aria-pressed={sub === "All"} className={`k-sub${sub === "All" ? " on" : ""}`} onClick={() => onSelect("All")}>{allLabel}<span>{total}</span></button>
