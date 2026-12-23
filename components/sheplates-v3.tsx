@@ -7426,6 +7426,13 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
                 )}
               </div>
             </div>
+            <div className={`grid grid-cols-2 gap-2 rounded-xl px-3 py-2 text-[11px] sm:grid-cols-5 ${renewalUrgent ? "bg-[#FBF8EF] border border-amber-200 text-[#1E1F1A]" : "bg-black/20 text-white"}`}>
+              <div><span className="opacity-75">Subscription Plan</span><div className="font-black">{renewalBilling.planName}</div></div>
+              <div><span className="opacity-75">Billing Cycle</span><div className="font-black">{renewalCycleMeta.label}</div></div>
+              <div><span className="opacity-75">Base Amount</span><div className="font-black">₹{renewalBilling.baseInr.toFixed(2)}</div></div>
+              <div><span className="opacity-75">GST ({renewalBilling.gstPercent}%)</span><div className="font-black">₹{renewalBilling.gstInr.toFixed(2)}</div></div>
+              <div><span className="opacity-75">Total Payable Amount</span><div className="font-black">₹{renewalBilling.totalInr.toFixed(2)}</div></div>
+            </div>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {BILLING_CYCLES.map((cycle) => {
                 const cyclePrice = calculatePlanBilling(vendor.plan, undefined, cycle.code, dbPlans);
@@ -12094,10 +12101,11 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
 }
 }
         setPlanAgreementTarget(null);
-      await upgradePlan(target, upgradeCycle);
+      await upgradePlan(target);
 }
 
-  async function upgradePlan(newPlan: Vendor["plan"], chosenCycle: BillingCycle = upgradeCycle) {
+  async function upgradePlan(newPlan: Vendor["plan"]) {
+    const chosenCycle = upgradeCycle;
     if (vendor.plan === newPlan && normalizeBillingCycle(vendor.billingCycle) === chosenCycle) return;
     setUpgradingTo(newPlan);
       try {
@@ -12147,7 +12155,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
           audit: [audit(session, "Vendor plan changed", `${vendor.businessName} plan changed from ${vendor.plan} to ${newPlan} (${getBillingCycleMeta(chosenCycle).label}) by ${session.name} (${session.email})`), ...s.audit],
 };
       });
-      toast.success(`Plan updated to ${newPlan} (${getBillingCycleMeta(chosenCycle).label})!`);
+      toast.success(`Plan upgraded to ${newPlan}!`);
     } catch (error) {
       toast.error(errorMessage(error, "Plan update could not be saved"));
     } finally {
@@ -12448,8 +12456,6 @@ setCertError(certProblem); return toast.error(certProblem);
                       <b className="text-sm text-[#A33F27]">Subscription Payment Link Available</b>
                       <p className="text-xs text-stone-600">
                         Ref: <span className="font-mono font-bold">{link.payment_reference || link.payment_link_id}</span>
-                        {" · "}Plan: <b className="capitalize">{link.plan_code}</b>
-                        {" · "}Cycle: <b>{getBillingCycleMeta(link.billing_cycle).label}</b>
                       </p>
                       {link.expires_at && (
                         <p className="mt-0.5 text-xs text-stone-700">
@@ -12457,10 +12463,13 @@ setCertError(certProblem); return toast.error(certProblem);
                         </p>
                       )}
                     </div>
-                    <div className="text-right">
-                      <div className="text-lg font-black text-[#1E1F1A]">₹{Number(link.total_amount_inr || 0).toFixed(2)}</div>
-                      <div className="text-[11px] text-stone-500">Base ₹{Number(link.base_amount_inr || 0).toFixed(2)} + GST ({link.gst_percent || 18}%) ₹{Number(link.gst_amount_inr || 0).toFixed(2)}</div>
-                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-amber-200 bg-white p-3 text-xs sm:grid-cols-5">
+                    <div><span className="text-stone-500">Subscription Plan</span><div className="font-black capitalize text-[#1E1F1A]">{link.plan_code}</div></div>
+                    <div><span className="text-stone-500">Billing Cycle</span><div className="font-black text-[#1E1F1A]">{getBillingCycleMeta(link.billing_cycle).label}</div></div>
+                    <div><span className="text-stone-500">Base Amount</span><div className="font-black text-[#1E1F1A]">₹{Number(link.base_amount_inr || 0).toFixed(2)}</div></div>
+                    <div><span className="text-stone-500">GST ({link.gst_percent || 18}%)</span><div className="font-black text-[#1E1F1A]">₹{Number(link.gst_amount_inr || 0).toFixed(2)}</div></div>
+                    <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[#A33F27]">₹{Number(link.total_amount_inr || 0).toFixed(2)}</div></div>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" disabled={payBusy} onClick={() => void handlePaySubscriptionLink()} className="h-11 rounded-xl bg-[#CC3A1E] font-black text-white hover:bg-[#A8301A]">
@@ -12569,9 +12578,8 @@ setCertError(certProblem); return toast.error(certProblem);
           <div>
             <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-xl font-black">Subscription plans</h3>
-            <Status className="border-emerald-200 bg-emerald-50 text-emerald-800 font-bold">
-              Active: {vendor.plan} ({getBillingCycleMeta(vendor.billingCycle).label})
-            </Status>
+            <Status className="border-emerald-200 bg-emerald-50 text-emerald-800 font-bold">Active: {vendor.plan}</Status>
+            <Status className="border-stone-200 bg-white text-[#1E1F1A] font-bold">{getBillingCycleMeta(vendor.billingCycle).label}</Status>
       </div>
           <p className="mt-1 text-sm text-stone-500">
             Choose a plan and billing cycle to upgrade your store capabilities, food drops, and quotation opportunities.
@@ -12727,35 +12735,49 @@ setCertError(certProblem); return toast.error(certProblem);
               Review and agree to the updated Vendor Partnership Agreement for the {planAgreementTarget?.plan} plan before continuing.
           </DialogDescription>
         </DialogHeader>
-          {planAgreementTarget && (
-            <VendorAgreementSection
-              isPlanChange
-          details={{
-                businessName: vendor.businessName,
-                category: vendor.category,
-                ownerName: vendor.ownerName,
-                ownerRole: vendor.ownerRole || "Proprietor",
-                phone: vendor.phone || "",
-                email: vendor.ownerEmail,
-                address: vendor.address,
-            latitude: vendor.latitude,
-            longitude: vendor.longitude,
-                radiusKm: vendor.radiusKm,
-                delivery: vendor.delivery,
-                pickup: vendor.pickup,
-                fssaiNumber: vendor.fssaiNumber,
-                fssaiExpiry: vendor.expiryDate,
-          }}
-              planCode={planAgreementTarget.plan.toLowerCase()}
-              billingCycle={upgradeCycle}
-              planPrices={dbPlans}
-              onAgreed={() => {
-                void finalizePlanChangeAfterAgreement(planAgreementTarget.plan, planAgreementTarget.mode).catch((err) => {
-                  toast.error(errorMessage(err, "Plan change could not be completed."));
-      });
-          }}
-        />
-        )}
+          {planAgreementTarget && (() => {
+            const modalBilling = calculatePlanBilling(planAgreementTarget.plan.toLowerCase(), undefined, upgradeCycle, dbPlans);
+            return (
+              <div className="space-y-4">
+                {planAgreementTarget.mode === "upgrade" && (
+                  <div className="grid grid-cols-2 gap-2 rounded-2xl border border-stone-200 bg-[#FBF8EF] p-3.5 text-xs sm:grid-cols-5">
+                    <div><span className="text-stone-500">Subscription Plan</span><div className="font-black text-[#1E1F1A]">{modalBilling.planName}</div></div>
+                    <div><span className="text-stone-500">Billing Cycle</span><div className="font-black text-[#1E1F1A]">{modalBilling.billingCycleLabel}</div></div>
+                    <div><span className="text-stone-500">Base Amount</span><div className="font-black text-[#1E1F1A]">₹{modalBilling.baseInr.toFixed(2)}</div></div>
+                    <div><span className="text-stone-500">GST ({modalBilling.gstPercent}%)</span><div className="font-black text-[#1E1F1A]">₹{modalBilling.gstInr.toFixed(2)}</div></div>
+                    <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[#A33F27]">₹{modalBilling.totalInr.toFixed(2)}</div></div>
+                  </div>
+                )}
+                <VendorAgreementSection
+                  isPlanChange
+                  details={{
+                    businessName: vendor.businessName,
+                    category: vendor.category,
+                    ownerName: vendor.ownerName,
+                    ownerRole: vendor.ownerRole || "Proprietor",
+                    phone: vendor.phone || "",
+                    email: vendor.ownerEmail,
+                    address: vendor.address,
+                    latitude: vendor.latitude,
+                    longitude: vendor.longitude,
+                    radiusKm: vendor.radiusKm,
+                    delivery: vendor.delivery,
+                    pickup: vendor.pickup,
+                    fssaiNumber: vendor.fssaiNumber,
+                    fssaiExpiry: vendor.expiryDate,
+                  }}
+                  planCode={planAgreementTarget.plan.toLowerCase()}
+                  billingCycle={upgradeCycle}
+                  planPrices={dbPlans}
+                  onAgreed={() => {
+                    void finalizePlanChangeAfterAgreement(planAgreementTarget.plan, planAgreementTarget.mode).catch((err) => {
+                      toast.error(errorMessage(err, "Plan change could not be completed."));
+                    });
+                  }}
+                />
+              </div>
+            );
+          })()}
       </DialogContent>
     </Dialog>
   </div>;

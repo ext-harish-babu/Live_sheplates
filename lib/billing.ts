@@ -16,6 +16,15 @@ import {
   isCityWideBrandsVendor,
   validateChennaiDeliveryAddress,
 } from "./city-wide-brands.ts";
+import {
+  PLAN_LIMITS,
+  getBillingCycleMeta,
+  normalizeBillingCycle,
+  normalizePlanCode,
+  type BillingCycle,
+  type PlanCode,
+  type PlanName,
+} from "./plans.ts";
 
 // ---------------------------------------------------------------------------------------------------------------- delivery
 export type DeliverySlab = { upToKm: number; fee: number };
@@ -310,4 +319,157 @@ export function settlementFor(dateISO: string): { weekStart: string; weekEnd: st
   const sunday = new Date(monday.getTime() + 6 * dayMs);
   const wednesday = new Date(sunday.getTime() + 3 * dayMs);
   return { weekStart: isoDay(monday), weekEnd: isoDay(sunday), payoutDate: isoDay(wednesday) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- vendor subscriptions (Task H5)
+export const SUBSCRIPTION_GST_RATE = 18;
+
+/** Rounds a currency figure accurately to 2 decimal places (INR). */
+export function roundCurrency(amount: number): number {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return Math.round(Number(safe.toFixed(6)) * 100) / 100;
+}
+
+/** Converts an INR rupee amount into integer paise for Razorpay. */
+export function inrToPaise(amountInr: number): number {
+  return Math.round(Number((roundCurrency(amountInr) * 100).toFixed(4)));
+}
+
+/** Resolves the vendor subscription GST percentage (defaults to 18%). */
+export function getSubscriptionGstRatePercent(
+  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+): number {
+  const raw = Number(env.SHEPLATES_GST_PERCENT ?? env.NEXT_PUBLIC_SHEPLATES_GST_PERCENT ?? SUBSCRIPTION_GST_RATE);
+  return Number.isFinite(raw) && raw >= 0 && raw <= 50 ? raw : SUBSCRIPTION_GST_RATE;
+}
+
+export type PlanPriceRowInput = {
+  code?: string | null;
+  name?: string | null;
+  monthly_price?: number | string | null;
+  quarterly_price?: number | string | null;
+  half_yearly_price?: number | string | null;
+  yearly_price?: number | string | null;
+  annual_price?: number | string | null;
+  gst_percent?: number | string | null;
+  monthlyPrice?: number | null;
+  quarterlyPrice?: number | null;
+  halfYearlyPrice?: number | null;
+  yearlyPrice?: number | null;
+  gstPercent?: number | null;
+};
+
+export type SubscriptionPriceBreakdown = {
+  planCode: PlanCode;
+  planName: PlanName;
+  billingCycle: BillingCycle;
+  billingCycleLabel: string;
+  durationLabel: string;
+  months: 1 | 3 | 6 | 12;
+  baseAmountInr: number;
+  gstRatePercent: number;
+  gstAmountInr: number;
+  totalPayableInr: number;
+  totalPayablePaise: number;
+  monthlyBaseInr: number;
+  monthlyEquivalentInr: number;
+  savingsInr: number;
+  savingsPercent: number;
+};
+
+function validNonNegativeNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? roundCurrency(n) : null;
+}
+
+/**
+ * Resolves cycle prices from configured `vendor_plans` rows without introducing unapproved discounts.
+ * If a multi-month DB cycle price is omitted, falls back cleanly to `monthly * months`.
+ */
+export function resolveSubscriptionCyclePrices(
+  planCode: string,
+  row?: PlanPriceRowInput | PlanPriceRowInput[] | null,
+): { monthly: number; quarterly: number; half_yearly: number; yearly: number; gstPercent?: number } {
+  const code = normalizePlanCode(planCode);
+  const plan = PLAN_LIMITS[code];
+  const matched = Array.isArray(row)
+    ? row.find((r) => normalizePlanCode(r.code) === code)
+    : row && (!row.code || normalizePlanCode(row.code) === code)
+      ? row
+      : undefined;
+
+  const monthly =
+    validNonNegativeNumber(matched?.monthly_price ?? matched?.monthlyPrice) ??
+    plan.monthlyPrice;
+  const quarterly =
+    validNonNegativeNumber(matched?.quarterly_price ?? matched?.quarterlyPrice) ??
+    roundCurrency(monthly * 3);
+  const half_yearly =
+    validNonNegativeNumber(matched?.half_yearly_price ?? matched?.halfYearlyPrice) ??
+    roundCurrency(monthly * 6);
+  const yearly =
+    validNonNegativeNumber(matched?.yearly_price ?? matched?.annual_price ?? matched?.yearlyPrice) ??
+    roundCurrency(monthly * 12);
+  const gstPercent = validNonNegativeNumber(matched?.gst_percent ?? matched?.gstPercent) ?? undefined;
+
+  return { monthly, quarterly, half_yearly, yearly, gstPercent };
+}
+
+/**
+ * Authoritative centralized subscription price and GST (18%) calculation shared by frontend & backend.
+ * GST Amount = Base Amount × GST Rate; Total Payable Amount = Base Amount + GST Amount.
+ */
+export function calculateSubscriptionPrice(input: {
+  planCode: string;
+  billingCycle?: string | null;
+  gstRatePercent?: number;
+  planPrices?: PlanPriceRowInput | PlanPriceRowInput[] | null;
+}): SubscriptionPriceBreakdown {
+  const code = normalizePlanCode(input.planCode);
+  const plan = PLAN_LIMITS[code];
+  const meta = getBillingCycleMeta(input.billingCycle);
+  const resolved = resolveSubscriptionCyclePrices(code, input.planPrices);
+  const gstRatePercent =
+    resolved.gstPercent ??
+    (input.gstRatePercent != null && Number.isFinite(input.gstRatePercent) && input.gstRatePercent >= 0
+      ? input.gstRatePercent
+      : getSubscriptionGstRatePercent());
+
+  const rawBase =
+    meta.code === "quarterly"
+      ? resolved.quarterly
+      : meta.code === "half_yearly"
+        ? resolved.half_yearly
+        : meta.code === "yearly"
+          ? resolved.yearly
+          : resolved.monthly;
+
+  const baseAmountInr = roundCurrency(rawBase);
+  const gstAmountInr = roundCurrency((baseAmountInr * gstRatePercent) / 100);
+  const totalPayableInr = roundCurrency(baseAmountInr + gstAmountInr);
+  const totalPayablePaise = inrToPaise(totalPayableInr);
+  const monthlyEquivalentInr = roundCurrency(resolved.monthly * meta.months);
+  const savingsInr = Math.max(0, roundCurrency(monthlyEquivalentInr - baseAmountInr));
+  const savingsPercent = monthlyEquivalentInr > 0 && savingsInr > 0
+    ? Math.round((savingsInr / monthlyEquivalentInr) * 100)
+    : 0;
+
+  return {
+    planCode: code,
+    planName: plan.name,
+    billingCycle: meta.code,
+    billingCycleLabel: meta.label,
+    durationLabel: meta.durationLabel,
+    months: meta.months,
+    baseAmountInr,
+    gstRatePercent,
+    gstAmountInr,
+    totalPayableInr,
+    totalPayablePaise,
+    monthlyBaseInr: roundCurrency(resolved.monthly),
+    monthlyEquivalentInr,
+    savingsInr,
+    savingsPercent,
+  };
 }

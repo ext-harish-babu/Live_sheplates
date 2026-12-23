@@ -25,6 +25,12 @@ import {
   maybeSendSubscriptionRenewalReminderForVendor,
 } from "../lib/vendor-subscription-expiry.ts";
 import { PAYMENT_LINK_VALIDITY_HOURS } from "../lib/payment-link-expiry.ts";
+import {
+  SUBSCRIPTION_GST_RATE,
+  calculateSubscriptionPrice,
+  inrToPaise,
+  roundCurrency,
+} from "../lib/billing.ts";
 
 const ROOT = process.cwd();
 
@@ -197,6 +203,55 @@ test("calculates independent pricing and savings without hardcoded discounts", (
   assert.equal(crave?.halfYearlyPrice, 3600);
   assert.equal(crave?.yearlyPrice, 8400);
   assert.equal(computeCyclePricing("crave", "quarterly", 18, customRows).savingsInr, 300);
+});
+
+test("H5: lib/billing.ts calculates all 12 plan x billing-cycle combinations (Monthly, Quarterly, Yearly) plus Half-Yearly accurately", () => {
+  assert.equal(SUBSCRIPTION_GST_RATE, 18);
+  assert.equal(roundCurrency(100.005), 100.01);
+  assert.equal(roundCurrency(143.814), 143.81);
+  assert.equal(inrToPaise(588.82), 58882);
+
+  // Founder-approved baseline plan prices (Taster: 499, Crave: 699, Thrive: 799, Crown: 999) without unapproved discounts
+  const expectedMonthlyBase = { taster: 499, crave: 699, thrive: 799, crown: 999 };
+  const requiredCycles = [
+    ["monthly", 1],
+    ["quarterly", 3],
+    ["yearly", 12],
+  ];
+
+  // 4 plans × 3 required cycles = 12 combinations
+  for (const [planCode, monthlyBase] of Object.entries(expectedMonthlyBase)) {
+    for (const [cycle, months] of requiredCycles) {
+      const expectedBase = roundCurrency(monthlyBase * months);
+      const expectedGst = roundCurrency(expectedBase * 0.18);
+      const expectedTotal = roundCurrency(expectedBase + expectedGst);
+      const expectedPaise = inrToPaise(expectedTotal);
+
+      const calc = calculateSubscriptionPrice({ planCode, billingCycle: cycle });
+      assert.equal(calc.planCode, planCode);
+      assert.equal(calc.billingCycle, cycle);
+      assert.equal(calc.months, months);
+      assert.equal(calc.baseAmountInr, expectedBase);
+      assert.equal(calc.gstRatePercent, 18);
+      assert.equal(calc.gstAmountInr, expectedGst);
+      assert.equal(calc.totalPayableInr, expectedTotal);
+      assert.equal(calc.totalPayablePaise, expectedPaise);
+
+      // Frontend wrapper must match backend lib/billing.ts calculation 1:1
+      const frontendCalc = calculatePlanBilling(planCode, undefined, cycle);
+      assert.equal(frontendCalc.baseInr, calc.baseAmountInr);
+      assert.equal(frontendCalc.gstInr, calc.gstAmountInr);
+      assert.equal(frontendCalc.totalInr, calc.totalPayableInr);
+      assert.equal(frontendCalc.totalPaise, calc.totalPayablePaise);
+    }
+
+    // Half-Yearly preservation check across all 4 plans
+    const halfYearly = calculateSubscriptionPrice({ planCode, billingCycle: "half_yearly" });
+    assert.equal(halfYearly.baseAmountInr, roundCurrency(monthlyBase * 6));
+    assert.equal(halfYearly.gstAmountInr, roundCurrency(halfYearly.baseAmountInr * 0.18));
+    assert.equal(halfYearly.totalPayableInr, roundCurrency(halfYearly.baseAmountInr + halfYearly.gstAmountInr));
+    assert.equal(halfYearly.totalPayablePaise, inrToPaise(halfYearly.totalPayableInr));
+  }
 });
 
 test("month-end calendar date arithmetic handles clamping safely across all cycles", () => {
@@ -524,8 +579,10 @@ test("derives vendor subscription statuses accurately and preserves agreement + 
   assert.match(v3, /Filter by billing cycle/);
   assert.match(v3, /Filter by subscription status/);
   assert.match(v3, /Period End \/ Next Renewal:/);
+  assert.match(v3, /Total Payable Amount/);
 
   const flowSrc = fs.readFileSync(path.join(ROOT, "components/vendor-onboarding-flow.tsx"), "utf8");
   assert.match(flowSrc, /BILLING_CYCLES/);
   assert.match(flowSrc, /billingCycle:\s*selectedCycle/);
+  assert.match(flowSrc, /Total Payable Amount/);
 });

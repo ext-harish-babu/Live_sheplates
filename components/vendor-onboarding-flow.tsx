@@ -300,7 +300,17 @@ export function VendorPlanAndPaymentFlow({
               <ArrowLeft className="size-4 mr-1" /> Change plan / cycle
             </Button>
             <div className="rounded-full bg-[#FCF1C8] px-3 py-1 text-xs font-bold text-[#A33F27]">
-              Selected: {billing.planName} · {cycleMeta.label} (₹{billing.baseInr} + {billing.gstPercent}% GST = ₹{billing.totalInr.toFixed(2)} · billed after verification)
+              Selected: {billing.planName} · {cycleMeta.label} (Total ₹{billing.totalInr.toFixed(2)} · billed after verification)
+            </div>
+          </div>
+          <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs" data-testid="onboarding-price-breakdown">
+            <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-stone-500">Subscription Price Breakdown</p>
+            <div className="grid gap-2 sm:grid-cols-5">
+              <div><span className="text-stone-500">Subscription Plan</span><div className="font-black text-[#1E1F1A]">{billing.planName}</div></div>
+              <div><span className="text-stone-500">Billing Cycle</span><div className="font-black text-[#1E1F1A]">{cycleMeta.label} ({cycleMeta.durationLabel})</div></div>
+              <div><span className="text-stone-500">Base Amount</span><div className="font-black text-[#1E1F1A]">₹{billing.baseInr.toFixed(2)}</div></div>
+              <div><span className="text-stone-500">GST ({billing.gstPercent}%)</span><div className="font-black text-[#1E1F1A]">₹{billing.gstInr.toFixed(2)}</div></div>
+              <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[#A33F27]">₹{billing.totalInr.toFixed(2)}</div></div>
             </div>
           </div>
           <VendorAgreementSection

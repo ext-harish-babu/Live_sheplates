@@ -8,6 +8,12 @@ import {
   type PlanCode,
 } from "./plans.ts";
 import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "./city-wide-brands.ts";
+import {
+  calculateSubscriptionPrice,
+  getSubscriptionGstRatePercent,
+  resolveSubscriptionCyclePrices,
+  type PlanPriceRowInput,
+} from "./billing.ts";
 
 export type VendorOnboardingStatus =
   | "draft"
@@ -219,8 +225,7 @@ export const EMAIL_VERIFY_CODE_MINUTES = 10;
 export const EMAIL_VERIFY_MAX_RESENDS_PER_HOUR = 5;
 
 export function getGstRatePercent(env: Record<string, string | undefined> = process.env): number {
-  const raw = Number(env.SHEPLATES_GST_PERCENT ?? env.NEXT_PUBLIC_SHEPLATES_GST_PERCENT ?? 18);
-  return Number.isFinite(raw) && raw >= 0 && raw <= 50 ? raw : 18;
+  return getSubscriptionGstRatePercent(env);
 }
 
 export function getAgreementVersion(env: Record<string, string | undefined> = process.env): string {
@@ -242,21 +247,7 @@ export type PlanCyclePricing = {
   savingsPercent: number;
 };
 
-export type PlanPriceRowInput = {
-  code?: string | null;
-  name?: string | null;
-  monthly_price?: number | string | null;
-  quarterly_price?: number | string | null;
-  half_yearly_price?: number | string | null;
-  yearly_price?: number | string | null;
-  annual_price?: number | string | null;
-  gst_percent?: number | string | null;
-  monthlyPrice?: number | null;
-  quarterlyPrice?: number | null;
-  halfYearlyPrice?: number | null;
-  yearlyPrice?: number | null;
-  gstPercent?: number | null;
-};
+export type { PlanPriceRowInput };
 
 export type PlanOffering = {
   code: PlanCode;
@@ -275,39 +266,11 @@ export type PlanOffering = {
   cycles: Record<BillingCycle, PlanCyclePricing>;
 };
 
-function positiveNumberOrNull(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const n = Number(value);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
-}
-
 export function resolvePlanCyclePrices(
   planCode: string,
   row?: PlanPriceRowInput | PlanPriceRowInput[] | null,
 ): { monthly: number; quarterly: number; half_yearly: number; yearly: number; gstPercent?: number } {
-  const code = normalizePlanCode(planCode);
-  const plan = PLAN_LIMITS[code];
-  const matched = Array.isArray(row)
-    ? row.find((r) => normalizePlanCode(r.code) === code)
-    : row && (!row.code || normalizePlanCode(row.code) === code)
-      ? row
-      : undefined;
-
-  const monthly =
-    positiveNumberOrNull(matched?.monthly_price ?? matched?.monthlyPrice) ??
-    plan.monthlyPrice;
-  const quarterly =
-    positiveNumberOrNull(matched?.quarterly_price ?? matched?.quarterlyPrice) ??
-    Math.round(monthly * 3 * 100) / 100;
-  const half_yearly =
-    positiveNumberOrNull(matched?.half_yearly_price ?? matched?.halfYearlyPrice) ??
-    Math.round(monthly * 6 * 100) / 100;
-  const yearly =
-    positiveNumberOrNull(matched?.yearly_price ?? matched?.annual_price ?? matched?.yearlyPrice) ??
-    Math.round(monthly * 12 * 100) / 100;
-  const gstPercent = positiveNumberOrNull(matched?.gst_percent ?? matched?.gstPercent) ?? undefined;
-
-  return { monthly, quarterly, half_yearly, yearly, gstPercent };
+  return resolveSubscriptionCyclePrices(planCode, row);
 }
 
 export function computeCyclePricing(
@@ -316,39 +279,26 @@ export function computeCyclePricing(
   gstPercent = getGstRatePercent(),
   priceRow?: PlanPriceRowInput | PlanPriceRowInput[] | null,
 ): PlanCyclePricing {
-  const code = normalizePlanCode(planCode);
-  const meta = getBillingCycleMeta(billingCycle);
-  const resolved = resolvePlanCyclePrices(code, priceRow);
-  const effectiveGst = resolved.gstPercent ?? gstPercent;
-  const baseInr =
-    meta.code === "quarterly"
-      ? resolved.quarterly
-      : meta.code === "half_yearly"
-        ? resolved.half_yearly
-        : meta.code === "yearly"
-          ? resolved.yearly
-          : resolved.monthly;
-  const gstInr = Math.round(baseInr * (effectiveGst / 100) * 100) / 100;
-  const totalInr = Math.round((baseInr + gstInr) * 100) / 100;
-  const monthlyEquivalentInr = Math.round(resolved.monthly * meta.months * 100) / 100;
-  const savingsInr = Math.max(0, Math.round((monthlyEquivalentInr - baseInr) * 100) / 100);
-  const savingsPercent = monthlyEquivalentInr > 0 && savingsInr > 0
-    ? Math.round((savingsInr / monthlyEquivalentInr) * 100)
-    : 0;
+  const breakdown = calculateSubscriptionPrice({
+    planCode,
+    billingCycle,
+    gstRatePercent: gstPercent,
+    planPrices: priceRow,
+  });
 
   return {
-    billingCycle: meta.code,
-    label: meta.label,
-    durationLabel: meta.durationLabel,
-    months: meta.months,
-    baseInr,
-    gstPercent: effectiveGst,
-    gstInr,
-    totalInr,
-    totalPaise: Math.round(totalInr * 100),
-    monthlyEquivalentInr,
-    savingsInr,
-    savingsPercent,
+    billingCycle: breakdown.billingCycle,
+    label: breakdown.billingCycleLabel,
+    durationLabel: breakdown.durationLabel,
+    months: breakdown.months,
+    baseInr: breakdown.baseAmountInr,
+    gstPercent: breakdown.gstRatePercent,
+    gstInr: breakdown.gstAmountInr,
+    totalInr: breakdown.totalPayableInr,
+    totalPaise: breakdown.totalPayablePaise,
+    monthlyEquivalentInr: breakdown.monthlyEquivalentInr,
+    savingsInr: breakdown.savingsInr,
+    savingsPercent: breakdown.savingsPercent,
   };
 }
 
