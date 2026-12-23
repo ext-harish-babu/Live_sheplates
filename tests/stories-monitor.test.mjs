@@ -5,7 +5,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const read = (file) => readFile(path.join(root, file), "utf8");
+// Shared styles carry a staff override as var(--s-x,<customer value>); these checks are about the customer value.
+const customerValues = (source) => source.replace(/var\(--s-[a-z0-9-]+,((?:[^()]|\([^()]*\))*)\)/g, "$1");
+const read = async (file) => customerValues(await readFile(path.join(root, file), "utf8"));
 
 test("the Stories monitor migration is staff-only and leaves the new tables closed to direct access", async () => {
   const sql = await read("supabase/migrations/20261103000100_stories_monitor.sql");

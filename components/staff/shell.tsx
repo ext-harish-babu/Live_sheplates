@@ -155,15 +155,15 @@ export function StaffShell({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-black text-sm text-[#202923]">{vendor?.businessName || name}</span>
+            <span className="truncate font-black text-sm text-[var(--s-1e1f1a,#202923)]">{vendor?.businessName || name}</span>
           </div>
           {vendor?.ownerName && (
-            <p className="truncate text-xs font-semibold text-[#174C3C]">
+            <p className="truncate text-xs font-semibold text-[var(--s-a33f27,#174C3C)]">
               {vendor.ownerName} ({vendor.ownerRole || "Proprietor"})
             </p>
           )}
           <p className="truncate text-[11px] text-stone-500">{email}</p>
-          <span className="mt-1 inline-block rounded-full bg-[#E8EDE8] px-2 py-0.5 text-[10px] font-bold text-[#174C3C]">
+          <span className="mt-1 inline-block rounded-full bg-[var(--s-fcf1c8,#E8EDE8)] px-2 py-0.5 text-[10px] font-bold text-[var(--s-a33f27,#174C3C)]">
             {roleLabel}
           </span>
         </div>
@@ -178,9 +178,9 @@ export function StaffShell({
               setAccountOpen(false);
               onOpenVendorProfile();
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#174C3C] bg-[#E8EDE8]/70 hover:bg-[#E8EDE8] transition"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-a33f27,#174C3C)] bg-[var(--s-fcf1c8,#E8EDE8)]/70 hover:bg-[var(--s-fcf1c8,#E8EDE8)] transition"
           >
-            <Eye className="size-4 shrink-0 text-[#174C3C]" />
+            <Eye className="size-4 shrink-0 text-[var(--s-a33f27,#174C3C)]" />
             <span>View Public Store Profile</span>
           </button>
         )}
@@ -191,7 +191,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Vendor profile")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202923] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-100 transition"
             >
               <Store className="size-4 shrink-0 text-stone-600" />
               <span>Edit Profile &amp; Branding</span>
@@ -200,7 +200,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Store & radius")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202923] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-100 transition"
             >
               <MapPin className="size-4 shrink-0 text-stone-600" />
               <span>Store Location &amp; Radius</span>
@@ -209,7 +209,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Verification")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202923] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-100 transition"
             >
               <BadgeCheck className="size-4 shrink-0 text-stone-600" />
               <span>Verification &amp; Compliance</span>
@@ -223,7 +223,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Command centre")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202923] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-100 transition"
             >
               <LayoutDashboard className="size-4 shrink-0 text-stone-600" />
               <span>Command Centre</span>
@@ -232,7 +232,7 @@ export function StaffShell({
               type="button"
               role="menuitem"
               onClick={() => go("Vendor onboarding")}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202923] hover:bg-stone-100 transition"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-100 transition"
             >
               <BadgeCheck className="size-4 shrink-0 text-stone-600" />
               <span>Vendor Verification Queue</span>
@@ -248,7 +248,7 @@ export function StaffShell({
               setAccountOpen(false);
               onReplayTour();
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[#202923] hover:bg-stone-100 transition"
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-100 transition"
           >
             <HelpCircle className="size-4 shrink-0 text-stone-600" />
             <span>Help · Product tour</span>
@@ -388,7 +388,7 @@ export function StaffShell({
           <button
             type="button"
             onClick={() => setAccountOpen(!accountOpen)}
-            className="av o cursor-pointer transition hover:opacity-90 active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#174C3C]"
+            className="av o cursor-pointer transition hover:opacity-90 active:scale-95 focus:outline-none focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]"
             title={`${name} (${email})`}
             aria-label="User profile and account settings"
             aria-expanded={accountOpen}

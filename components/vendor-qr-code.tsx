@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { loadAgreementStatus } from "@/components/vendor-signing";
 import { isLiveSupabaseMode } from "@/lib/supabase";
 import type { Vendor } from "@/components/sheplates-v3";
+import { staffColour } from "@/lib/staff-colour";
 
 /** Official approved tagline for ShePlates promotional materials */
 export const SHEPLATES_BROCHURE_TAGLINE = "ShePlates — Fresh Home Meals & Local Kitchens, Made Simple";
@@ -125,7 +126,7 @@ function drawVerifiedBadge(
   centerX: number,
   centerY: number,
   radius: number,
-  badgeColor = "#E8EDE8"
+  badgeColor = staffColour("#F5CA46", "#E8EDE8")
 ) {
   ctx.save();
   ctx.beginPath();
@@ -151,7 +152,7 @@ function drawMapPinIcon(
   x: number,
   y: number,
   size: number,
-  color = "#E8EDE8"
+  color = staffColour("#F5CA46", "#E8EDE8")
 ) {
   ctx.save();
   ctx.translate(x, y);
@@ -162,7 +163,7 @@ function drawMapPinIcon(
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = "#174C3C";
+  ctx.fillStyle = staffColour("#202923", "#174C3C");
   ctx.beginPath();
   ctx.arc(0, -size * 0.6, size * 0.2, 0, Math.PI * 2);
   ctx.fill();
@@ -212,7 +213,7 @@ function drawLeafIcon(
   x: number,
   y: number,
   size: number,
-  color = "#E8EDE8"
+  color = staffColour("#F5CA46", "#E8EDE8")
 ) {
   ctx.save();
   ctx.translate(x, y);
@@ -223,7 +224,7 @@ function drawLeafIcon(
   ctx.bezierCurveTo(size, size * 0.6, size * 0.6, size * 0.9, 0, size);
   ctx.fill();
 
-  ctx.strokeStyle = "#174C3C";
+  ctx.strokeStyle = staffColour("#202923", "#174C3C");
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.moveTo(0, size);
@@ -256,9 +257,9 @@ async function generateStoreBrochurePng({
 
   // 1. Deep Emerald Base Background & Organic Waves
   const bgGrad = ctx.createLinearGradient(0, 0, 1200, 1600);
-  bgGrad.addColorStop(0, "#174C3C");
-  bgGrad.addColorStop(0.45, "#174C3C");
-  bgGrad.addColorStop(1, "#174C3C");
+  bgGrad.addColorStop(0, staffColour("#202923", "#174C3C"));
+  bgGrad.addColorStop(0.45, staffColour("#202923", "#174C3C"));
+  bgGrad.addColorStop(1, staffColour("#202923", "#174C3C"));
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, 1200, 1600);
 
@@ -335,7 +336,7 @@ async function generateStoreBrochurePng({
   // Outer vibrant lime green ring
   ctx.beginPath();
   ctx.arc(avatarCenterX, avatarCenterY, avatarRadius + borderThickness, 0, Math.PI * 2);
-  ctx.fillStyle = "#E8EDE8";
+  ctx.fillStyle = staffColour("#F5CA46", "#E8EDE8");
   ctx.fill();
 
   // Inner clean white background
@@ -364,7 +365,7 @@ async function generateStoreBrochurePng({
     );
     ctx.restore();
   } else {
-    ctx.fillStyle = "#174C3C";
+    ctx.fillStyle = staffColour("#202923", "#174C3C");
     ctx.font = "900 84px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -387,7 +388,7 @@ async function generateStoreBrochurePng({
   ctx.fillText(vendorName, nameStartX, 442);
 
   // Draw verified checkmark badge right after the name
-  drawVerifiedBadge(ctx, nameStartX + nameMetrics.width + badgeGap + badgeRadius, 428, badgeRadius, "#E8EDE8");
+  drawVerifiedBadge(ctx, nameStartX + nameMetrics.width + badgeGap + badgeRadius, 428, badgeRadius, staffColour("#F5CA46", "#E8EDE8"));
 
   // Category and Address Row
   const rawAddressText = [vendorCategory, vendorAddress].filter(Boolean).join(" · ");
@@ -406,8 +407,8 @@ async function generateStoreBrochurePng({
   const addrTotalW = pinSize + 10 + addrMetrics.width;
   const addrStartX = 600 - addrTotalW / 2;
 
-  drawMapPinIcon(ctx, addrStartX + 6, 486, pinSize, "#E8EDE8");
-  ctx.fillStyle = "#E8EDE8";
+  drawMapPinIcon(ctx, addrStartX + 6, 486, pinSize, staffColour("#F5CA46", "#E8EDE8"));
+  ctx.fillStyle = staffColour("#C7E8DC", "#E8EDE8");
   ctx.textAlign = "left";
   ctx.fillText(displayAddress, addrStartX + pinSize + 10, 488);
 
@@ -429,7 +430,7 @@ async function generateStoreBrochurePng({
   ctx.textAlign = "left";
   ctx.fillStyle = "#FFFFFF";
   ctx.fillText(part1, line2StartX, 620);
-  ctx.fillStyle = "#E8EDE8";
+  ctx.fillStyle = staffColour("#F5CA46", "#E8EDE8");
   ctx.fillText(part2, line2StartX + wPart1, 620);
 
   // 5. QR Code Card Section (Big White Rounded Card)
@@ -462,7 +463,7 @@ async function generateStoreBrochurePng({
     qrSize + bracketPad * 2,
     48,
     6,
-    "#174C3C",
+    staffColour("#202923", "#174C3C"),
     12
   );
 
@@ -475,13 +476,13 @@ async function generateStoreBrochurePng({
   // Right Column: Heading, Guidance & "Visit Store Now →" Button
   const rightX = cardX + 475;
 
-  ctx.fillStyle = "#174C3C";
+  ctx.fillStyle = staffColour("#202923", "#174C3C");
   ctx.font = "900 46px sans-serif";
   ctx.textAlign = "left";
   ctx.fillText("Scan. Explore.", rightX, cardY + 160);
   ctx.fillText("Order Fresh!", rightX, cardY + 220);
 
-  ctx.fillStyle = "#69756E";
+  ctx.fillStyle = staffColour("#2F3B32", "#69756E");
   ctx.font = "500 22px sans-serif";
   ctx.fillText("Point your phone camera to", rightX, cardY + 280);
   ctx.fillText("open this store directly.", rightX, cardY + 312);
@@ -492,7 +493,7 @@ async function generateStoreBrochurePng({
   const btnW = 380;
   const btnH = 68;
   const btnRadius = 34;
-  drawRoundedRect(ctx, btnX, btnY, btnW, btnH, btnRadius, "#174C3C");
+  drawRoundedRect(ctx, btnX, btnY, btnW, btnH, btnRadius, staffColour("#202923", "#174C3C"));
 
   // Storefront icon inside button
   drawStorefrontIcon(ctx, btnX + 46, btnY + 34, 26, "#FFFFFF");
@@ -523,7 +524,7 @@ async function generateStoreBrochurePng({
 
   // Draw ShePlates in light green
   ctx.textAlign = "left";
-  ctx.fillStyle = "#E8EDE8";
+  ctx.fillStyle = staffColour("#F5CA46", "#E8EDE8");
   ctx.font = "900 20px sans-serif";
   ctx.fillText("ShePlates", footerStartX, footerY);
 
@@ -538,7 +539,7 @@ async function generateStoreBrochurePng({
 
   // Right: Leaf icon + Support local text
   const leafX = footerStartX + footerLeftW + 56;
-  drawLeafIcon(ctx, leafX, footerY - 22, 26, "#E8EDE8");
+  drawLeafIcon(ctx, leafX, footerY - 22, 26, staffColour("#F5CA46", "#E8EDE8"));
 
   ctx.fillStyle = "#FFFFFF";
   ctx.font = "600 16px sans-serif";
@@ -647,7 +648,7 @@ useEffect(() => {
       width: 600,
       margin: 2,
       errorCorrectionLevel: "H",
-      color: { dark: "#174C3C", light: "#ffffff" },
+      color: { dark: staffColour("#202923", "#174C3C"), light: "#ffffff" },
     })
       .then(async (qrData) => {
         if (!isMounted) return;
@@ -743,8 +744,8 @@ return (
   <>
     <div className={`flex flex-wrap items-center gap-3 border-b border-stone-200/70 pb-4 ${customerView ? "justify-center text-center" : "justify-between"}`}>
       <div>
-        <div className={`flex items-center gap-2 text-[#202923] ${customerView ? "justify-center" : ""}`}>
-          <QrCode className="size-5 text-[#174C3C]" />
+        <div className={`flex items-center gap-2 text-[var(--s-1e1f1a,#202923)] ${customerView ? "justify-center" : ""}`}>
+          <QrCode className="size-5 text-[var(--s-a33f27,#174C3C)]" />
           <h3 className="text-lg font-black tracking-[-.02em]">
             Store QR Code
           </h3>
@@ -758,7 +759,7 @@ return (
       </div>
 
       {!customerView && (
-        <div className="flex items-center gap-1.5 rounded-full bg-[#EAEAEA] px-3 py-1 text-xs font-bold text-[#174C3C]">
+        <div className="flex items-center gap-1.5 rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-3 py-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">
         <Sparkles className="size-3.5" />
         Direct Store Access
       </div>
@@ -771,10 +772,10 @@ return (
       <div className="flex shrink-0 flex-col items-center">
         <div className="relative flex size-52 items-center justify-center rounded-2xl border border-stone-200 bg-white p-3.5 shadow-sm">
 
-          <div className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 rounded-tl border-l-2 border-t-2 border-[#174C3C]" />
-          <div className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 rounded-tr border-r-2 border-t-2 border-[#174C3C]" />
-          <div className="pointer-events-none absolute bottom-2 left-2 h-3.5 w-3.5 rounded-bl border-b-2 border-l-2 border-[#174C3C]" />
-          <div className="pointer-events-none absolute bottom-2 right-2 h-3.5 w-3.5 rounded-br border-b-2 border-r-2 border-[#174C3C]" />
+          <div className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 rounded-tl border-l-2 border-t-2 border-[var(--s-202923,#174C3C)]" />
+          <div className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 rounded-tr border-r-2 border-t-2 border-[var(--s-202923,#174C3C)]" />
+          <div className="pointer-events-none absolute bottom-2 left-2 h-3.5 w-3.5 rounded-bl border-b-2 border-l-2 border-[var(--s-202923,#174C3C)]" />
+          <div className="pointer-events-none absolute bottom-2 right-2 h-3.5 w-3.5 rounded-br border-b-2 border-r-2 border-[var(--s-202923,#174C3C)]" />
 
           {dataUrl && !generating ? (
             <Image
@@ -817,7 +818,7 @@ return (
               type="button"
               onClick={copyLink}
               aria-label="Copy store link"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-black text-stone-700 transition hover:border-[#174C3C] hover:text-[#174C3C]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-black text-stone-700 transition hover:border-[var(--s-202923,#174C3C)] hover:text-[var(--s-a33f27,#174C3C)]"
             >
               {copied ? (
                 <Check className="size-3.5 text-emerald-600" />
@@ -848,7 +849,7 @@ return (
             <button
               type="button"
               onClick={() => void shareToFriends()}
-              className="inline-flex h-11 w-full max-w-[240px] items-center justify-center gap-2 rounded-full border-0 bg-[#174C3C] px-6 text-sm font-bold text-white shadow-sm outline-none ring-0 transition hover:bg-[#174C3C] active:scale-[0.99]"
+              className="inline-flex h-11 w-full max-w-[240px] items-center justify-center gap-2 rounded-full border-0 bg-[var(--s-cc3a1e,#174C3C)] px-6 text-sm font-bold text-white shadow-sm outline-none ring-0 transition hover:bg-[var(--s-a8301a,#174C3C)] active:scale-[0.99]"
             >
               <Share2 className="size-4" />
               Share to your friends
@@ -860,7 +861,7 @@ return (
             <a
               href={dataUrl}
               download={`${fileSlug}-qr.png`}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#174C3C] px-4 py-2.5 text-xs font-black text-white shadow-sm transition hover:bg-[#174C3C]"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2.5 text-xs font-black text-white shadow-sm transition hover:bg-[var(--s-a8301a,#174C3C)]"
             >
               <Download className="size-3.5" />
               Download QR Code
@@ -871,7 +872,7 @@ return (
             <a
               href={brochureUrl}
               download={`${fileSlug}-store-brochure.png`}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-black text-stone-700 transition hover:border-[#174C3C] hover:text-[#174C3C]"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-black text-stone-700 transition hover:border-[var(--s-202923,#174C3C)] hover:text-[var(--s-a33f27,#174C3C)]"
             >
               <Download className="size-3.5" />
               Download QR Brochure
@@ -882,7 +883,7 @@ return (
             type="button"
             onClick={handleVisitStore}
             data-testid="brochure-visit-store-btn"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#174C3C]/30 bg-[#EAEAEA] px-4 py-2.5 text-xs font-black text-[#174C3C] transition hover:bg-[#EAEAEA]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--s-202923,#174C3C)]/30 bg-[var(--s-fcf1c8,#EAEAEA)] px-4 py-2.5 text-xs font-black text-[var(--s-a33f27,#174C3C)] transition hover:bg-[var(--s-f3ebda,#EAEAEA)]"
           >
             <Store className="size-3.5" />
             <span>Visit Store Now →</span>
@@ -897,21 +898,21 @@ return (
 ) : (
   <div className="flex flex-col items-center justify-center py-12 text-center">
 
-    <div className="mb-5 grid size-16 place-items-center rounded-2xl bg-[#EAEAEA] text-[#174C3C]">
+    <div className="mb-5 grid size-16 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]">
       <QrCode className="size-8" />
     </div>
 
-    <h3 className="text-xl font-black text-[#202923]">
+    <h3 className="text-xl font-black text-[var(--s-1e1f1a,#202923)]">
       Your Store QR Code Is Almost Ready!
     </h3>
 
-    <p className="mt-3 max-w-xl text-sm leading-7 text-[#69756E]">
+    <p className="mt-3 max-w-xl text-sm leading-7 text-[var(--s-565b50,#69756E)]">
       You&apos;re just one step away from making your store accessible
       to customers! Please sign the Vendor Partnership Agreement to
       unlock your exclusive store QR code.
     </p>
 
-    <div className="mt-5 rounded-2xl border border-[#E5D9AD] bg-[#EAEAEA] px-5 py-3 text-sm font-semibold text-[#795900]">
+    <div className="mt-5 rounded-2xl border border-[#E5D9AD] bg-[var(--s-fff8e5,#EAEAEA)] px-5 py-3 text-sm font-semibold text-[#795900]">
       <span className="flex items-center gap-2">
         <BadgeCheck className="size-4" />
         Agreement Acceptance Required

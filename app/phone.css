@@ -177,7 +177,7 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
   html.theme-customer .st-page .st-actions .st-find { width: 100%; justify-content: flex-start; height: 40px; padding: 0 14px 0 40px; border: 1px solid #E8EDE8; border-radius: 20px; background: #FFF9F1 url(/design/icons/search.svg) 14px center / 16px no-repeat; color: #828181; font-weight: 500; text-align: left; }
   html.theme-customer .st-page > .st-feed > .overflow-x-auto { order: 3; margin: 0; padding: 10px 16px; background: #FFF9F1; }
   html.theme-customer .st-page > .st-feed > .overflow-x-auto button { border: 0; border-radius: 8px; background: #FFFFFF; min-height: 32px; font-size: 12px; }
-  html.theme-customer .st-page > .st-feed > .overflow-x-auto button:is([aria-pressed="true"], .on, .bg-\[\#202923\], .bg-\[\#174C3C\]) { background: #174C3C; color: #FFFFFF; }
+  html.theme-customer .st-page > .st-feed > .overflow-x-auto button:is([aria-pressed="true"], .on, .bg-\[\#202923\], :is(.bg-\[\#174C3C\], .bg-\[var\(--s-202923\,\#174C3C\)\], .bg-\[var\(--s-2f3b32\,\#174C3C\)\], .bg-\[var\(--s-cc3a1e\,\#174C3C\)\])) { background: #174C3C; color: #FFFFFF; }
   html.theme-customer .st-page .st-grid { order: 4; display: grid; grid-template-columns: 1fr; gap: 2px; margin: 0; }
   html.theme-customer .st-page .st-grid > .st-thumb { aspect-ratio: 3 / 4; width: 100%; border-radius: 0; }
   html.theme-customer .st-page > .st-feed > p { order: 5; padding: 0 16px; }
@@ -186,7 +186,7 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
   html.theme-customer .fd-head > p, html.theme-customer .fd-head .fd-tag, html.theme-customer .sp-page-heading p { display: none; }
   html.theme-customer .fd-page > .overflow-x-auto { gap: 8px; }
   html.theme-customer .fd-page > .overflow-x-auto button { min-height: 32px; border: 0; border-radius: 8px; background: #FFFFFF; font-size: 12px; font-weight: 600; }
-  html.theme-customer .fd-page > .overflow-x-auto button:is([aria-pressed="true"], [aria-selected="true"], .on, .bg-\[\#202923\], .bg-\[\#174C3C\]) { background: #174C3C; color: #FFFFFF; }
+  html.theme-customer .fd-page > .overflow-x-auto button:is([aria-pressed="true"], [aria-selected="true"], .on, .bg-\[\#202923\], :is(.bg-\[\#174C3C\], .bg-\[var\(--s-202923\,\#174C3C\)\], .bg-\[var\(--s-2f3b32\,\#174C3C\)\], .bg-\[var\(--s-cc3a1e\,\#174C3C\)\])) { background: #174C3C; color: #FFFFFF; }
   html.theme-customer .fd-group { border: 0; border-radius: 12px; background: #FFFFFF; box-shadow: none; }
   html.theme-customer .fd-group h2 { font-size: 15px; }
   html.theme-customer .fd-av { width: 32px; height: 32px; border-radius: 6px; background: #69756E; color: #FFFFFF; font-size: 12px; }
@@ -279,7 +279,7 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
   html.theme-customer .sch-page .sch-form { padding: 14px; background: #FFFFFF; }
   html.theme-customer .sch-page .sch-form .grid.grid-cols-2:has(> button:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 8px; background: #EAEAEA; }
   html.theme-customer .sch-page .sch-form .grid.grid-cols-2:has(> button:nth-child(4)) > button { min-height: 34px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: #828181; font-size: 12px; }
-  html.theme-customer .sch-page .sch-form .grid.grid-cols-2:has(> button:nth-child(4)) > button:is([aria-pressed="true"], .on, .bg-\[\#EAEAEA\], .bg-\[\#202923\], .bg-\[\#174C3C\]) { background: #FFFFFF; color: #202923; }
+  html.theme-customer .sch-page .sch-form .grid.grid-cols-2:has(> button:nth-child(4)) > button:is([aria-pressed="true"], .on, :is(.bg-\[\#EAEAEA\], .bg-\[var\(--s-e4dac6\,\#EAEAEA\)\], .bg-\[var\(--s-e4eefb\,\#EAEAEA\)\], .bg-\[var\(--s-eaf5ec\,\#EAEAEA\)\], .bg-\[var\(--s-ebd596\,\#EAEAEA\)\], .bg-\[var\(--s-edf3fd\,\#EAEAEA\)\], .bg-\[var\(--s-f3ebda\,\#EAEAEA\)\], .bg-\[var\(--s-f8f2e6\,\#EAEAEA\)\], .bg-\[var\(--s-f8fbfa\,\#EAEAEA\)\], .bg-\[var\(--s-f9f4ea\,\#EAEAEA\)\], .bg-\[var\(--s-faf6ec\,\#EAEAEA\)\], .bg-\[var\(--s-fbf7ed\,\#EAEAEA\)\], .bg-\[var\(--s-fbf7ee\,\#EAEAEA\)\], .bg-\[var\(--s-fbf8ef\,\#EAEAEA\)\], .bg-\[var\(--s-fcf1c8\,\#EAEAEA\)\], .bg-\[var\(--s-fcf8f0\,\#EAEAEA\)\], .bg-\[var\(--s-fcf9f1\,\#EAEAEA\)\], .bg-\[var\(--s-fde4e4\,\#EAEAEA\)\], .bg-\[var\(--s-fdeba8\,\#EAEAEA\)\], .bg-\[var\(--s-fdecef\,\#EAEAEA\)\], .bg-\[var\(--s-fff8e5\,\#EAEAEA\)\]), .bg-\[\#202923\], :is(.bg-\[\#174C3C\], .bg-\[var\(--s-202923\,\#174C3C\)\], .bg-\[var\(--s-2f3b32\,\#174C3C\)\], .bg-\[var\(--s-cc3a1e\,\#174C3C\)\])) { background: #FFFFFF; color: #202923; }
 
   /* ---- cart ---- */
   html.theme-customer .ct-await-title, html.theme-customer .ct-grid h3 { color: #202923 !important; font-size: 16px; }
@@ -348,7 +348,7 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
   html.theme-customer .pf2 > .pf2-food { order: -1; }
   html.theme-customer .pf2 h3 { font-size: 16px; }
   html.theme-customer .pf2 .sp-field button:not([data-slot="select-trigger"]) { min-height: 32px; border: 1px solid #E8EDE8 !important; border-radius: 6px !important; background: #EAEAEA !important; color: #202923 !important; font-size: 12px; }
-  html.theme-customer .pf2 .sp-field button:not([data-slot="select-trigger"]):is(.bg-\[\#174C3C\], .bg-\[\#EAEAEA\], .bg-\[\#202923\], .bg-\[\#174C3C\]) { border-color: #2F8F5B !important; background: #2F8F5B !important; color: #FFFFFF !important; }
+  html.theme-customer .pf2 .sp-field button:not([data-slot="select-trigger"]):is(:is(.bg-\[\#174C3C\], .bg-\[var\(--s-202923\,\#174C3C\)\], .bg-\[var\(--s-2f3b32\,\#174C3C\)\], .bg-\[var\(--s-cc3a1e\,\#174C3C\)\]), :is(.bg-\[\#EAEAEA\], .bg-\[var\(--s-e4dac6\,\#EAEAEA\)\], .bg-\[var\(--s-e4eefb\,\#EAEAEA\)\], .bg-\[var\(--s-eaf5ec\,\#EAEAEA\)\], .bg-\[var\(--s-ebd596\,\#EAEAEA\)\], .bg-\[var\(--s-edf3fd\,\#EAEAEA\)\], .bg-\[var\(--s-f3ebda\,\#EAEAEA\)\], .bg-\[var\(--s-f8f2e6\,\#EAEAEA\)\], .bg-\[var\(--s-f8fbfa\,\#EAEAEA\)\], .bg-\[var\(--s-f9f4ea\,\#EAEAEA\)\], .bg-\[var\(--s-faf6ec\,\#EAEAEA\)\], .bg-\[var\(--s-fbf7ed\,\#EAEAEA\)\], .bg-\[var\(--s-fbf7ee\,\#EAEAEA\)\], .bg-\[var\(--s-fbf8ef\,\#EAEAEA\)\], .bg-\[var\(--s-fcf1c8\,\#EAEAEA\)\], .bg-\[var\(--s-fcf8f0\,\#EAEAEA\)\], .bg-\[var\(--s-fcf9f1\,\#EAEAEA\)\], .bg-\[var\(--s-fde4e4\,\#EAEAEA\)\], .bg-\[var\(--s-fdeba8\,\#EAEAEA\)\], .bg-\[var\(--s-fdecef\,\#EAEAEA\)\], .bg-\[var\(--s-fff8e5\,\#EAEAEA\)\]), .bg-\[\#202923\], :is(.bg-\[\#174C3C\], .bg-\[var\(--s-202923\,\#174C3C\)\], .bg-\[var\(--s-2f3b32\,\#174C3C\)\], .bg-\[var\(--s-cc3a1e\,\#174C3C\)\])) { border-color: #2F8F5B !important; background: #2F8F5B !important; color: #FFFFFF !important; }
 
   /* ---- quotations ---- */
 
@@ -402,4 +402,60 @@ html.theme-customer .k-head .k-actions .k-find { display: none; }
 
 @media (max-width: 767px) {
   html.theme-customer .k-pr-img { background: #EAEAEA !important; }
+}
+
+/* ---- 23 Dec: phone screens matched to the app design ---- */
+@media (max-width: 767px) {
+  /* Home: the header lies on a dark banner, and turns cream once the page is scrolled. */
+  html.theme-customer main.sp-customer-main:has(> .sp-marketplace:first-child .hm > .hm-hero:first-child) { padding-top: 0 !important; }
+  html.theme-customer main.sp-customer-main:has(> .sp-marketplace:first-child .hm > .hm-hero:first-child) { margin-top: calc(-1 * var(--k-head-h, 120px)); }
+  html.theme-customer .hm > .hm-hero:first-child { height: auto; min-height: 340px; align-items: flex-end; padding: calc(var(--k-head-h, 120px) + 14px) 0 34px; background-color: #0F2F24; background-position: right center; }
+  html.theme-customer .hm > .hm-hero:first-child::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 30, 22, 0.92) 0%, rgba(8, 30, 22, 0.55) 34%, rgba(8, 30, 22, 0) 62%), linear-gradient(90deg, rgba(10, 40, 29, 0.97) 0%, rgba(10, 40, 29, 0.88) 56%, rgba(10, 40, 29, 0.25) 100%); }
+  html.theme-customer .hm > .hm-hero:first-child > * { z-index: 1; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-in { position: relative; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-in > * { max-width: 74%; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-h, html.theme-customer .sh .hm > .hm-hero:first-child .hm-hero-h { color: #FFFFFF; font-size: 28px; line-height: 1.15; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 8px; font-size: 13px; line-height: 1.4; color: rgba(255, 255, 255, 0.82); }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-offer { margin-bottom: 8px; background: rgba(255, 255, 255, 0.16); color: #FFFFFF; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-cta { max-width: 100%; margin-top: 14px; gap: 12px; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-btn { min-height: 38px; background: #FFFFFF; color: #174C3C; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-ends { color: #FFFFFF; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-dots { bottom: 14px; }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-dots button { background: rgba(255, 255, 255, 0.4); }
+  html.theme-customer .hm > .hm-hero:first-child .hm-hero-dots button.on { background: #FFFFFF; }
+
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-view="home"][data-over="yes"]:not(#_) { background: transparent !important; border-color: transparent !important; box-shadow: none !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-over="yes"] :is(.k-loc-k, .k-loc-t, .k-actions .k-ib, .k-burger):not(#_) { color: #FFFFFF !important; }
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-over="yes"] :is(.k-loc, .k-actions .k-ib, .k-burger) :is(.di, .k-ico):not(#_) { background-color: #FFFFFF !important; }
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-over="yes"] .k-loc.bg-amber-50:not(#_) { background: transparent !important; box-shadow: none !important; }
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-over="yes"] .k-search:not(#_) { background: rgba(0, 0, 0, 0.36) !important; border: 1px solid rgba(255, 255, 255, 0.65) !important; }
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-over="yes"] .k-search :is(input, input::placeholder):not(#_) { color: rgba(255, 255, 255, 0.85) !important; }
+  html.theme-customer body:has(.sp-marketplace .hm > .hm-hero:first-child) header.k-head[data-over="yes"] .k-search .k-sico:not(#_) { background-color: #FFFFFF !important; }
+
+  /* Map: dark, as in the design. */
+  html.theme-customer .k-maps-map .leaflet-tile-pane { filter: grayscale(1) invert(1) sepia(1) hue-rotate(175deg) saturate(2.2) brightness(.85) contrast(1.05); }
+  html.theme-customer .k-maps-map .leaflet-container { background: #1B2B40; }
+  html.theme-customer .k-maps-map [data-map-engine="ola"] canvas.maplibregl-canvas { filter: grayscale(1) invert(.86) sepia(1) hue-rotate(175deg) saturate(2.4) brightness(.95); }
+
+  /* Stories: plain text tabs and ringed status circles. */
+  html.theme-customer .st-page .st-tabs:not(#_) { padding: 0 !important; gap: 18px !important; border-radius: 0; background: transparent !important; }
+  html.theme-customer .st-page .st-tabs [role="tab"]:not(#_) { min-width: 0; height: 40px; padding: 0 !important; background: transparent !important; color: #A9AFAB !important; font-size: 18px; font-weight: 700; }
+  html.theme-customer .st-page .st-tabs [role="tab"][aria-selected="true"]:not(#_) { background: transparent !important; color: #174C3C !important; }
+  html.theme-customer .st-band [data-testid="status-rail"] > div { padding-top: 8px; padding-left: 8px; }
+  html.theme-customer .st-band [data-testid="status-rail"] :is(button, span).relative > span.rounded-full:first-child { box-shadow: 0 0 0 4px #FFF9F1, 0 0 0 7px #174C3C; }
+
+  /* My Schedule: grey day tiles, the chosen day in dark green, the day's deliveries outside the card. */
+  html.theme-customer .ms-next:not(#_) { padding: 0 !important; border: 0; background: transparent !important; box-shadow: none !important; }
+  html.theme-customer .ms-next:not(#_) > div:first-child { margin: 0; padding: 16px 16px 14px; border-radius: 12px 12px 0 0; background: #FFFFFF; }
+  html.theme-customer .ms-next:not(#_) > .grid.grid-cols-7 { padding: 0 16px 16px; border-radius: 0 0 12px 12px; background: #FFFFFF; }
+  html.theme-customer .ms-next .sp-calendar-day[aria-pressed="false"]:not(#_) { border: 1px solid #D5DAD7 !important; border-radius: 8px !important; background: #E8EAE9 !important; color: #49524D; }
+  html.theme-customer .ms-next .sp-calendar-day[aria-pressed="true"]:not(#_) { border-radius: 8px !important; }
+  html.theme-customer .ms-next:not(#_) > div.mt-4 { margin-top: 14px; padding: 0 !important; border-radius: 0; background: transparent !important; }
+  html.theme-customer .ms-next:not(#_) > div.mt-4 > b { display: block; font-size: 18px; font-weight: 500; }
+}
+
+/* the search text sits straight on its pill, and the status row uses the full width */
+@media (max-width: 767px) {
+  html.theme-customer :is(.k-head .k-search, .mp-top .mp-search) input:not(#_) { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+  html.theme-customer .st-page .st-band-in:has(> [data-testid="status-rail"]) { display: block; }
 }

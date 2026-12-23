@@ -4,7 +4,7 @@
 // desktop/tablet, a floating bottom pill on phones, and a footer with the legal and support details.
 import { Wordmark } from "@/components/brand";
 import { Heart, Bell, ShoppingBag, MapPin, ChevronDown, Search, Sparkles, SlidersHorizontal, Home, UserRound, CalendarDays, ClipboardCheck, TicketCheck, HelpCircle, LogOut, Package, HeartPulse, Storefront, LocateFixed, ArrowLeft, Menu, Star, CheckCircle2, ShoppingCart } from "@/components/icons";
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { CustomerSearchBar } from "./search-bar";
 import { DesignIcon, designIcon } from "./design-icon";
 import type { Product, Vendor } from "@/components/sheplates-v3";
@@ -123,7 +123,21 @@ export function CustomerHeader({
   // Phones follow the app design: Home has the delivery area, shortcuts and search; inner pages have back and a title.
   const view = current === "Marketplace" ? "home" : current === "Search" ? "search" : "inner";
   const go = (key: string) => { setSheetOpen(false); onNavigate(key); };
-  return <header className="sh k-head" data-page={current} data-view={view} data-area={PHONE_AREA_PAGES.includes(current) ? "yes" : "no"} data-map={current === "Maps" ? "yes" : "no"}>
+  // On phones the Home header lies over the banner until the page is scrolled (see phone.css).
+  const headRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const head = headRef.current;
+    if (!head || view !== "home") return;
+    const update = () => {
+      head.dataset.over = window.scrollY < 24 ? "yes" : "no";
+      document.documentElement.style.setProperty("--k-head-h", `${head.offsetHeight}px`);
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => { window.removeEventListener("scroll", update); window.removeEventListener("resize", update); delete head.dataset.over; };
+  }, [view]);
+  return <header ref={headRef} className="sh k-head" data-page={current} data-view={view} data-area={PHONE_AREA_PAGES.includes(current) ? "yes" : "no"} data-map={current === "Maps" ? "yes" : "no"}>
     <div className="k-top">
       <button type="button" className="k-back" onClick={onBack} aria-label="Back"><ArrowLeft className="size-6" /></button>
       <b className="k-title">{PHONE_TITLES[current] ?? current}</b>
@@ -136,7 +150,7 @@ export function CustomerHeader({
         aria-label={`Delivery area: ${locationConfirmed ? area : "Confirm your delivery location"}`}
       >
         {locationConfirmed ? (
-          <MapPin className="size-5 shrink-0 text-[#174C3C]" />
+          <MapPin className="size-5 shrink-0 text-[var(--s-a33f27,#174C3C)]" />
         ) : (
           <LocateFixed className="size-5 shrink-0 text-amber-700" />
         )}

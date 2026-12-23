@@ -64,17 +64,17 @@ export function photoPinHtml(vendor: MapVendor, selected: boolean, zoom = 13) {
   // pins shrink when zoomed out so a dense neighbourhood stays readable, and grow back as you zoom in
   const base = zoom >= 14 ? 52 : zoom >= 12 ? 42 : zoom >= 11 ? 36 : 30;
   const size = selected ? base + 10 : base;
-  const fill = vendor.photoUrl ? `background:url('${vendor.photoUrl.replace(/'/g, "%27")}') center/cover` : "background:linear-gradient(135deg,#F2F8F8,#C9DDD4)";
+  const fill = vendor.photoUrl ? `background:url('${vendor.photoUrl.replace(/'/g, "%27")}') center/cover` : "background:linear-gradient(135deg,var(--s-f9f4ea,#F2F8F8),var(--s-ebd596,#C9DDD4))";
   const inner = vendor.photoUrl ? "" : `<span style="font-size:${Math.round(size * 0.46)}px;line-height:1">${vendor.emoji || "🍽️"}</span>`;
-  const shortsBadge = vendor.shortCount ? `<span style="position:absolute;right:-6px;bottom:-4px;min-width:22px;height:20px;padding:0 5px;border-radius:9999px;background:#174C3C;color:#fff;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;gap:2px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">&#9654;${vendor.shortCount > 1 ? vendor.shortCount : ""}</span>` : "";
-  const badge = vendor.kind === "trial" ? `<span style="position:absolute;right:-2px;top:-2px;width:18px;height:18px;border-radius:9999px;background:#174C3C;color:#fff;font-size:10px;display:grid;place-items:center;border:2px solid #fff">🍴</span>` : "";
-  return { html: `<span class="sp-map-photo-pin" style="position:relative;display:grid;place-items:center;width:${size}px;height:${size}px;border-radius:9999px;border:3px solid ${selected ? "#174C3C" : "#fff"};box-shadow:0 6px 18px rgba(30,10,18,.28);${fill};transition:all .15s" data-shorts="${vendor.shortCount || 0}">${inner}${badge}${shortsBadge}</span>`, size: size };
+  const shortsBadge = vendor.shortCount ? `<span style="position:absolute;right:-6px;bottom:-4px;min-width:22px;height:20px;padding:0 5px;border-radius:9999px;background:var(--s-cc3a1e,#174C3C);color:#fff;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;gap:2px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.25)">&#9654;${vendor.shortCount > 1 ? vendor.shortCount : ""}</span>` : "";
+  const badge = vendor.kind === "trial" ? `<span style="position:absolute;right:-2px;top:-2px;width:18px;height:18px;border-radius:9999px;background:var(--s-cc3a1e,#174C3C);color:#fff;font-size:10px;display:grid;place-items:center;border:2px solid #fff">🍴</span>` : "";
+  return { html: `<span class="sp-map-photo-pin" style="position:relative;display:grid;place-items:center;width:${size}px;height:${size}px;border-radius:9999px;border:3px solid ${selected ? "var(--s-cc3a1e,#174C3C)" : "#fff"};box-shadow:0 6px 18px rgba(30,10,18,.28);${fill};transition:all .15s" data-shorts="${vendor.shortCount || 0}">${inner}${badge}${shortsBadge}</span>`, size: size };
 }
 /** A person's pin: a round avatar with their initial. Crimson ring when you follow them, a dot when they have a status. */
 export function personPinHtml(person: MapPerson, selected: boolean) {
   const size = selected ? 46 : 38;
-  const ring = selected ? "#174C3C" : person.following ? "#174C3C" : "#a8a29e";
+  const ring = selected ? "var(--s-cc3a1e,#174C3C)" : person.following ? "var(--s-cc3a1e,#174C3C)" : "var(--s-9f9a84,#a8a29e)";
   const dot = person.hasStatus ? `<span style="position:absolute;right:-2px;top:-2px;width:14px;height:14px;border-radius:9999px;background:#22c55e;border:2px solid #fff"></span>` : "";
   const initial = (person.handle[0] || "?").toUpperCase().replace(/[<>&"']/g, "");
-  return { html: `<span class="sp-map-person-pin" data-person="${person.id.replace(/[^a-zA-Z0-9_.@-]/g, "")}" style="position:relative;display:grid;place-items:center;width:${size}px;height:${size}px;border-radius:9999px;border:3px solid ${ring};background:linear-gradient(135deg,#F2F8F8,#C9DDD4);color:#c4123f;font:900 ${Math.round(size * 0.42)}px/1 system-ui;box-shadow:0 6px 18px rgba(30,10,18,.28)">${initial}${dot}</span>`, size: size };
+  return { html: `<span class="sp-map-person-pin" data-person="${person.id.replace(/[^a-zA-Z0-9_.@-]/g, "")}" style="position:relative;display:grid;place-items:center;width:${size}px;height:${size}px;border-radius:9999px;border:3px solid ${ring};background:linear-gradient(135deg,var(--s-f9f4ea,#F2F8F8),var(--s-ebd596,#C9DDD4));color:#c4123f;font:900 ${Math.round(size * 0.42)}px/1 system-ui;box-shadow:0 6px 18px rgba(30,10,18,.28)">${initial}${dot}</span>`, size: size };
 }

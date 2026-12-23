@@ -66,7 +66,7 @@ export function VendorResultCard({ state, result, onOpen }: { state: V3State; re
       <span className="rate k-vcard-rate"><Star className="size-4" />{rating ? `${rating.average.toFixed(1)} (${rating.count} review${rating.count === 1 ? "" : "s"})` : "New"}</span>
     </button>
     <div className="k-vcard-main">
-      <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 text-[#174C3C]" aria-label="Verified" />}</h3>
+      <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 text-[var(--s-a33f27,#174C3C)]" aria-label="Verified" />}</h3>
       <span className="pill k-vcard-cat"><Store className="size-4" />{vendor.category}</span>
       {vendor.bio?.trim() && <p className="k-vcard-bio">{vendor.bio.trim()}</p>}
       <div className="k-vcard-meta">

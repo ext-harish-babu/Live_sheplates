@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { categories } from "@/lib/sheplates-data";
 import type { Product, Vendor, V3State } from "@/components/sheplates-v3";
 
-export const BRAND = "#174C3C";
+export const BRAND = "var(--s-cc3a1e,#174C3C)";
 
 /** Rupees: whole rupees show without decimals, any paise show as two decimals (₹35.48, ₹77.50), so a bill never rounds away what is charged. */
 /** Rupees: always two decimals (₹70.00, ₹35.48), so every screen shows the same figure. */
@@ -24,7 +24,7 @@ export function haversineKm(aLat?: number, aLng?: number, bLat?: number, bLng?: 
 }
 
 export const categoryEmoji = (category: string) => categories.find((c) => c.name === category)?.emoji || "🍽️";
-export const categoryTint = (category: string) => categories.find((c) => c.name === category)?.color || "#EAEAEA";
+export const categoryTint = (category: string) => categories.find((c) => c.name === category)?.color || "var(--s-fcf1c8,#EAEAEA)";
 
 /** "RS Puram, Coimbatore" style short area from a long geocoded address. */
 export function shortArea(address?: string) {
@@ -49,13 +49,13 @@ export function vendorPhoto(state: V3State, vendor: Vendor) {
 
 export function SegTabs<T extends string>({ tabs, value, onChange, className = "" }: { tabs: readonly T[]; value: T; onChange: (next: T) => void; className?: string }) {
   return <div role="tablist" className={`flex gap-2 overflow-x-auto pb-1 hide-scrollbar ${className}`}>
-    {tabs.map((tab) => <button key={tab} role="tab" aria-selected={tab === value} type="button" onClick={() => onChange(tab)} className={`shrink-0 rounded-full border px-3 py-2 text-[13px] font-bold transition sm:px-4 sm:text-sm ${tab === value ? "border-[#174C3C] bg-[#174C3C] text-white shadow-none" : "border-stone-200 bg-white text-stone-600 hover:border-[#E8EDE8]"}`}>{tab}</button>)}
+    {tabs.map((tab) => <button key={tab} role="tab" aria-selected={tab === value} type="button" onClick={() => onChange(tab)} className={`shrink-0 rounded-full border px-3 py-2 text-[13px] font-bold transition sm:px-4 sm:text-sm ${tab === value ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-202923,#174C3C)] text-white shadow-none" : "border-stone-200 bg-white text-stone-600 hover:border-[var(--s-ebd596,#E8EDE8)]"}`}>{tab}</button>)}
   </div>;
 }
 
 export function Avatar({ name, size = 40, ring = false }: { name: string; size?: number; ring?: boolean }) {
   const initials = name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
-  return <span className={`grid shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#174C3C] to-[#174C3C] font-black text-white ${ring ? "ring-[3px] ring-[#174C3C] ring-offset-2" : ""}`} style={{ width: size, height: size, fontSize: size * 0.36 }}>{initials}</span>;
+  return <span className={`grid shrink-0 place-items-center rounded-full bg-gradient-to-br from-[var(--s-202923,#174C3C)] to-[var(--s-202923,#174C3C)] font-black text-white ${ring ? "ring-[3px] ring-[var(--s-cc3a1e,#174C3C)] ring-offset-2" : ""}`} style={{ width: size, height: size, fontSize: size * 0.36 }}>{initials}</span>;
 }
 
 /** A photo when there is one, otherwise a warm tinted tile with the store initial or category emoji —
@@ -70,7 +70,7 @@ export function PhotoTile({ imageUrl, category, initial, className = "", emojiSi
     setLoadError(false);
   }, [trimmed]);
 
-  return <div className={`relative overflow-hidden ${className}`} style={hasValidImage ? undefined : { background: `linear-gradient(135deg, ${categoryTint(category || "")}, #EAEAEA)` }}>
+  return <div className={`relative overflow-hidden ${className}`} style={hasValidImage ? undefined : { background: `linear-gradient(135deg, ${categoryTint(category || "")}, var(--s-f9f4ea,#EAEAEA))` }}>
     {hasValidImage ? (
       <img
         src={trimmed}
@@ -79,7 +79,7 @@ export function PhotoTile({ imageUrl, category, initial, className = "", emojiSi
         onError={() => setLoadError(true)}
       />
     ) : initial ? (
-      <span className="absolute inset-0 grid place-items-center font-black text-[#174C3C]" style={{ fontSize: Math.max(16, emojiSize * 0.75) }} aria-hidden>
+      <span className="absolute inset-0 grid place-items-center font-black text-[var(--s-a33f27,#174C3C)]" style={{ fontSize: Math.max(16, emojiSize * 0.75) }} aria-hidden>
         {initial}
       </span>
     ) : (
@@ -92,7 +92,7 @@ export function PhotoTile({ imageUrl, category, initial, className = "", emojiSi
 }
 
 export function SectionHeader({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
-  return <div className="flex items-end justify-between gap-3"><h2 className="text-lg font-black tracking-[-.02em]">{title}</h2>{action && <button type="button" onClick={onAction} className="text-sm font-black text-[#174C3C]">{action}</button>}</div>;
+  return <div className="flex items-end justify-between gap-3"><h2 className="text-lg font-black tracking-[-.02em]">{title}</h2>{action && <button type="button" onClick={onAction} className="text-sm font-black text-[var(--s-a33f27,#174C3C)]">{action}</button>}</div>;
 }
 
 export function EmptyState({ emoji, title, body, action }: { emoji: string; title: string; body: string; action?: React.ReactNode }) {

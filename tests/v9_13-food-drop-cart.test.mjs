@@ -28,7 +28,7 @@ test("Food Drop Preorder routes into the standard schedule and checkout flow", (
   assert.match(customer, /function preorderDrop\(drop: FoodDrop\)/);
   assert.match(customer, /foodDropId: foodDrop\?\.id/);
   assert.doesNotMatch(discover, /aria-label="Add to cart"/);
-  assert.match(discover, /"Preorder"/);
+  assert.match(discover, /"Schedule"/);
 });
 
 test("Only the store can hand a Food Drop over, with the customer's code; the store never receives the code", () => {

@@ -21,7 +21,7 @@ import {
 } from "@/lib/vendor-compliance";
 import { FSSAI_LICENCE_TYPES, GST_SUPPLY_TYPES, type GstSupplyType } from "@/lib/vendor-onboarding-config";
 
-const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#174C3C] focus:ring-2 focus:ring-[#174C3C]/10";
+const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)] focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/10";
 
 function Labelled({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return <div className="min-w-0"><label htmlFor={htmlFor} className="mb-1.5 block text-xs font-black uppercase tracking-[.12em] text-stone-500">{label}</label>{children}</div>;
@@ -33,10 +33,10 @@ export function PdfPreviewDialog({ doc, onClose }: { doc: { title: string; fileN
     <DialogContent className="max-h-[94vh] w-[95vw] max-w-4xl overflow-hidden rounded-[28px] p-0 sm:max-w-4xl">
       <div className="flex h-[85vh] flex-col">
 <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
-          <div className="min-w-0"><DialogTitle className="truncate text-lg font-black text-[#202923]">{doc?.title || "Document preview"}</DialogTitle><DialogDescription className="truncate font-mono text-xs text-stone-500">{doc?.fileName || "document.pdf"}</DialogDescription></div>
-          {doc?.url && <a href={doc.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-bold text-[#202923] hover:bg-stone-50"><ExternalLink className="size-3.5 text-[#174C3C]" />Open in new tab</a>}
+          <div className="min-w-0"><DialogTitle className="truncate text-lg font-black text-[var(--s-1e1f1a,#202923)]">{doc?.title || "Document preview"}</DialogTitle><DialogDescription className="truncate font-mono text-xs text-stone-500">{doc?.fileName || "document.pdf"}</DialogDescription></div>
+          {doc?.url && <a href={doc.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-bold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-50"><ExternalLink className="size-3.5 text-[var(--s-a33f27,#174C3C)]" />Open in new tab</a>}
         </div>
-        <div className="min-h-0 flex-1 bg-stone-100">{doc?.url ? <iframe src={`${doc.url}#toolbar=1&navpanes=0`} title={doc.title || "PDF document"} className="h-full w-full border-0" /> : <div className="grid h-full place-items-center p-8 text-center"><div><FileText className="mx-auto size-14 text-red-500" /><p className="mt-3 font-black text-[#202923]">{doc?.title}</p><p className="mx-auto mt-2 max-w-sm text-sm text-stone-600">Uploaded files are kept on the live site only. In the live app this opens the vendor’s PDF here.</p></div></div>}</div>
+        <div className="min-h-0 flex-1 bg-stone-100">{doc?.url ? <iframe src={`${doc.url}#toolbar=1&navpanes=0`} title={doc.title || "PDF document"} className="h-full w-full border-0" /> : <div className="grid h-full place-items-center p-8 text-center"><div><FileText className="mx-auto size-14 text-red-500" /><p className="mt-3 font-black text-[var(--s-1e1f1a,#202923)]">{doc?.title}</p><p className="mx-auto mt-2 max-w-sm text-sm text-stone-600">Uploaded files are kept on the live site only. In the live app this opens the vendor’s PDF here.</p></div></div>}</div>
         </div>
     </DialogContent>
   </Dialog>;
@@ -81,11 +81,11 @@ export function TermsViewerDialog({ open, onClose, onAccept,
     <DialogContent data-testid="terms-viewer" className="max-h-[94vh] w-[95vw] max-w-4xl overflow-hidden rounded-[28px] p-0 sm:max-w-4xl">
       <div className="flex h-[85vh] flex-col">
         <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-5 py-4 pr-14">
-          <div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#EAEAEA] text-[#174C3C]"><FileText className="size-5" /></div>
-            <div className="min-w-0"><DialogTitle className="text-lg font-black text-[#202923]">{title}</DialogTitle><DialogDescription className="text-xs text-stone-500">Version {version} · Effective Date: {effectiveDate}</DialogDescription></div></div>
+          <div className="flex min-w-0 items-center gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]"><FileText className="size-5" /></div>
+            <div className="min-w-0"><DialogTitle className="text-lg font-black text-[var(--s-1e1f1a,#202923)]">{title}</DialogTitle><DialogDescription className="text-xs text-stone-500">Version {version} · Effective Date: {effectiveDate}</DialogDescription></div></div>
         </div>
 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white px-5 py-5 sm:px-8">
-  <h2 className="mb-2 text-xl font-black text-[#174C3C]">
+  <h2 className="mb-2 text-xl font-black text-[var(--s-a33f27,#174C3C)]">
     {title}
   </h2>
 
@@ -93,13 +93,13 @@ export function TermsViewerDialog({ open, onClose, onAccept,
     Version {version} · Effective Date: {effectiveDate}
   </p>
 
-  <div className="whitespace-pre-wrap break-words text-sm leading-7 text-[#202923]">
+  <div className="whitespace-pre-wrap break-words text-sm leading-7 text-[var(--s-33362f,#202923)]">
     {termsText || `Loading ${title}...`}
         </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 bg-white px-5 py-3">
           <div className="flex gap-2"><Button type="button" variant="outline" size="sm" onClick={onClose} className="rounded-xl font-bold">Close</Button>
-            {onAccept && <Button type="button" size="sm" onClick={onAccept} className="rounded-xl bg-[#174C3C] font-bold text-white hover:bg-[#174C3C]"><Check className="size-4" />Accept &amp; close</Button>}</div>
+            {onAccept && <Button type="button" size="sm" onClick={onAccept} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-bold text-white hover:bg-[var(--s-a8301a,#174C3C)]"><Check className="size-4" />Accept &amp; close</Button>}</div>
         </div>
         </div>
     </DialogContent>
@@ -129,11 +129,11 @@ function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, prev
     setFile(next);
     toast.success(`${label} attached in PDF format`);
 }
-  if (file) return <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E8EDE8] bg-[#EAEAEA] p-3">
-    <div className="flex min-w-0 items-center gap-2"><span className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-red-700">PDF</span><span className="truncate text-xs font-bold text-[#202923]">{file.name}</span><span className="shrink-0 font-mono text-[10px] text-stone-500">({(file.size / 1024).toFixed(1)} KB)</span></div>
+  if (file) return <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] p-3">
+    <div className="flex min-w-0 items-center gap-2"><span className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-red-700">PDF</span><span className="truncate text-xs font-bold text-[var(--s-1e1f1a,#202923)]">{file.name}</span><span className="shrink-0 font-mono text-[10px] text-stone-500">({(file.size / 1024).toFixed(1)} KB)</span></div>
     <div className="flex shrink-0 items-center gap-1"><button type="button" aria-label={`Preview ${file.name}`} onClick={() => onPreview(file, previewTitle)} className="grid size-8 place-items-center rounded-lg text-stone-600 hover:bg-white"><Eye className="size-4" /></button><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setFile(null)} className="grid size-8 place-items-center rounded-lg text-red-600 hover:bg-white"><Trash2 className="size-4" /></button></div>
   </div>;
-  return <label htmlFor={inputId} className="grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed border-stone-300 bg-white p-3 text-center transition hover:border-[#174C3C]">
+  return <label htmlFor={inputId} className="grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed border-stone-300 bg-white p-3 text-center transition hover:border-[var(--s-202923,#174C3C)]">
     <input id={inputId} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(event) => { choose(event.target.files?.[0] || null); event.target.value = ""; }} />
     <span className="flex items-center gap-1.5 text-xs font-bold text-stone-700"><Upload className="size-3.5 text-stone-400" />{uploadLabel}</span>
   </label>;
@@ -394,13 +394,13 @@ export function ComplianceStep(p: ComplianceStepProps) {
           </p>
         )}
         {p.setAddressFssaiConfirmed && (
-          <label className="flex items-start gap-2 rounded-xl border border-[#E8EDE8] bg-[#EAEAEA] p-2.5 text-xs text-stone-700 cursor-pointer">
+          <label className="flex items-start gap-2 rounded-xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fbf8ef,#EAEAEA)] p-2.5 text-xs text-stone-700 cursor-pointer">
             <input
               id="address-fssai-confirm-checkbox"
               type="checkbox"
               checked={Boolean(p.addressFssaiConfirmed)}
               onChange={(e) => p.setAddressFssaiConfirmed?.(e.target.checked)}
-              className="mt-0.5 size-4 rounded accent-[#174C3C]"
+              className="mt-0.5 size-4 rounded accent-[var(--s-202923,#174C3C)]"
             />
             <span>I confirm this address proof corresponds to the actual <b>Principal Operating Address</b> and matches applicable FSSAI / GST records.</span>
           </label>
@@ -490,14 +490,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
   };
 
   return <div className="mt-7 space-y-6">
-    <div className="flex items-start gap-3 rounded-2xl border border-[#E8EDE8] bg-[#EAEAEA] p-4 text-xs font-semibold text-[#202923]">
-      <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-white text-[#174C3C]"><FileText className="size-4" /></div>
-      <div><p className="font-bold">Strict Document Format Requirement: PDF Only</p><p className="font-normal text-[#69756E]">All onboarding certificates and proofs must be uploaded as a PDF (.pdf). Save scanned images or photos as a PDF first. Documents are private: only you and Sheplates Operations can open them.</p></div>
+    <div className="flex items-start gap-3 rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] p-4 text-xs font-semibold text-[var(--s-1e1f1a,#202923)]">
+      <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-white text-[var(--s-a33f27,#174C3C)]"><FileText className="size-4" /></div>
+      <div><p className="font-bold">Strict Document Format Requirement: PDF Only</p><p className="font-normal text-[var(--s-565b50,#69756E)]">All onboarding certificates and proofs must be uploaded as a PDF (.pdf). Save scanned images or photos as a PDF first. Documents are private: only you and Sheplates Operations can open them.</p></div>
         </div>
 
     <section aria-label="Food Safety Certificate" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
-        <div className="flex items-center gap-2"><div className="grid size-8 place-items-center rounded-lg bg-[#EAEAEA] text-[#174C3C]"><ShieldCheck className="size-4" /></div><div><h3 className="text-sm font-black text-[#202923]">Food Safety Certificate (FSSAI)</h3><p className="text-xs text-stone-500">Government food hygiene and licence certificate</p></div></div>
+        <div className="flex items-center gap-2"><div className="grid size-8 place-items-center rounded-lg bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]"><ShieldCheck className="size-4" /></div><div><h3 className="text-sm font-black text-[var(--s-1e1f1a,#202923)]">Food Safety Certificate (FSSAI)</h3><p className="text-xs text-stone-500">Government food hygiene and licence certificate</p></div></div>
         <div className="flex items-center gap-1.5"><span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-black text-red-700">Required</span><span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">PDF only</span></div>
         </div>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -577,7 +577,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   setGstRegistered(true);
                   p.setField("businessRegType", "GSTIN Certificate");
                 }}
-                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${gstRegistered ? "bg-[#174C3C] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${gstRegistered ? "bg-[var(--s-202923,#174C3C)] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}
               >
                 Yes
               </button>
@@ -591,14 +591,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
                     p.setFile("business_details", null);
                   }
                 }}
-                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${!gstRegistered ? "bg-[#174C3C] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${!gstRegistered ? "bg-[var(--s-202923,#174C3C)] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}
               >
                 No
               </button>
             </div>
           </div>
           {gstRegistered ? (
-            <div className="space-y-3 rounded-2xl border border-[#E8EDE8] bg-[#EAEAEA] p-4">
+            <div className="space-y-3 rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fbf8ef,#EAEAEA)] p-4">
               <Labelled label="GSTIN Number *" htmlFor="gst-number-input">
                 {text("gst-number-input", p.fields.businessRegNumber, (v) => { p.setField("businessRegType", "GSTIN Certificate"); p.setField("businessRegNumber", v.toUpperCase()); }, "15-character GSTIN (e.g. 29ABCDE1234F1Z5)", { maxLength: 15 })}
                 {err(p.fields.businessRegNumber.trim() && !GSTIN_PATTERN.test(p.fields.businessRegNumber.trim()) ? "Enter a valid 15-character GSTIN (for example 29ABCDE1234F1Z5)." : p.files.business_details && !p.fields.businessRegNumber.trim() ? "Enter the 15-character GSTIN for the attached GST certificate." : null)}
@@ -629,7 +629,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   type="checkbox"
                   checked={gstUnregisteredDeclaration}
                   onChange={(e) => setGstUnregisteredDeclaration(e.target.checked)}
-                  className="mt-0.5 size-4 rounded accent-[#174C3C]"
+                  className="mt-0.5 size-4 rounded accent-[var(--s-202923,#174C3C)]"
                 />
                 <span>
                   <b>Unregistered-status declaration:</b> I confirm that this business is not currently registered under GST and does not require mandatory GSTIN registration for the supplied items.
@@ -649,7 +649,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                       setGstEnrolmentEligible(e.target.checked);
                       if (!e.target.checked) setGstEnrolmentNumber("");
                     }}
-                    className="mt-0.5 size-4 rounded accent-[#174C3C]"
+                    className="mt-0.5 size-4 rounded accent-[var(--s-202923,#174C3C)]"
                   />
                   <span>
                     I am an eligible unregistered supplier of <b>goods</b> through an E-Commerce Operator (special ECO goods enrolment route; not applicable for restaurant services).
@@ -679,7 +679,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
     <section aria-label="Other compliance documents" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-stone-100 pb-3">
         <div>
-          <h3 className="text-sm font-black text-[#202923]">
+          <h3 className="text-sm font-black text-[var(--s-1e1f1a,#202923)]">
             Entity, KYC, address and bank documents
           </h3>
           <p className="mt-0.5 text-xs text-stone-500">
@@ -687,13 +687,13 @@ export function ComplianceStep(p: ComplianceStepProps) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full bg-[#EAEAEA] px-3 py-1 text-xs font-bold text-[#174C3C]">
+          <span className="rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-3 py-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">
             {uploaded} of {requiredDocs.length} required attached
           </span>
         </div>
         </div>
 
-      <div className="space-y-4 rounded-2xl bg-[#EAEAEA] p-4 border border-stone-200/80">
+      <div className="space-y-4 rounded-2xl bg-[var(--s-fbf8ef,#EAEAEA)] p-4 border border-stone-200/80">
         <div className="flex flex-col gap-3">
           <div className="min-w-0">
             <label htmlFor="compliance-doc-select" className="mb-1 block text-xs font-black uppercase tracking-[.12em] text-stone-600">
@@ -705,7 +705,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 aria-label="Select document to upload"
                 value={activeDocKey}
                 onChange={(e) => handleSelectDoc(e.target.value as OptionalComplianceKey)}
-                className="h-11 w-full rounded-xl border border-stone-300 bg-white px-3.5 pr-8 text-sm font-bold text-[#202923] outline-none transition focus:border-[#174C3C] focus:ring-2 focus:ring-[#174C3C]/10"
+                className="h-11 w-full rounded-xl border border-stone-300 bg-white px-3.5 pr-8 text-sm font-bold text-[var(--s-1e1f1a,#202923)] outline-none transition focus:border-[var(--s-202923,#174C3C)] focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/10"
               >
                 {docSpecs.map((doc) => {
                   const hasFile = Boolean(p.files[doc.key]);
@@ -732,11 +732,11 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   onClick={() => handleSelectDoc(doc.key)}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold transition ${
                     isSelected
-                      ? "bg-[#174C3C] text-white shadow-sm"
+                      ? "bg-[var(--s-202923,#174C3C)] text-white shadow-sm"
                       : hasDocError
                       ? "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
                       : hasFile
-                      ? "bg-[#EAEAEA] text-[#174C3C] border border-[#E8EDE8]"
+                      ? "bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)] border border-[var(--s-ebd596,#E8EDE8)]"
                       : "bg-white text-stone-600 border border-stone-200 hover:bg-stone-50"
                   }`}
               >
@@ -763,12 +763,12 @@ export function ComplianceStep(p: ComplianceStepProps) {
               >
                 <div className="flex items-start justify-between gap-2 border-b border-stone-100 pb-3">
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#174C3C] text-xs font-black text-white">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--s-cc3a1e,#174C3C)] text-xs font-black text-white">
                       {doc.order}
           </span>
                     <div className="min-w-0">
         <div className="flex items-center gap-2">
-                        <h4 className="text-base font-black text-[#202923]">{doc.title}</h4>
+                        <h4 className="text-base font-black text-[var(--s-1e1f1a,#202923)]">{doc.title}</h4>
                         {p.files[doc.key] && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                             <Check className="size-3" /> Attached
@@ -804,7 +804,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 <button
                   type="button"
                       onClick={() => handleSelectDoc(prevDoc.key)}
-                      className="inline-flex items-center gap-1 font-bold text-stone-600 hover:text-[#174C3C]"
+                      className="inline-flex items-center gap-1 font-bold text-stone-600 hover:text-[var(--s-a33f27,#174C3C)]"
               >
                       <ChevronLeft className="size-3.5" /> Previous: {prevDoc.short}
                 </button>
@@ -818,7 +818,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                         onClick={() => handleSelectDoc(nextDoc.key)}
                         className={`inline-flex items-center gap-1 font-bold transition ${
                           isValid
-                            ? "text-[#174C3C] hover:underline cursor-pointer"
+                            ? "text-[var(--s-a33f27,#174C3C)] hover:underline cursor-pointer"
                             : "text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200 hover:bg-amber-100 cursor-pointer"
                   }`}
                         title={isValid ? `Move to ${nextDoc.short}` : `Fix errors in ${doc.title} before moving to next document`}
@@ -845,9 +845,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
     </section>
 
     <section aria-label="Partnership Agreement" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">
-      <div className="rounded-2xl bg-[#EAEAEA] p-4 text-sm leading-6 text-[#202923]" data-testid="agreement-next-step">
+      <div className="rounded-2xl bg-[var(--s-f8f2e6,#EAEAEA)] p-4 text-sm leading-6 text-[var(--s-33362f,#202923)]" data-testid="agreement-next-step">
         <b>Next: sign your Partnership Agreement.</b> After you submit, you will sign the Vendor Partnership Agreement from your Verification page, either <b>online</b> (two minutes) or by <b>downloading, signing by hand and uploading</b> a scan or photo. Operations approves your store once it is signed.
-        <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold text-[#174C3C]"><a href={AGREEMENT_DOCUMENTS[0].url} target="_blank" rel="noreferrer" className="underline">Read the Vendor Partnership Agreement</a><a href={AGREEMENT_DOCUMENTS[0].url} download className="underline">Download it</a></div>
+        <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold text-[var(--s-a33f27,#174C3C)]"><a href={AGREEMENT_DOCUMENTS[0].url} target="_blank" rel="noreferrer" className="underline">Read the Vendor Partnership Agreement</a><a href={AGREEMENT_DOCUMENTS[0].url} download className="underline">Download it</a></div>
         </div>
     </section>
 
@@ -882,9 +882,9 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
 }
   return <section aria-label="Submitted compliance documents" data-testid="compliance-documents" className="rounded-2xl bg-white p-4">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2"><FileText className="size-4 text-[#174C3C]" /><span className="text-xs font-black uppercase tracking-wider text-[#202923]">Submitted Compliance Documents (PDF) · {activeDocs.length}</span></div>
+      <div className="flex items-center gap-2"><FileText className="size-4 text-[var(--s-a33f27,#174C3C)]" /><span className="text-xs font-black uppercase tracking-wider text-[var(--s-1e1f1a,#202923)]">Submitted Compliance Documents (PDF) · {activeDocs.length}</span></div>
       {selectable && activeDocs.length > 0 && (
-        <span className="text-xs font-bold text-[#174C3C]">
+        <span className="text-xs font-bold text-[var(--s-a33f27,#174C3C)]">
           {activeDocs.filter((_, idx) => checkedKeys?.has(activeDocs[idx].id || `${activeDocs[idx].documentType}-${idx}`)).length} of {activeDocs.length} verified
           </span>
                         )}
@@ -896,7 +896,7 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
       const statusPill = docStatus === "verified" ? "bg-emerald-100 text-emerald-800" : docStatus === "rejected" ? "bg-rose-100 text-rose-800" : docStatus === "under_review" ? "bg-sky-100 text-sky-800" : "bg-stone-200 text-stone-700";
       const statusText = docStatus === "under_review" ? "Under Review" : docStatus === "verified" ? "Verified" : docStatus === "rejected" ? "Rejected" : "Uploaded";
       const shownNum = doc.documentNumber ? (maskSensitive && ["pan", "government_id", "bank_details"].includes(doc.documentType) ? maskNumber(doc.documentNumber) : doc.documentNumber) : undefined;
-      return <div key={key} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[#174C3C] bg-[#EAEAEA]/50" : "border-stone-200 bg-[#EAEAEA]"}`}>
+      return <div key={key} className={`flex flex-col gap-2 rounded-xl border p-2.5 text-xs transition ${docStatus === "rejected" ? "border-rose-300 bg-rose-50/40" : isChecked || docStatus === "verified" ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)]/50" : "border-stone-200 bg-[var(--s-fbf8ef,#EAEAEA)]"}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-start gap-2">
             {selectable && (
@@ -906,13 +906,13 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
                 aria-label={`Verify ${doc.title}`}
                 checked={isChecked || docStatus === "verified"}
                 onChange={() => onToggleDoc?.(key)}
-                className="mt-0.5 size-4 rounded border-stone-300 text-[#174C3C] accent-[#174C3C] cursor-pointer"
+                className="mt-0.5 size-4 rounded border-stone-300 text-[var(--s-a33f27,#174C3C)] accent-[var(--s-202923,#174C3C)] cursor-pointer"
               />
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded bg-red-100 px-1 font-mono text-[10px] font-black text-red-700">PDF</span>
-                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[#202923] ${selectable ? "cursor-pointer" : ""}`}>{doc.title}</label>
+                <label htmlFor={selectable ? `check-doc-${key}` : undefined} className={`truncate font-black text-[var(--s-1e1f1a,#202923)] ${selectable ? "cursor-pointer" : ""}`}>{doc.title}</label>
                 <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusPill}`}>{statusText}</span>
               </div>
               {shownNum && <div className="mt-0.5 truncate font-mono text-[11px] text-stone-600">{shownNum}</div>}
@@ -921,7 +921,7 @@ export function ComplianceDocumentList({ vendor, checkedKeys, onToggleDoc, selec
               {doc.reviewRemark && <div className="mt-1 rounded bg-rose-100/80 px-2 py-1 text-[10px] font-semibold text-rose-800">Remark: {doc.reviewRemark}</div>}
             </div>
           </div>
-          <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold"><Eye className="size-3.5 text-[#174C3C]" />{busyId === key ? "Opening…" : "Inspect"}</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busyId === key} onClick={() => void inspect(doc, key)} aria-label={`Inspect ${doc.title}`} className="h-8 shrink-0 rounded-lg px-2 text-xs font-bold"><Eye className="size-3.5 text-[var(--s-a33f27,#174C3C)]" />{busyId === key ? "Opening…" : "Inspect"}</Button>
         </div>
         {onReviewDoc && doc.id && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-stone-200/70 pt-2">

@@ -79,7 +79,7 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef }: {
         </span>
       </div>
     </div>
-    : <label className="mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#174C3C]">
+    : <label className="mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[var(--s-202923,#174C3C)]">
       <span className="text-stone-400">↑</span>
       <span className="min-w-0 font-normal text-stone-600">{kind === "pdf" ? "PDF only" : "PNG, JPG or WebP"} · max 10 MB</span>
       <input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} />
@@ -134,9 +134,9 @@ type P0ImageKind = "shop" | "cover" | "business" | "product";
 
 const PAYMENT_STATUS_META: Record<P0PaymentStatus, { label: string; className: string }> = {
   awaiting_payment: { label: "Awaiting Payment", className: "bg-[#FFF4CF] text-[#795900]" },
-  payment_link_sent: { label: "Payment Link Sent", className: "bg-[#EAEAEA] text-[#285fba]" },
-  paid: { label: "Paid", className: "bg-[#EAEAEA] text-[#174C3C]" },
-  failed: { label: "Payment Failed", className: "bg-[#EAEAEA] text-[#b42332]" },
+  payment_link_sent: { label: "Payment Link Sent", className: "bg-[var(--s-edf3fd,#EAEAEA)] text-[#285fba]" },
+  paid: { label: "Paid", className: "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" },
+  failed: { label: "Payment Failed", className: "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" },
 };
 
 const P0_IMAGE_FIELDS: Array<{
@@ -196,7 +196,7 @@ const PERMISSION_LABELS: Array<{ key: Permission; label: string }> = [
   { key: "can_upload", label: "Upload certificates" },
 ];
 
-const inputClass = "mt-1 block w-full min-w-0 font-normal rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[#174C3C]";
+const inputClass = "mt-1 block w-full min-w-0 font-normal rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]";
 
 async function p0Request<T>(action: string, body?: Record<string, unknown> | FormData, method = "POST"): Promise<T> {
   const token = await getAccessToken();
@@ -810,19 +810,19 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   return <div className="space-y-5">
     <header>
       <h1 className="sp-title"><TwoTone text="P0 Connect vendors" /></h1>
-      <p className="mt-1 text-sm text-[#69756E]">{isAdmin ? "Decide which Operations team members can create, approve, cancel and upgrade directory vendors." : "Directory listings you manage for vendors who connect with customers on WhatsApp. They have no login."} P0 is independent of the Taster, Crave, Thrive and Crown plans.</p>
+      <p className="mt-1 text-sm text-[var(--s-565b50,#69756E)]">{isAdmin ? "Decide which Operations team members can create, approve, cancel and upgrade directory vendors." : "Directory listings you manage for vendors who connect with customers on WhatsApp. They have no login."} P0 is independent of the Taster, Crave, Thrive and Crown plans.</p>
     </header>
-    <div className="grid gap-4 sm:grid-cols-3"><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#69756E]">Connect vendors live</div><div className="mt-1 text-[28px] font-bold">{livePlanless.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#69756E]">Waiting for approval</div><div className="mt-1 text-[28px] font-bold">{waiting.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[#69756E]">Upgrade invitations</div><div className="mt-1 text-[28px] font-bold">{pendingInvites.length}</div></div></div>
+    <div className="grid gap-4 sm:grid-cols-3"><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[var(--s-565b50,#69756E)]">Connect vendors live</div><div className="mt-1 text-[28px] font-bold">{livePlanless.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[var(--s-565b50,#69756E)]">Waiting for approval</div><div className="mt-1 text-[28px] font-bold">{waiting.length}</div></div><div className="surface-card rounded-3xl p-5"><div className="text-[13px] text-[var(--s-565b50,#69756E)]">Upgrade invitations</div><div className="mt-1 text-[28px] font-bold">{pendingInvites.length}</div></div></div>
 
     {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{error}</p>}
     {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{notice}</p>}
     {claimLink && <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"><b>Authenticated ownership confirmation link</b><div className="mt-2 break-all">{claimLink}</div><button type="button" className="mt-2 font-black underline" onClick={() => void navigator.clipboard.writeText(claimLink)}>Copy claim link</button></div>}
 
     {isAdmin && <section className="surface-card rounded-3xl p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Operations permissions</h2><span className="text-xs text-[#69756E]">Every change is recorded in the audit log</span></div>
-      <p className="mt-3 rounded-2xl bg-[#EAEAEA] p-3 text-xs font-medium text-[#285fba]">An Operations team member can never approve a Connect vendor they created themselves; it needs a different team member with the Review right. The Super Admin can approve any Connect vendor, and the audit log records when it was their own. Operations users have no P0 permissions until you assign them.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Operations permissions</h2><span className="text-xs text-[var(--s-565b50,#69756E)]">Every change is recorded in the audit log</span></div>
+      <p className="mt-3 rounded-2xl bg-[var(--s-edf3fd,#EAEAEA)] p-3 text-xs font-medium text-[#285fba]">An Operations team member can never approve a Connect vendor they created themselves; it needs a different team member with the Review right. The Super Admin can approve any Connect vendor, and the audit log records when it was their own. Operations users have no P0 permissions until you assign them.</p>
       <div className="mt-4 space-y-4">
-        {operationsUsers.map((user) => <div key={user.id} className="rounded-[18px] bg-[#EAEAEA] p-4">
+        {operationsUsers.map((user) => <div key={user.id} className="rounded-[18px] bg-[var(--s-f3ebda,#EAEAEA)] p-4">
           <div className="font-semibold">{user.full_name || "Operations user"}</div>
           <div className="mt-3 flex flex-wrap gap-3">
             {PERMISSION_LABELS.map(({ key, label }) => <label key={key} className="flex items-center gap-1.5 text-xs font-semibold">
@@ -833,14 +833,14 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
               {label}
             </label>)}
           </div>
-          <button type="button" onClick={() => void savePermissions(user.id)} disabled={busy} className="mt-3 rounded-full bg-[#174C3C] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Save permissions</button>
+          <button type="button" onClick={() => void savePermissions(user.id)} disabled={busy} className="mt-3 rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Save permissions</button>
         </div>)}
       </div>
     </section>}
 
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
     <section className="space-y-3 xl:order-1">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="P0 status">{tabs.map(([name, list]) => <button key={name} type="button" role="tab" aria-selected={p0Tab === name} onClick={() => setP0Tab(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${p0Tab === name ? "bg-[#174C3C] text-white" : "bg-white text-[#202923]"}`}>{name} · {list.length}</button>)}</div>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="P0 status">{tabs.map(([name, list]) => <button key={name} type="button" role="tab" aria-selected={p0Tab === name} onClick={() => setP0Tab(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${p0Tab === name ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white text-[var(--s-33362f,#202923)]"}`}>{name} · {list.length}</button>)}</div>
       {loading ? <p role="status" className="text-sm text-stone-500">Loading P0 vendor records…</p>
         : shownVendors.length === 0 ? <p className="rounded-2xl border border-dashed border-stone-300 p-6 text-sm text-stone-500">No P0 vendors have been created.</p>
           : shownVendors.map((vendor) => {
@@ -878,7 +878,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                             setEditingEmailId(vendor.id);
                           }
                         }}
-                        className="font-bold text-[#174C3C] underline"
+                        className="font-bold text-[var(--s-a33f27,#174C3C)] underline"
                       >
                         {emailEditing ? "Cancel" : "Edit email"}
                       </button>
@@ -898,7 +898,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                         type="button"
                         disabled={busy}
                         onClick={() => void saveBusinessEmail(vendor)}
-                        className="rounded-lg bg-[#174C3C] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                        className="rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                       >
                         Save email
                       </button>
@@ -906,7 +906,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-[#EAEAEA] text-[#b42332]" : vendor.verification_status === "verified" ? "bg-[#EAEAEA] text-[#174C3C]" : "bg-[#FFF4CF] text-[#795900]"}`}>{cancelled ? "Cancelled" : `${vendor.verification_status} · ${vendor.operational_status}`}</span>
+                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : vendor.verification_status === "verified" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[#FFF4CF] text-[#795900]"}`}>{cancelled ? "Cancelled" : `${vendor.verification_status} · ${vendor.operational_status}`}</span>
                   {!cancelled && (
                     <span className={`rounded-full px-3 py-1 text-xs font-semibold ${paymentBadge.className}`}>
                       {paymentBadge.label}
@@ -914,7 +914,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                   )}
                 </div>
               </div>
-              {vendor.p0_fssai_required && <p className={`mt-3 text-xs font-semibold ${certificateValid ? "text-[#174C3C]" : "text-[#795900]"}`}>
+              {vendor.p0_fssai_required && <p className={`mt-3 text-xs font-semibold ${certificateValid ? "text-[var(--s-21683b,#174C3C)]" : "text-[#795900]"}`}>
                 FSSAI {certificateValid ? `on file · expires ${document?.expiry_date}` : "required · certificate not current"}
               </p>}
               {invitation && <p className="mt-2 text-xs text-stone-600">Upgrade invite: {invitation.invited_email} · {invitation.status} · expires {new Date(invitation.expires_at).toLocaleDateString()}</p>}
@@ -923,8 +923,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 {P0_IMAGE_FIELDS.map(({ kind, title, fieldKey, emptyText }) => {
                   const imageUrl = vendor[fieldKey] || null;
                   return (
-                    <div key={kind} className="rounded-2xl border border-stone-200 bg-[#EAEAEA] p-3">
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#202923]">
+                    <div key={kind} className="rounded-2xl border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-[var(--s-1e1f1a,#202923)]">
                         <span>{title}</span>
                         {!cancelled && (hasPermission("can_create") || hasPermission("can_review")) && (
                           <div className="flex items-center gap-1.5">
@@ -969,13 +969,13 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 <input aria-label="FSSAI number" placeholder="FSSAI number" value={certificateValue.number} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, number: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
                 <input aria-label="Certificate expiry" type="date" value={certificateValue.expiry} onChange={(event) => setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, expiry: event.target.value } }))} className="rounded-lg border border-amber-200 px-3 py-2 text-xs" />
                 <input aria-label="Certificate file" type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(event) => { const f = event.target.files?.[0] || null; if (f && (f.size <= 0 || /^blank[._-]/i.test(f.name))) { setError(`"${f.name}" is empty (0 bytes). Please upload a valid document.`); event.target.value = ""; return; } setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: f } })); }} className="min-w-0 rounded-lg border border-amber-200 px-3 py-2 text-xs" />
-                <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy} className="rounded-full bg-[#174C3C] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
+                <button type="button" onClick={() => void uploadCertificate(vendor.id)} disabled={busy} className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Upload certificate</button>
               </div>}
 
               {!cancelled && vendor.verification_status === "verified" && vendor.operational_status !== "active" && (
-                <div className="mt-4 space-y-2.5 rounded-2xl border border-stone-200 bg-[#EAEAEA] p-3.5 text-xs">
+                <div className="mt-4 space-y-2.5 rounded-2xl border border-stone-200 bg-[var(--s-fbf7ed,#EAEAEA)] p-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-bold text-[#202923]">
+                    <div className="font-bold text-[var(--s-1e1f1a,#202923)]">
                       Payment &amp; Activation Workflow
                     </div>
                     {vendor.p0_payment_amount_inr && (
@@ -1014,7 +1014,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                     </div>
                   )}
                   {paymentStatus === "paid" && (
-                    <p className="font-semibold text-[#174C3C]">
+                    <p className="font-semibold text-[var(--s-21683b,#174C3C)]">
                       Payment confirmed{vendor.p0_payment_id ? ` (${vendor.p0_payment_id})` : ""}. Ready for final activation.
                     </p>
                   )}
@@ -1037,7 +1037,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                             type="button"
                             disabled={busy || !vendor.p0_business_email}
                             onClick={() => void sendPaymentLink(vendor)}
-                            className="rounded-full bg-[#174C3C] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                            className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
                           >
                             {paymentStatus === "payment_link_sent" || paymentStatus === "failed" ? "Resend Payment Link" : "Send Payment Link"}
                           </button>
@@ -1073,7 +1073,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
               <div className="mt-4 flex flex-wrap gap-2">
                 {approvalPending && !cancelled && hasPermission("can_review") && <>
-                  <button type="button" onClick={() => void review(vendor.id, "verified")} disabled={busy} className="rounded-full bg-[#174C3C] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
+                  <button type="button" onClick={() => void review(vendor.id, "verified")} disabled={busy} className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">Approve</button>
                   <button type="button" onClick={() => void review(vendor.id, "rejected")} disabled={busy} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-black text-red-700 disabled:opacity-50">Reject</button>
                 </>}
                 {cancelled && hasPermission("can_reactivate") && <button type="button" onClick={() => void reactivate(vendor)} disabled={busy} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-black text-emerald-800 disabled:opacity-50">Reactivate</button>}
@@ -1085,7 +1085,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 <select aria-label="Subscription plan" value={upgradeValue.planCode} onChange={(event) => setUpgrade((current) => ({ ...current, [vendor.id]: { ...upgradeValue, planCode: event.target.value } }))} className="rounded-lg border border-stone-200 px-3 py-2 text-sm">
                   <option value="taster">Taster · ₹499</option><option value="crave">Crave · ₹699</option><option value="thrive">Thrive · ₹799</option><option value="crown">Crown · ₹999</option>
                 </select>
-                <button type="button" onClick={() => void startUpgrade(vendor)} disabled={busy} className="rounded-lg bg-[#174C3C] px-4 py-2 text-xs font-black text-white disabled:opacity-50">Invite / claim</button>
+                <button type="button" onClick={() => void startUpgrade(vendor)} disabled={busy} className="rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-xs font-black text-white disabled:opacity-50">Invite / claim</button>
               </div>}
             </article>;
           })}
@@ -1105,7 +1105,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           <Select value={form.category} onValueChange={(value) => updateForm("category", value)}>
             <SelectTrigger
               aria-label="Category"
-              className="mt-1 h-[42px] w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm font-normal text-stone-900 outline-none focus:border-[#174C3C]"
+              className="mt-1 h-[42px] w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm font-normal text-stone-900 outline-none focus:border-[var(--s-202923,#174C3C)]"
 
             >
               <SelectValue placeholder="Select a category" />
@@ -1243,7 +1243,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 setNotice("Address Saved");
                 toast.success("Address Saved");
               }}
-              className="inline-flex items-center justify-center rounded-xl bg-[#174C3C] px-4 py-2 text-xs font-black text-white transition hover:bg-[#174C3C]"
+              className="inline-flex items-center justify-center rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-xs font-black text-white transition hover:bg-[var(--s-a8301a,#174C3C)]"
             >
               Save address
             </button>
@@ -1337,7 +1337,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       )}
       <button
         disabled={busy || !teamCanWrite || Boolean(phoneError || waError || fssaiError || expiryError || certError || emailError)}
-        className="mt-4 h-12 w-full rounded-full bg-[#174C3C] px-5 text-sm font-bold text-white disabled:opacity-50"
+        className="mt-4 h-12 w-full rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-5 text-sm font-bold text-white disabled:opacity-50"
       >
         {busy ? "Saving…" : "Create pending P0 vendor"}
       </button>

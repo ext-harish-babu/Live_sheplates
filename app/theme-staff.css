@@ -1,0 +1,291 @@
+/*
+ * Vendor, operations, super admin and the staff sign-in: their own design (warm cream, night green, tomato and yellow,
+ * Archivo Black headings). The customer app follows the customer design, so shared styles read a --s-* variable that
+ * only exists here and fall back to the customer value everywhere else. Loaded right after theme-brand.css.
+ */
+:root:where(.theme-staff, :has(.lp-team)) {
+  --s-0a5a22: #0A5A22;
+  --s-191a15: #191A15;
+  --s-193000: #193000;
+  --s-1a1b16: #1A1B16;
+  --s-1b1c17: #1B1C17;
+  --s-1c1d18: #1C1D18;
+  --s-1d1e19: #1D1E19;
+  --s-1e1f1a: #1E1F1A;
+  --s-1f201b: #1F201B;
+  --s-1fb957: #1FB957;
+  --s-202923: #202923;
+  --s-21683b: #21683B;
+  --s-22241e: #22241E;
+  --s-23241f: #23241F;
+  --s-252721: #252721;
+  --s-25d366: #25D366;
+  --s-262822: #262822;
+  --s-26834a: #26834A;
+  --s-282a23: #282A23;
+  --s-292c25: #292C25;
+  --s-2d3029: #2D3029;
+  --s-2e3129: #2E3129;
+  --s-2f3b32: #2F3B32;
+  --s-30332c: #30332C;
+  --s-33362f: #33362F;
+  --s-33372f: #33372F;
+  --s-34372f: #34372F;
+  --s-353930: #353930;
+  --s-363a31: #363A31;
+  --s-3b453d: #3B453D;
+  --s-3c4137: #3C4137;
+  --s-463a35: #463A35;
+  --s-4b7924: #4B7924;
+  --s-4d8b00: #4D8B00;
+  --s-50772a: #50772A;
+  --s-51564b: #51564B;
+  --s-53584d: #53584D;
+  --s-565b50: #565B50;
+  --s-5a5f53: #5A5F53;
+  --s-5c6055: #5C6055;
+  --s-5d6155: #5D6155;
+  --s-61c553: #61C553;
+  --s-62665a: #62665A;
+  --s-62675b: #62675B;
+  --s-64675b: #64675B;
+  --s-676a5d: #676A5D;
+  --s-676a5e: #676A5E;
+  --s-686a5e: #686A5E;
+  --s-686b5e: #686B5E;
+  --s-6d6f62: #6D6F62;
+  --s-6f625c: #6F625C;
+  --s-6f7163: #6F7163;
+  --s-727466: #727466;
+  --s-7a7a6a: #7A7A6A;
+  --s-8c8977: #8C8977;
+  --s-8f3520: #8F3520;
+  --s-9cc76d: #9CC76D;
+  --s-9f9a84: #9F9A84;
+  --s-a33f27: #A33F27;
+  --s-a8301a: #A8301A;
+  --s-bbb39b: #BBB39B;
+  --s-cc3a1e: #CC3A1E;
+  --s-d0c5ac: #D0C5AC;
+  --s-d3e8c4: #D3E8C4;
+  --s-d63a4a: #D63A4A;
+  --s-dcd1bb: #DCD1BB;
+  --s-dcefc3: #DCEFC3;
+  --s-ddd3c8: #DDD3C8;
+  --s-ddebf3: #DDEBF3;
+  --s-e0bb45: #E0BB45;
+  --s-e3d9c5: #E3D9C5;
+  --s-e4dac6: #E4DAC6;
+  --s-e4dac7: #E4DAC7;
+  --s-e4eefb: #E4EEFB;
+  --s-e4f3ea: #E4F3EA;
+  --s-e6dcc9: #E6DCC9;
+  --s-e6f4ee: #E6F4EE;
+  --s-e8decb: #E8DECB;
+  --s-e8f2ea: #E8F2EA;
+  --s-e8f3ff: #E8F3FF;
+  --s-e8f6e8: #E8F6E8;
+  --s-e9e0cd: #E9E0CD;
+  --s-e9f2f8: #E9F2F8;
+  --s-eadfc8: #EADFC8;
+  --s-eaf5e4: #EAF5E4;
+  --s-eaf5ec: #EAF5EC;
+  --s-ebd596: #EBD596;
+  --s-ece3d1: #ECE3D1;
+  --s-eceef4: #ECEEF4;
+  --s-edf3fd: #EDF3FD;
+  --s-eee4d2: #EEE4D2;
+  --s-efe6d4: #EFE6D4;
+  --s-f0e7d5: #F0E7D5;
+  --s-f1e9d9: #F1E9D9;
+  --s-f1eaff: #F1EAFF;
+  --s-f2e9da: #F2E9DA;
+  --s-f2eadb: #F2EADB;
+  --s-f3ebda: #F3EBDA;
+  --s-f3ebdc: #F3EBDC;
+  --s-f3ebdd: #F3EBDD;
+  --s-f3faf5: #F3FAF5;
+  --s-f4ecde: #F4ECDE;
+  --s-f4ecff: #F4ECFF;
+  --s-f5ca46: #F5CA46;
+  --s-f5ede0: #F5EDE0;
+  --s-f5eee1: #F5EEE1;
+  --s-f6efe2: #F6EFE2;
+  --s-f7efe3: #F7EFE3;
+  --s-f7f0e4: #F7F0E4;
+  --s-f7f1e5: #F7F1E5;
+  --s-f8f1e5: #F8F1E5;
+  --s-f8f2e6: #F8F2E6;
+  --s-f8f3e8: #F8F3E8;
+  --s-f8fbfa: #F8FBFA;
+  --s-f9f3e8: #F9F3E8;
+  --s-f9f4e9: #F9F4E9;
+  --s-f9f4ea: #F9F4EA;
+  --s-faf3e6: #FAF3E6;
+  --s-faf5eb: #FAF5EB;
+  --s-faf6ec: #FAF6EC;
+  --s-fafcf9: #FAFCF9;
+  --s-fbf7ed: #FBF7ED;
+  --s-fbf7ee: #FBF7EE;
+  --s-fbf8ef: #FBF8EF;
+  --s-fbfcfa: #FBFCFA;
+  --s-fcf1c8: #FCF1C8;
+  --s-fcf8f0: #FCF8F0;
+  --s-fcf8f9: #FCF8F9;
+  --s-fcf9f1: #FCF9F1;
+  --s-fde4e4: #FDE4E4;
+  --s-fdeba8: #FDEBA8;
+  --s-fdecef: #FDECEF;
+  --s-fdfaf2: #FDFAF2;
+  --s-fdfaf3: #FDFAF3;
+  --s-fdfaf4: #FDFAF4;
+  --s-ffe5e5: #FFE5E5;
+  --s-fff0eb: #FFF0EB;
+  --s-fff3d9: #FFF3D9;
+  --s-fff6d6: #FFF6D6;
+  --s-fff8e5: #FFF8E5;
+  --s-fffdf8: #FFFDF8;
+  --s-font: "DM Sans";
+  --s-rgba21951010p16: rgba(21,95,101,0.16);
+  --s-rgba3241350p20: rgba(32, 41, 35, 0.20);
+  --s-rgba3241350p25: rgba(32, 41, 35, 0.25);
+  --s-rgba3241350p28: rgba(32, 41, 35, 0.28);
+  --s-rgba3241350p45: rgba(32, 41, 35, 0.45);
+  --s-rgba324135p035: rgba(32, 41, 35, .035);
+  --s-rgba324135p09: rgba(32, 41, 35, .09);
+  --s-rgba324135p10: rgba(32, 41, 35, .10);
+  --s-rgba324135p12: rgba(32, 41, 35, .12);
+  --s-rgba324135p14: rgba(32, 41, 35, .14);
+  --s-rgba324135p16: rgba(32, 41, 35, .16);
+  --s-rgba324135p18: rgba(32, 41, 35, .18);
+  --s-rgba324135p20: rgba(32, 41, 35, .20);
+  --s-rgba324135p22: rgba(32, 41, 35, .22);
+  --s-rgba324135p28: rgba(32, 41, 35, .28);
+  --s-rgba324135p98: rgba(32, 41, 35, .98);
+  --s-selected: #202923;
+  --s-sidebar: #202923;
+  --s-sidebar-accent: #2F3B32;
+  --s-sidebar-primary-foreground: #1E1F1A;
+}
+:root:where(.theme-staff, :has(.lp-team)) {
+  --night: #202923;
+  --cream: #F7F0E4;
+  --paper: #FFFDF8;
+  --yellow: #F5CA46;
+  --tomato: #EB4B2D;
+  --head-font: "Archivo Black", "DM Sans", sans-serif;
+  --accent-font: "Barlow", "DM Sans", sans-serif;
+  --color-white: #FFFDF8;
+  --color-stone-50: #FBF7EE;
+  --color-stone-100: #F3EBDA;
+  --color-stone-200: #E4DAC6;
+  --color-stone-300: #CDBF9F;
+  --color-stone-400: #9A9580;
+  --color-stone-500: #6D6F62;
+  --color-stone-600: #565B50;
+  --color-stone-700: #3D4238;
+  --color-stone-800: #2A3029;
+  --color-stone-900: #1E1F1A;
+}
+html:where(.theme-staff, :has(.lp-team)) body :is(.k-main, .sp-customer-main, [data-slot="dialog-content"], [data-slot="sheet-content"]) :is(h1, h2, h3):not(.lp *):not(.pg *), html:where(.theme-staff, :has(.lp-team)) body main :is(h1, h2):not(.lp *):not(.pg *) {
+  font-family: var(--head-font);
+  font-weight: 400 !important;
+  letter-spacing: -0.02em !important;
+}
+html:where(.theme-staff, :has(.lp-team)) body p.sp-eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #A33F27; }
+html:where(.theme-staff, :has(.lp-team)) body p.sp-eyebrow::before { content: ""; width: 26px; height: 2px; background: currentColor; }
+html:where(.theme-staff, :has(.lp-team)) body h1.sp-title, html:where(.theme-staff, :has(.lp-team)) .sp-v7 .k-main h1.sp-title, html:where(.theme-staff, :has(.lp-team)).theme-customer .sh h1.sp-title { font-family: var(--head-font); font-size: clamp(28px, 3.2vw, 40px) !important; line-height: 1.02 !important; letter-spacing: -0.035em !important; text-transform: uppercase; color: var(--foreground); overflow-wrap: anywhere; }
+html:where(.theme-staff, :has(.lp-team)) .sp-title .tt-a { display: block; }
+html:where(.theme-staff, :has(.lp-team)) .sp-title .tt-b { display: block; font-family: var(--accent-font); font-style: italic; font-weight: 300; letter-spacing: -0.02em; color: var(--tomato); }
+html:where(.theme-staff, :has(.lp-team)) .sp-page-heading p:not(.sp-eyebrow) { color: var(--text-secondary); max-width: 560px; }
+html:where(.theme-staff, :has(.lp-team)) body :is(.surface-card, [data-slot="card"], .sp-metric-card, .sp-empty-state):not(.lp *):not(.pg *) { border-radius: 18px !important; box-shadow: inset 0 0 0 1px var(--border) !important; }
+html:where(.theme-staff, :has(.lp-team)) body .sp-empty-state { background: var(--card); }
+html:where(.theme-staff, :has(.lp-team)) body .sp-empty-state > div:first-child { border-radius: 50%; background: var(--yellow); color: var(--night); }
+html:where(.theme-staff, :has(.lp-team)) body .sp-metric-card :is(b, strong, [class*="text-2xl"], [class*="text-3xl"], [class*="text-[2"]) { font-family: var(--head-font); font-weight: 400; letter-spacing: -0.03em; }
+html:where(.theme-staff, :has(.lp-team)) body .grid > .sp-metric-card:first-child { background: var(--yellow) !important; box-shadow: none !important; }
+html:where(.theme-staff, :has(.lp-team)) body .grid > .sp-metric-card:first-child * { color: #1E1F1A !important; }
+html:where(.theme-staff, :has(.lp-team)) body .grid > .sp-metric-card:first-child [class*="bg-"] { background: rgba(32, 41, 35, 0.08) !important; }
+
+html:where(.theme-staff, :has(.lp-team)) body :is([data-slot="button"], .sh .btn):not(.lp *):not(.pg *) { border-radius: 999px; font-weight: 700; }
+html:where(.theme-staff, :has(.lp-team)) body :is(.k-main, .sp-customer-main, [data-slot="dialog-content"]) :is([data-slot="input"], [data-slot="select-trigger"], input[type="text"], input[type="email"], input[type="number"], input[type="tel"], input[type="password"], input[type="date"], input[type="time"], input[type="search"], select, textarea) { border-radius: 10px; border-color: #CDBF9F; }
+html:where(.theme-staff, :has(.lp-team)) body [data-slot="dialog-content"] { background: var(--paper); border-color: var(--border); }
+html:where(.theme-staff, :has(.lp-team)) body [data-slot="progress-indicator"] { background: var(--tomato); }
+html:where(.theme-staff, :has(.lp-team)) body [data-slot="switch"][data-state="checked"] { background: #1F6B38; }
+html:where(.theme-staff, :has(.lp-team)) body .surface-dark:not(.lp *):not(.pg *), html:where(.theme-staff, :has(.lp-team)) .sp-v7 .surface-dark, html:where(.theme-staff, :has(.lp-team)).theme-customer .sp-v7 .surface-dark { background: var(--night) !important; }
+html:where(.theme-staff, :has(.lp-team)) body .surface-dark:not(.lp *):not(.pg *), html:where(.theme-staff, :has(.lp-team)) .sp-v7 .surface-dark, html:where(.theme-staff, :has(.lp-team)).theme-customer .sp-v7 .surface-dark { background: var(--night) !important; }
+html:where(.theme-staff, :has(.lp-team)) .k-app { background: var(--cream); font-family: "DM Sans", sans-serif; }
+html:where(.theme-staff, :has(.lp-team)) .k-side { background: var(--night); color: var(--cream); padding: 20px 12px; }
+html:where(.theme-staff, :has(.lp-team)) .k-brand span { color: var(--yellow); font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; }
+html:where(.theme-staff, :has(.lp-team)) .k-navgroup { display: flex; flex-direction: column; gap: 2px; }
+html:where(.theme-staff, :has(.lp-team)) .k-navhead { padding: 14px 12px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #8F9A91; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv { flex: none; min-height: 40px; padding: 8px 12px; border-radius: 12px; font-size: 14px; color: #E8E4D8; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv svg { width: 19px; height: 19px; color: #AEB8AF; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv:hover { background: #2F3B32; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv.on { background: var(--yellow); color: #1E1F1A; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv.on svg { color: #1E1F1A; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv.on:hover { background: var(--yellow); }
+html:where(.theme-staff, :has(.lp-team)) .k-nv.opacity-60 :is(span, svg) { color: #AEB8AF !important; }
+html:where(.theme-staff, :has(.lp-team)) .k-nv.opacity-60 span:last-child { background: transparent; border-color: #55615A; }
+html:where(.theme-staff, :has(.lp-team)) .k-who { border-color: #3B453D; color: var(--cream); }
+html:where(.theme-staff, :has(.lp-team)) .k-who:hover { background: #2F3B32 !important; }
+html:where(.theme-staff, :has(.lp-team)) .k-who-t span { color: #AEB8AF; }
+html:where(.theme-staff, :has(.lp-team)) .k-who .ibtn { background: transparent; color: var(--cream); }
+html:where(.theme-staff, :has(.lp-team)) .k-side .av.o, html:where(.theme-staff, :has(.lp-team)) .k-util .av.o, html:where(.theme-staff, :has(.lp-team)) .k-mtop .av.o { background: var(--tomato); color: #fff; }
+html:where(.theme-staff, :has(.lp-team)) .k-side .cnt { background: var(--tomato); color: #fff; }
+
+html:where(.theme-staff, :has(.lp-team)) .k-main { padding-top: 0; }
+html:where(.theme-staff, :has(.lp-team)) .k-util { position: relative; margin: 0 -28px 4px; padding: 12px 28px; min-height: 68px; background: var(--paper); border-bottom: 1px solid var(--border); }
+html:where(.theme-staff, :has(.lp-team)) .k-store { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; font-size: 15px; font-weight: 700; color: var(--foreground); }
+html:where(.theme-staff, :has(.lp-team)) .k-role { background: #FCF1C8; color: #1E1F1A; }
+
+@media (max-width: 1023px) {
+  html:where(.theme-staff, :has(.lp-team)) .k-main { padding-top: 16px; }
+  html:where(.theme-staff, :has(.lp-team)) .k-mtop { background: var(--night); color: var(--cream); box-shadow: none; }
+  html:where(.theme-staff, :has(.lp-team)) .k-mtop .ibtn, html:where(.theme-staff, :has(.lp-team)) .k-mtop .ibtn.w { background: transparent; color: var(--cream); box-shadow: inset 0 0 0 1.5px #3B453D; }
+  html:where(.theme-staff, :has(.lp-team)) .k-tabs { background: var(--night); box-shadow: none; }
+  html:where(.theme-staff, :has(.lp-team)) .k-tabs button { color: #E8E4D8; }
+  html:where(.theme-staff, :has(.lp-team)) .k-tabs button.on { color: var(--yellow); }
+  html:where(.theme-staff, :has(.lp-team)) .k-tabs button.on .pl { background: var(--yellow); color: #1E1F1A; }
+}
+html:where(.theme-staff, :has(.lp-team)) .sp-v7 .k-main [data-slot="table-container"] { background: var(--paper) !important; border-radius: 18px; box-shadow: inset 0 0 0 1px var(--border); }
+html:where(.theme-staff, :has(.lp-team)) .k-main [data-slot="table"] { border-spacing: 0; }
+html:where(.theme-staff, :has(.lp-team)) .k-main [data-slot="table-head"] { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
+html:where(.theme-staff, :has(.lp-team)) .k-main [data-slot="table-body"] [data-slot="table-row"] > * { background: transparent; border-top: 1px solid var(--border); border-radius: 0 !important; }
+html:where(.theme-staff, :has(.lp-team)) .k-main [data-slot="table-body"] [data-slot="table-row"]:hover > * { background: #FCF6DC; }
+html:where(.theme-staff, :has(.lp-team)) body [data-slot="tabs-list"] { background: var(--surface-soft); border: 1px solid var(--border); }
+html:where(.theme-staff, :has(.lp-team)) body [data-slot="tabs-trigger"][data-state="active"] { background: var(--night); color: #fff; }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-head { background: var(--paper); box-shadow: 0 1px 0 var(--border); }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-search, html:where(.theme-staff, :has(.lp-team)).theme-customer .k-loc { background: var(--surface-soft); }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-title, html:where(.theme-staff, :has(.lp-team)).theme-customer .sh .hm-title { font-family: var(--head-font); font-weight: 400; letter-spacing: -0.03em; text-transform: uppercase; }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-foot { background: var(--night); }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-foot .fl a, html:where(.theme-staff, :has(.lp-team)).theme-customer .k-foot .fl span { color: #E8E4D8; }
+@media (min-width: 768px) {
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .k-menurow { background: var(--night); }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .k-menurow button { color: #E8E4D8; }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .k-menurow button + button::before { display: none; }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .k-menurow button:hover { color: var(--yellow); }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .k-menurow button.on { background: transparent; color: var(--yellow); box-shadow: inset 0 -3px 0 var(--yellow); }
+}
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-pill { background: var(--night); box-shadow: 0 14px 36px rgba(32, 40, 39, 0.25); }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-pill .it { color: #E8E4D8; }
+html:where(.theme-staff, :has(.lp-team)).theme-customer .k-pill .it.on { background: var(--yellow); color: #1E1F1A; }
+html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team [data-slot="dialog-title"] i { display: block; font-family: var(--accent-font); font-style: italic; font-weight: 300; color: #CC3A1E; }
+:where(html:where(.theme-staff, :has(.lp-team))) span.lp-team-logo, :where(html:where(.theme-staff, :has(.lp-team))) .lp-team-art, :where(html:where(.theme-staff, :has(.lp-team))) .lp-team-title { display: none; }
+@media (min-width: 1024px) {
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-login-art { display: flex !important; flex-direction: column; align-items: flex-start; gap: 18px; min-height: 0; height: 100%; overflow: hidden; padding: 48px 56px; background: var(--yellow) !important; color: #1E1F1A; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-team-logo { display: inline-block; flex: none; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-login-eyebrow { display: block; margin: 12px 0 0; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: #1E1F1A; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-team-title { display: block; margin: 0; font-family: var(--head-font); font-size: clamp(36px, 4vw, 58px); line-height: 1; letter-spacing: -0.04em; text-transform: uppercase; color: #1E1F1A; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-team-title i { display: block; font-family: var(--accent-font); font-style: italic; font-weight: 300; color: #CC3A1E; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .k-auth-feats { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-weight: 700; font-size: 15px; color: #1E1F1A; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .k-auth-feats li { display: flex; align-items: center; gap: 10px; color: #1E1F1A; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-team-art { display: block; flex: 1 1 0; min-height: 0; width: 100%; max-width: 520px; align-self: center; object-fit: contain; }
+  html:where(.theme-staff, :has(.lp-team)) .sp-auth-dialog.lp-login.lp-team .lp-login-bar img { visibility: hidden; }
+}
+html:where(.theme-staff, :has(.lp-team)).theme-customer .sh .hm-hero-h, html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-h { font-family: var(--head-font); font-weight: 400; text-transform: uppercase; letter-spacing: -0.04em; line-height: 1.02; }
+@media (max-width: 767px) {
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-h { font-size: 30px; }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-in > .hm-hero-h, html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-in > .hm-hero-p { max-width: 64%; }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-p { font-size: 14px; line-height: 1.45; margin-top: 14px; }
+  html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-cta { margin-top: 22px; }
+}

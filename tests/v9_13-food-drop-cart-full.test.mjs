@@ -23,9 +23,9 @@ test("Food Drop checkout reserves stock at checkout and creates discounted vendo
   assert.match(commerce, /food_drop_id/);
 });
 
-test("Food Drop Preorder button reads Preorder and routes through ScheduleDialog", () => {
-  assert.match(discover, /"Preorder"/);
-  assert.match(profile, /"Preorder"/);
+test("Food Drop button reads Schedule, as in the design, and routes through ScheduleDialog", () => {
+  assert.match(discover, /"Schedule"/);
+  assert.match(profile, /"Schedule"/);
   assert.match(customer, /function preorderDrop\(drop: FoodDrop\)/);
 });
 

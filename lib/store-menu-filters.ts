@@ -14,8 +14,8 @@ export type StoreMenuItemLike = {
 export const MENU_FILTER_CHIP = (on: boolean) =>
   `h-10 shrink-0 rounded-full px-4 text-sm font-bold transition cursor-pointer ${
     on
-      ? "bg-[#174C3C] text-white shadow-none"
-      : "bg-white text-[#202827] ring-1 ring-stone-200 hover:bg-stone-50 hover:ring-[#C9DDD4]"
+      ? "bg-[var(--s-202923,#174C3C)] text-white shadow-none"
+      : "bg-white text-[var(--s-1e1f1a,#202827)] ring-1 ring-stone-200 hover:bg-stone-50 hover:ring-[var(--s-ebd596,#C9DDD4)]"
   }`;
 
 export const STORE_FOOD_PREF_OPTIONS: ReadonlyArray<{ value: FoodType; label: string }> = [

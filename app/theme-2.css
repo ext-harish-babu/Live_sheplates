@@ -22,33 +22,33 @@
 :root,
 html.theme-customer {
   /* Brand identity */
-  --brand-primary: #174C3C;
-  --brand-primary-hover: #123C2F;
-  --brand-secondary: #FFFFFF;
-  --brand-secondary-hover: #EEF2F2;
-  --brand-accent: #3DBE74;
-  --brand-mint: #D9F5E7;
+  --brand-primary: var(--s-cc3a1e,#174C3C);
+  --brand-primary-hover: var(--s-a8301a,#123C2F);
+  --brand-secondary: var(--s-fffdf8,#FFFFFF);
+  --brand-secondary-hover: var(--s-f3ebda,#EEF2F2);
+  --brand-accent: var(--s-f5ca46,#3DBE74);
+  --brand-mint: var(--s-fdeba8,#D9F5E7);
   --label-green: #247343;   /* rating badges and the vegetarian mark: white text on it is 5.8:1 */
 
   /* Surfaces */
-  --background: #FFFFFF;
-  --card: #FFFFFF;
-  --surface-soft: #EEF2F2;
-  --surface-soft-2: #E3E9E9;
-  --border: #DDE3E4;
+  --background: var(--s-f7f0e4,#FFFFFF);
+  --card: var(--s-fffdf8,#FFFFFF);
+  --surface-soft: var(--s-f3ebda,#EEF2F2);
+  --surface-soft-2: var(--s-eadfc8,#E3E9E9);
+  --border: var(--s-e4dac6,#DDE3E4);
 
   /* Typography */
-  --foreground: #202827;
-  --text-body: #2F3C3F;
-  --text-secondary: #55656A;
-  --text-muted: #5F6F74;
+  --foreground: var(--s-1e1f1a,#202827);
+  --text-body: var(--s-33362f,#2F3C3F);
+  --text-secondary: var(--s-565b50,#55656A);
+  --text-muted: var(--s-62675b,#5F6F74);
 
   /* Interaction */
   --action-primary: var(--brand-primary);
   --action-hover: var(--brand-primary-hover);
-  --selected: var(--brand-primary);
-  --selected-soft: #E3EEE9;
-  --selected-soft-strong: #C9DDD4;
+  --selected: var(--s-selected,var(--brand-primary));
+  --selected-soft: var(--s-fcf1c8,#E3EEE9);
+  --selected-soft-strong: var(--s-ebd596,#C9DDD4);
   --focus-ring: var(--brand-primary);
   --on-brand: #FFFFFF;
 
@@ -63,7 +63,7 @@ html.theme-customer {
   --info: #285FBA;
   --info-bg: #EDF3FD;
 
-  --font-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--s-font,"Outfit"), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-card: 24px;
   --radius-control: 999px;
   --radius: 1.5rem;
@@ -81,7 +81,7 @@ html.theme-customer {
   --ink-2: var(--text-body);
   --mut: var(--text-secondary);
   --ph: var(--text-muted);
-  --dis: #B6C0C2;
+  --dis: var(--s-bbb39b,#B6C0C2);
   --surf: var(--surface-soft);
   --surf-2: var(--surface-soft-2);
   --line: var(--border);
@@ -96,7 +96,7 @@ html.theme-customer {
 
   /* shadcn semantic variables */
   --card-foreground: var(--foreground);
-  --popover: #FFFFFF;
+  --popover: var(--s-fffdf8,#FFFFFF);
   --popover-foreground: var(--foreground);
   --primary: var(--action-primary);
   --primary-foreground: #FFFFFF;
@@ -108,18 +108,18 @@ html.theme-customer {
   --accent-foreground: var(--foreground);
   --input: var(--border);
   --ring: var(--focus-ring);
-  --chart-1: #174C3C;
-  --chart-2: #3DBE74;
+  --chart-1: var(--s-cc3a1e,#174C3C);
+  --chart-2: var(--s-f5ca46,#3DBE74);
   --chart-3: #7FD1B9;
-  --chart-4: #55656A;
+  --chart-4: var(--s-565b50,#55656A);
   --chart-5: #285FBA;
-  --sidebar: var(--brand-primary);
+  --sidebar: var(--s-sidebar,var(--brand-primary));
   --sidebar-foreground: #FFFFFF;
-  --sidebar-primary: #FFFFFF;
-  --sidebar-primary-foreground: var(--brand-primary);
-  --sidebar-accent: var(--brand-primary-hover);
+  --sidebar-primary: var(--s-f5ca46,#FFFFFF);
+  --sidebar-primary-foreground: var(--s-sidebar-primary-foreground,var(--brand-primary));
+  --sidebar-accent: var(--s-sidebar-accent,var(--brand-primary-hover));
   --sidebar-accent-foreground: #FFFFFF;
-  --sidebar-border: #6A4452;
+  --sidebar-border: var(--s-3b453d,#6A4452);
   --sidebar-ring: var(--brand-accent);
 
   /* Legacy families (--sp-*, --sp7-*, --sp71-*, --sp72-*): each keeps its meaning but points at a semantic role.
@@ -179,11 +179,11 @@ html.theme-customer {
 }
 
 @theme inline {
-  --font-sans: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(--s-font,"Outfit"), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 html body {
-  font-family: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: var(--s-font,"Outfit"), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--background);
   color: var(--foreground);
 }
@@ -234,7 +234,7 @@ html.theme-customer .sp-v7 .surface-card-muted {
 }
 html .glass,
 html .sp-glass {
-  background: #ffffff !important;
+  background: var(--s-fffdf8,#ffffff) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-color: var(--border) !important;
@@ -277,7 +277,7 @@ html .brand-grid {
 /* ---- header and navigation ---- */
 html .sp-v7 .sp-app-header,
 html.theme-customer .sp-v7 .sp-app-header {
-  background: #ffffff !important;
+  background: var(--s-fffdf8,#ffffff) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-bottom: 1px solid var(--border) !important;
@@ -426,7 +426,7 @@ html [data-slot="button"][data-variant="default"]:hover {
   transform: none;
   box-shadow: none; color: var(--on-brand); }
 html [data-slot="button"][data-variant="outline"] {
-  background: #ffffff;
+  background: var(--s-fffdf8,#ffffff);
   border: 0;
   box-shadow: inset 0 0 0 2px var(--selected);
   color: var(--foreground);
@@ -446,7 +446,7 @@ html [data-slot="button"][data-variant="ghost"]:hover {
   background: var(--surface-soft);
 }
 html [data-slot="button"][data-variant="destructive"] {
-  background: #ffffff;
+  background: var(--s-fffdf8,#ffffff);
   color: #b42332;
   box-shadow: inset 0 0 0 2px #f0c3c9;
 }
@@ -512,7 +512,7 @@ html.theme-customer [data-slot="sheet-content"],
 html.theme-customer [data-slot="popover-content"],
 html.theme-customer [data-slot="dropdown-menu-content"],
 html.theme-customer [data-slot="select-content"] {
-  background: #ffffff !important;
+  background: var(--s-fffdf8,#ffffff) !important;
   border: 0 !important;
   border-radius: 28px;
   box-shadow: 0 18px 48px rgba(32, 40, 39, 0.18) !important;
@@ -534,7 +534,7 @@ html [data-slot="dropdown-menu-item"][data-highlighted] {
 html .sp-market-toolbar,
 html .sp-v7 .sp-market-toolbar,
 html.theme-customer .sp-v7 .sp-market-toolbar {
-  background: #ffffff !important;
+  background: var(--s-fffdf8,#ffffff) !important;
   border: 0 !important;
   box-shadow: 0 1px 0 var(--border) !important;
   backdrop-filter: none !important;
@@ -562,7 +562,7 @@ html.theme-customer .sp-v7 .sp-product-image {
   border-radius: 20px;
 }
 html .sp-filter-drawer {
-  background: #ffffff;
+  background: var(--s-fffdf8,#ffffff);
   border: 0;
 }
 html .sp-v7 .sp-category-chip,
@@ -606,7 +606,7 @@ html.theme-customer .sp-agent-orb-status {
 }
 html .sp-agent-panel,
 html.theme-customer .sp-agent-panel {
-  background: #ffffff !important;
+  background: var(--s-fffdf8,#ffffff) !important;
   border: 0 !important;
   box-shadow: 0 18px 48px rgba(32, 40, 39, 0.18) !important;
   backdrop-filter: none !important;
@@ -638,7 +638,7 @@ html.theme-customer .sp-entry-kicker {
 html .sp-entry-search,
 html.theme-customer .sp-entry-search {
   border: 0 !important;
-  background: #ffffff;
+  background: var(--s-fffdf8,#ffffff);
   border-radius: 999px;
   box-shadow: none !important;
 }
@@ -700,7 +700,7 @@ html.theme-customer .sp-map-you-dot {
   box-shadow: 0 2px 8px rgba(32, 40, 39, 0.3); color: var(--on-brand); }
 html .sp-map-you-pulse,
 html.theme-customer .sp-map-you-pulse {
-  background: rgba(23, 76, 60, 0.28);
+  background: var(--s-rgba3241350p28,rgba(23, 76, 60, 0.28));
 }
 html .sp-map-vendor-pin,
 html.theme-customer .sp-map-vendor-pin {
@@ -730,19 +730,19 @@ html [class*="backdrop-blur"] {
  * Status families (emerald/green = success, amber = warning, red = error, sky = info) keep their own hues on purpose:
  * a verified badge, a warning or an error must never turn brand-coloured. */
 :root {
-  --color-stone-50: #FFFFFF; --color-stone-100: #EEF2F2; --color-stone-200: #DDE3E4; --color-stone-300: #C9D2D4;
-  --color-stone-400: #5F6F74; --color-stone-500: #55656A; --color-stone-600: #2F3C3F; --color-stone-700: #243134;
-  --color-stone-800: #182426; --color-stone-900: #202827; --color-stone-950: #202827;
+  --color-stone-50: #FFFFFF; --color-stone-100: var(--s-f3ebda,#EEF2F2); --color-stone-200: var(--s-e4dac6,#DDE3E4); --color-stone-300: var(--s-d0c5ac,#C9D2D4);
+  --color-stone-400: var(--s-62675b,#5F6F74); --color-stone-500: var(--s-565b50,#55656A); --color-stone-600: var(--s-33362f,#2F3C3F); --color-stone-700: var(--s-282a23,#243134);
+  --color-stone-800: var(--s-1e1f1a,#182426); --color-stone-900: var(--s-1e1f1a,#202827); --color-stone-950: var(--s-1e1f1a,#202827);
 
-  --color-violet-50: #E3EEE9; --color-violet-100: #C9DDD4; --color-violet-200: #A5CFCD; --color-violet-300: #74B2B1;
-  --color-violet-400: #3C9664; --color-violet-700: #174C3C; --color-violet-800: #123C2F; --color-violet-900: #0A3438;
-  --color-violet-950: #062226;
-  --color-rose-50: #E3EEE9; --color-rose-100: #C9DDD4; --color-rose-200: #A5CFCD; --color-rose-500: #174C3C;
-  --color-rose-600: #123C2F; --color-rose-700: #174C3C;
+  --color-violet-50: var(--s-fcf1c8,#E3EEE9); --color-violet-100: var(--s-f3ebda,#C9DDD4); --color-violet-200: var(--s-e0bb45,#A5CFCD); --color-violet-300: var(--s-e0bb45,#74B2B1);
+  --color-violet-400: var(--s-2f3b32,#3C9664); --color-violet-700: var(--s-cc3a1e,#174C3C); --color-violet-800: var(--s-a8301a,#123C2F); --color-violet-900: var(--s-202923,#0A3438);
+  --color-violet-950: var(--s-202923,#062226);
+  --color-rose-50: var(--s-fcf1c8,#E3EEE9); --color-rose-100: var(--s-f3ebda,#C9DDD4); --color-rose-200: var(--s-e0bb45,#A5CFCD); --color-rose-500: var(--s-cc3a1e,#174C3C);
+  --color-rose-600: var(--s-a8301a,#123C2F); --color-rose-700: var(--s-cc3a1e,#174C3C);
 
-  --color-orange-50: #EAF8F0; --color-orange-100: #D9F5E7; --color-orange-200: #B5EACB; --color-orange-500: #3DBE74;
+  --color-orange-50: #EAF8F0; --color-orange-100: var(--s-fdeba8,#D9F5E7); --color-orange-200: var(--s-fdeba8,#B5EACB); --color-orange-500: var(--s-f5ca46,#3DBE74);
   --color-orange-600: #2FA062; --color-orange-700: #23804E;
-  --color-lime-50: #EAF8F0; --color-lime-500: #3DBE74; --color-lime-600: #2FA062; --color-lime-700: #23804E;
+  --color-lime-50: #EAF8F0; --color-lime-500: var(--s-f5ca46,#3DBE74); --color-lime-600: #2FA062; --color-lime-700: #23804E;
 
   /* status: unchanged hues */
   --color-emerald-50: #eaf5ec; --color-emerald-100: #eaf5ec; --color-emerald-200: #cde6d3; --color-emerald-500: #26834a;

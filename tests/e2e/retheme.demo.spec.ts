@@ -29,7 +29,7 @@ for (const who of ["customer", "vendor", "operations", "admin"] as const) {
       await open(page, who);
       const m = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth, bg: getComputedStyle(document.body).backgroundColor }));
       expect(m.scroll, "page scrolls sideways").toBeLessThanOrEqual(m.inner + 1);
-      expect(m.bg).toBe(who === "customer" ? "rgb(232, 232, 232)" : "rgb(255, 255, 255)"); // customer: the design's grey page
+      expect(m.bg).toBe(who === "customer" ? "rgb(232, 232, 232)" : "rgb(247, 240, 228)"); // customer: the design's grey page; vendor and staff: warm cream
     });
   }
 }
