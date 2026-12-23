@@ -101,7 +101,7 @@ function Hero({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void
         <img className="lp-y-art" src={`${ART}/hero-collage.webp`} alt="" />
       </div>
       <div className={`lp-slide s-video ${slide === 2 ? "on" : ""}`} inert={slide !== 2}>
-        <video ref={video} src={`${ART}/banner.mp4`} poster={`${ART}/banner-poster.jpg`} muted loop playsInline preload="none" aria-label="Fresh food packed for delivery" />
+        <video ref={video} src="/api/media/banner" poster={`${ART}/banner-poster.jpg`} muted loop playsInline preload="none" aria-label="Fresh food packed for delivery" />
       </div>
       <div className={`lp-slide-dots ${slide === 2 ? "on-video" : ""}`}>
         {["Sheplates, your neighbourhood marketplace", "Good food, good mood", "Watch: food packed for delivery"].map((label, index) => (
