@@ -54,7 +54,8 @@ test("keyboard focus is a visible solid dark green ring on buttons and links", a
   }
   rings.delete("none");
   expect(rings.size, "something took focus").toBeGreaterThan(0);
-  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid 3px rgb\(23, 76, 60\)$/);
+  // Computers open at 80% size, where the 3px ring is drawn on whole pixels and reads back as 2.5px.
+  for (const ring of rings) expect(ring, "focus ring").toMatch(/^solid (3|2\.5)px rgb\(23, 76, 60\)$/);
 });
 
 test("status colours stay distinct from the brand", async ({ page }) => {
