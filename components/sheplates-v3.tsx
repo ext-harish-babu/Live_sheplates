@@ -310,7 +310,7 @@ export type Vendor = {
   id: string; ownerEmail: string; ownerName: string; businessName: string; category: string;
   legalBusinessName?: string; tradeName?: string; vendorType?: string; businessEntity?: string;
   onboardingStatus?: string; gstRegistered?: boolean; adminReviewRequired?: boolean; adminReviewStatus?: string; activatedAt?: string;
-  billingCycle?: BillingCycle; periodStart?: string; periodEnd?: string; subscriptionAmountInr?: number; billingStatus?: string;
+  billingCycle?: BillingCycle; periodStart?: string; periodEnd?: string; subscriptionAmountInr?: number; billingStatus?: string; subscriptionDateVerificationStatus?: string;
   subscriptionStartedAt?: string; subscriptionExpiresAt?: string; subscriptionRenewedAt?: string;
   pendingCategory?: string;
   ownerRole?: string;
@@ -1008,6 +1008,7 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     periodEnd: row.period_end || row.subscription_expires_at || undefined,
     subscriptionAmountInr: row.subscription_amount_inr != null ? Number(row.subscription_amount_inr) : undefined,
     billingStatus: row.billing_status || undefined,
+    subscriptionDateVerificationStatus: row.subscription_date_verification_status || undefined,
     subscriptionStartedAt: row.subscription_started_at || undefined,
     subscriptionExpiresAt: row.subscription_expires_at || undefined,
     subscriptionRenewedAt: row.subscription_renewed_at || undefined,
@@ -7223,6 +7224,7 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
     verificationStatus: vendor.verification,
     billingStatus: vendor.billingStatus,
     periodEnd: effectiveExpiresAt,
+    subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
   });
   const activeRenewalLink = subSummary?.activeRenewalLink || null;
   const renewalLinkMatchesCycle = !activeRenewalLink?.billing_cycle || normalizeBillingCycle(activeRenewalLink.billing_cycle) === renewalCycle;
@@ -7369,25 +7371,6 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
             )}. Your current {vendor.plan} features stay active until then.
           </div>
       </div>
-            {vendor.scheduledPlanChange.amountPaidInr == null && (
-            <Button
-            variant="outline"
-          size="sm"
-          className="rounded-xl border-amber-300 bg-white font-bold text-amber-900 hover:bg-amber-100"
-          onClick={() => {
-            const planToKeep = vendor.plan;
-            const cancelledTarget = vendor.scheduledPlanChange?.nextPlan;
-      setState((s) => ({
-        ...s,
-              vendors: s.vendors.map((v) => v.id === vendor.id ? { ...v, scheduledPlanChange: undefined } : v),
-              audit: [audit(session, "Cancelled scheduled plan downgrade", `${vendor.businessName} cancelled scheduled plan change to ${cancelledTarget} by ${session.name} (${session.email})`), ...s.audit],
-  }));
-            toast.success(`Scheduled plan change cancelled. You will remain on ${planToKeep}.`);
-          }}
-        >
-          Cancel change
-            </Button>
-            )}
       </div>
         )}
     <Heading eyebrow="VENDOR WORKSPACE" title={`${greeting}, ${session.name.split(" ")[0]}`} body={`${vendor.businessName} · ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}`} action={<div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[#EAF5EC] text-[#21683B]" : "bg-[#EAF5EC] text-[#B42332]"}`}>{vendor.openToday ? "Open today" : "Closed today"}</span><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#EAF5EC] text-[#21683B]" : "bg-[#EAF5EC] text-[#795900]"}`}>{vendor.verification}</span></div>} />
@@ -14403,6 +14386,503 @@ function OperationsOnboard({ session, state, setState }: { session: DemoSession;
     </> : <Empty icon={UserPlus} title="No vendor has been created yet" body="Start onboarding to add a vendor." />}
     <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) setOnboardKey((k) => k + 1); }}><DialogContent className="max-h-[94vh] overflow-y-auto rounded-[28px] sm:max-w-5xl"><DialogHeader><DialogTitle className="sr-only">Operations vendor onboarding</DialogTitle><DialogDescription className="sr-only">Create a vendor application</DialogDescription></DialogHeader><VendorOnboarding key={onboardKey} operationsCreated session={session} setState={setState} close={() => { setOpen(false); setOnboardKey((k) => k + 1); }} /></DialogContent></Dialog></div>;
 }
+type OpsMigrationVerificationStatus = "verified" | "pending_review" | "incomplete_payment_record" | "confirmed";
+
+type OpsMigrationRow = {
+  vendorId: string;
+  vendorName: string;
+  businessName: string;
+  currentPlanCode: string;
+  currentPlanName: string;
+  billingCycle: string;
+  lastSuccessfulPaymentId: string | null;
+  lastSuccessfulPaymentAt: string | null;
+  existingPeriodStart: string | null;
+  existingPeriodEnd: string | null;
+  proposedPeriodStart: string | null;
+  proposedPeriodEnd: string | null;
+  operationsVerificationStatus: OpsMigrationVerificationStatus;
+  incompleteReason: string | null;
+  awaitingDateVerification: boolean;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  vendorNotifiedAt: string | null;
+};
+
+type OpsMigrationSummary = {
+  dryRunOnly: true;
+  totalMonthlyPayingVendors: number;
+  alreadyVerifiedCount: number;
+  confirmedCount: number;
+  pendingReviewCount: number;
+  incompleteRecordCount: number;
+};
+
+function OperationsSubscriptionMigration({
+  session,
+  state,
+  setState,
+}: {
+  session: DemoSession;
+  state: V3State;
+  setState: React.Dispatch<React.SetStateAction<V3State>>;
+}) {
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [report, setReport] = useState<{ summary: OpsMigrationSummary; rows: OpsMigrationRow[] } | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending_review" | "incomplete_payment_record" | "verified_or_confirmed">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [draftStarts, setDraftStarts] = useState<Record<string, string>>({});
+  const [draftEnds, setDraftEnds] = useState<Record<string, string>>({});
+  const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
+  const [busyVendorId, setBusyVendorId] = useState("");
+
+  const buildLocalFallbackReport = useCallback((): { summary: OpsMigrationSummary; rows: OpsMigrationRow[] } => {
+    const monthlyVendors = state.vendors.filter(
+      (v) => v.vendorKind !== "p0_connect" && normalizeBillingCycle(v.billingCycle) === "monthly" && (v.billingStatus === "paid" || v.operational === "Active" || v.onboardingStatus === "active" || v.onboardingStatus === "payment_confirmed_awaiting_activation"),
+    );
+    const rows: OpsMigrationRow[] = monthlyVendors.map((v) => {
+      const existingStart = v.periodStart || v.subscriptionStartedAt || null;
+      const existingEnd = v.periodEnd || v.subscriptionExpiresAt || null;
+      const paidIso = v.subscriptionRenewedAt || v.activatedAt || existingStart || null;
+      const hasValidDates = Boolean(existingStart && existingEnd && Date.parse(existingEnd) > Date.parse(existingStart));
+      let status: OpsMigrationVerificationStatus = "incomplete_payment_record";
+      let proposedStart: string | null = null;
+      let proposedEnd: string | null = null;
+      let incompleteReason: string | null = null;
+      if (v.subscriptionDateVerificationStatus === "confirmed") {
+        status = "confirmed";
+        proposedStart = existingStart;
+        proposedEnd = existingEnd;
+      } else if (v.subscriptionDateVerificationStatus === "verified" || hasValidDates) {
+        status = "verified";
+        proposedStart = existingStart;
+        proposedEnd = existingEnd;
+      } else if (paidIso) {
+        status = "pending_review";
+        const p = computeSubscriptionPeriod({ paidAt: new Date(paidIso), billingCycle: "monthly" });
+        proposedStart = p.periodStart;
+        proposedEnd = p.periodEnd;
+      } else {
+        status = "incomplete_payment_record";
+        incompleteReason = "Missing verified payment or start date — enter confirmed dates manually.";
+      }
+      return {
+        vendorId: v.id,
+        vendorName: v.ownerName,
+        businessName: v.businessName,
+        currentPlanCode: v.plan.toLowerCase(),
+        currentPlanName: v.plan,
+        billingCycle: "Monthly",
+        lastSuccessfulPaymentId: null,
+        lastSuccessfulPaymentAt: paidIso,
+        existingPeriodStart: existingStart,
+        existingPeriodEnd: existingEnd,
+        proposedPeriodStart: proposedStart,
+        proposedPeriodEnd: proposedEnd,
+        operationsVerificationStatus: status,
+        incompleteReason,
+        awaitingDateVerification: status === "pending_review" || status === "incomplete_payment_record",
+        reviewNote: null,
+        reviewedAt: null,
+        vendorNotifiedAt: null,
+      };
+    });
+    return {
+      summary: {
+        dryRunOnly: true,
+        totalMonthlyPayingVendors: rows.length,
+        alreadyVerifiedCount: rows.filter((r) => r.operationsVerificationStatus === "verified").length,
+        confirmedCount: rows.filter((r) => r.operationsVerificationStatus === "confirmed").length,
+        pendingReviewCount: rows.filter((r) => r.operationsVerificationStatus === "pending_review").length,
+        incompleteRecordCount: rows.filter((r) => r.operationsVerificationStatus === "incomplete_payment_record").length,
+      },
+      rows,
+    };
+  }, [state.vendors]);
+
+  const seedDrafts = useCallback((rows: OpsMigrationRow[]) => {
+    setDraftStarts((prev) => {
+      const next = { ...prev };
+      for (const r of rows) {
+        if (next[r.vendorId] === undefined) {
+          const src = r.proposedPeriodStart || r.existingPeriodStart || "";
+          next[r.vendorId] = src ? src.slice(0, 10) : "";
+        }
+      }
+      return next;
+    });
+    setDraftEnds((prev) => {
+      const next = { ...prev };
+      for (const r of rows) {
+        if (next[r.vendorId] === undefined) {
+          const src = r.proposedPeriodEnd || r.existingPeriodEnd || "";
+          next[r.vendorId] = src ? src.slice(0, 10) : "";
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const loadReport = useCallback(async () => {
+    if (!isLiveSupabaseMode()) {
+      const local = buildLocalFallbackReport();
+      setReport(local);
+      seedDrafts(local.rows);
+      return;
+    }
+    setLoading(true);
+    setErrorMsg("");
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error("Sign in to view the subscription migration report.");
+      const res = await fetch("/api/operations/subscription-migration", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(String(json.error || "Could not load migration report."));
+      const nextReport = { summary: json.summary as OpsMigrationSummary, rows: (json.rows || []) as OpsMigrationRow[] };
+      setReport(nextReport);
+      seedDrafts(nextReport.rows);
+    } catch (err) {
+      setErrorMsg(errorMessage(err, "Could not load migration report."));
+    } finally {
+      setLoading(false);
+    }
+  }, [buildLocalFallbackReport, seedDrafts]);
+
+  useEffect(() => {
+    void loadReport();
+  }, [loadReport]);
+
+  async function downloadDryRunCsv() {
+    if (!isLiveSupabaseMode()) {
+      const rows = (report || buildLocalFallbackReport()).rows;
+      const escape = (v: unknown) => {
+        const s = String(v ?? "");
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const header = [
+        "Vendor ID", "Vendor Name", "Business Name", "Current Plan", "Billing Cycle",
+        "Last Successful Payment Date", "Existing Period Start", "Existing Period End",
+        "Proposed Period Start", "Proposed Period End", "Operations Verification Status", "Reason / Notes",
+      ];
+      const csv = [
+        header.map(escape).join(","),
+        ...rows.map((r) => [
+          r.vendorId, r.vendorName, r.businessName, r.currentPlanName, r.billingCycle,
+          r.lastSuccessfulPaymentAt || "", r.existingPeriodStart || "", r.existingPeriodEnd || "",
+          r.proposedPeriodStart || "", r.proposedPeriodEnd || "", r.operationsVerificationStatus, r.incompleteReason || r.reviewNote || "",
+        ].map(escape).join(",")),
+      ].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "sheplates-monthly-subscription-migration-dry-run.csv";
+      link.click();
+      URL.revokeObjectURL(href);
+      return;
+    }
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error("Sign in to download CSV.");
+      const res = await fetch("/api/operations/subscription-migration?format=csv", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(String(errBody?.error || "Could not export dry-run CSV."));
+      }
+      const blob = await res.blob();
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "sheplates-monthly-subscription-migration-dry-run.csv";
+      link.click();
+      URL.revokeObjectURL(href);
+    } catch (err) {
+      toast.error(errorMessage(err, "CSV export failed"));
+    }
+  }
+
+  async function confirmDates(row: OpsMigrationRow) {
+    const startDate = (draftStarts[row.vendorId] || "").trim();
+    const endDate = (draftEnds[row.vendorId] || "").trim();
+    const note = (draftNotes[row.vendorId] || "").trim();
+    if (!startDate || !endDate) {
+      toast.error("Enter both Period Start and Period End dates before confirming.");
+      return;
+    }
+    const periodStartIso = row.proposedPeriodStart && row.proposedPeriodStart.startsWith(startDate)
+      ? row.proposedPeriodStart
+      : `${startDate}T00:00:00.000Z`;
+    const periodEndIso = row.proposedPeriodEnd && row.proposedPeriodEnd.startsWith(endDate)
+      ? row.proposedPeriodEnd
+      : `${endDate}T23:59:59.000Z`;
+    if (Date.parse(periodEndIso) <= Date.parse(periodStartIso)) {
+      toast.error("Period End must be after Period Start.");
+      return;
+    }
+    setBusyVendorId(row.vendorId);
+    try {
+      if (isLiveSupabaseMode()) {
+        const token = await getAccessToken();
+        if (!token) throw new Error("Sign in again.");
+        const res = await fetch("/api/operations/subscription-migration", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            action: "confirm_dates",
+            vendorId: row.vendorId,
+            periodStart: periodStartIso,
+            periodEnd: periodEndIso,
+            note: note || undefined,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(String(json.error || "Could not confirm subscription dates."));
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((v) => v.id === row.vendorId ? {
+            ...v,
+            billingCycle: "monthly",
+            periodStart: json.periodStart || periodStartIso,
+            periodEnd: json.periodEnd || periodEndIso,
+            subscriptionStartedAt: json.periodStart || periodStartIso,
+            subscriptionExpiresAt: json.periodEnd || periodEndIso,
+            subscriptionDateVerificationStatus: "verified",
+          } : v),
+          audit: [audit(session, "Confirmed subscription migration dates", `${row.businessName}: ${startDate} → ${endDate}`), ...s.audit],
+        }));
+        toast.success(`${row.businessName}: subscription dates confirmed and vendor notified.`);
+        await loadReport();
+      } else {
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((v) => v.id === row.vendorId ? {
+            ...v,
+            billingCycle: "monthly",
+            periodStart: periodStartIso,
+            periodEnd: periodEndIso,
+            subscriptionStartedAt: periodStartIso,
+            subscriptionExpiresAt: periodEndIso,
+            subscriptionDateVerificationStatus: "verified",
+          } : v),
+          notifications: [
+            notice(s.vendors.find((v) => v.id === row.vendorId)?.ownerEmail || "vendor@sheplates.local", "vendor", "Subscription dates confirmed", `Your Monthly ${row.currentPlanName} period (${formatSubscriptionDateDisplay(periodStartIso)} to ${formatSubscriptionDateDisplay(periodEndIso)}) has been confirmed.`),
+            ...s.notifications,
+          ],
+          audit: [audit(session, "Confirmed subscription migration dates", `${row.businessName}: ${startDate} → ${endDate}`), ...s.audit],
+        }));
+        toast.success(`${row.businessName}: subscription dates confirmed and vendor notified.`);
+      }
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not confirm subscription dates"));
+    } finally {
+      setBusyVendorId("");
+    }
+  }
+
+  async function flagManualReview(row: OpsMigrationRow) {
+    const reason = (draftNotes[row.vendorId] || "").trim() || "Incomplete payment record flagged for manual review by Operations.";
+    setBusyVendorId(row.vendorId);
+    try {
+      if (isLiveSupabaseMode()) {
+        const token = await getAccessToken();
+        if (!token) throw new Error("Sign in again.");
+        const res = await fetch("/api/operations/subscription-migration", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ action: "flag_manual_review", vendorId: row.vendorId, reason }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(String(json.error || "Could not flag vendor for manual review."));
+        await loadReport();
+      }
+      setState((s) => ({
+        ...s,
+        vendors: s.vendors.map((v) => v.id === row.vendorId ? { ...v, subscriptionDateVerificationStatus: "incomplete_payment_record" } : v),
+        audit: [audit(session, "Flagged subscription record for manual review", `${row.businessName}: ${reason}`), ...s.audit],
+      }));
+      toast.success(`${row.businessName} flagged for manual payment review (will not be auto-expired).`);
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not flag manual review"));
+    } finally {
+      setBusyVendorId("");
+    }
+  }
+
+  const activeReport = report || buildLocalFallbackReport();
+  const { summary, rows } = activeReport;
+  const q = searchQuery.trim().toLowerCase();
+  const filteredRows = rows.filter((r) => {
+    const filterOk = statusFilter === "all"
+      ? true
+      : statusFilter === "pending_review"
+        ? r.operationsVerificationStatus === "pending_review"
+        : statusFilter === "incomplete_payment_record"
+          ? r.operationsVerificationStatus === "incomplete_payment_record"
+          : (r.operationsVerificationStatus === "verified" || r.operationsVerificationStatus === "confirmed");
+    const queryOk = !q || `${r.vendorId} ${r.vendorName} ${r.businessName} ${r.currentPlanName}`.toLowerCase().includes(q);
+    return filterOk && queryOk;
+  });
+
+  const statusBadge = (status: OpsMigrationVerificationStatus) => {
+    if (status === "confirmed" || status === "verified") {
+      return <span className="inline-flex rounded-full bg-[#EAF5EC] px-2.5 py-0.5 text-[11px] font-bold text-[#21683B]">{status === "confirmed" ? "Confirmed" : "Verified"}</span>;
+    }
+    if (status === "pending_review") {
+      return <span className="inline-flex rounded-full bg-[#FFF4CF] px-2.5 py-0.5 text-[11px] font-bold text-[#795900]">Pending Review</span>;
+    }
+    return <span className="inline-flex rounded-full bg-[#FDECEF] px-2.5 py-0.5 text-[11px] font-bold text-[#B42332]">Incomplete Record</span>;
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-3xl border border-[#EBD596] bg-[#FFFBEB] p-4 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <b className="text-sm text-[#795900]">Dry-Run &amp; Operations Verification Report (Monthly Vendors)</b>
+          <p className="mt-0.5 text-stone-700">
+            Existing valid subscription periods and payment history remain untouched. Missing dates are updated only after Operations reviews and clicks Confirm &amp; Notify Vendor. Incomplete records are flagged for manual review and are never auto-expired.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void loadReport()} className="h-9 rounded-xl bg-white text-xs font-bold text-stone-700">
+            <RefreshCcw className={`size-3.5 mr-1.5 text-[#A33F27] ${loading ? "animate-spin" : ""}`} />
+            {loading ? "Loading…" : "Refresh dry-run"}
+          </Button>
+          <Button type="button" size="sm" onClick={() => void downloadDryRunCsv()} className="h-9 rounded-xl bg-[#202923] text-xs font-bold text-white hover:bg-[#1a3326]">
+            <Download className="size-3.5 mr-1.5" />
+            Download Dry-Run CSV
+          </Button>
+        </div>
+      </div>
+
+      {errorMsg && <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">{errorMsg}</div>}
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <button type="button" onClick={() => setStatusFilter("all")} className={`rounded-3xl bg-white p-4 text-left transition ${statusFilter === "all" ? "ring-2 ring-[#CC3A1E]" : "ring-1 ring-[#E4DAC6]"}`}>
+          <div className="text-xs font-semibold text-stone-500">Monthly Paying Vendors</div>
+          <div className="mt-1 text-2xl font-black text-[#1E1F1A]">{summary.totalMonthlyPayingVendors}</div>
+        </button>
+        <button type="button" onClick={() => setStatusFilter("pending_review")} className={`rounded-3xl bg-white p-4 text-left transition ${statusFilter === "pending_review" ? "ring-2 ring-[#CC3A1E]" : "ring-1 ring-[#E4DAC6]"}`}>
+          <div className="text-xs font-semibold text-[#795900]">Pending Review</div>
+          <div className="mt-1 text-2xl font-black text-[#795900]">{summary.pendingReviewCount}</div>
+        </button>
+        <button type="button" onClick={() => setStatusFilter("incomplete_payment_record")} className={`rounded-3xl bg-white p-4 text-left transition ${statusFilter === "incomplete_payment_record" ? "ring-2 ring-[#CC3A1E]" : "ring-1 ring-[#E4DAC6]"}`}>
+          <div className="text-xs font-semibold text-[#B42332]">Incomplete Payment Records</div>
+          <div className="mt-1 text-2xl font-black text-[#B42332]">{summary.incompleteRecordCount}</div>
+        </button>
+        <button type="button" onClick={() => setStatusFilter("verified_or_confirmed")} className={`rounded-3xl bg-white p-4 text-left transition ${statusFilter === "verified_or_confirmed" ? "ring-2 ring-[#CC3A1E]" : "ring-1 ring-[#E4DAC6]"}`}>
+          <div className="text-xs font-semibold text-[#21683B]">Verified / Confirmed</div>
+          <div className="mt-1 text-2xl font-black text-[#21683B]">{summary.alreadyVerifiedCount + summary.confirmedCount}</div>
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: "all", label: `All (${summary.totalMonthlyPayingVendors})` },
+            { id: "pending_review", label: `Pending Review (${summary.pendingReviewCount})` },
+            { id: "incomplete_payment_record", label: `Incomplete (${summary.incompleteRecordCount})` },
+            { id: "verified_or_confirmed", label: `Verified / Confirmed (${summary.alreadyVerifiedCount + summary.confirmedCount})` },
+          ].map((tab) => (
+            <button key={tab.id} type="button" onClick={() => setStatusFilter(tab.id as typeof statusFilter)} className={`h-9 rounded-full px-3.5 text-xs font-semibold ${statusFilter === tab.id ? "bg-[#202923] text-white" : "bg-white text-[#33362F]"}`}>
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-stone-400" />
+          <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search vendor ID, name, business…" className="h-9 w-full rounded-full bg-white pl-9 pr-3 text-xs ring-1 ring-[#E4DAC6] outline-none focus:ring-2 focus:ring-[#CC3A1E]" />
+        </div>
+      </div>
+
+      {filteredRows.length === 0 ? (
+        <div className="rounded-3xl bg-white p-6 text-center text-sm text-stone-500 ring-1 ring-[#E4DAC6]">
+          No monthly subscription records match the selected filter.
+        </div>
+      ) : (
+        <div className="surface-card overflow-x-auto rounded-[28px]">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Vendor ID</TableHead>
+                <TableHead>Vendor &amp; Business</TableHead>
+                <TableHead>Plan &amp; Cycle</TableHead>
+                <TableHead>Last Successful Payment</TableHead>
+                <TableHead>Existing Period</TableHead>
+                <TableHead>Proposed / Confirmed Start</TableHead>
+                <TableHead>Proposed / Confirmed End</TableHead>
+                <TableHead>Operations Status</TableHead>
+                <TableHead>Review &amp; Confirm</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredRows.map((row) => {
+                const startVal = draftStarts[row.vendorId] ?? (row.proposedPeriodStart || row.existingPeriodStart || "").slice(0, 10);
+                const endVal = draftEnds[row.vendorId] ?? (row.proposedPeriodEnd || row.existingPeriodEnd || "").slice(0, 10);
+                const busy = busyVendorId === row.vendorId;
+                return (
+                  <TableRow key={row.vendorId}>
+                    <TableCell className="align-top font-mono text-[11px] text-stone-600">{row.vendorId}</TableCell>
+                    <TableCell className="min-w-[170px] align-top whitespace-normal">
+                      <b className="block text-sm text-[#1E1F1A]">{row.businessName}</b>
+                      <span className="text-xs text-stone-600">{row.vendorName}</span>
+                    </TableCell>
+                    <TableCell className="align-top whitespace-nowrap text-xs">
+                      <b className="block text-[#1E1F1A]">{row.currentPlanName}</b>
+                      <span className="text-stone-500">{row.billingCycle}</span>
+                    </TableCell>
+                    <TableCell className="align-top whitespace-nowrap text-xs text-stone-700">
+                      {row.lastSuccessfulPaymentAt ? formatSubscriptionDateDisplay(row.lastSuccessfulPaymentAt) : <span className="text-rose-700 font-semibold">Missing payment</span>}
+                    </TableCell>
+                    <TableCell className="min-w-[150px] align-top whitespace-normal text-xs text-stone-700">
+                      <div>Start: <b>{row.existingPeriodStart ? formatSubscriptionDateDisplay(row.existingPeriodStart) : "Missing"}</b></div>
+                      <div>End: <b>{row.existingPeriodEnd ? formatSubscriptionDateDisplay(row.existingPeriodEnd) : "Missing"}</b></div>
+                    </TableCell>
+                    <TableCell className="align-top">
+                      <input type="date" aria-label={`Proposed Period Start for ${row.businessName}`} value={startVal} onChange={(e) => setDraftStarts((prev) => ({ ...prev, [row.vendorId]: e.target.value }))} className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-xs" />
+                    </TableCell>
+                    <TableCell className="align-top">
+                      <input type="date" aria-label={`Proposed Period End for ${row.businessName}`} value={endVal} onChange={(e) => setDraftEnds((prev) => ({ ...prev, [row.vendorId]: e.target.value }))} className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-xs" />
+                    </TableCell>
+                    <TableCell className="min-w-[165px] align-top whitespace-normal text-xs space-y-1">
+                      <div>{statusBadge(row.operationsVerificationStatus)}</div>
+                      {row.incompleteReason && <div className="text-[11px] text-rose-700">{row.incompleteReason}</div>}
+                      {row.vendorNotifiedAt && <div className="text-[11px] text-emerald-700">Notified: {formatSubscriptionDateDisplay(row.vendorNotifiedAt)}</div>}
+                    </TableCell>
+                    <TableCell className="min-w-[210px] align-top space-y-1.5">
+                      <input
+                        value={draftNotes[row.vendorId] ?? (row.reviewNote || "")}
+                        onChange={(e) => setDraftNotes((prev) => ({ ...prev, [row.vendorId]: e.target.value }))}
+                        placeholder="Operations review note (optional)"
+                        className="h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-xs"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button type="button" size="sm" disabled={busy || !startVal || !endVal} onClick={() => void confirmDates(row)} className="h-8 rounded-lg bg-[#CC3A1E] px-2.5 text-[11px] font-bold">
+                          <Check className="size-3 mr-1" />
+                          {busy ? "Saving…" : "Confirm & Notify"}
+                        </Button>
+                        {row.operationsVerificationStatus !== "incomplete_payment_record" && row.operationsVerificationStatus !== "confirmed" && (
+                          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void flagManualReview(row)} className="h-8 rounded-lg bg-white px-2.5 text-[11px] font-semibold text-stone-700">
+                            Flag review
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function OperationsVerification({ session, state, setState, onOpenVendorProfile }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) {
   const vendors = state.vendors.filter((vendor) => vendor.vendorKind !== "p0_connect");
   // Live only: null = not known yet (or not live), so nothing is blocked; false = the agreement is not fully signed.
@@ -14481,6 +14961,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       toast.error(errorMessage(error, "Verification decision could not be saved"));
     }
   }
+  const [opsViewMode, setOpsViewMode] = useState<"queue" | "migration">("queue");
   const [stageFilter, setStageFilter] = useState<string>("All");
   const [pickedId, setPickedId] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -14821,8 +15302,8 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
   return <div className="space-y-5">
       <Heading
       eyebrow="VENDOR TRUST"
-      title="Verification queue"
-      body="Check each vendor's documents, location and radius before they can sell."
+      title={opsViewMode === "migration" ? "Monthly subscription date migration" : "Verification queue"}
+      body={opsViewMode === "migration" ? "Dry-run report and Operations date verification for existing monthly paying vendors. Pending records remain active and never auto-expire." : "Check each vendor's documents, location and radius before they can sell."}
         action={
             <Button
           type="button"
@@ -14837,7 +15318,15 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
             </Button>
 }
         />
-    {vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Operations verification view">
+      <button type="button" role="tab" aria-selected={opsViewMode === "queue"} onClick={() => setOpsViewMode("queue")} className={`h-9 rounded-full px-4 text-xs font-bold ${opsViewMode === "queue" ? "bg-[#202923] text-white" : "bg-white text-[#33362F] ring-1 ring-[#E4DAC6]"}`}>
+        Verification Queue ({vendors.length})
+      </button>
+      <button type="button" role="tab" aria-selected={opsViewMode === "migration"} onClick={() => setOpsViewMode("migration")} className={`h-9 rounded-full px-4 text-xs font-bold ${opsViewMode === "migration" ? "bg-[#202923] text-white" : "bg-white text-[#33362F] ring-1 ring-[#E4DAC6]"}`}>
+        Subscription Date Migration (Dry-Run &amp; Verify)
+      </button>
+    </div>
+    {opsViewMode === "migration" ? <OperationsSubscriptionMigration session={session} state={state} setState={setState} /> : vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
       <div className="space-y-3"><div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Onboarding status">{stageTabs.map((name) => { const count = name === "All" ? vendors.length : vendors.filter((vendor) => vendorStageOf(vendor) === name).length; return <button key={name} type="button" role="tab" aria-selected={stageFilter === name} onClick={() => { setStageFilter(name); setPickedId(""); }} className={`h-9 rounded-full px-3 text-xs font-semibold ${stageFilter === name ? "bg-[#202923] text-white" : "bg-white text-[#33362F]"}`}>{name} · {count}</button>; })}</div>
           {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#CC3A1E]" : "ring-1 ring-[#E4DAC6]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#FCF1C8] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#A33F27]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[#EAF5EC] text-[#21683B]" : stageLabel === "Correction Required" ? "bg-[#FDECEF] text-[#B42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#EDF3FD] text-[#285FBA]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[#565B50]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[#565B50]">No vendors in this status.</p>}</div>
       {picked && (() => {
@@ -14963,7 +15452,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                       </div>
                     )}
                     <div><span className="text-stone-500">Payment Status:</span> <b className={payConfirmed ? "text-emerald-700" : fd?.expiredPaymentLink && !fd?.activePaymentLink ? "text-rose-700" : "text-amber-700"}>{fd?.paidPayment ? "Paid" : fd?.activePaymentLink ? "Link Sent (Pending)" : fd?.expiredPaymentLink ? "Link Expired" : picked.plan === "Taster" ? "Taster Plan" : "Awaiting Payment"}</b></div>
-                    <div><span className="text-stone-500">Subscription Status:</span> <b>{fd?.subscriptionSummary?.subscriptionStatus || deriveVendorSubscriptionStatus({ onboardingStatus: picked.onboardingStatus, operationalStatus: picked.operational, verificationStatus: picked.verification, billingStatus: picked.billingStatus, periodEnd: picked.periodEnd || picked.subscriptionExpiresAt })}</b></div>
+                    <div><span className="text-stone-500">Subscription Status:</span> <b>{fd?.subscriptionSummary?.subscriptionStatus || deriveVendorSubscriptionStatus({ onboardingStatus: picked.onboardingStatus, operationalStatus: picked.operational, verificationStatus: picked.verification, billingStatus: picked.billingStatus, periodEnd: picked.periodEnd || picked.subscriptionExpiresAt, subscriptionDateVerificationStatus: picked.subscriptionDateVerificationStatus })}</b></div>
                     {(fd?.activePaymentLink?.expires_at || fd?.expiredPaymentLink?.expires_at) && !fd?.paidPayment && (
                       <div>
                         <span className="text-stone-500">{fd?.activePaymentLink ? "Payment Link Expires:" : "Expired At:"}</span>{" "}
@@ -16107,6 +16596,7 @@ function AdminVendors({ session, state, setState, onOpenVendorProfile, dbPlans }
         verificationStatus: vendor.verification,
         billingStatus: vendor.billingStatus,
         periodEnd: pEnd,
+        subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
       });
       const payStatus = vendor.billingStatus === "paid" || vendor.operational === "Active" || vendor.onboardingStatus === "payment_confirmed_awaiting_activation" || vendor.onboardingStatus === "active"
         ? "Paid"

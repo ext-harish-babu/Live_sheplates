@@ -560,8 +560,10 @@ export function deriveVendorSubscriptionStatus(input: {
   verificationStatus?: string | null;
   onboardingStatus?: string | null;
   billingStatus?: string | null;
+  subscriptionDateVerificationStatus?: string | null;
   now?: Date;
 }): VendorSubscriptionStatusLabel {
+  const dateVer = String(input.subscriptionDateVerificationStatus || "").toLowerCase();
   const rem = computeRemainingSubscriptionDays(input.periodEnd, input.now);
   const op = String(input.operationalStatus || "").toLowerCase();
   const ver = String(input.verificationStatus || "").toLowerCase();
@@ -570,6 +572,8 @@ export function deriveVendorSubscriptionStatus(input: {
 
   if (ob === "payment_confirmed_awaiting_activation") return "Awaiting Activation";
   if (op === "active" || ob === "live" || ob === "active") {
+    // Vendors awaiting Operations date confirmation must NEVER be marked Expired or hidden automatically.
+    if (dateVer === "pending_review" || dateVer === "incomplete_payment_record") return "Active";
     if (rem !== null && rem < 0) return "Expired";
     if (rem !== null && rem <= 3) return "Expiring Soon";
     return "Active";

@@ -543,6 +543,7 @@ export async function GET(request: Request) {
         verificationStatus: vendorData.verification_status as string | null,
         onboardingStatus: vendorData.onboarding_status as string | null,
         billingStatus: (vendorData.billing_status as string | null) || (paidPayment ? "paid" : null),
+        subscriptionDateVerificationStatus: (vendorData.subscription_date_verification_status as string | null) || null,
       })
     : "Pending Payment";
   const activeRenewalLink = isVerified

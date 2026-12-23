@@ -7,7 +7,7 @@ import { PAYMENT_LINK_VALIDITY_NOTICE } from "../payment-link-expiry.ts";
 
 export type EmailTemplate =
   | "order_confirmed" | "order_status" | "order_cancelled" | "payment_failed" | "refund_issued"
-  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt" | "vendor_subscription_expiry_reminder" | "vendor_payment_link";
+  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt" | "vendor_subscription_expiry_reminder" | "vendor_subscription_dates_confirmed" | "vendor_payment_link";
 
 export type Rendered = { subject: string; html: string; text: string };
 
@@ -189,6 +189,45 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
           "",
           "Regards,",
           "Team Sheplates",
+        ].join("\n"),
+      };
+    }
+
+    case "vendor_subscription_dates_confirmed": {
+      const vendorName = s(d.vendorName || "Partner");
+      const planName = s(d.planName || "Subscription");
+      const billingCycle = s(d.billingCycle || "Monthly");
+      const periodStart = s(d.periodStart);
+      const periodEnd = s(d.periodEnd);
+      const summaryRows = [
+        row("Subscription Plan", escapeHtml(planName)),
+        row("Billing Cycle", escapeHtml(billingCycle)),
+        row("Confirmed Period Start", escapeHtml(periodStart)),
+        row("Confirmed Period End", escapeHtml(periodEnd)),
+      ].join("");
+
+      return {
+        subject: `Subscription Dates Confirmed – Sheplates (${planName})`,
+        html: layout(
+          "Subscription Period Dates Confirmed",
+          p(`Dear ${escapeHtml(vendorName)},`) +
+            p("Our Operations team has reviewed and confirmed your Sheplates monthly subscription period dates:") +
+            table(summaryRows) +
+            p("Your store access and existing payment history remain intact with uninterrupted service.") +
+            p("Regards,<br><b>Team Sheplates Operations</b>"),
+          `Questions? Write to ${BRAND.partnerSupport}.`,
+        ),
+        text: [
+          `Dear ${vendorName},`,
+          "",
+          "Our Operations team has reviewed and confirmed your Sheplates subscription period dates:",
+          `Subscription Plan: ${planName}`,
+          `Billing Cycle: ${billingCycle}`,
+          `Confirmed Period Start: ${periodStart}`,
+          `Confirmed Period End: ${periodEnd}`,
+          "",
+          "Regards,",
+          "Team Sheplates Operations",
         ].join("\n"),
       };
     }

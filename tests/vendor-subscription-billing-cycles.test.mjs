@@ -38,6 +38,10 @@ import {
   inrToPaise,
   roundCurrency,
 } from "../lib/billing.ts";
+import {
+  buildMonthlyMigrationReport,
+  confirmVendorSubscriptionMigrationDates,
+} from "../lib/vendor-subscription-migration.ts";
 
 const ROOT = process.cwd();
 
@@ -55,7 +59,9 @@ function createMockAdmin(seed = {}) {
     vendor_subscription_payments: seed.vendor_subscription_payments ? [...seed.vendor_subscription_payments] : [],
     vendor_plan_changes: seed.vendor_plan_changes ? [...seed.vendor_plan_changes] : [],
     vendor_subscription_reminders: seed.vendor_subscription_reminders ? [...seed.vendor_subscription_reminders] : [],
+    vendor_subscription_migration_reviews: seed.vendor_subscription_migration_reviews ? [...seed.vendor_subscription_migration_reviews] : [],
     vendor_onboarding_drafts: seed.vendor_onboarding_drafts ? [...seed.vendor_onboarding_drafts] : [],
+    vendor_compliance_profiles: seed.vendor_compliance_profiles ? [...seed.vendor_compliance_profiles] : [],
     profiles: seed.profiles ? [...seed.profiles] : [],
     notifications: seed.notifications ? [...seed.notifications] : [],
     audit_logs: seed.audit_logs ? [...seed.audit_logs] : [],
@@ -928,4 +934,215 @@ test("H7: plan upgrades, downgrades, and billing-cycle changes calculate full up
   ]) {
     assert.ok(v3.includes(label), `Expected H7 UI label: ${label}`);
   }
+});
+
+test("Task H8: monthly vendor migration dry-run report, incomplete-record flagging, Operations confirmation & non-expiry guard", async () => {
+  const janStart = "2026-01-31T10:00:00.000Z";
+  const febEnd = "2026-02-28T10:00:00.000Z";
+  const marPaid = "2026-03-10T08:30:00.000Z";
+
+  const report = buildMonthlyMigrationReport({
+    vendors: [
+      {
+        id: "v_verified",
+        owner_id: "u1",
+        name: "Spice Kitchen",
+        vendor_kind: "subscription",
+        billing_cycle: "monthly",
+        billing_status: "paid",
+        operational_status: "active",
+        period_start: janStart,
+        period_end: febEnd,
+        vendor_plans: { code: "crave", name: "Crave" },
+      },
+      {
+        id: "v_pending",
+        owner_id: "u2",
+        name: "Green Bowl",
+        vendor_kind: "subscription",
+        billing_cycle: "monthly",
+        billing_status: "paid",
+        operational_status: "active",
+        period_start: null,
+        period_end: null,
+        subscription_date_verification_status: "pending_review",
+        vendor_plans: { code: "thrive", name: "Thrive" },
+      },
+      {
+        id: "v_incomplete",
+        owner_id: "u3",
+        name: "Legacy Tiffin",
+        vendor_kind: "subscription",
+        billing_cycle: "monthly",
+        billing_status: "paid",
+        operational_status: "active",
+        period_start: null,
+        period_end: null,
+        vendor_plans: { code: "crown", name: "Crown" },
+      },
+      {
+        id: "v_quarterly",
+        owner_id: "u4",
+        name: "Quarterly Baker",
+        vendor_kind: "subscription",
+        billing_cycle: "quarterly",
+        billing_status: "paid",
+        operational_status: "active",
+        vendor_plans: { code: "crave", name: "Crave" },
+      },
+      {
+        id: "v_unpaid",
+        owner_id: "u5",
+        name: "Draft Kitchen",
+        vendor_kind: "subscription",
+        billing_cycle: "monthly",
+        billing_status: "pending",
+        operational_status: "inactive",
+        vendor_plans: { code: "taster", name: "Taster" },
+      },
+    ],
+    payments: [
+      { id: "pay_1", vendor_id: "v_verified", plan_code: "crave", billing_cycle: "monthly", status: "paid", paid_at: janStart },
+      { id: "pay_2", vendor_id: "v_pending", plan_code: "thrive", billing_cycle: "monthly", status: "paid", paid_at: marPaid },
+    ],
+    profiles: [
+      { id: "u1", full_name: "Anitha" },
+      { id: "u2", full_name: "Karthik" },
+      { id: "u3", full_name: "Meena" },
+    ],
+  });
+
+  // Only monthly paying vendors appear in report
+  assert.equal(report.summary.dryRunOnly, true);
+  assert.equal(report.summary.totalMonthlyPayingVendors, 3);
+  assert.equal(report.summary.alreadyVerifiedCount, 1);
+  assert.equal(report.summary.pendingReviewCount, 1);
+  assert.equal(report.summary.incompleteRecordCount, 1);
+
+  const byId = new Map(report.rows.map((r) => [r.vendorId, r]));
+  // Incomplete payment record gets NO arbitrary dates
+  const incRow = byId.get("v_incomplete");
+  assert.ok(incRow);
+  assert.equal(incRow.operationsVerificationStatus, "incomplete_payment_record");
+  assert.equal(incRow.proposedPeriodStart, null);
+  assert.equal(incRow.proposedPeriodEnd, null);
+  assert.equal(incRow.awaitingDateVerification, true);
+  assert.ok(incRow.incompleteReason);
+
+  // Pending review vendor gets paid_at + 1 calendar month proposal
+  const pendRow = byId.get("v_pending");
+  assert.ok(pendRow);
+  assert.equal(pendRow.operationsVerificationStatus, "pending_review");
+  assert.equal(pendRow.lastSuccessfulPaymentAt, marPaid);
+  assert.equal(pendRow.proposedPeriodStart, marPaid);
+  assert.equal(pendRow.proposedPeriodEnd, addBillingCycleDuration(marPaid, "monthly").toISOString());
+  assert.equal(pendRow.existingPeriodStart, null);
+  assert.equal(pendRow.existingPeriodEnd, null);
+
+  // Existing valid dates remain verified and untouched
+  const verRow = byId.get("v_verified");
+  assert.ok(verRow);
+  assert.equal(verRow.operationsVerificationStatus, "verified");
+  assert.equal(verRow.existingPeriodStart, janStart);
+  assert.equal(verRow.existingPeriodEnd, febEnd);
+  assert.equal(verRow.awaitingDateVerification, false);
+
+  // Vendors awaiting date verification are NEVER marked Expired
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: "2020-01-01T00:00:00.000Z",
+      subscriptionDateVerificationStatus: "pending_review",
+    }),
+    "Active",
+  );
+  assert.equal(
+    deriveVendorSubscriptionStatus({
+      operationalStatus: "Active",
+      onboardingStatus: "active",
+      periodEnd: null,
+      subscriptionDateVerificationStatus: "incomplete_payment_record",
+    }),
+    "Active",
+  );
+
+  // Operations confirms dates -> updates vendor, preserves payment history, writes review + audit + notification + email
+  const originalPaymentSnapshot = {
+    id: "pay_2",
+    vendor_id: "v_pending",
+    plan_code: "thrive",
+    billing_cycle: "monthly",
+    status: "paid",
+    paid_at: marPaid,
+    total_amount_inr: 942.82,
+  };
+  const admin = createMockAdmin({
+    vendors: [
+      {
+        id: "v_pending",
+        owner_id: "u2",
+        name: "Green Bowl",
+        vendor_kind: "subscription",
+        billing_cycle: "monthly",
+        billing_status: "paid",
+        operational_status: "active",
+        plan_id: "p3",
+        period_start: null,
+        period_end: null,
+        subscription_date_verification_status: "pending_review",
+        vendor_plans: { code: "thrive", name: "Thrive" },
+      },
+    ],
+    vendor_subscription_payments: [{ ...originalPaymentSnapshot }],
+    vendor_compliance_profiles: [{ vendor_id: "v_pending", business_email: "greenbowl@test.com", authorised_rep_name: "Karthik" }],
+  });
+
+  await assert.rejects(
+    confirmVendorSubscriptionMigrationDates(admin, {
+      vendorId: "v_pending",
+      periodStart: marPaid,
+      periodEnd: marPaid,
+      actorId: "ops_1",
+      actorRole: "operations",
+    }),
+    /Period End must be after Period Start/,
+  );
+
+  const confirmedEnd = addBillingCycleDuration(marPaid, "monthly").toISOString();
+  const res = await confirmVendorSubscriptionMigrationDates(admin, {
+    vendorId: "v_pending",
+    periodStart: marPaid,
+    periodEnd: confirmedEnd,
+    actorId: "ops_1",
+    actorRole: "operations",
+    note: "Verified Razorpay ledger settlement.",
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.periodStart, marPaid);
+  assert.equal(res.periodEnd, confirmedEnd);
+  assert.equal(res.vendorNotified, true);
+  assert.equal(admin.tables.vendors[0].period_start, marPaid);
+  assert.equal(admin.tables.vendors[0].period_end, confirmedEnd);
+  assert.equal(admin.tables.vendors[0].subscription_date_verification_status, "verified");
+  assert.deepEqual(admin.tables.vendor_subscription_payments[0], originalPaymentSnapshot);
+  assert.equal(admin.tables.vendor_subscription_migration_reviews.length, 1);
+  assert.equal(admin.tables.vendor_subscription_migration_reviews[0].operations_status, "confirmed");
+  assert.equal(admin.tables.audit_logs[0].action, "vendor_subscription_migration_dates_confirmed");
+  assert.equal(admin.tables.notifications[0].kind, "vendor_subscription_dates_confirmed");
+  assert.equal(admin.tables.email_outbox[0].template, "vendor_subscription_dates_confirmed");
+
+  // SQL migration, API endpoint, and Operations UI strings exist
+  const sql = fs.readFileSync(path.join(ROOT, "supabase/migrations/20261223000200_vendor_subscription_migration_h8.sql"), "utf8");
+  assert.match(sql, /vendor_subscription_migration_reviews/);
+  assert.match(sql, /subscription_date_verification_status/);
+  assert.match(sql, /enforce_vendor_activation_gate/);
+  assert.match(sql, /NEW\.operational_status IS DISTINCT FROM OLD\.operational_status/);
+  const routeSrc = fs.readFileSync(path.join(ROOT, "app/api/operations/subscription-migration/route.ts"), "utf8");
+  assert.match(routeSrc, /confirm_dates/);
+  assert.match(routeSrc, /flag_manual_review/);
+  const v3 = fs.readFileSync(path.join(ROOT, "components/sheplates-v3.tsx"), "utf8");
+  assert.ok(v3.includes("Subscription Date Migration (Dry-Run &amp; Verify)"));
+  assert.ok(v3.includes("Download Dry-Run CSV"));
 });
