@@ -16,7 +16,7 @@ for (const [name, slug] of PAGES) {
     const trigger = w >= 768 ? page.locator(".k-menurow button", { hasText: new RegExp(`^${name === "Marketplace" ? "Home" : name === "Search" ? "Marketplace" : name === "My schedule" ? "Schedules" : name === "My quotations" ? "Quotations" : name}$`) }) : null;
     if (name === "Wishlist") await page.getByRole("button", { name: "Wishlist" }).first().click({ force: true }).catch(() => undefined);
     else if (name === "Cart") await page.locator('[data-tour="cart"]').click();
-    else if (name === "Profile" && w < 768) await page.getByRole("button", { name: "Profile", exact: true }).click();
+    else if (name === "Profile" && w < 768) { await page.getByRole("button", { name: "Menu", exact: true }).click(); await page.locator(".k-row-me").click(); } // phones: Profile is in the menu
     else if (name === "Profile") await page.locator('[data-tour="account"]').click();
     else if (trigger) await trigger.click({ timeout: 5_000 }).catch(() => undefined); // this spec only takes screenshots, so a missing menu entry must not fail it
     else if (name !== "Marketplace") await page.getByRole("button", { name: name === "My schedule" ? "Orders" : name === "My quotations" ? "Profile" : name, exact: true }).first().click({ timeout: 5_000 }).catch(() => undefined);
