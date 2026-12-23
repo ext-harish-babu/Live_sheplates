@@ -26,6 +26,10 @@ import {
   type VendorOnboardingStatus,
 } from "@/lib/vendor-onboarding-config";
 import {
+  calculateSubscriptionPrice,
+  getSubscriptionGstRatePercent,
+} from "@/lib/billing";
+import {
   confirmVendorSubscriptionPayment,
   nextMonthFirstIso,
   verifyRazorpayCheckoutSignature,
@@ -45,6 +49,7 @@ import { computeRemainingSubscriptionDays, formatSubscriptionDateDisplay } from 
 import {
   createRazorpayPaymentLinkOnServer,
   ensureVendorRenewalPaymentLink,
+  fetchRazorpayOrderOnServer,
   fetchRazorpayPaymentLinkOnServer,
   maybeSendSubscriptionRenewalReminderForVendor,
   type ReminderVendorRow,
@@ -169,6 +174,7 @@ async function reconcilePendingRazorpayLinks(
         razorpayOrderId: pl.order_id || undefined,
         razorpayPaymentId: rzpPaymentId,
         amountPaise: paidPaise > 0 ? paidPaise : undefined,
+        currency: pl.currency || "INR",
       });
       if (res.ok) changed = true;
     } else if (pl.status === "expired" || pl.status === "cancelled") {
@@ -783,7 +789,12 @@ export async function POST(request: Request) {
     const billingCycle = normalizeBillingCycle(
       String(body.billingCycle || (vRec as { billing_cycle?: string | null }).billing_cycle || draftForVendor?.billing_cycle || "monthly"),
     );
-    const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows);
+    const priceBreakdown = calculateSubscriptionPrice({
+      planCode,
+      billingCycle,
+      gstRatePercent: getSubscriptionGstRatePercent(),
+      planPrices: livePlanRows,
+    });
     const paymentReference = `SHP-SUB-${vendorId.slice(0, 6).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
     const expiresAt = computePaymentLinkExpiry(new Date(nowIso).getTime());
 
@@ -798,9 +809,9 @@ export async function POST(request: Request) {
     const customerName = String(compProf?.authorised_rep_name || ownerProfile?.full_name || vRec.name || "Sheplates Vendor");
 
     const link = await createRazorpayPaymentLinkOnServer({
-      amountPaise: billing.totalPaise,
+      amountPaise: priceBreakdown.totalPayablePaise,
       paymentReference,
-      description: `Sheplates ${billing.planName} (${billing.billingCycleLabel}) Subscription (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
+      description: `Sheplates ${priceBreakdown.planName} (${priceBreakdown.billingCycleLabel}) Subscription (₹${priceBreakdown.baseAmountInr} + ${priceBreakdown.gstRatePercent}% GST)`,
       customerName,
       customerEmail,
       customerPhone,
@@ -824,6 +835,11 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle();
 
+    const agreedEffectiveFrom =
+      typeof body.effectiveFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.effectiveFrom.trim())
+        ? body.effectiveFrom.trim()
+        : nowIso.slice(0, 10);
+
     const { data: pmt, error: pmtErr } = await ctx.admin
       .from("vendor_subscription_payments")
       .insert({
@@ -837,16 +853,16 @@ export async function POST(request: Request) {
         payment_link_id: link.id,
         payment_link_url: link.shortUrl,
         payment_reference: paymentReference,
-        amount_paise: billing.totalPaise,
-        base_amount_inr: billing.baseInr,
-        gst_percent: billing.gstPercent,
-        gst_amount_inr: billing.gstInr,
-        total_amount_inr: billing.totalInr,
+        amount_paise: priceBreakdown.totalPayablePaise,
+        base_amount_inr: priceBreakdown.baseAmountInr,
+        gst_percent: priceBreakdown.gstRatePercent,
+        gst_amount_inr: priceBreakdown.gstAmountInr,
+        total_amount_inr: priceBreakdown.totalPayableInr,
         status: "pending",
         sent_by: ctx.user.id,
         sent_at: nowIso,
         expires_at: expiresAt.toISOString(),
-        effective_from: nowIso.slice(0, 10),
+        effective_from: agreedEffectiveFrom,
       })
       .select("*")
       .single();
@@ -861,7 +877,7 @@ export async function POST(request: Request) {
         recipient_id: vRec.owner_id,
         kind: "vendor_payment_link",
         title: "Subscription payment link ready",
-        body: `Your documents are verified! Pay ₹${billing.totalInr.toFixed(2)} for the ${billing.planName} plan using your subscription payment link (Ref: ${paymentReference}). Valid until ${expiresAtFormatted}.`,
+        body: `Your documents are verified! Pay ₹${priceBreakdown.totalPayableInr.toFixed(2)} for the ${priceBreakdown.planName} (${priceBreakdown.billingCycleLabel}) plan using your subscription payment link (Ref: ${paymentReference}). Valid until ${expiresAtFormatted}.`,
         entity_type: "vendor",
         entity_id: vendorId,
       });
@@ -872,12 +888,12 @@ export async function POST(request: Request) {
           dedupeKey: `vendor_payment_link:${paymentReference}`,
           data: {
             vendorName: String(vRec.name || customerName),
-            planName: billing.planName,
+            planName: priceBreakdown.planName,
             orderId: paymentReference,
             paymentId: link.id,
-            baseAmount: `₹${billing.baseInr.toFixed(2)}`,
-            gstAmount: `₹${billing.gstInr.toFixed(2)} (${billing.gstPercent}%)`,
-            totalAmount: `₹${billing.totalInr.toFixed(2)}`,
+            baseAmount: `₹${priceBreakdown.baseAmountInr.toFixed(2)}`,
+            gstAmount: `₹${priceBreakdown.gstAmountInr.toFixed(2)} (${priceBreakdown.gstRatePercent}%)`,
+            totalAmount: `₹${priceBreakdown.totalPayableInr.toFixed(2)}`,
             expiresAt: expiresAtFormatted,
             paymentLinkUrl: link.shortUrl,
           },
@@ -891,7 +907,7 @@ export async function POST(request: Request) {
       action: "vendor_payment_link_sent",
       entity_type: "vendor",
       entity_id: vendorId,
-      after_data: { paymentReference, paymentLinkId: link.id, planCode, totalInr: billing.totalInr },
+      after_data: { paymentReference, paymentLinkId: link.id, planCode, billingCycle, totalInr: priceBreakdown.totalPayableInr },
     }).then(() => null, () => null);
 
     return NextResponse.json({ ok: true, payment: pmt, paymentLinkUrl: link.shortUrl, paymentReference, testMode: link.testMode });
@@ -1449,7 +1465,12 @@ export async function POST(request: Request) {
     }
 
     const livePlanRows = await loadLivePlanPriceRows(ctx.admin);
-    const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, livePlanRows);
+    const priceBreakdown = calculateSubscriptionPrice({
+      planCode,
+      billingCycle,
+      gstRatePercent: getSubscriptionGstRatePercent(),
+      planPrices: livePlanRows,
+    });
 
     // Idempotent check: reuse open 'created' order for the same agreement, plan & billing cycle
     const { data: openOrder } = await ctx.admin
@@ -1459,7 +1480,7 @@ export async function POST(request: Request) {
       .eq("agreement_record_id", activeAg.id)
       .eq("plan_code", planCode)
       .eq("status", "created")
-      .eq("amount_paise", billing.totalPaise)
+      .eq("amount_paise", priceBreakdown.totalPayablePaise)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -1477,7 +1498,7 @@ export async function POST(request: Request) {
     }
 
     const rzp = await createRazorpayOrderOnServer({
-      amountPaise: billing.totalPaise,
+      amountPaise: priceBreakdown.totalPayablePaise,
       receipt: `sub_${ctx.user.id.slice(0, 8)}_${Date.now()}`,
       notes: { userId: ctx.user.id, planCode, billingCycle, changeType, agreementRecordId: String(activeAg.id) },
     });
@@ -1493,11 +1514,11 @@ export async function POST(request: Request) {
         change_type: changeType,
         agreement_record_id: activeAg.id,
         razorpay_order_id: rzp.id,
-        amount_paise: billing.totalPaise,
-        base_amount_inr: billing.baseInr,
-        gst_percent: billing.gstPercent,
-        gst_amount_inr: billing.gstInr,
-        total_amount_inr: billing.totalInr,
+        amount_paise: priceBreakdown.totalPayablePaise,
+        base_amount_inr: priceBreakdown.baseAmountInr,
+        gst_percent: priceBreakdown.gstRatePercent,
+        gst_amount_inr: priceBreakdown.gstAmountInr,
+        total_amount_inr: priceBreakdown.totalPayableInr,
         status: "created",
         effective_from: changeType === "downgrade" ? nextMonthFirstIso() : nowIso.slice(0, 10),
       })
@@ -1517,7 +1538,7 @@ export async function POST(request: Request) {
       ok: true,
       payment: pmt,
       razorpayOrderId: rzp.id,
-      amountPaise: billing.totalPaise,
+      amountPaise: priceBreakdown.totalPayablePaise,
       keyId: rzp.keyId,
       testMode: rzp.testMode,
     });
@@ -1533,8 +1554,13 @@ export async function POST(request: Request) {
     }
 
     const secret = process.env.RAZORPAY_KEY_SECRET || "";
+    const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
     const isSimulatedPayment = razorpayOrderId.startsWith("order_sim_") || paymentLinkId.startsWith("plink_sim_");
+    if (secret && keyId && isSimulatedPayment) {
+      return NextResponse.json({ error: "Simulated payments are disabled when Razorpay credentials are active." }, { status: 400 });
+    }
     let verifiedAmountPaise: number | undefined;
+    let verifiedCurrency: string | undefined = typeof body.currency === "string" && body.currency.trim() ? body.currency.trim() : undefined;
 
     if (secret && !isSimulatedPayment) {
       const linkRef = String(body.razorpay_payment_link_reference_id || body.payment_reference || "");
@@ -1558,8 +1584,15 @@ export async function POST(request: Request) {
             : undefined;
           razorpayPaymentId = String(razorpayPaymentId || capturedPayment?.payment_id || pl.id || paymentLinkId);
           verifiedAmountPaise = Number(pl.amount_paid || pl.amount || 0) || undefined;
+          verifiedCurrency = pl.currency || verifiedCurrency || "INR";
         } else {
           return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
+        }
+      } else if (razorpayOrderId) {
+        const orderInfo = await fetchRazorpayOrderOnServer(razorpayOrderId);
+        if (orderInfo) {
+          verifiedAmountPaise = Number(orderInfo.amount_paid || orderInfo.amount || 0) || verifiedAmountPaise;
+          verifiedCurrency = orderInfo.currency || verifiedCurrency;
         }
       }
     }
@@ -1573,9 +1606,22 @@ export async function POST(request: Request) {
       paymentLinkId: paymentLinkId || undefined,
       razorpayPaymentId,
       amountPaise: verifiedAmountPaise,
+      currency: verifiedCurrency,
+      expectedUserId: ctx.profile.role === "vendor" ? ctx.user.id : undefined,
+      expectedVendorId: ctx.profile.role === "vendor" && ctx.profile.vendor_id ? ctx.profile.vendor_id : undefined,
     });
     if (!confirmed.ok) {
-      return NextResponse.json({ error: confirmed.reason === "payment_expired" ? "This payment link has expired. Ask Operations to send a new link." : "Payment could not be verified." }, { status: 400 });
+      const msg =
+        confirmed.reason === "payment_expired"
+          ? "This payment link has expired. Ask Operations to send a new link."
+          : confirmed.reason === "amount_mismatch"
+            ? "Paid amount does not match subscription payable amount."
+            : confirmed.reason === "currency_mismatch"
+              ? "Payment currency must be INR."
+              : confirmed.reason === "ownership_mismatch"
+                ? "Not authorized to verify this subscription payment."
+                : "Payment could not be verified.";
+      return NextResponse.json({ error: msg }, { status: confirmed.reason === "ownership_mismatch" ? 403 : 400 });
     }
 
     return NextResponse.json({

@@ -49,11 +49,12 @@ export async function POST(request: Request) {
         razorpayOrderId: pl.order_id || payment?.order_id,
         razorpayPaymentId: payment?.id || String(pl.id),
         amountPaise: Number(payment?.amount || pl.amount_paid || pl.amount || 0),
+        currency: payment?.currency || (pl as { currency?: string }).currency || "INR",
       });
       if (subResult.ok) {
         return NextResponse.json({ ok: true, alreadyPaid: subResult.alreadyPaid, subscriptionPayment: true });
       }
-      if (subResult.reason === "amount_mismatch") {
+      if (subResult.reason === "amount_mismatch" || subResult.reason === "currency_mismatch") {
         return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 422 });
       }
       const p0Result = await confirmP0VendorPayment(admin, {
@@ -111,11 +112,12 @@ export async function POST(request: Request) {
         razorpayOrderId: payment.order_id,
         razorpayPaymentId: payment.id,
         amountPaise: Number(payment.amount || 0),
+        currency: payment.currency || "INR",
       });
       if (subResult.ok) {
         return NextResponse.json({ ok: true, alreadyPaid: subResult.alreadyPaid, subscriptionPayment: true });
       }
-      if (subResult.reason === "amount_mismatch") {
+      if (subResult.reason === "amount_mismatch" || subResult.reason === "currency_mismatch") {
         return NextResponse.json({ ok: false, reason: subResult.reason }, { status: 422 });
       }
       const p0OrderResult = await confirmP0VendorPayment(admin, {

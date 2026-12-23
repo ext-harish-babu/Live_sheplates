@@ -19,7 +19,12 @@ import {
   getConfigurablePlans,
   resolvePlanCyclePrices,
 } from "../lib/vendor-onboarding-config.ts";
-import { confirmVendorSubscriptionPayment } from "../lib/vendor-subscription-server.ts";
+import {
+  confirmVendorSubscriptionPayment,
+  verifyRazorpayCheckoutSignature,
+  verifyRazorpayPaymentLinkSignature,
+} from "../lib/vendor-subscription-server.ts";
+import crypto from "node:crypto";
 import {
   ensureVendorRenewalPaymentLink,
   maybeSendSubscriptionRenewalReminderForVendor,
@@ -585,4 +590,141 @@ test("derives vendor subscription statuses accurately and preserves agreement + 
   assert.match(flowSrc, /BILLING_CYCLES/);
   assert.match(flowSrc, /billingCycle:\s*selectedCycle/);
   assert.match(flowSrc, /Total Payable Amount/);
+});
+
+test("H6: subscription payment verification validates amount, INR currency, ownership, signatures, effective date, all 4 cycles, and idempotency", async () => {
+  // 1. Checkout & Payment Link HMAC signatures
+  const secret = "rzp_test_secret_h6";
+  const orderSig = crypto.createHmac("sha256", secret).update("order_h6|pay_h6").digest("hex");
+  assert.equal(verifyRazorpayCheckoutSignature("order_h6", "pay_h6", orderSig, secret), true);
+  assert.equal(verifyRazorpayCheckoutSignature("order_h6", "pay_h6", "0".repeat(64), secret), false);
+
+  const linkSig = crypto.createHmac("sha256", secret).update("plink_h6|REF-H6|paid|pay_h6").digest("hex");
+  assert.equal(verifyRazorpayPaymentLinkSignature("plink_h6", "REF-H6", "paid", "pay_h6", linkSig, secret), true);
+  assert.equal(verifyRazorpayPaymentLinkSignature("plink_h6", "REF-H6", "paid", "pay_other", linkSig, secret), false);
+
+  // 2. All 4 billing cycles verified with exact lib/billing.ts totals, keeping store inactive pending Operations activation
+  const futureEffectiveDate = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  for (const cycle of ["monthly", "quarterly", "half_yearly", "yearly"]) {
+    const pricing = calculateSubscriptionPrice({ planCode: "thrive", billingCycle: cycle });
+    const vendorId = `ven_h6_${cycle}`;
+    const userId = `usr_h6_${cycle}`;
+    const admin = createMockAdmin({
+      vendors: [
+        {
+          id: vendorId,
+          owner_id: userId,
+          name: `H6 ${cycle} Vendor`,
+          verification_status: "verified",
+          onboarding_status: "payment_link_sent",
+          operational_status: "inactive",
+          marketplace_visible: false,
+          store_open_today: false,
+        },
+      ],
+      vendor_subscription_payments: [
+        {
+          id: `pmt_${cycle}`,
+          vendor_id: vendorId,
+          user_id: userId,
+          plan_code: "thrive",
+          billing_cycle: cycle,
+          change_type: "onboarding",
+          razorpay_order_id: `plink_${cycle}`,
+          payment_link_id: `plink_${cycle}`,
+          payment_reference: `REF-${cycle}`,
+          amount_paise: pricing.totalPayablePaise,
+          base_amount_inr: pricing.baseAmountInr,
+          gst_percent: pricing.gstRatePercent,
+          gst_amount_inr: pricing.gstAmountInr,
+          total_amount_inr: pricing.totalPayableInr,
+          effective_from: cycle === "yearly" ? futureEffectiveDate : new Date().toISOString().slice(0, 10),
+          status: "pending",
+          expires_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+        },
+      ],
+    });
+
+    // Reject wrong currency
+    const badCurrency = await confirmVendorSubscriptionPayment(admin, {
+      paymentLinkId: `plink_${cycle}`,
+      razorpayPaymentId: `pay_${cycle}`,
+      amountPaise: pricing.totalPayablePaise,
+      currency: "USD",
+    });
+    assert.equal(badCurrency.ok, false);
+    assert.equal(badCurrency.reason, "currency_mismatch");
+
+    // Reject wrong owner
+    const badOwner = await confirmVendorSubscriptionPayment(admin, {
+      paymentLinkId: `plink_${cycle}`,
+      razorpayPaymentId: `pay_${cycle}`,
+      amountPaise: pricing.totalPayablePaise,
+      currency: "INR",
+      expectedUserId: "other_user",
+    });
+    assert.equal(badOwner.ok, false);
+    assert.equal(badOwner.reason, "ownership_mismatch");
+
+    // Reject mismatched or zero amount
+    const badAmount = await confirmVendorSubscriptionPayment(admin, {
+      paymentLinkId: `plink_${cycle}`,
+      razorpayPaymentId: `pay_${cycle}`,
+      amountPaise: 0,
+      currency: "INR",
+    });
+    assert.equal(badAmount.ok, false);
+    assert.equal(badAmount.reason, "amount_mismatch");
+
+    // Vendor state must still be unactivated after rejected checks
+    assert.equal(admin.tables.vendors[0].onboarding_status, "payment_link_sent");
+    assert.equal(admin.tables.vendors[0].period_end ?? null, null);
+
+    // Valid payment confirmation succeeds and calculates correct calendar-month period_start & period_end
+    const okRes = await confirmVendorSubscriptionPayment(admin, {
+      paymentLinkId: `plink_${cycle}`,
+      razorpayPaymentId: `pay_${cycle}`,
+      amountPaise: pricing.totalPayablePaise,
+      currency: "INR",
+      expectedUserId: userId,
+      expectedVendorId: vendorId,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.alreadyPaid, false);
+    assert.equal(okRes.billingCycle, cycle);
+    if (cycle === "yearly") {
+      assert.equal(okRes.periodStart, `${futureEffectiveDate}T00:00:00.000Z`);
+    }
+    assert.equal(
+      okRes.periodEnd,
+      addBillingCycleDuration(okRes.periodStart, cycle).toISOString(),
+    );
+
+    // Preserves Operations activation gate (does not auto-activate or open shop)
+    assert.equal(admin.tables.vendors[0].onboarding_status, "payment_confirmed_awaiting_activation");
+    assert.equal(admin.tables.vendors[0].operational_status, "inactive");
+    assert.equal(admin.tables.vendors[0].marketplace_visible, false);
+    assert.equal(admin.tables.vendors[0].billing_status, "paid");
+
+    // Duplicate webhook event returns alreadyPaid=true and leaves period_end untouched
+    const dupRes = await confirmVendorSubscriptionPayment(admin, {
+      paymentLinkId: `plink_${cycle}`,
+      razorpayPaymentId: `pay_${cycle}`,
+      amountPaise: pricing.totalPayablePaise,
+      currency: "INR",
+    });
+    assert.equal(dupRes.ok, true);
+    assert.equal(dupRes.alreadyPaid, true);
+    assert.equal(admin.tables.vendors[0].period_end, okRes.periodEnd);
+  }
+
+  // 3. Backend payment routes explicitly use lib/billing.ts & webhook checks currency/amount mismatches
+  const onboardingRoute = fs.readFileSync(path.join(ROOT, "app/api/vendor/onboarding-flow/route.ts"), "utf8");
+  assert.match(onboardingRoute, /from "@\/lib\/billing"/);
+  assert.match(onboardingRoute, /calculateSubscriptionPrice/);
+  assert.match(onboardingRoute, /ownership_mismatch/);
+
+  const webhookRoute = fs.readFileSync(path.join(ROOT, "app/api/payments/razorpay/webhook/route.ts"), "utf8");
+  assert.match(webhookRoute, /currency_mismatch/);
+  assert.match(webhookRoute, /amount_mismatch/);
 });

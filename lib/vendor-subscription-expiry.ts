@@ -14,7 +14,11 @@ import {
 } from "./plans.ts";
 import { computePaymentLinkExpiry } from "./payment-link-expiry.ts";
 import { normalizeIndianMobile } from "./vendor-compliance.ts";
-import { calculatePlanBilling, getGstRatePercent, type PlanPriceRowInput } from "./vendor-onboarding-config.ts";
+import {
+  calculateSubscriptionPrice,
+  getSubscriptionGstRatePercent,
+  type PlanPriceRowInput,
+} from "./billing.ts";
 import { confirmVendorSubscriptionPayment } from "./vendor-subscription-server.ts";
 
 export const SUBSCRIPTION_REMINDER_DAYS_BEFORE = 3;
@@ -56,11 +60,42 @@ export function buildSubscriptionReminderCopy(input: {
 export type RazorpayPaymentLinkDetails = {
   id?: string;
   status?: string;
+  currency?: string;
   order_id?: string;
   amount?: number;
   amount_paid?: number;
   payments?: Array<{ payment_id?: string; status?: string; amount?: number }>;
 };
+
+export async function fetchRazorpayOrderOnServer(orderId: string): Promise<{
+  id?: string;
+  status?: string;
+  currency?: string;
+  amount?: number;
+  amount_paid?: number;
+} | null> {
+  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || "";
+  if (!keyId || !keySecret || !orderId || orderId.startsWith("order_sim_")) return null;
+  try {
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+    const resp = await fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}`, {
+      method: "GET",
+      headers: { Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json().catch(() => null)) as {
+      id?: string;
+      status?: string;
+      currency?: string;
+      amount?: number;
+      amount_paid?: number;
+    } | null;
+  } catch {
+    return null;
+  }
+}
 
 export async function fetchRazorpayPaymentLinkOnServer(paymentLinkId: string): Promise<RazorpayPaymentLinkDetails | null> {
   const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
@@ -186,7 +221,12 @@ export async function ensureVendorRenewalPaymentLink(
 }> {
   const planCode = normalizePlanCode(input.planCode);
   const billingCycle = normalizeBillingCycle(input.billingCycle);
-  const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, input.planPrices);
+  const billing = calculateSubscriptionPrice({
+    planCode,
+    billingCycle,
+    gstRatePercent: getSubscriptionGstRatePercent(),
+    planPrices: input.planPrices,
+  });
   const now = new Date();
   const nowIso = now.toISOString();
 
@@ -211,7 +251,7 @@ export async function ensureVendorRenewalPaymentLink(
   const reusable = (openLinks || []).find((link) => {
     const linkCycle = normalizeBillingCycle(link.billing_cycle ? String(link.billing_cycle) : null);
     if (linkCycle !== billingCycle) return false;
-    if (!link.payment_link_url || Number(link.amount_paise) !== billing.totalPaise) return false;
+    if (!link.payment_link_url || Number(link.amount_paise) !== billing.totalPayablePaise) return false;
     if (link.expires_at && new Date(String(link.expires_at)).getTime() <= now.getTime()) return false;
     if (input.expiresAtIso && link.renewal_for_expires_at) {
       return getIstDateKey(String(link.renewal_for_expires_at)) === getIstDateKey(input.expiresAtIso);
@@ -240,9 +280,9 @@ export async function ensureVendorRenewalPaymentLink(
   const linkExpiresAt = computePaymentLinkExpiry(now.getTime());
 
   const link = await createRazorpayPaymentLinkOnServer({
-    amountPaise: billing.totalPaise,
+    amountPaise: billing.totalPayablePaise,
     paymentReference,
-    description: `Sheplates ${billing.planName} (${billing.billingCycleLabel}) Subscription Renewal (₹${billing.baseInr} + ${billing.gstPercent}% GST)`,
+    description: `Sheplates ${billing.planName} (${billing.billingCycleLabel}) Subscription Renewal (₹${billing.baseAmountInr} + ${billing.gstRatePercent}% GST)`,
     customerName: input.customerName || input.vendorName || "Sheplates Vendor",
     customerEmail: input.customerEmail || "",
     customerPhone: normalizeIndianMobile(input.customerPhone || "") || "",
@@ -271,11 +311,11 @@ export async function ensureVendorRenewalPaymentLink(
       payment_link_id: link.id,
       payment_link_url: link.shortUrl,
       payment_reference: paymentReference,
-      amount_paise: billing.totalPaise,
-      base_amount_inr: billing.baseInr,
-      gst_percent: billing.gstPercent,
-      gst_amount_inr: billing.gstInr,
-      total_amount_inr: billing.totalInr,
+      amount_paise: billing.totalPayablePaise,
+      base_amount_inr: billing.baseAmountInr,
+      gst_percent: billing.gstRatePercent,
+      gst_amount_inr: billing.gstAmountInr,
+      total_amount_inr: billing.totalPayableInr,
       status: "pending",
       sent_by: input.sentBy || null,
       sent_at: nowIso,
@@ -353,7 +393,12 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
   const billingCycle = normalizeBillingCycle(vendor.billing_cycle);
   const cycleMeta = getBillingCycleMeta(billingCycle);
   const limits = getPlanLimits(planCode);
-  const billing = calculatePlanBilling(planCode, getGstRatePercent(), billingCycle, embeddedPlan || null);
+  const billing = calculateSubscriptionPrice({
+    planCode,
+    billingCycle,
+    gstRatePercent: getSubscriptionGstRatePercent(),
+    planPrices: embeddedPlan || null,
+  });
   const expiryIso = String(effectiveExpiryIso);
   const expiryDateKey = getIstDateKey(expiryIso);
   const remainingDays = computeRemainingSubscriptionDays(expiryIso, now);
@@ -420,7 +465,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
       expiry_at: expiryIso,
       expiry_date: expiryDateKey,
       days_remaining: remainingDays,
-      renewal_amount_inr: billing.totalInr,
+      renewal_amount_inr: billing.totalPayableInr,
       payment_link_id: paymentLinkId || null,
       payment_link_url: paymentLinkUrl || null,
       payment_reference: paymentReference || null,
@@ -447,9 +492,9 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
     billingCycleLabel: cycleMeta.label,
     expiryDateLabel,
     remainingDays,
-    baseInr: billing.baseInr,
-    gstPercent: billing.gstPercent,
-    totalInr: billing.totalInr,
+    baseInr: billing.baseAmountInr,
+    gstPercent: billing.gstRatePercent,
+    totalInr: billing.totalPayableInr,
   });
 
   const notifRes = await admin.from("notifications").insert({
@@ -474,7 +519,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
         billingCycle: `${cycleMeta.label} (${cycleMeta.durationLabel})`,
         expiryDate: expiryDateLabel,
         remainingDays,
-        renewalAmount: billing.totalInr,
+        renewalAmount: billing.totalPayableInr,
         renewalAmountDisplay: copy.amountDisplay,
         paymentLinkUrl,
         paymentReference,
@@ -500,7 +545,7 @@ export async function maybeSendSubscriptionRenewalReminderForVendor(
       billingCycle,
       expiryDate: expiryDateKey,
       daysRemaining: remainingDays,
-      renewalAmountInr: billing.totalInr,
+      renewalAmountInr: billing.totalPayableInr,
       paymentReference,
       emailQueued,
       notificationSent,

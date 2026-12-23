@@ -57,6 +57,9 @@ export async function confirmVendorSubscriptionPayment(
     paymentLinkId?: string;
     razorpayPaymentId: string;
     amountPaise?: number;
+    currency?: string | null;
+    expectedUserId?: string | null;
+    expectedVendorId?: string | null;
   },
 ): Promise<{
   ok: boolean;
@@ -69,6 +72,10 @@ export async function confirmVendorSubscriptionPayment(
   subscriptionExpiresAt?: string | null;
   payment?: Record<string, unknown>;
 }> {
+  if (input.currency !== undefined && input.currency !== null && String(input.currency).trim() !== "" && String(input.currency).trim().toUpperCase() !== "INR") {
+    return { ok: false, reason: "currency_mismatch" };
+  }
+
   const query = admin.from("vendor_subscription_payments").select("*");
   const { data: paymentRow, error: fetchErr } = input.paymentLinkId
     ? await query.eq("payment_link_id", input.paymentLinkId).maybeSingle()
@@ -80,10 +87,18 @@ export async function confirmVendorSubscriptionPayment(
     return { ok: false, reason: "payment_not_found" };
   }
 
+  if (input.expectedUserId && String(paymentRow.user_id) !== String(input.expectedUserId)) {
+    return { ok: false, reason: "ownership_mismatch" };
+  }
+  if (input.expectedVendorId && paymentRow.vendor_id && String(paymentRow.vendor_id) !== String(input.expectedVendorId)) {
+    return { ok: false, reason: "ownership_mismatch" };
+  }
+
   if (paymentRow.status === "paid") {
     return {
       ok: true,
       alreadyPaid: true,
+      changeType: String(paymentRow.change_type || "onboarding"),
       billingCycle: normalizeBillingCycle(paymentRow.billing_cycle as string | null),
       periodStart: (paymentRow.period_start as string | null) || null,
       periodEnd: (paymentRow.period_end as string | null) || null,
@@ -114,11 +129,20 @@ export async function confirmVendorSubscriptionPayment(
       .limit(1)
       .maybeSingle();
     if (priorPaid && priorPaid.id !== paymentRow.id && priorPaid.status === "paid") {
-      return { ok: true, alreadyPaid: true, payment: priorPaid as Record<string, unknown> };
+      return {
+        ok: true,
+        alreadyPaid: true,
+        changeType: String(priorPaid.change_type || "onboarding"),
+        billingCycle: normalizeBillingCycle(priorPaid.billing_cycle as string | null),
+        periodStart: (priorPaid.period_start as string | null) || null,
+        periodEnd: (priorPaid.period_end as string | null) || null,
+        subscriptionExpiresAt: (priorPaid.period_end as string | null) || null,
+        payment: priorPaid as Record<string, unknown>,
+      };
     }
   }
 
-  if (input.amountPaise && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
+  if (input.amountPaise !== undefined && input.amountPaise !== null && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
     return { ok: false, reason: "amount_mismatch" };
   }
 
@@ -165,7 +189,12 @@ export async function confirmVendorSubscriptionPayment(
   let nextExpiryIso: string | null = null;
 
   if (vendorId && changeType === "onboarding") {
-    const period = computeSubscriptionPeriod({ billingCycle, paidAt, isRenewal: false });
+    const agreedEffectiveDate = typeof paymentRow.effective_from === "string" ? paymentRow.effective_from.slice(0, 10) : "";
+    const onboardingAnchor =
+      agreedEffectiveDate && agreedEffectiveDate > paidAt.slice(0, 10)
+        ? `${agreedEffectiveDate}T00:00:00.000Z`
+        : paidAt;
+    const period = computeSubscriptionPeriod({ billingCycle, paidAt: onboardingAnchor, isRenewal: false });
     periodStartIso = period.periodStart;
     nextExpiryIso = period.periodEnd;
     // Payment confirmation MUST NOT automatically activate the vendor or open the shop.
