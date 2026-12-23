@@ -5,6 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { TwoTone } from "@/components/two-tone";
+import { uiScale } from "@/lib/ui-scale";
 import { clampFilter, pickDateOnly } from "@/lib/date-input";
 import { Wordmark } from "@/components/brand";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -2467,8 +2468,9 @@ function ProductTour({ steps, onClose }: { steps: TourStep[]; onClose: (skipped:
         const el = steps[i].selectors.map((selector) => document.querySelector(selector) as HTMLElement | null).find((node) => node && node.offsetParent !== null);
         if (el) {
           if (i !== index) { setIndex(i); return; }
-          setRect(el.getBoundingClientRect());
-          setViewport({ w: window.innerWidth, h: window.innerHeight });
+          const box = el.getBoundingClientRect(), k = uiScale();
+          setRect(new DOMRect(box.x / k, box.y / k, box.width / k, box.height / k));
+          setViewport({ w: window.innerWidth / k, h: window.innerHeight / k });
           if (i === index) el.scrollIntoView({ block: "center", behavior: "smooth" });
         return;
 }

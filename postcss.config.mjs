@@ -1,6 +1,7 @@
 const config = {
   plugins: {
     "@tailwindcss/postcss": {},
+    "./scripts/postcss-ui-scale.mjs": {},
   },
 };
 

@@ -4,6 +4,7 @@ import * as React from "react"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
 import { Select as SelectPrimitive } from "radix-ui"
 
+import { uiScale } from "@/lib/ui-scale"
 import { cn } from "@/lib/utils"
 
 function Select({
@@ -53,7 +54,8 @@ function SelectTrigger({
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  // "item-aligned" measures the screen and lands in the wrong place when the page is shrunk (app/ui-scale.css).
+  position = uiScale() === 1 ? "item-aligned" : "popper",
   align = "center",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {

@@ -10,6 +10,7 @@ import "./theme-staff.css";
 import "./phone.css";
 import "./landing.css";
 import "./pages.css";
+import "./ui-scale.css";
 import { TableLabels } from "@/components/table-labels";
 import { BrandSplash } from "@/components/brand";
 
