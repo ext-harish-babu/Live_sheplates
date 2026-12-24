@@ -214,12 +214,12 @@ export function VendorPlanAndPaymentFlow({
                     }}
                     className={`rounded-xl border px-3 py-2 text-left transition ${
                       active
-                        ? "border-[#004D4D] bg-[#004D4D] text-white"
-                        : "border-stone-200 bg-stone-50 text-[#1E1F1A] hover:border-stone-300"
+                        ? "border-[var(--s-cc3a1e,#174C3C)] bg-[var(--s-cc3a1e,#174C3C)] text-white"
+                        : "border-stone-200 bg-stone-50 text-[var(--s-1e1f1a,#202923)] hover:border-stone-300"
                     }`}
                   >
                     <div className="text-xs font-black">{cycle.label}</div>
-                    <div className={`text-[10px] ${active ? "text-teal-100" : "text-stone-500"}`}>{cycle.durationLabel}</div>
+                    <div className={`text-[10px] ${active ? "text-white/85" : "text-stone-500"}`}>{cycle.durationLabel}</div>
                   </button>
                 );
               })}

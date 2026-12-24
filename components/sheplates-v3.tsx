@@ -12841,12 +12841,12 @@ setCertError(certProblem); return toast.error(certProblem);
                 onClick={() => setUpgradeCycle(cycle.code)}
                 className={`rounded-xl border px-3 py-2 text-left transition ${
                   active
-                    ? "border-[#004D4D] bg-[#004D4D] text-white"
-                    : "border-stone-200 bg-white text-[#1E1F1A] hover:border-stone-300"
+                    ? "border-[var(--s-cc3a1e,#174C3C)] bg-[var(--s-cc3a1e,#174C3C)] text-white"
+                    : "border-stone-200 bg-white text-[var(--s-1e1f1a,#202923)] hover:border-stone-300"
                 }`}
               >
                 <div className="text-xs font-black">{cycle.label}</div>
-                <div className={`text-[10px] ${active ? "text-teal-100" : "text-stone-500"}`}>{cycle.durationLabel}</div>
+                <div className={`text-[10px] ${active ? "text-white/85" : "text-stone-500"}`}>{cycle.durationLabel}</div>
               </button>
             );
           })}
@@ -13058,9 +13058,9 @@ setCertError(certProblem); return toast.error(certProblem);
                   <div className="font-black uppercase tracking-wider text-[#A33F27]">Subscription Change Summary</div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <div><span className="text-stone-500">Current Plan:</span> <b>{preview.currentPlanName}</b></div>
-                    <div><span className="text-stone-500">New Plan:</span> <b className="text-[#004D4D]">{preview.newPlanName}</b></div>
+                    <div><span className="text-stone-500">New Plan:</span> <b className="text-[var(--s-a33f27,#174C3C)]">{preview.newPlanName}</b></div>
                     <div><span className="text-stone-500">Current Billing Cycle:</span> <b>{preview.currentBillingCycleLabel}</b></div>
-                    <div><span className="text-stone-500">New Billing Cycle:</span> <b className="text-[#004D4D]">{preview.newBillingCycleLabel} ({preview.newDurationLabel})</b></div>
+                    <div><span className="text-stone-500">New Billing Cycle:</span> <b className="text-[var(--s-a33f27,#174C3C)]">{preview.newBillingCycleLabel} ({preview.newDurationLabel})</b></div>
                     <div><span className="text-stone-500">Remaining Subscription Period:</span> <b>{preview.remainingPeriodLabel}</b></div>
                     <div><span className="text-stone-500">Current Subscription End Date:</span> <b>{preview.currentPeriodEnd ? formatSubscriptionDateDisplay(preview.currentPeriodEnd) : "Expired / None"}</b></div>
                     <div><span className="text-stone-500">Applicable Credit or Adjustment:</span> <b>₹{preview.adjustmentAmountInr.toFixed(2)}</b></div>
