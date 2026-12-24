@@ -4550,7 +4550,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     </div></div>
     </> : <div className="hm">
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<HomeHeroDefault onCta={() => navigate("Search")} />} />
-    <VendorRow title="Nearby Business" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
+    <VendorRow title="Nearby Business" alignActions vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <VendorRow title="Food Brands" vendors={popularVendors.filter((v) => isCityWideBrandsVendor(v.category) || isCityWideBrandsVendor(v.vendorType))} state={state} profile={profile} onOpen={openVendor} />
     <CategoryTiles selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
     <PromoBand campaigns={campaigns.slice(1)} onCta={runCampaign} />

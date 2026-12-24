@@ -178,6 +178,10 @@ html.theme-customer .hm-nb-chips { display: flex; flex-wrap: wrap; gap: 4px; mar
 html.theme-customer .hm-nb-chips span { padding: 2px 8px; border-radius: 10px; background: var(--selected-soft); color: var(--brand-primary); font: 600 10px var(--font-sub); }
 html.theme-customer .hm-nb-btn { display: block; width: calc(100% - 44px); height: 38px; margin: 18px 22px 0; border: 0; border-radius: 20px; background: #EAEAEA; color: var(--foreground); font: 500 12px var(--font-sub); cursor: pointer; }
 html.theme-customer .hm-nb-btn:hover { background: #EAEAEA; }
+html.theme-customer .hm-nb-row[data-align-actions="true"] .hm-nb { display: flex; flex-direction: column; }
+html.theme-customer .hm-nb-row[data-align-actions="true"] .hm-nb-body { display: flex; flex-direction: column; flex: 1; }
+/* Let the last detail absorb spare space while keeping the button margin. */
+html.theme-customer .hm-nb-row[data-align-actions="true"] .hm-nb-body > :nth-last-child(2) { margin-bottom: auto; }
 html.theme-customer .hm-nb-body { padding-left: 0; padding-right: 0; }
 html.theme-customer .hm-nb-body h3, html.theme-customer .hm-nb-meta, html.theme-customer .hm-nb-tag, html.theme-customer .hm-nb-loc, html.theme-customer .hm-nb-chips { margin-left: 22px; margin-right: 22px; }
 
