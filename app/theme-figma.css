@@ -673,6 +673,7 @@ html.theme-customer .hm-nb-tag {
   color: #828181;
   display: -webkit-box;
   -webkit-line-clamp: 1;
+  line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -1020,6 +1021,7 @@ html.theme-customer .hm-pt-desc {
   color: #828181;
   display: -webkit-box;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -4440,6 +4442,7 @@ html.theme-customer .st-thumb-title {
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 
@@ -6664,6 +6667,7 @@ html.theme-customer .ct-desc {
   color: #69756E;
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
