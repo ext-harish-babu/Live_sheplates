@@ -17,6 +17,7 @@
     "supabase:seed-demo-vendors": "node --env-file=.env.local scripts/seed-demo-vendors.mjs",
     "supabase:create-staff-users": "node --env-file=.env.local scripts/create-supabase-staff-users.mjs",
     "supabase:delete-all-users": "node --env-file=.env.local scripts/delete-all-supabase-users.mjs",
+    "zoho:oauth-local": "node scripts/zoho-oauth-local.mjs",
     "db:generate": "npx drizzle-kit generate"
   },
   "dependencies": {
