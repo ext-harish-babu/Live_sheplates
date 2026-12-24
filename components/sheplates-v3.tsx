@@ -119,7 +119,7 @@ import {
   acceptLiveThirdPartyDelivery, issueLiveThirdPartyDeliveryCode, verifyLiveThirdPartyDeliveryCode,
   decideLiveVendorVerification, createLiveVendorOutlet, reviewLiveVendorOutlet, requestLiveCategoryChange, decideLiveCategoryChange, saveLiveVendorDocument, loadLiveCampaignRequests, submitLiveCampaignRequest, decideLiveCampaignRequest, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
-  loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
+  loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveCustomerOnboardingDraft, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
   saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
@@ -141,7 +141,19 @@ import {
   formatProductPackLabel,
   parsePackSpec,
 } from "@/lib/sku-master";
-import { PRODUCT_DESCRIPTION_MAX_LENGTH, sanitizeProductDescription } from "@/lib/product-description";
+import {
+  PRODUCT_DESCRIPTION_MAX_LENGTH,
+  sanitizeProductDescription,
+} from "@/lib/product-description";
+import {
+  clearLocalCustomerOnboardingDraft,
+  clearLocalVendorOnboardingDraft,
+  loadLocalCustomerOnboardingDraft,
+  loadLocalVendorOnboardingDraft,
+  mergeCustomerDraftSources,
+  saveLocalCustomerOnboardingDraft,
+  saveLocalVendorOnboardingDraft,
+} from "@/lib/onboarding-draft";
 import {
   TASTE_SETUP_CHOICES, TASTE_DIMENSION_LABELS, tasteMatchScore, applyTasteSignal, weightsFromSetupChoices, inferAttributesLocally,
   type TasteWeights, type TasteSignal,
@@ -2346,7 +2358,7 @@ export function SheplatesV3() {
   // "idle" is the moment right after sign-in, before the first load starts: it must look like loading too, or a returning customer sees the setup page for an instant.
   if (isLiveSupabaseMode() && (liveSync === "loading" || liveSync === "idle") && needsRemoteIdentity) return <div className="sp-v7 grid min-h-screen place-items-center bg-[var(--s-f3ebda,#EAEAEA)] p-5"><div className="text-center" role="status" data-testid="profile-loading"><RefreshCcw className="mx-auto size-8 animate-spin text-[var(--s-a33f27,#174C3C)]" /><div className="mt-4 font-black">Loading your Sheplates profile…</div></div></div>;
   if (isLiveSupabaseMode() && liveSync === "error" && needsRemoteIdentity) return <div className="sp-v7 grid min-h-screen place-items-center bg-[var(--s-f3ebda,#EAEAEA)] p-5"><div className="surface-card max-w-lg rounded-[28px] p-6 text-center"><AlertTriangle className="mx-auto text-amber-600" /><h1 className="mt-4 text-xl font-black">Account sync is unavailable</h1><p className="mt-2 text-sm text-stone-500">{liveSyncError}</p><div className="mt-5 flex justify-center gap-2"><Button onClick={() => setSyncVersion((value) => value + 1)} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><RefreshCcw />Try again</Button><Button variant="outline" onClick={() => void signOut()} className="rounded-xl">Sign out</Button></div></div></div>;
-  if (role === "customer" && !customer?.onboardingComplete) return <><Toaster position="top-center" richColors /><CustomerOnboarding session={session} onSave={(profile) => setState((s) => ({ ...s, customers: [...s.customers.filter((x) => x.email !== profile.email), profile], audit: [audit(session, "Completed customer food profile", profile.diet), ...s.audit] }))} onLogout={signOut} onSwitchToVendor={() => setSession((s) => s ? { ...s, role: "vendor", isNewVendor: true } : s)} /></>;
+  if (role === "customer" && !customer?.onboardingComplete) return <><Toaster position="top-center" richColors /><CustomerOnboarding session={session} existingCustomer={customer} onSave={(profile) => setState((s) => ({ ...s, customers: [...s.customers.filter((x) => x.email !== profile.email), profile], audit: [audit(session, "Completed customer food profile", profile.diet), ...s.audit] }))} onLogout={signOut} onSwitchToVendor={() => setSession((s) => s ? { ...s, role: "vendor", isNewVendor: true } : s)} /></>;
   if (role === "vendor" && !vendor && session.p0UpgradeInvitationId) {
     return <P0UpgradeAcceptance invitationId={session.p0UpgradeInvitationId} />;
 }
@@ -2741,8 +2753,9 @@ function FilterChoices<T extends string | number>({ name, options, value, onChan
 function Field({ label, children, hint }: { label: React.ReactNode; children: React.ReactNode; hint?: string }) { return <label className="sp-field block"><span className="mb-2 block text-xs font-black uppercase tracking-[.14em] text-stone-500">{label}</span>{children}{hint && <span className="mt-1 block text-xs text-stone-400">{hint}</span>}</label>; }
 const inputClass = "h-11 w-full rounded-2xl border border-stone-200/80 bg-white/90 px-3.5 outline-none shadow-[inset_0_1px_0_rgba(255,255,255,.6)] focus:border-[var(--s-202923,#174C3C)] focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/10";
 
-function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { session: DemoSession; onSave: (profile: CustomerProfile) => void; onLogout: () => void; onSwitchToVendor?: () => void }) {
-  const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
+function CustomerOnboarding({ session, existingCustomer, onSave, onLogout, onSwitchToVendor }: { session: DemoSession; existingCustomer?: CustomerProfile; onSave: (profile: CustomerProfile) => void; onLogout: () => void; onSwitchToVendor?: () => void }) {
+  const draftKey = session.userId || session.email;
+  const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false), [savingDraft, setSavingDraft] = useState(false);
   const [address, setAddress] = useState(""), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({});
   const pinLookup = useRef(0);
   const householdRef = useRef<HTMLInputElement>(null);
@@ -2751,6 +2764,85 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
   const [diet, setDiet] = useState("No preference"), [allergies, setAllergies] = useState<string[]>([]), [goals, setGoals] = useState<string[]>([]), [dislikes, setDislikes] = useState("");
   const [privateAccount, setPrivateAccount] = useState(session.privateAccount ?? false);
   const [termsAccepted, setTermsAccepted] = useState(false), [termsOpen, setTermsOpen] = useState(false);
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const customerDraftHydrated = useRef(false);
+
+  useEffect(() => {
+    if (customerDraftHydrated.current) return;
+    const localDraft = loadLocalCustomerOnboardingDraft(draftKey);
+    const merged = mergeCustomerDraftSources({ localDraft, remotePreference: existingCustomer });
+    customerDraftHydrated.current = true;
+    if (!merged) return;
+    setStep(merged.step);
+    if (merged.address) setAddress(merged.address);
+    if (Number.isFinite(merged.coords.lat) && Number.isFinite(merged.coords.lng)) setCoords(merged.coords);
+    if (Number.isFinite(merged.household)) setHousehold(merged.household);
+    if (merged.diet) setDiet(merged.diet);
+    if (merged.allergies.length) setAllergies(merged.allergies);
+    if (merged.goals.length) setGoals(merged.goals);
+    if (merged.dislikes) setDislikes(merged.dislikes);
+    setPrivateAccount(merged.privateAccount);
+    setTermsAccepted(merged.termsAccepted);
+    setDraftSavedAt(merged.updatedAt);
+  }, [draftKey, existingCustomer]);
+
+  useEffect(() => {
+    if (!customerDraftHydrated.current) return;
+    const timer = window.setTimeout(() => {
+      const saved = saveLocalCustomerOnboardingDraft(draftKey, {
+        step,
+        address,
+        coords,
+        household,
+        diet,
+        allergies,
+        goals,
+        dislikes,
+        privateAccount,
+        termsAccepted,
+      });
+      setDraftSavedAt(saved.updatedAt);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [draftKey, step, address, coords, household, diet, allergies, goals, dislikes, privateAccount, termsAccepted]);
+
+  async function saveCustomerDraft(showToast = true, stepOverride?: number) {
+    const nextStep = stepOverride ?? step;
+    setSavingDraft(true);
+    try {
+      const saved = saveLocalCustomerOnboardingDraft(draftKey, {
+        step: nextStep,
+        address,
+        coords,
+        household,
+        diet,
+        allergies,
+        goals,
+        dislikes,
+        privateAccount,
+        termsAccepted,
+      });
+      setDraftSavedAt(saved.updatedAt);
+      if (session.userId && isLiveSupabaseMode()) {
+        await saveLiveCustomerOnboardingDraft({
+          userId: session.userId,
+          address,
+          latitude: coords.lat,
+          longitude: coords.lng,
+          householdSize: household,
+          diet,
+          allergies,
+          goals,
+          instructions: dislikes,
+        });
+      }
+      if (showToast) toast.success("Onboarding draft saved. You can safely continue later.");
+    } catch (error) {
+      if (showToast) toast.error(errorMessage(error, "Could not save onboarding draft"));
+    } finally {
+      setSavingDraft(false);
+    }
+  }
   const roundPoint = (point: { lat: number; lng: number }) => ({ lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)) });
   function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable in this browser"); const request = ++pinLookup.current; setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = roundPoint({ lat: position.coords.latitude, lng: position.coords.longitude }); setCoords(point); setAddress(`GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add flat/street details`); try { const place = await findLocation(point); const next = roundPoint({ lat: place.latitude, lng: place.longitude }); if (request === pinLookup.current) { setCoords(next); setAddress(place.address); } toast.success(`Actual GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { if (request === pinLookup.current) toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the street details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search your full address manually"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function locateAddress() { if (!address.trim()) return toast.error("Enter the delivery address first"); const request = ++pinLookup.current; setMapBusy(true); try { const place = await findLocation({ address }); const next = roundPoint({ lat: place.latitude, lng: place.longitude }); if (request === pinLookup.current) { setCoords(next); setAddress(place.address); toast.success("Address pinned on the map"); } } catch (error) { if (request === pinLookup.current) toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
@@ -2793,8 +2885,21 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
           address: trimmed,
           latitude: nextCoords.lat!,
           longitude: nextCoords.lng!,
+          onboardingComplete: false,
       });
 }
+      saveLocalCustomerOnboardingDraft(draftKey, {
+        step,
+        address: trimmed,
+        coords: nextCoords,
+        household,
+        diet,
+        allergies,
+        goals,
+        dislikes,
+        privateAccount,
+        termsAccepted,
+      });
       toast.success("Delivery address saved");
     } catch (error) {
       toast.error(errorMessage(error, "Address could not be saved"));
@@ -2809,7 +2914,9 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
       (step === 2 ? householdStep2Ref.current : householdRef.current)?.focus();
       return toast.error(hhErr);
 }
-    setStep((current) => current + 1);
+    const nextStep = step + 1;
+    void saveCustomerDraft(false, nextStep);
+    setStep(nextStep);
 }
   async function finish() {
     if (!address.trim()) return toast.error("Enter your delivery address first");
@@ -2859,6 +2966,7 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
               isDefault: true,
             }],
       });
+      clearLocalCustomerOnboardingDraft(draftKey);
       toast.success("Your food profile and exact service pin are ready");
     } catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); }
 }
@@ -2870,7 +2978,7 @@ return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div classNam
     <div className="mt-3 flex items-start gap-3 border-t border-stone-200 pt-3"><input type="checkbox" id="customer-terms-checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[var(--s-202923,#174C3C)]" /><label htmlFor="customer-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">I have read and agree to the <button type="button" onClick={(event) => { event.preventDefault(); setTermsOpen(true); }} className="font-bold text-[var(--s-a33f27,#174C3C)] underline">Sheplates Terms &amp; Conditions</button>.</label></div>
     <TermsViewerDialog open={termsOpen} onClose={() => setTermsOpen(false)} onAccept={() => { setTermsAccepted(true); setTermsOpen(false); toast.success("Terms & Conditions accepted"); }} />
     </div>}
-  <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 3 ? <Button onClick={continueSetup} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">Continue<ArrowRight /></Button> : <Button onClick={finish} disabled={!termsAccepted} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]"><Check />Save profile</Button>}</div></div></div></div>;
+  <div className="mt-8 flex flex-wrap items-center justify-between gap-2"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button><div className="flex flex-wrap items-center gap-2">{draftSavedAt && <span className="text-[11px] font-semibold text-stone-400">Draft saved</span>}<Button type="button" variant="outline" disabled={savingDraft} onClick={() => void saveCustomerDraft(true)} data-testid="customer-save-draft" className="rounded-xl">{savingDraft ? "Saving draft…" : "Save draft"}</Button>{step < 3 ? <Button onClick={continueSetup} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">Continue<ArrowRight /></Button> : <Button onClick={finish} disabled={!termsAccepted} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]"><Check />Save profile</Button>}</div></div></div></div></div>;
 }
 
 function ChoiceGroup({ label, options, value, setValue, includeNone = false }: { label: string; options: string[]; value: string[]; setValue: (next: string[]) => void; includeNone?: boolean }) { return <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">{label}</div><div className="flex flex-wrap gap-2">{includeNone && (
@@ -2933,6 +3041,11 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   const [phoneOtpSent, setPhoneOtpSent] = useState(false), [phoneOtpCode, setPhoneOtpCode] = useState(""), [phoneVerified, setPhoneVerified] = useState(false), [otpBusy, setOtpBusy] = useState(false);
   const [gstRegistered, setGstRegistered] = useState(false), [gstSupplyType, setGstSupplyType] = useState<GstSupplyType>("restaurant_services"), [gstUnregisteredDeclaration, setGstUnregisteredDeclaration] = useState(false), [gstEnrolmentEligible, setGstEnrolmentEligible] = useState(false), [gstEnrolmentNumber, setGstEnrolmentNumber] = useState("");
   const [addressFssaiConfirmed, setAddressFssaiConfirmed] = useState(false);
+  const [savingVendorDraft, setSavingVendorDraft] = useState(false);
+  const [vendorDraftSavedAt, setVendorDraftSavedAt] = useState<string | null>(null);
+  const [previouslyAttachedFiles, setPreviouslyAttachedFiles] = useState<Record<string, string>>({});
+  const vendorDraftKey = session.userId || session.email;
+  const vendorDraftHydrated = useRef(false);
 
   const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), phoneRef = useRef<HTMLInputElement>(null), registeredAddressRef = useRef<HTMLTextAreaElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
   const [docProblem, setDocProblem] = useState<{ key: OptionalComplianceKey; message: string } | null>(null), [openDoc, setOpenDoc] = useState<{ key: OptionalComplianceKey; at: number } | null>(null);
@@ -3007,7 +3120,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         audit: [audit(session, operationsCreated ? "Operations onboarded vendor" : "Submitted vendor application for verification", form.businessName), ...s.audit],
       }));
       toast.success(createdForOwner ? `Vendor created. An invitation was emailed to ${createdForOwner} to set their password.` : "Submitted for Verification! Operations has been notified.");
-      if (!operationsCreated) onSubmitted?.(vendorId);
+      if (!operationsCreated) {
+        clearLocalVendorOnboardingDraft(vendorDraftKey);
+        onSubmitted?.(vendorId);
+      }
       if (operationsCreated && invite) {
         if (isLiveSupabaseMode()) {
           try { const token = await getAccessToken(); if (!token) throw new Error("Sign in again to send invitations"); await inviteVendorByEmail({ email: inviteEmail.trim(), name: form.ownerName, businessName: form.businessName }, token); toast.success(`Invitation email sent to ${inviteEmail.trim()}`); }
@@ -3017,6 +3133,194 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       close?.();
     } catch (caught) { toast.error(errorMessage(caught, "Application could not be submitted")); } finally { setBusy(false); }
   }
+
+  function collectAttachedFileNames(): Record<string, string> {
+    const names: Record<string, string> = { ...previouslyAttachedFiles };
+    if (file?.name) names.food_certificate = file.name;
+    for (const [k, f] of Object.entries(docFiles)) {
+      if (f?.name) names[k] = f.name;
+    }
+    return names;
+  }
+
+  function buildVendorDraftSnapshot(stepOverride?: number, phaseOverride?: "details" | "plan_and_pay") {
+    return {
+      step: stepOverride ?? step,
+      phase: phaseOverride ?? phase,
+      form,
+      otherCategory,
+      gstRegistered,
+      gstSupplyType,
+      gstUnregisteredDeclaration,
+      gstEnrolmentEligible,
+      gstEnrolmentNumber,
+      addressFssaiConfirmed,
+      phoneVerified,
+      termsOk,
+      selectedPlanCode: savedDraftPlan,
+      selectedBillingCycle: savedDraftCycle,
+      docFields,
+      attachedFileNames: collectAttachedFileNames(),
+    };
+  }
+
+  useEffect(() => {
+    if (operationsCreated || vendorDraftHydrated.current) return;
+    let alive = true;
+
+    const applySnapshot = (
+      snap: {
+        step?: number;
+        phase?: "details" | "plan_and_pay";
+        form?: Partial<typeof form>;
+        otherCategory?: string;
+        gstRegistered?: boolean;
+        gstSupplyType?: GstSupplyType;
+        gstUnregisteredDeclaration?: boolean;
+        gstEnrolmentEligible?: boolean;
+        gstEnrolmentNumber?: string;
+        addressFssaiConfirmed?: boolean;
+        phoneVerified?: boolean;
+        termsOk?: boolean;
+        selectedPlanCode?: "taster" | "crave" | "thrive" | "crown" | null;
+        selectedBillingCycle?: BillingCycle;
+        docFields?: Partial<ComplianceFields>;
+        attachedFileNames?: Record<string, string>;
+        updatedAt?: string;
+      },
+    ) => {
+      if (snap.form) setForm((prev) => ({ ...prev, ...snap.form }));
+      if (typeof snap.step === "number") setStep(Math.max(1, Math.min(4, snap.step)));
+      if (snap.phase === "plan_and_pay" || snap.phase === "details") setPhase(snap.phase);
+      if (typeof snap.otherCategory === "string") setOtherCategory(snap.otherCategory);
+      if (typeof snap.gstRegistered === "boolean") setGstRegistered(snap.gstRegistered);
+      if (snap.gstSupplyType) setGstSupplyType(snap.gstSupplyType);
+      if (typeof snap.gstUnregisteredDeclaration === "boolean") setGstUnregisteredDeclaration(snap.gstUnregisteredDeclaration);
+      if (typeof snap.gstEnrolmentEligible === "boolean") setGstEnrolmentEligible(snap.gstEnrolmentEligible);
+      if (typeof snap.gstEnrolmentNumber === "string") setGstEnrolmentNumber(snap.gstEnrolmentNumber);
+      if (typeof snap.addressFssaiConfirmed === "boolean") setAddressFssaiConfirmed(snap.addressFssaiConfirmed);
+      if (typeof snap.phoneVerified === "boolean") setPhoneVerified(snap.phoneVerified);
+      if (typeof snap.termsOk === "boolean") setTermsOk(snap.termsOk);
+      if (snap.selectedPlanCode) setSavedDraftPlan(snap.selectedPlanCode);
+      if (snap.selectedBillingCycle) setSavedDraftCycle(snap.selectedBillingCycle);
+      if (snap.docFields) setDocFields((prev) => ({ ...prev, ...snap.docFields }));
+      if (snap.attachedFileNames) setPreviouslyAttachedFiles(snap.attachedFileNames);
+      if (snap.updatedAt) setVendorDraftSavedAt(snap.updatedAt);
+    };
+
+    const localDraft = loadLocalVendorOnboardingDraft(vendorDraftKey);
+    if (localDraft) {
+      applySnapshot(localDraft);
+    }
+    vendorDraftHydrated.current = true;
+
+    if (!isLiveSupabaseMode()) return;
+    getAccessToken()
+      .then(async (token) => {
+        if (!token || !alive) return;
+        const res = await fetch("/api/vendor/onboarding-flow", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (!res.ok || !alive) return;
+        const json = (await res.json().catch(() => ({}))) as {
+          draft?: {
+            current_step?: number;
+            onboarding_status?: string;
+            selected_plan_code?: "taster" | "crave" | "thrive" | "crown" | null;
+            billing_cycle?: BillingCycle | null;
+            updated_at?: string;
+            details_json?: Record<string, unknown> | null;
+          };
+          vendor?: Record<string, unknown> | null;
+        };
+        if (!alive || !json.draft || json.vendor) return;
+        const d = (json.draft.details_json || {}) as Record<string, unknown>;
+        const serverUpdatedAt = json.draft.updated_at || "";
+        const localIsNewer = Boolean(
+          localDraft?.updatedAt &&
+            serverUpdatedAt &&
+            new Date(localDraft.updatedAt).getTime() > new Date(serverUpdatedAt).getTime(),
+        );
+        if (localIsNewer) return;
+
+        const hasMeaningfulServerDraft = Boolean(
+          d.businessName || d.legalBusinessName || d.phone || d.registeredAddress || d.address || d.fssaiNumber || (json.draft.current_step || 1) > 1,
+        );
+        if (!hasMeaningfulServerDraft && localDraft) return;
+
+        applySnapshot({
+          step: typeof d.step === "number" ? d.step : Number(json.draft.current_step || 1),
+          phase: d.phase === "plan_and_pay" ? "plan_and_pay" : "details",
+          form: {
+            legalBusinessName: typeof d.legalBusinessName === "string" ? d.legalBusinessName : "",
+            businessName: typeof d.businessName === "string" ? d.businessName : "",
+            vendorType: typeof d.vendorType === "string" ? d.vendorType : "Home Chef",
+            businessEntity: typeof d.businessEntity === "string" ? d.businessEntity : "Individual",
+            ownerName: typeof d.ownerName === "string" ? d.ownerName : session.name,
+            ownerEmail: typeof d.email === "string" && d.email ? d.email : session.email,
+            category: typeof d.category === "string" ? d.category : "Home food",
+            registeredAddress: typeof d.registeredAddress === "string" ? d.registeredAddress : "",
+            sameAsRegisteredAddress: typeof d.sameAsRegisteredAddress === "boolean" ? d.sameAsRegisteredAddress : true,
+            address: typeof d.address === "string" ? d.address : "",
+            premisesOwnership: typeof d.premisesOwnership === "string" ? d.premisesOwnership : "Owned",
+            lat: Number.isFinite(Number(d.latitude)) ? Number(d.latitude) : undefined,
+            lng: Number.isFinite(Number(d.longitude)) ? Number(d.longitude) : undefined,
+            radius: Number.isFinite(Number(d.radiusKm)) ? Number(d.radiusKm) : 5,
+            fixedDeliveryCharge: d.fixedDeliveryCharge != null ? String(d.fixedDeliveryCharge) : "",
+            delivery: typeof d.delivery === "boolean" ? d.delivery : true,
+            pickup: typeof d.pickup === "boolean" ? d.pickup : true,
+            fssai: typeof d.fssaiNumber === "string" ? d.fssaiNumber : "",
+            expiry: typeof d.fssaiExpiry === "string" ? d.fssaiExpiry : "",
+            fssaiLicenceType: typeof d.fssaiLicenceType === "string" ? d.fssaiLicenceType : FSSAI_LICENCE_TYPES[0],
+            fssaiBusinessName: typeof d.fssaiBusinessName === "string" ? d.fssaiBusinessName : "",
+            fssaiPremisesAddress: typeof d.fssaiPremisesAddress === "string" ? d.fssaiPremisesAddress : "",
+            fssaiFoodActivity: typeof d.fssaiFoodActivity === "string" ? d.fssaiFoodActivity : "",
+            ownerRole: typeof d.ownerRole === "string" ? d.ownerRole : "Proprietor",
+            phone: typeof d.phone === "string" ? d.phone : "",
+            whatsappNumber: typeof d.whatsappNumber === "string" ? d.whatsappNumber : "",
+            whatsappSameAsPhone: typeof d.whatsappSameAsPhone === "boolean" ? d.whatsappSameAsPhone : true,
+            repContactSameAsBusiness: typeof d.repContactSameAsBusiness === "boolean" ? d.repContactSameAsBusiness : true,
+            repMobile: typeof d.repMobile === "string" ? d.repMobile : "",
+            repEmail: typeof d.repEmail === "string" ? d.repEmail : "",
+            bio: typeof d.bio === "string" ? d.bio : "",
+          },
+          otherCategory: typeof d.otherCategory === "string" ? d.otherCategory : "",
+          gstRegistered: typeof d.gstRegistered === "boolean" ? d.gstRegistered : false,
+          gstSupplyType: typeof d.gstSupplyType === "string" ? (d.gstSupplyType as GstSupplyType) : "restaurant_services",
+          gstUnregisteredDeclaration: Boolean(d.gstUnregisteredDeclaration),
+          gstEnrolmentEligible: Boolean(d.gstEnrolmentEligible),
+          gstEnrolmentNumber: typeof d.gstEnrolmentNumber === "string" ? d.gstEnrolmentNumber : "",
+          addressFssaiConfirmed: Boolean(d.addressFssaiConfirmed),
+          phoneVerified: Boolean(d.phoneVerified),
+          termsOk: Boolean(d.termsOk),
+          selectedPlanCode: json.draft.selected_plan_code || null,
+          selectedBillingCycle: json.draft.billing_cycle || "monthly",
+          docFields: d.complianceFields && typeof d.complianceFields === "object" ? (d.complianceFields as Partial<ComplianceFields>) : undefined,
+          attachedFileNames: d.attachedFileNames && typeof d.attachedFileNames === "object" ? (d.attachedFileNames as Record<string, string>) : undefined,
+          updatedAt: serverUpdatedAt || undefined,
+        });
+      })
+      .catch(() => null);
+
+    return () => {
+      alive = false;
+    };
+  }, [operationsCreated, session.email, session.name, vendorDraftKey]);
+
+  useEffect(() => {
+    if (operationsCreated || !vendorDraftHydrated.current) return;
+    const timer = window.setTimeout(() => {
+      const saved = saveLocalVendorOnboardingDraft(vendorDraftKey, buildVendorDraftSnapshot());
+      setVendorDraftSavedAt(saved.updatedAt);
+    }, 400);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    operationsCreated, vendorDraftKey, step, phase, form, otherCategory,
+    gstRegistered, gstSupplyType, gstUnregisteredDeclaration, gstEnrolmentEligible, gstEnrolmentNumber,
+    addressFssaiConfirmed, phoneVerified, termsOk, savedDraftPlan, savedDraftCycle, docFields, file, docFiles,
+  ]);
 
   function validateBeforeSubmit(): { certFile: File; lat: number; lng: number; delivery: boolean; pickup: boolean } | null {
     if (!termsOk) { setStep(4); toast.error("Accept the Vendor Partnership Agreement to submit for verification."); return null; }
@@ -3197,28 +3501,49 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       setOtpBusy(false);
     }
   }
-  async function persistOnboardingDraft(nextStep: number, finalize = false, addressOverride?: string, pin?: { lat: number; lng: number }) {
-    if (operationsCreated || !isLiveSupabaseMode()) return;
-      const token = await getAccessToken();
-        if (!token) return;
-      const category = form.category === "Other" ? otherCategory.trim() : form.category;
+  async function persistOnboardingDraft(nextStep: number, finalize = false, addressOverride?: string, pin?: { lat: number; lng: number }, phaseOverride?: "details" | "plan_and_pay") {
+    if (operationsCreated) return;
+    const snapshot = buildVendorDraftSnapshot(nextStep, phaseOverride);
+    if (addressOverride !== undefined) {
+      snapshot.form = { ...snapshot.form, address: addressOverride };
+      if (snapshot.form.sameAsRegisteredAddress) snapshot.form.registeredAddress = addressOverride;
+    }
+    if (pin) {
+      snapshot.form = { ...snapshot.form, lat: pin.lat, lng: pin.lng };
+    }
+    const savedLocal = saveLocalVendorOnboardingDraft(vendorDraftKey, snapshot);
+    setVendorDraftSavedAt(savedLocal.updatedAt);
+
+    if (!isLiveSupabaseMode()) return;
+    const token = await getAccessToken();
+    if (!token) return;
+    const category = form.category === "Other" ? otherCategory.trim() : form.category;
     const res = await fetch("/api/vendor/onboarding-flow", {
-          method: "POST",
+      method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({
         action: "save_details",
         currentStep: nextStep,
         finalize,
         details: {
+          step: nextStep,
+          phase: phaseOverride ?? phase,
           businessName: form.businessName,
           legalBusinessName: form.legalBusinessName,
           tradeName: form.businessName,
           vendorType: form.vendorType,
           businessEntity: form.businessEntity,
           category,
+          otherCategory,
           ownerName: form.ownerName,
           ownerRole: form.ownerRole || "Proprietor",
           phone: form.phone,
+          phoneVerified,
+          whatsappNumber: form.whatsappNumber,
+          whatsappSameAsPhone: form.whatsappSameAsPhone,
+          repContactSameAsBusiness: form.repContactSameAsBusiness,
+          repMobile: form.repMobile,
+          repEmail: form.repEmail,
           email: form.ownerEmail,
           address: addressOverride ?? form.address,
           registeredAddress: form.sameAsRegisteredAddress && addressOverride ? addressOverride : form.registeredAddress,
@@ -3233,6 +3558,12 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           delivery: form.delivery,
           pickup: isCityWideBrandsVendor(form.vendorType) ? false : form.pickup,
           gstRegistered,
+          gstSupplyType,
+          gstUnregisteredDeclaration,
+          gstEnrolmentEligible,
+          gstEnrolmentNumber,
+          addressFssaiConfirmed,
+          termsOk,
           gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined,
           fssaiNumber: form.fssai,
           fssaiExpiry: form.expiry,
@@ -3242,14 +3573,28 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           fssaiFoodActivity: form.fssaiFoodActivity,
           certificateName: file?.name || "",
           bio: form.bio,
+          complianceFields: docFields,
+          attachedFileNames: collectAttachedFileNames(),
         },
       }),
-      });
+    });
     if (!res.ok) {
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(json.error || "Could not save onboarding details.");
-}
-}
+    }
+  }
+
+  async function handleSaveVendorDraftClick() {
+    setSavingVendorDraft(true);
+    try {
+      await persistOnboardingDraft(step, false);
+      toast.success("Onboarding draft saved. You can safely return and resume later.");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not save onboarding draft."));
+    } finally {
+      setSavingVendorDraft(false);
+    }
+  }
   async function continueToPlanAndPay() {
     if (!termsOk) { setStep(4); return toast.error("Accept the Vendor Partnership Agreement to continue."); }
     if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your Trade / Display name."); return toast.error("Please enter your Trade / Display name in Step 1."); }
@@ -3316,7 +3661,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     }
     setBusy(true);
     try {
-      await persistOnboardingDraft(4, true);
+      await persistOnboardingDraft(4, true, undefined, undefined, "plan_and_pay");
       setPhase("plan_and_pay");
     } catch (err) {
       toast.error(errorMessage(err, "Please complete your business details first."));
@@ -3599,9 +3944,14 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     <Button type="button" onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
 {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body={isCityWideBrandsVendor(form.vendorType) ? "Not available for Food Brands (delivery only)" : "Customer collects from your store"} checked={isCityWideBrandsVendor(form.vendorType) ? false : form.pickup} disabled={isCityWideBrandsVendor(form.vendorType)} setChecked={(v) => set("pickup", v)} /></div>}
   {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
+  {step === 4 && Object.keys(previouslyAttachedFiles).length > 0 && (!file || Object.keys(docFiles).length === 0) && (
+    <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+      <b>Draft restored:</b> Browsers cannot auto-reload local PDF files after a page refresh. Please re-attach your previously selected PDF(s) before final submission: <span className="font-mono">{Object.values(previouslyAttachedFiles).join(", ")}</span>.
+    </div>
+  )}
   {step === 4 && <div className="mt-6 flex items-start gap-3 rounded-2xl border border-stone-200 bg-white p-4" data-testid="vendor-terms-accept"><input type="checkbox" id="vendor-terms-checkbox" checked={termsOk} onChange={(event) => setTermsOk(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[var(--s-202923,#174C3C)]" /><label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm leading-relaxed">{operationsCreated ? "The vendor has read and accepts the " : "I have read and accept the "}<button type="button" onClick={(event) => { event.preventDefault(); setTermsViewOpen(true); }} className="font-bold text-[var(--s-a33f27,#174C3C)] underline">Vendor Partnership Agreement</button>. The button below stays off until this is ticked.</label></div>}
   <TermsViewerDialog open={termsViewOpen} onClose={() => setTermsViewOpen(false)} title="Sheplates Vendor Partnership Agreement" docUrl="/docs/sheplates-vendor-partnership-agreement-v1.1.txt" version="1.1" effectiveDate="As on signing date" onAccept={() => { setTermsOk(true); setTermsViewOpen(false); toast.success("Vendor Partnership Agreement accepted"); }} />
-<div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsOk} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy || !termsOk} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["Entity documents", form.businessEntity !== "Individual"], ["GST (if registered)", gstRegistered]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[var(--s-cc3a1e,#174C3C)]" : "bg-[var(--s-e4dac6,#EAEAEA)]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until Operations verifies every required document, payment is confirmed, and Operations activates the account.</p></aside>}</div>}
+<div className="mt-8 flex flex-wrap items-center justify-between gap-2"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button><div className="flex flex-wrap items-center gap-2">{!operationsCreated && vendorDraftSavedAt && <span className="text-[11px] font-semibold text-stone-400">Draft saved</span>}{!operationsCreated && <Button type="button" variant="outline" disabled={savingVendorDraft || busy} onClick={() => void handleSaveVendorDraftClick()} data-testid="vendor-save-draft" className="rounded-xl">{savingVendorDraft ? "Saving draft…" : "Save draft"}</Button>}{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsOk} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy || !termsOk} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["Entity documents", form.businessEntity !== "Individual"], ["GST (if registered)", gstRegistered]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[var(--s-cc3a1e,#174C3C)]" : "bg-[var(--s-e4dac6,#EAEAEA)]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until Operations verifies every required document, payment is confirmed, and Operations activates the account.</p></aside>}</div>}
     {!operationsCreated && phase === "plan_and_pay" && (
       <div className="mx-auto mt-6 max-w-6xl surface-card rounded-[34px] p-6 shadow-xl sm:p-8">
         <VendorPlanAndPaymentFlow
@@ -3642,7 +3992,20 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           initialPlanCode={isCityWideBrandsVendor(form.vendorType) ? "crown" : savedDraftPlan}
           initialBillingCycle={savedDraftCycle}
           documentsReady={true}
-          onBackToDetails={() => setPhase("details")}
+          onBackToDetails={() => {
+            setPhase("details");
+            void persistOnboardingDraft(step, false, undefined, undefined, "details").catch(() => null);
+          }}
+          onSaveDraft={async (planCode, billingCycle) => {
+            setSavedDraftPlan(planCode);
+            setSavedDraftCycle(billingCycle);
+            try {
+              await persistOnboardingDraft(step, false, undefined, undefined, "plan_and_pay");
+              toast.success("Onboarding draft saved. You can safely return and resume later.");
+            } catch (err) {
+              toast.error(errorMessage(err, "Could not save onboarding draft."));
+            }
+          }}
           onComplete={async (res) => {
             setSavedDraftPlan(res.planCode);
             setSavedDraftCycle(res.billingCycle);

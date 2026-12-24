@@ -39,6 +39,7 @@ export function VendorPlanAndPaymentFlow({
   initialAgreement,
   documentsReady = true,
   onBackToDetails,
+  onSaveDraft,
   onComplete,
 }: {
   details: VendorOnboardingDetails;
@@ -47,6 +48,7 @@ export function VendorPlanAndPaymentFlow({
   initialAgreement?: SavedAgreementRecord | null;
   documentsReady?: boolean;
   onBackToDetails: () => void;
+  onSaveDraft?: (planCode: PlanCode, billingCycle: BillingCycle) => Promise<void> | void;
   onComplete: (result: {
     planCode: PlanCode;
     billingCycle: BillingCycle;
@@ -170,22 +172,37 @@ export function VendorPlanAndPaymentFlow({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2 text-xs font-black">
-        {[
-          ["plan", "5. Choose Subscription Plan"],
-          ["agreement", "6. Agreement & Submit for Verification"],
-        ].map(([key, label]) => (
-          <span
-            key={key}
-            className={`rounded-full px-3 py-1.5 ${
-              stage === key
-                ? "bg-[var(--s-202923,#174C3C)] text-white"
-                : "bg-stone-100 text-stone-500"
-            }`}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-black">
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            ["plan", "5. Choose Subscription Plan"],
+            ["agreement", "6. Agreement & Submit for Verification"],
+          ].map(([key, label]) => (
+            <span
+              key={key}
+              className={`rounded-full px-3 py-1.5 ${
+                stage === key
+                  ? "bg-[var(--s-202923,#174C3C)] text-white"
+                  : "bg-stone-100 text-stone-500"
+              }`}
+            >
+              {label}
+            </span>
+          ))}
+        </div>
+        {onSaveDraft && stage !== "submitted" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void onSaveDraft(effectiveSelectedPlan, selectedCycle)}
+            data-testid="vendor-plan-save-draft"
+            className="rounded-xl font-bold"
           >
-            {label}
-          </span>
-        ))}
+            Save draft
+          </Button>
+        )}
       </div>
 
       {stage === "plan" && (

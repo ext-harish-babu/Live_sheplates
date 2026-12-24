@@ -1142,7 +1142,7 @@ export async function POST(request: Request) {
 
   if (action === "save_details") {
     const rawDetails = (body.details || {}) as Partial<VendorOnboardingDetails>;
-    const currentStep = Math.max(1, Math.min(4, Number(body.currentStep || existingDraft?.current_step || 1)));
+    const currentStep = Math.max(1, Math.min(5, Number(body.currentStep || existingDraft?.current_step || 1)));
     const finalizeDetails = body.finalize === true;
 
     const mergedDetails: Partial<VendorOnboardingDetails> = {
@@ -1151,11 +1151,11 @@ export async function POST(request: Request) {
       email: ctx.user.email || rawDetails.email || "",
     };
 
-    if (mergedDetails.phone) {
+    if (finalizeDetails && mergedDetails.phone) {
       const phoneErr = phoneFieldProblem(mergedDetails.phone, "contact phone number", true);
       if (phoneErr) return NextResponse.json({ error: phoneErr, field: "phone" }, { status: 400 });
     }
-    if (mergedDetails.fssaiNumber) {
+    if (finalizeDetails && mergedDetails.fssaiNumber) {
       const fssaiErr = fssaiFieldProblem(mergedDetails.fssaiNumber, true);
       if (fssaiErr) return NextResponse.json({ error: fssaiErr, field: "fssaiNumber" }, { status: 400 });
     }
@@ -1163,7 +1163,7 @@ export async function POST(request: Request) {
     if (isFoodBrand) {
       mergedDetails.pickup = false;
       const chargeRaw = (mergedDetails as { fixedDeliveryCharge?: unknown }).fixedDeliveryCharge;
-      if (finalizeDetails || chargeRaw !== undefined) {
+      if (finalizeDetails && chargeRaw !== undefined) {
         const chargeCheck = validateFixedDeliveryCharge(chargeRaw);
         if (!chargeCheck.ok) {
           return NextResponse.json({ error: chargeCheck.error, field: "fixedDeliveryCharge" }, { status: 400 });

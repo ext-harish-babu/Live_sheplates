@@ -491,7 +491,13 @@ async function brandingFetch(query: string) {
   return fetch(`/api/vendor/branding${query}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 }
 
-export async function saveLiveCustomerLocation(input: { userId: string; address: string; latitude: number; longitude: number }) {
+export async function saveLiveCustomerLocation(input: {
+  userId: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  onboardingComplete?: boolean;
+}) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const result = await supabase.from("customer_preferences").upsert({
@@ -499,9 +505,44 @@ export async function saveLiveCustomerLocation(input: { userId: string; address:
     address: input.address,
     latitude: input.latitude,
     longitude: input.longitude,
-    onboarding_complete: true,
+    onboarding_complete: input.onboardingComplete ?? true,
     updated_at: new Date().toISOString(),
   }, { onConflict: "customer_id" });
+  if (result.error) throw result.error;
+}
+
+export async function saveLiveCustomerOnboardingDraft(input: {
+  userId: string;
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+  householdSize?: number;
+  diet?: string;
+  allergies?: string[];
+  goals?: string[];
+  instructions?: string;
+}) {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  const household = Number.isFinite(Number(input.householdSize))
+    ? Math.max(1, Math.min(50, Math.trunc(Number(input.householdSize))))
+    : 2;
+  const result = await supabase.from("customer_preferences").upsert(
+    {
+      customer_id: input.userId,
+      address: String(input.address || ""),
+      latitude: Number.isFinite(Number(input.latitude)) ? Number(input.latitude) : null,
+      longitude: Number.isFinite(Number(input.longitude)) ? Number(input.longitude) : null,
+      household_size: household,
+      diet: String(input.diet || "No preference"),
+      allergies: Array.isArray(input.allergies) ? input.allergies : [],
+      health_goals: Array.isArray(input.goals) ? input.goals : [],
+      dislikes_and_instructions: String(input.instructions || ""),
+      onboarding_complete: false,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "customer_id" },
+  );
   if (result.error) throw result.error;
 }
 
