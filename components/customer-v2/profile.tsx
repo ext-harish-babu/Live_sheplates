@@ -14,7 +14,8 @@ import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { calculateBillingSummary } from "@/lib/billing";
 import { discountPercent, dropDisplayStatus, formatCountdown, type FoodDrop } from "@/lib/food-drops";
-import type { Product, V3State } from "@/components/sheplates-v3";
+import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
+import { isProductOrderableToday } from "@/lib/same-day-scheduling";
 import { StoreMenuFilterBar, WeeklyMenuTab, type PlanPreset } from "@/components/weekly-menu";
 import { filterStoreProducts, getAvailableStoreMenuFilters } from "@/lib/store-menu-filters";
 import { plansOffered } from "@/lib/weekly-menu";
@@ -109,10 +110,13 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
 const VENDOR_TABS = ["Menu", "New Products", "Food Drops", "About", "Shorts", "Reviews", "Weekly menu", "Schedule"] as const;
 type VendorTabKey = (typeof VENDOR_TABS)[number];
 
-function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, isNew, planLabel = "Schedule" }: { product: Product; state: V3State; customerEmail: string; onAdd?: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
+function ProductRow({ product, vendor, state, customerEmail, onPlan, onToggleWishlist, isNew, planLabel = "Schedule" }: { product: Product; vendor?: Vendor; state: V3State; customerEmail: string; onAdd?: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
   const isWishlisted = state.wishlist.some((item) => item.customerEmail === customerEmail && item.productId === product.id);
   const [descExpanded, setDescExpanded] = useState(false);
   const hasDesc = Boolean(product.description?.trim());
+  const availableTodayCheck = vendor
+    ? isProductOrderableToday({ vendor, product, deliverySlots: state.deliverySlots || [] })
+    : { showAvailableTodayTag: false };
   return <article className="sv-card">
     <div className="sv-img">
       <PhotoTile imageUrl={product.imageUrl} category={product.category} className="h-full w-full" emojiSize={36}>{isNew && <span className="sv-new">New</span>}</PhotoTile>
@@ -125,7 +129,19 @@ function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, i
         <p className={descExpanded ? "whitespace-pre-wrap break-words" : "line-clamp-2 break-words"}>{product.description!.trim()}</p>
         {product.description!.trim().length > 70 && <button type="button" onClick={() => setDescExpanded(!descExpanded)}>{descExpanded ? "less" : "more"}</button>}
       </div>}
-      {product.dietaryTags[0] && <span className="sv-tag">{product.dietaryTags[0]}</span>}
+      {(availableTodayCheck.showAvailableTodayTag || product.dietaryTags[0]) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {availableTodayCheck.showAvailableTodayTag && (
+            <span
+              data-testid="available-today-tag"
+              className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700"
+            >
+              Available Today
+            </span>
+          )}
+          {product.dietaryTags[0] && <span className="sv-tag">{product.dietaryTags[0]}</span>}
+        </div>
+      )}
       <p className="sv-price">{money(priceOf(product, state))}</p>
       <button type="button" onClick={() => onPlan(product)} className="sv-btn"><CalendarDays className="size-4" />{planLabel}</button>
     </div>
@@ -302,7 +318,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             </div>
             {filteredProducts.length ? (
               <div className="sv-grid">
-                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
+                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} vendor={vendor} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
               </div>
             ) : (
               <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
@@ -313,7 +329,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             )}
           </div> : <EmptyState emoji="🍽️" title="Nothing on the menu today" body="This vendor hasn&apos;t published any items right now." />)}
           {tab === "Weekly menu" && <WeeklyMenuTab vendor={vendor} state={state} tomorrow={tomorrow} onPlan={handlePlan} />}
-          {tab === "New Products" && (products.length ? <div className="sv-grid">{products.slice(0, 10).map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} isNew />)}</div> : <EmptyState emoji="✨" title="No new products" body="Newly added items appear here first." />)}
+          {tab === "New Products" && (products.length ? <div className="sv-grid">{products.slice(0, 10).map((p) => <ProductRow key={p.id} product={p} vendor={vendor} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} isNew />)}</div> : <EmptyState emoji="✨" title="No new products" body="Newly added items appear here first." />)}
           {tab === "Schedule" && (products.length ? <div className="space-y-3">
             <p className="text-xs font-bold text-stone-500">Pick any item and set how often you want it — daily, weekly or on custom days.</p>
             <StoreMenuFilterBar
@@ -326,7 +342,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             />
             {filteredProducts.length ? (
               <div className="sv-grid">
-                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
+                {filteredProducts.map((p) => <ProductRow key={p.id} product={p} vendor={vendor} state={state} customerEmail={customerEmail} onAdd={handleAdd} onPlan={handlePlan} onToggleWishlist={handleToggleWishlist} />)}
               </div>
             ) : (
               <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">

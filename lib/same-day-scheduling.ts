@@ -3,6 +3,8 @@ export const SAME_DAY_LEAD_ERROR =
   "Same-day orders must be placed at least 6 hours before the scheduled delivery slot. Please select another available slot.";
 export const SHOP_CLOSED_SAME_DAY_ERROR =
   "This shop is currently closed for same-day orders. Please select a future delivery date.";
+export const PRODUCT_NOT_AVAILABLE_TODAY_ERROR =
+  "This product is not marked Available Today for same-day ordering. Please select tomorrow or a future delivery date.";
 
 export type IstNow = {
   dateIso: string;
@@ -187,3 +189,217 @@ export function getVendorOrderAcceptanceStatus(
 }
 
 export const getMapVendorOrderStatus = getVendorOrderAcceptanceStatus;
+
+export type ProductTodayAvailabilityInput = {
+  availableToday?: boolean | null;
+  available_today?: boolean | null;
+  availableTodayDate?: string | null;
+  available_today_date?: string | null;
+  active?: boolean | null;
+  stock?: number | null;
+  stock_quantity?: number | null;
+};
+
+export type VendorSlotLite = {
+  vendorId: string;
+  slotName: string;
+  startTime: string;
+  endTime: string;
+  isActive: boolean;
+};
+
+/**
+ * Date-specific same-day product availability check in Asia/Kolkata.
+ * Automatically resets at midnight IST because yesterday's `available_today_date` no longer equals today's IST date.
+ */
+export function isProductAvailableTodayFlag(
+  product: ProductTodayAvailabilityInput | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!product) return false;
+  const enabled = (product.availableToday ?? product.available_today) === true;
+  if (!enabled) return false;
+  const dateRaw = product.availableTodayDate ?? product.available_today_date;
+  if (!dateRaw || typeof dateRaw !== "string") return false;
+  const dateIso = dateRaw.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return false;
+  return dateIso === getIstNow(now).dateIso;
+}
+
+export function getVendorEligibleTodaySlots(
+  vendorId: string,
+  deliverySlots: VendorSlotLite[] = [],
+  now: Date = new Date(),
+  vendorOpenToday = true,
+): string[] {
+  const todayIst = getIstNow(now).dateIso;
+  const normalizedVendorId = String(vendorId || "").toLowerCase();
+  const configured = deliverySlots.filter((s) => String(s.vendorId || "").toLowerCase() === normalizedVendorId);
+  const slotLabels = configured.length > 0
+    ? configured.filter((s) => s.isActive).map((s) => `${s.slotName} (${s.startTime} - ${s.endTime})`)
+    : DEFAULT_VENDOR_SLOT_LABELS;
+
+  return slotLabels.filter((label) => isSlotEligibleForDate(label, todayIst, now, vendorOpenToday).eligible);
+}
+
+/**
+ * Validates all 5 same-day ordering conditions for a single product in Asia/Kolkata:
+ * 1. Product is marked Available Today for today's IST date.
+ * 2. Vendor shop is open today, active, verified, and visible/accepting orders.
+ * 3. Sufficient product stock is available and product is active.
+ * 4. An eligible today slot (or supplied slotLabel) meets the 6-hour advance ordering cutoff.
+ *
+ * Also drives Customer badge visibility (`showAvailableTodayTag`): removed automatically once
+ * cutoff has passed, stock runs out, shop closes, or midnight IST resets.
+ */
+export function isProductOrderableToday(
+  input: {
+    vendor?: {
+      id: string;
+      openToday?: boolean | null;
+      store_open_today?: boolean | null;
+      operational?: string | null;
+      operational_status?: string | null;
+      verification?: string | null;
+      verification_status?: string | null;
+      marketplaceVisible?: boolean | null;
+      marketplace_visible?: boolean | null;
+    } | null;
+    product: ProductTodayAvailabilityInput | null | undefined;
+    quantity?: number;
+    slotLabel?: string;
+    deliverySlots?: VendorSlotLite[];
+  },
+  now: Date = new Date(),
+): {
+  eligible: boolean;
+  showAvailableTodayTag: boolean;
+  availableTodayForDate: boolean;
+  hasEligibleTodaySlot: boolean;
+  stockOk: boolean;
+  shopOpen: boolean;
+  reason?: "shop_closed" | "not_available_today" | "out_of_stock" | "lead_time" | "shop_inactive";
+  message?: string;
+} {
+  const { vendor, product, quantity = 1, slotLabel, deliverySlots = [] } = input;
+  const shopActive = Boolean(
+    vendor &&
+      String(vendor.operational ?? vendor.operational_status ?? "active").toLowerCase() === "active" &&
+      String(vendor.verification ?? vendor.verification_status ?? "verified").toLowerCase() === "verified" &&
+      (vendor.marketplaceVisible ?? vendor.marketplace_visible) !== false,
+  );
+  const shopOpen = Boolean(shopActive && (vendor?.openToday ?? vendor?.store_open_today));
+  const stockCount = Number(product?.stock ?? product?.stock_quantity ?? 0);
+  const stockOk = Boolean(product && product.active !== false && stockCount >= Math.max(1, quantity));
+  const availableTodayForDate = isProductAvailableTodayFlag(product, now);
+  const todayIst = getIstNow(now).dateIso;
+
+  const hasEligibleTodaySlot = slotLabel
+    ? isSlotEligibleForDate(slotLabel, todayIst, now, true).eligible
+    : Boolean(vendor && getVendorEligibleTodaySlots(vendor.id, deliverySlots, now, true).length > 0);
+
+  if (!shopActive) {
+    return {
+      eligible: false,
+      showAvailableTodayTag: false,
+      availableTodayForDate,
+      hasEligibleTodaySlot,
+      stockOk,
+      shopOpen: false,
+      reason: "shop_inactive",
+      message: SHOP_CLOSED_SAME_DAY_ERROR,
+    };
+  }
+  if (!shopOpen) {
+    return {
+      eligible: false,
+      showAvailableTodayTag: false,
+      availableTodayForDate,
+      hasEligibleTodaySlot,
+      stockOk,
+      shopOpen: false,
+      reason: "shop_closed",
+      message: SHOP_CLOSED_SAME_DAY_ERROR,
+    };
+  }
+  if (!stockOk) {
+    return {
+      eligible: false,
+      showAvailableTodayTag: false,
+      availableTodayForDate,
+      hasEligibleTodaySlot,
+      stockOk: false,
+      shopOpen: true,
+      reason: "out_of_stock",
+      message: "Insufficient stock for same-day ordering.",
+    };
+  }
+  if (!availableTodayForDate) {
+    return {
+      eligible: false,
+      showAvailableTodayTag: false,
+      availableTodayForDate: false,
+      hasEligibleTodaySlot,
+      stockOk: true,
+      shopOpen: true,
+      reason: "not_available_today",
+      message: PRODUCT_NOT_AVAILABLE_TODAY_ERROR,
+    };
+  }
+  if (!hasEligibleTodaySlot) {
+    return {
+      eligible: false,
+      showAvailableTodayTag: false,
+      availableTodayForDate: true,
+      hasEligibleTodaySlot: false,
+      stockOk: true,
+      shopOpen: true,
+      reason: "lead_time",
+      message: SAME_DAY_LEAD_ERROR,
+    };
+  }
+
+  return {
+    eligible: true,
+    showAvailableTodayTag: true,
+    availableTodayForDate: true,
+    hasEligibleTodaySlot: true,
+    stockOk: true,
+    shopOpen: true,
+  };
+}
+
+export function isCartOrderableToday(
+  input: {
+    vendor?: Parameters<typeof isProductOrderableToday>[0]["vendor"];
+    items: Array<{ product: ProductTodayAvailabilityInput | null | undefined; quantity: number }>;
+    slotLabel?: string;
+    deliverySlots?: VendorSlotLite[];
+    containsFoodDrop?: boolean;
+  },
+  now: Date = new Date(),
+): {
+  eligible: boolean;
+  reason?: string;
+  message?: string;
+} {
+  if (input.containsFoodDrop) return { eligible: true };
+  if (!input.items.length) return { eligible: false, reason: "empty_cart", message: "Cart is empty." };
+  for (const item of input.items) {
+    const check = isProductOrderableToday(
+      {
+        vendor: input.vendor,
+        product: item.product,
+        quantity: item.quantity,
+        slotLabel: input.slotLabel,
+        deliverySlots: input.deliverySlots,
+      },
+      now,
+    );
+    if (!check.eligible) {
+      return { eligible: false, reason: check.reason, message: check.message };
+    }
+  }
+  return { eligible: true };
+}
+

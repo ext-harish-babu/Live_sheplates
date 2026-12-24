@@ -22,6 +22,7 @@ export type TileData = {
   distance?: string;                // "2.3 km"
   vendorLine?: string;              // "Harish Bakery · 1 piece · Delivery only"
   rating?: { average: string; count: string } | null;
+  availableToday?: boolean;
   wishlisted: boolean;
   onWish: () => void;
   onSchedule: () => void;
@@ -37,6 +38,11 @@ export function ProductTile({ tile, variant }: { tile: TileData; variant: "pick"
     </div>
     <div className="hm-pt-body">
       <div className="hm-pt-name"><h3>{tile.name}</h3>{tile.mark}</div>
+      {tile.availableToday && (
+        <span className="inline-flex w-fit items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-black text-emerald-800" data-testid="available-today-tag">
+          Available Today
+        </span>
+      )}
       {popular ? <>
         <div className="hm-pt-meta">{tile.distance && <span><DesignIcon name="clock" className="hm-ico" />{tile.distance}</span>}<span className="hm-pt-nut">{tile.nutrition}</span></div>
         {tile.vendorLine && <p className="hm-pt-line">{tile.vendorLine}</p>}

@@ -27,8 +27,10 @@ import {
 } from "@/lib/food-drop-server";
 import { assertVendorSubscriptionAllowsCustomerOrders } from "@/lib/vendor-subscription-guard";
 import {
+  PRODUCT_NOT_AVAILABLE_TODAY_ERROR,
   SAME_DAY_LEAD_ERROR,
   SHOP_CLOSED_SAME_DAY_ERROR,
+  isProductAvailableTodayFlag,
   isSlotEligibleForDate,
 } from "@/lib/same-day-scheduling";
 import {
@@ -396,6 +398,56 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
 }
 
 export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  if (searchParams.get("action") === "today_availability") {
+    try {
+      const rawIds = String(searchParams.get("ids") || "");
+      const ids = Array.from(
+        new Set(
+          rawIds
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => /^[0-9a-f-]{36}$/i.test(s)),
+        ),
+      ).slice(0, 200);
+      if (!ids.length) {
+        return NextResponse.json({ ok: true, items: [] });
+      }
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!url || !service) {
+        return NextResponse.json({ ok: true, items: [] });
+      }
+      const admin = createClient(url, service, { auth: { persistSession: false } });
+      const { data, error } = await admin
+        .from("vendor_menu_items")
+        .select("id, available_today, available_today_date, active, vendor:vendors!inner(verification_status, marketplace_visible)")
+        .in("id", ids)
+        .eq("active", true);
+      if (error) {
+        if (/available_today/i.test(error.message || "")) {
+          return NextResponse.json({ ok: true, items: [], migrationPending: true });
+        }
+        throw error;
+      }
+      const items = (data || [])
+        .filter((row: Record<string, unknown>) => {
+          const v = Array.isArray(row.vendor) ? row.vendor[0] : row.vendor;
+          const vr = v as Record<string, unknown> | null | undefined;
+          return vr && String(vr.verification_status || "") === "verified" && vr.marketplace_visible === true;
+        })
+        .map((row: Record<string, unknown>) => ({
+          id: String(row.id),
+          available_today: Boolean(row.available_today),
+          available_today_date: (row.available_today_date as string | null) ?? null,
+        }));
+      return NextResponse.json({ ok: true, items });
+    } catch (error) {
+      const { message } = errorDetails(error);
+      return NextResponse.json({ error: message || "Could not load today's availability." }, { status: 500 });
+    }
+  }
+
   const ctx = await identity(request);
   if (!ctx) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
   try {
@@ -1091,7 +1143,10 @@ export async function POST(request: Request) {
       const cartId = draft.cart?.id ? String(draft.cart.id) : "";
       if (!cartId || !draft.items.length) return NextResponse.json({ error: "Your cart is empty." }, { status: 409 });
       const productIds = [...new Set(draft.items.map((item) => String(item.menu_item_id)))];
-      const products = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").in("id", productIds);
+      let products = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity,available_today,available_today_date").in("id", productIds);
+      if (products.error && /available_today/i.test(products.error.message || "")) {
+        products = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").in("id", productIds) as typeof products;
+      }
       if (products.error) throw products.error;
       const productMap = new Map((products.data || []).map((item) => [String(item.id), item]));
       const dropIds = [...new Set(draft.items.map((item) => String(item.food_drop_id || "")).filter(Boolean))];
@@ -1130,9 +1185,22 @@ export async function POST(request: Request) {
         if (!subGuard.allowed) {
           return NextResponse.json({ error: subGuard.error || "This store is temporarily unavailable for new orders." }, { status: subGuard.status || 409 });
         }
-        const vendor = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today").eq("id", vendorId).maybeSingle();
-        if (scheduledDate === todayIst && !containsFoodDrop && vendor.data?.store_open_today !== true) {
-          return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        const vendor = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status").eq("id", vendorId).maybeSingle();
+        if (scheduledDate === todayIst && !containsFoodDrop) {
+          if (vendor.data?.store_open_today !== true || vendor.data?.operational_status !== "active" || vendor.data?.verification_status !== "verified") {
+            return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+          }
+          const vendorItems = grouped.get(vendorId) || [];
+          for (const entry of vendorItems) {
+            const p = entry.product as Record<string, unknown>;
+            const reqQty = Number(entry.quantity || 1);
+            if (Number(p.stock_quantity || 0) < reqQty) {
+              return NextResponse.json({ error: `Insufficient stock for same-day order of ${String(p.name || "this product")}.` }, { status: 409 });
+            }
+            if (!isProductAvailableTodayFlag(p)) {
+              return NextResponse.json({ error: PRODUCT_NOT_AVAILABLE_TODAY_ERROR }, { status: 409 });
+            }
+          }
         }
         const isFoodBrandVendorRow = isCityWideBrandsVendor(vendor.data?.category) || isCityWideBrandsVendor(vendor.data?.vendor_type);
         if (isFoodBrandVendorRow && fulfilment(requestedMode) === "self_pickup") {
@@ -1317,13 +1385,17 @@ export async function POST(request: Request) {
       if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
       const productId = String(body.productId || "");
       const foodDropId = body.foodDropId ? String(body.foodDropId) : "";
-      const { data: product, error: productError } = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").eq("id", productId).maybeSingle();
+      let prodRes = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity,available_today,available_today_date").eq("id", productId).maybeSingle();
+      if (prodRes.error && /available_today/i.test(prodRes.error.message || "")) {
+        prodRes = await admin.from("vendor_menu_items").select("id,vendor_id,name,unit,vendor_base_price,active,stock_quantity").eq("id", productId).maybeSingle() as typeof prodRes;
+      }
+      const { data: product, error: productError } = prodRes;
       if (productError || !product || !product.active || (!foodDropId && Number(product.stock_quantity) <= 0)) return NextResponse.json({ error: "This product is no longer available." }, { status: 409 });
       const schedSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(product.vendor_id));
       if (!schedSubGuard.allowed) {
         return NextResponse.json({ error: schedSubGuard.error || "This store is temporarily unavailable for new orders." }, { status: schedSubGuard.status || 409 });
       }
-      const vendorRow = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today").eq("id", product.vendor_id).maybeSingle();
+      const vendorRow = await admin.from("vendors").select("category,vendor_type,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status").eq("id", product.vendor_id).maybeSingle();
       if ((isCityWideBrandsVendor(vendorRow.data?.category) || isCityWideBrandsVendor(vendorRow.data?.vendor_type)) && fulfilment(String(body.mode || "Vendor delivery")) === "self_pickup") {
         return NextResponse.json({ error: "Self pickup is not available for Food Brand vendors." }, { status: 400 });
       }
@@ -1372,8 +1444,16 @@ export async function POST(request: Request) {
       if (!withinOrderWindow(startDate)) return NextResponse.json({ error: `The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today.` }, { status: 400 });
       if (endDate && (!isValidIsoDate(endDate) || endDate < startDate)) return NextResponse.json({ error: "Choose an end date on or after the first delivery date." }, { status: 400 });
       if (startDate === todayIst) {
-        if (vendorRow.data?.store_open_today !== true) {
+        if (vendorRow.data?.store_open_today !== true || vendorRow.data?.operational_status !== "active" || vendorRow.data?.verification_status !== "verified") {
           return NextResponse.json({ error: SHOP_CLOSED_SAME_DAY_ERROR }, { status: 409 });
+        }
+        if (!foodDropId) {
+          if (Number(product.stock_quantity || 0) < quantity) {
+            return NextResponse.json({ error: `Insufficient stock for same-day order of ${String(product.name || "this product")}.` }, { status: 409 });
+          }
+          if (!isProductAvailableTodayFlag(product)) {
+            return NextResponse.json({ error: PRODUCT_NOT_AVAILABLE_TODAY_ERROR }, { status: 409 });
+          }
         }
         const slotCheck = isSlotEligibleForDate(String(body.slot || ""), startDate, new Date(), true);
         if (!slotCheck.eligible) {

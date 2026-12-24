@@ -118,7 +118,7 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
@@ -179,9 +179,13 @@ import { CampaignBanner, HomeHeroDefault } from "@/components/customer-v2/campai
 import { CampaignManager } from "@/components/admin/campaign-manager";
 import { formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
 import {
+  PRODUCT_NOT_AVAILABLE_TODAY_ERROR,
   SAME_DAY_LEAD_ERROR,
   SHOP_CLOSED_SAME_DAY_ERROR,
   getIstNow,
+  isCartOrderableToday,
+  isProductAvailableTodayFlag,
+  isProductOrderableToday,
   isSlotEligibleForDate,
 } from "@/lib/same-day-scheduling";
 import {
@@ -239,6 +243,8 @@ export type Product = {
   unitType?: string;
   hsnCode?: string;
   gstRate?: number | null;
+  availableToday?: boolean;
+  availableTodayDate?: string;
   cuisineTags?: string[];
   healthTags?: string[];
   healthTagsStatus?: HealthTagVerificationStatus;
@@ -1091,6 +1097,8 @@ function productFromLive(row: LiveMenuItemRow): Product {
     unitType: row.unit_type || undefined,
     hsnCode: row.hsn_code || undefined,
     gstRate: row.gst_rate != null ? Number(row.gst_rate) : null,
+    availableToday: Boolean(row.available_today),
+    availableTodayDate: row.available_today_date || undefined,
     cuisineTags: Array.isArray(row.cuisine_tags) ? row.cuisine_tags.filter(Boolean) : undefined,
     healthTags: Array.isArray(row.health_tags) ? row.health_tags.filter(Boolean) : undefined,
     healthTagsStatus: (row.health_tags_status as HealthTagVerificationStatus | undefined) || undefined,
@@ -1111,6 +1119,8 @@ function marketplaceProductFromLive(row: LiveMarketplaceRow): Product {
     foodType: normalizeFoodType(row.food_type),
     skuGroupId: row.sku_group_id || undefined,
     skuId: row.sku_id || undefined,
+    availableToday: Boolean(row.available_today),
+    availableTodayDate: row.available_today_date || undefined,
     skuGroupName: row.sku_group_name || undefined,
     packSize: row.pack_size || undefined,
     unitType: row.unit_type || undefined,
@@ -4257,11 +4267,13 @@ function Marketplace({
     const isWishlisted = state.wishlist.some((w) => w.customerEmail === session.email && w.productId === product.id);
     const rating = productRating(product.id, state.reviews);
     const pending = product.nutritionStatus === "Pending review" || product.calories <= 0;
+    const availTodayCheck = isProductOrderableToday({ vendor, product, deliverySlots: state.deliverySlots || [] });
     return {
       id: product.id,
       name: product.name,
       media: product.imageUrl ? <img src={product.imageUrl} alt={product.name} loading="lazy" /> : <div className="hm-pt-glyph" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-9" /></div>,
       mark: <FoodTypeMark type={product.foodType} hideLabel />,
+      availableToday: availTodayCheck.showAvailableTodayTag,
       price: `₹ ${finalPrice(product, state).toFixed(2)}`,
       nutrition: pending ? "Nutrition pending" : `${product.calories} kcal . ${product.protein} g protein`,
       description: product.description?.trim() || undefined,
@@ -4280,6 +4292,7 @@ function Marketplace({
     const fulfilmentLabel = vendor.delivery && vendor.pickup ? "Delivery & pickup" : vendor.pickup ? "Pickup only" : "Delivery only";
     const isWishlisted = state.wishlist.some((w) => w.customerEmail === session.email && w.productId === product.id);
     const rating = productRating(product.id, state.reviews);
+    const availTodayCheck = isProductOrderableToday({ vendor, product, deliverySlots: state.deliverySlots || [] });
     return <article key={product.id} className="sh k-pr">
       <div className="k-pr-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>
         {product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-9" />}
@@ -4289,6 +4302,7 @@ function Marketplace({
         {product.description?.trim() ? <MarketplaceProductDescription description={product.description.trim()} /> : null}
         <p className="s m">{vendor.businessName} · {product.baseUnit} · {distance?.toFixed(1)} km {vendor.pickup && !vendor.delivery ? "to pick up" : "away"} · {fulfilmentLabel}</p>
         <div className="k-pr-tags">
+          {availTodayCheck.showAvailableTodayTag && <span data-testid="available-today-tag" className="pill ok"><span className="dot ok" />Available Today</span>}
           {product.nutritionStatus === "Pending review" || product.calories <= 0 ? <span className="pill warn">Nutrition pending</span> : <><span className="pill">{product.calories} kcal</span><span className="pill">{product.protein}g protein</span>{product.dietaryTags.includes("ai-estimate") && <span className="pill warn" title="Typical values estimated by AI, not yet verified by the store">AI estimate</span>}</>}
           {product.dietaryTags.filter((tag) => tag !== "ai-estimate").slice(0, 2).map((tag) => <span key={tag} className="pill ok"><span className="dot ok" />{tag}</span>)}
           {rating && <span className="rate"><Star className="size-4" />{rating.average.toFixed(1)} ({rating.count})</span>}
@@ -4517,24 +4531,26 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
   const supportsVendorDelivery = targetVendor?.delivery === true;
   const supportsPickup = !isFoodBrandTarget && targetVendor?.pickup === true;
-  useEffect(() => { if (product) queueMicrotask(() => { const vendorOpenToday = Boolean(state.vendors.find((v) => v.id === product.vendorId)?.openToday); const minAllowed = vendorOpenToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors]); if (!product) return null;
+  useEffect(() => { if (product) queueMicrotask(() => { const v = state.vendors.find((item) => item.id === product.vendorId); const canToday = Boolean(foodDrop ? v?.openToday : isProductOrderableToday({ vendor: v, product, deliverySlots: state.deliverySlots || [] }).eligible); const minAllowed = canToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, foodDrop, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors, state.deliverySlots]); if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
   const shopOpenToday = Boolean(vendor?.openToday);
-  const minScheduleDate = shopOpenToday ? todayISO() : tomorrow();
+  const productTodayCheck = isProductOrderableToday({ vendor, product: scheduledProduct, deliverySlots: state.deliverySlots || [], quantity });
+  const canOrderProductToday = Boolean(foodDrop ? shopOpenToday : productTodayCheck.eligible);
+  const minScheduleDate = canOrderProductToday ? todayISO() : tomorrow();
   const activeProductVendorSlots = (state.deliverySlots || []).filter((s) => String(s.vendorId).toLowerCase() === String(scheduledProduct.vendorId).toLowerCase() && s.isActive);
   const scheduleSlotOptions: string[] = activeProductVendorSlots.length > 0
     ? activeProductVendorSlots.map((s) => formatSlotLabel(s))
     : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
   const scheduleSlotStates = scheduleSlotOptions.map((s) => ({
     label: s,
-    ...isSlotEligibleForDate(s, startDate || tomorrow(), new Date(), shopOpenToday),
+    ...isSlotEligibleForDate(s, startDate || tomorrow(), new Date(), canOrderProductToday),
   }));
   const firstEligibleScheduleSlot = scheduleSlotStates.find((s) => s.eligible)?.label || "";
   const effectiveSlot = scheduleSlotStates.some((s) => s.label === slot && s.eligible)
     ? slot
     : (firstEligibleScheduleSlot || (slot && scheduleSlotOptions.includes(slot) ? slot : scheduleSlotOptions[0] || ""));
-  const selectedSlotCheck = isSlotEligibleForDate(effectiveSlot, startDate || tomorrow(), new Date(), shopOpenToday);
+  const selectedSlotCheck = isSlotEligibleForDate(effectiveSlot, startDate || tomorrow(), new Date(), canOrderProductToday);
   const modes: DeliveryMode[] = isFoodBrandTarget ? ["Vendor delivery", "Third-party delivery"] : ["Vendor delivery", "Self pickup", "Third-party delivery"]; // With no end date a schedule runs 30 days if daily and 4 weeks otherwise: the same default the server uses when it prices and creates the deliveries.
   const effectiveEnd = endDate || (recurrence === "Once" ? startDate : addDaysISO(startDate || tomorrow(), recurrence === "Daily" ? 29 : 27));
   const startMs = new Date(`${startDate || tomorrow()}T12:00:00`).getTime();
@@ -4598,6 +4614,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   async function save() {
     if (!startDate || startDate < todayISO()) return toast.error("Choose today or a future date");
     if (startDate === todayISO() && !shopOpenToday) return toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
+    if (startDate === todayISO() && !foodDrop && !productTodayCheck.eligible) return toast.error(productTodayCheck.message || PRODUCT_NOT_AVAILABLE_TODAY_ERROR);
     if (startDate === todayISO() && !selectedSlotCheck.eligible) return toast.error(selectedSlotCheck.message || SAME_DAY_LEAD_ERROR);
     if (startDate > latestOrderDate()) return toast.error(`The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today`);
     if (endDate && endDate < startDate) return toast.error("End date must be after the start date");
@@ -4670,7 +4687,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[#FCF1C8] p-6 text-[#1E1F1A]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#CC3A1E]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#33362F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday && <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p>}</Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#202923] bg-[#FCF1C8] text-[#1E1F1A]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#202923] bg-[#202923] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && shopOpenToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} className="size-11 rounded-xl">+</Button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[#A33F27]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[#FCF1C8] p-6 text-[#1E1F1A]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[#CC3A1E]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[#33362F]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "First delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday ? <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p> : !foodDrop && !productTodayCheck.eligible ? <p className="mt-1 text-xs font-medium text-amber-700">{isProductAvailableTodayFlag(scheduledProduct) ? productTodayCheck.message : "Same-day ordering is disabled for this product; choose tomorrow or a future date."}</p> : null}</Field><Field label="Ends (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[#202923] bg-[#FCF1C8] text-[#1E1F1A]" : ""}`}>{item}</button>)}</div></div>{recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[#202923] bg-[#202923] text-white" : ""}`}>{day}</button>)}</div></div>}<Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.filter(({ eligible }) => startDate !== todayISO() || eligible).map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && canOrderProductToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Number of packs per delivery</div><div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => setQuantity(Math.max(1, quantity - 1))} className="size-11 rounded-xl">−</Button><div className="min-w-40 rounded-2xl border border-stone-200/80 bg-white/90 px-4 py-3 text-center text-base font-black shadow-sm">{quantity} × {product.baseUnit}</div><Button variant="outline" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} className="size-11 rounded-xl">+</Button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[#A33F27]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -4716,7 +4733,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     </button>))}
     <button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)} className={`w-full rounded-2xl border p-3 text-left font-black ${scheduleUseNew ? "border-[#202923] bg-[#F3EBDA]" : "border-stone-200 bg-white"}`}><span className="flex items-center gap-2"><Plus className="size-4" /> Use a new address</span></button>
     {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}
-    {outsideRadius && firstBill.warningMessage && <p role="alert" className="text-xs font-semibold text-[#B42332]">{firstBill.warningMessage}</p>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#F3EBDA] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#F3EBDA] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p>{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}<div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#CC3A1E] font-black hover:bg-[#A8301A]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
+    {outsideRadius && firstBill.warningMessage && <p role="alert" className="text-xs font-semibold text-[#B42332]">{firstBill.warningMessage}</p>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#F3EBDA] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#F3EBDA] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p>{!foodDrop && productTodayCheck.showAvailableTodayTag ? <div className="mt-2.5"><span data-testid="available-today-tag" className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">Available Today</span></div> : !foodDrop && isProductAvailableTodayFlag(scheduledProduct) && productTodayCheck.reason === "lead_time" ? <div className="mt-2.5"><span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Available Today enabled · 6-hr cutoff passed</span></div> : null}{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}<div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#CC3A1E] font-black hover:bg-[#A8301A]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [selected, setSelected] = useState<Product | null>(null);
@@ -4787,13 +4804,30 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   const firstProduct = state.products.find((p) => p.id === items[0]?.productId);
   const cartVendor = state.vendors.find((v) => v.id === firstProduct?.vendorId);
   const isFoodBrandCart = isCityWideBrandsVendor(cartVendor?.category) || isCityWideBrandsVendor(cartVendor?.vendorType);
+  const cartTodayCheck = useMemo(() => {
+    if (containsFoodDrop) {
+      return {
+        eligible: Boolean(cartVendor?.openToday),
+        message: cartVendor?.openToday ? "" : SHOP_CLOSED_SAME_DAY_ERROR,
+      };
+    }
+    return isCartOrderableToday({
+      vendor: cartVendor,
+      items: items.map((item) => ({
+        product: state.products.find((p) => p.id === item.productId),
+        quantity: item.quantity,
+      })),
+      deliverySlots: state.deliverySlots || [],
+    });
+  }, [containsFoodDrop, cartVendor, items, state.products, state.deliverySlots]);
   const canOrderToday = containsFoodDrop || Boolean(cartVendor?.openToday);
-  const minCartDeliveryDate = canOrderToday ? todayISO() : tomorrow();
+  const canPlaceSameDayCartOrder = containsFoodDrop ? true : (canOrderToday && cartTodayCheck.eligible);
+  const minCartDeliveryDate = canPlaceSameDayCartOrder ? todayISO() : tomorrow();
   useEffect(() => {
-    if (!canOrderToday && deliveryDate < tomorrow()) {
+    if (!canPlaceSameDayCartOrder && deliveryDate < tomorrow()) {
       setDeliveryDate(tomorrow());
     }
-  }, [canOrderToday, deliveryDate]);
+  }, [canPlaceSameDayCartOrder, deliveryDate]);
   useEffect(() => {
     if (isFoodBrandCart && checkoutMode === "Self pickup") {
       setCheckoutMode("Vendor delivery");
@@ -4801,15 +4835,13 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   }, [isFoodBrandCart, checkoutMode]);
   const cartSlotStates = cartSlotOptions.map((s) => ({
     label: s,
-    ...isSlotEligibleForDate(s, deliveryDate, new Date(), canOrderToday),
+    ...isSlotEligibleForDate(s, deliveryDate, new Date(), canPlaceSameDayCartOrder),
   }));
   const firstEligibleCartSlot = cartSlotStates.find((s) => s.eligible)?.label || "";
   const effectiveSelectedSlot = cartSlotStates.some((s) => s.label === selectedSlot && s.eligible)
     ? selectedSlot
     : (firstEligibleCartSlot || (selectedSlot && cartSlotOptions.includes(selectedSlot) ? selectedSlot : cartSlotOptions[0] || ""));
-  const cartSlotCheck = checkoutMode === "Self pickup"
-    ? { eligible: true as const }
-    : isSlotEligibleForDate(effectiveSelectedSlot, deliveryDate, new Date(), canOrderToday);
+  const cartSlotCheck = isSlotEligibleForDate(effectiveSelectedSlot, deliveryDate, new Date(), canPlaceSameDayCartOrder);
   const activeSelectedAddress = useNewAddress
     ? null
     : savedAddresses.find((address) => address.id === selectedAddressId) || savedAddresses[0];
@@ -4963,11 +4995,15 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
       toast.error("Choose today or a future delivery date.");
       return;
     }
-    if (deliveryDate === todayISO() && !canOrderToday) {
+    if (deliveryDate === todayISO() && !cartVendor?.openToday) {
       toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
       return;
     }
-    if (deliveryDate === todayISO() && checkoutMode !== "Self pickup" && !cartSlotCheck.eligible) {
+    if (deliveryDate === todayISO() && !canPlaceSameDayCartOrder) {
+      toast.error(cartTodayCheck.message || PRODUCT_NOT_AVAILABLE_TODAY_ERROR);
+      return;
+    }
+    if (deliveryDate === todayISO() && !cartSlotCheck.eligible) {
       toast.error(("message" in cartSlotCheck && cartSlotCheck.message) || SAME_DAY_LEAD_ERROR);
       return;
     }
@@ -5181,9 +5217,9 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           })}</div>
         </section>
         <section className="surface-card ct-how rounded-3xl p-5"><h3>How would you like your order?</h3><p>{isFoodBrandCart ? "Food Brands support home delivery only (self pickup is disabled)." : "Choose delivery or collect it from the kitchen."}</p><div className="ct-modes" role="group" aria-label="Order method">{(isFoodBrandCart ? (["Vendor delivery"] as const) : (["Vendor delivery", "Self pickup"] as const)).map((mode) => <button key={mode} type="button" aria-pressed={checkoutMode === mode} onClick={() => setCheckoutMode(mode)} className="ct-mode"><DesignIcon name={mode === "Self pickup" ? "selfpickup" : "delivery"} className="ct-mode-ico" /><span><b>{mode === "Self pickup" ? "Store Pickup" : "Home delivery"}</b><i>{mode === "Self pickup" ? "Collect from the kitchen" : "Delivered to your saved address"}</i></span><em>{mode === "Self pickup" ? "Free" : (billingSummary.isPickup ? "" : money(billingSummary.deliveryFee))}</em></button>)}</div></section>
-        <section className="surface-card ct-date rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#565B50]">{canOrderToday ? "Order for today (at least 6 hours before slot) or plan up to 15 days ahead" : "Shop is closed today — pick any day from tomorrow, up to 15 days away"}</p>
+        <section className="surface-card ct-date rounded-3xl p-5"><h3 className="text-lg font-semibold">Delivery date</h3><p className="mt-1 text-sm text-[#565B50]">{canPlaceSameDayCartOrder ? "Order for today (at least 6 hours before slot) or plan up to 15 days ahead" : !cartVendor?.openToday ? "Shop is closed today — pick any day from tomorrow, up to 15 days away" : `${cartTodayCheck.message || "Same-day ordering unavailable for one or more cart items"} — pick tomorrow or a future date`}</p>
           <label className="mt-3 block max-w-sm text-sm font-semibold text-[#33362F]">Delivery date<input aria-label="Order delivery date" type="date" {...pickDateOnly} min={minCartDeliveryDate} max={latestOrderDate()} value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} className={`${inputClass} mt-2`} /></label>
-          {deliveryDate === todayISO() && canOrderToday && checkoutMode !== "Self pickup" && !cartSlotStates.some((s) => s.eligible) && (
+          {deliveryDate === todayISO() && canPlaceSameDayCartOrder && !cartSlotStates.some((s) => s.eligible) && (
             <p role="alert" className="mt-2 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>
           )}</section>
       </div>
@@ -5297,12 +5333,12 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         )}
       </div>
         )}
-          {checkoutMode !== "Self pickup" && (
-            <Field label="Delivery time window">
+          {(checkoutMode !== "Self pickup" || deliveryDate === todayISO()) && (
+            <Field label={checkoutMode === "Self pickup" ? "Pickup time window" : "Delivery time window"}>
               <Select value={effectiveSelectedSlot} onValueChange={setSelectedSlot}>
                 <SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
           <SelectContent>
-                  {cartSlotStates.map(({ label, eligible }) => (
+                  {cartSlotStates.filter(({ eligible }) => deliveryDate !== todayISO() || eligible).map(({ label, eligible }) => (
                     <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>
                   ))}
           </SelectContent>
@@ -13115,7 +13151,7 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
       try {
       if (isLiveSupabaseMode()) await Promise.all(allowed.map((item) => setLiveProductActive(item.id, value)));
       const ids = new Set(allowed.map((item) => item.id));
-      setState((s) => ({ ...s, products: s.products.map((x) => ids.has(x.id) ? { ...x, active: value } : x), audit: [audit(session, value ? "Switched on catalogue products" : "Switched off catalogue products", `${allowed.length} product${allowed.length === 1 ? "" : "s"} for ${vendor.businessName}`), ...s.audit] }));
+      setState((s) => ({ ...s, products: s.products.map((x) => ids.has(x.id) ? { ...x, active: value, ...(value ? {} : { availableToday: false, availableTodayDate: undefined }) } : x), audit: [audit(session, value ? "Switched on catalogue products" : "Switched off catalogue products", `${allowed.length} product${allowed.length === 1 ? "" : "s"} for ${vendor.businessName}`), ...s.audit] }));
       toast.success(`${allowed.length} product${allowed.length === 1 ? "" : "s"} made ${value ? "active" : "inactive"}${skipped ? `. ${skipped} could not be made active (no stock).` : ""}`);
       setSelected([]);
     } catch (error) { toast.error(errorMessage(error, "The change could not be saved")); }
@@ -13140,10 +13176,41 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
     if (value && isVendorGstRegistered && (!product.hsnCode || product.gstRate == null)) {
       return void toast.error("Enter HSN Code and GST Rate (%) before publishing this product.");
     }
-    setState((s) => ({ ...s, products: s.products.map((x) => x.id === product.id ? { ...x, active: value } : x) }));
+    setState((s) => ({ ...s, products: s.products.map((x) => x.id === product.id ? { ...x, active: value, ...(value ? {} : { availableToday: false, availableTodayDate: undefined }) } : x) }));
     try { if (isLiveSupabaseMode()) await setLiveProductActive(product.id, value); }
     catch (error) { setState((s) => ({ ...s, products: s.products.map((x) => x.id === product.id ? { ...x, active: !value } : x) })); toast.error(errorMessage(error, "The change could not be saved")); }
 }
+  async function setAvailableToday(product: Product, value: boolean) {
+    if (value && !isVendorActivated) {
+      return void toast.error("Products cannot be marked Available Today until Operations completes final vendor activation.");
+    }
+    if (value && !product.active) {
+      return void toast.error("Make the product active first before marking it Available Today.");
+    }
+    if (value && product.stock <= 0) {
+      return void toast.error("Add stock before marking this product Available Today.");
+    }
+    const prevFlag = product.availableToday;
+    const prevDate = product.availableTodayDate;
+    const todayIst = getIstNow().dateIso;
+    setState((s) => ({
+      ...s,
+      products: s.products.map((x) => x.id === product.id ? { ...x, availableToday: value, availableTodayDate: value ? todayIst : undefined } : x),
+      audit: [audit(session, value ? "Enabled Available Today" : "Disabled Available Today", `${product.name} · ${todayIst}`), ...s.audit],
+    }));
+    try {
+      if (isLiveSupabaseMode()) {
+        await setLiveProductAvailableToday(product.id, value);
+      }
+      toast.success(value ? `${product.name} is now Available Today` : `${product.name} removed from Available Today`);
+    } catch (error) {
+      setState((s) => ({
+        ...s,
+        products: s.products.map((x) => x.id === product.id ? { ...x, availableToday: prevFlag, availableTodayDate: prevDate } : x),
+      }));
+      toast.error(errorMessage(error, "Could not update Available Today status"));
+    }
+  }
   async function confirmDelete() {
     if (!toDelete) return;
     const product = toDelete; setDeleting(true);
@@ -13163,7 +13230,7 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
 
   const unsetFoodType = items.filter((item) => !item.foodType).length;
   const readiness = [{ label: "Exact store pin", ready: Number.isFinite(vendor.latitude) && Number.isFinite(vendor.longitude) }, { label: "Operations verified & activated", ready: isVendorActivated }, { label: "Store open today", ready: vendor.openToday && isVendorActivated }, { label: "Active product with stock", ready: items.some((item) => item.active && item.stock > 0) }];
-  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#CC3A1E]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#FCF1C8] text-[#1E1F1A]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[#EBD596] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[#202923]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[#202923]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#A33F27]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#CC3A1E]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
+  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#CC3A1E]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[#FCF1C8] text-[#1E1F1A]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div>{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[#EBD596] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[#202923]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead>Available Today</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[#202923]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[#A33F27]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell><Switch aria-label={`${product.name} available today`} checked={isProductAvailableTodayFlag(product)} disabled={!isVendorActivated || !product.active || product.stock <= 0} onCheckedChange={(value) => void setAvailableToday(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[#CC3A1E]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
 }
 
 
@@ -13398,6 +13465,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const [stock, setStock] = useState(0);
   const [hsnCode, setHsnCode] = useState("");
   const [gstRateInput, setGstRateInput] = useState("");
+  const [availableToday, setAvailableToday] = useState(false);
   const [hsnManuallyEdited, setHsnManuallyEdited] = useState(false);
   const [gstManuallyEdited, setGstManuallyEdited] = useState(false);
   const [hsnSearchOpen, setHsnSearchOpen] = useState(false);
@@ -13495,6 +13563,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setStock(editingProduct.stock);
       setHsnCode(editingProduct.hsnCode || "");
       setGstRateInput(editingProduct.gstRate != null ? String(editingProduct.gstRate) : "");
+      setAvailableToday(isProductAvailableTodayFlag(editingProduct));
       setHsnManuallyEdited(true);
       setGstManuallyEdited(editingProduct.gstRate != null);
       setHsnSearchOpen(false);
@@ -13532,6 +13601,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setStock(0);
       setHsnCode("");
       setGstRateInput("");
+      setAvailableToday(false);
       setHsnManuallyEdited(false);
       setGstManuallyEdited(false);
       setHsnSearchOpen(false);
@@ -13753,6 +13823,9 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
     setBusy(true);
       try {
       const active = editingProduct ? (isVendorActivated ? editingProduct.active : false) : isVendorActivated;
+      const todayIst = getIstNow().dateIso;
+      const effectiveAvailableToday = Boolean(availableToday && active && stock > 0);
+      const availableTodayDate = effectiveAvailableToday ? todayIst : undefined;
       let publishedImage = imageUrl || undefined;
       // Only a picture picked from the phone/computer (a data address) needs uploading. A picture the AI drew or improved already has a web address and is kept as it is.
       if (publishedImage?.startsWith("data:") && isLiveSupabaseMode()) publishedImage = await uploadLiveProductImage(vendor.id, publishedImage);
@@ -13770,6 +13843,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
           price,
             stock,
             active: isVendorActivated ? editingProduct.active : false,
+            availableToday: effectiveAvailableToday,
+            availableTodayDate: availableTodayDate ?? null,
             calories: nutrition.calories,
             protein: nutrition.protein,
             carbs: nutrition.carbs,
@@ -13799,6 +13874,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
           baseUnit: effectivePack,
           vendorPrice: price,
             stock,
+            availableToday: effectiveAvailableToday,
+            availableTodayDate,
             foodType,
             description: cleanDesc || undefined,
             imageUrl: publishedImage,
@@ -13827,6 +13904,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
 
       const productId = isLiveSupabaseMode() ? await saveLiveVendorProduct({
         vendorId: vendor.id, name: name.trim(), category, unit: effectivePack, price, stock, active,
+        availableToday: effectiveAvailableToday, availableTodayDate: availableTodayDate ?? null,
         calories: nutrition.calories, protein: nutrition.protein, carbs: nutrition.carbs, fat: nutrition.fat, fibre: nutrition.fibre,
         dietaryTags: [], packAmount: packSpec.amount, packMeasure: packSpec.measure, imageUrl: publishedImage, foodType,
             description: cleanDesc || undefined,
@@ -13839,7 +13917,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       }) : id("PRD");
       const product: Product = {
         id: productId, vendorId: vendor.id, name: name.trim(), category, emoji: unitsByCategory[category]?.[0]?.emoji || "📦", baseUnit: effectivePack,
-        quantityStep: 1, vendorPrice: price, stock, active, ...nutrition, dietaryTags: [], packAmount: packSpec.amount,
+        quantityStep: 1, vendorPrice: price, stock, active, availableToday: effectiveAvailableToday, availableTodayDate, ...nutrition, dietaryTags: [], packAmount: packSpec.amount,
         packMeasure: packSpec.measure, imageUrl: publishedImage, originalImageUrl: originalImageUrl || undefined, foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode ?? undefined,
@@ -14108,6 +14186,20 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
           <div className="flex items-end sm:col-span-2">
             <Button onClick={calculate} disabled={busy} variant="outline" title="Calculate for this pack" className="h-11 w-full"><Sparkles />{busy ? "Calculating…" : "Calculate with She Agent"}</Button>
       </div>
+          <label className="sm:col-span-2 flex items-start justify-between gap-4 rounded-2xl border border-stone-200/80 bg-[#FBF7EE] p-4">
+            <div className="space-y-1">
+              <div className="text-sm font-black text-[#1E1F1A]">Available Today</div>
+              <p className="text-xs leading-5 text-stone-600">
+                Enable only if you can prepare this product within the 6-hour advance ordering requirement. Disabled by default and automatically resets daily at midnight (IST).
+              </p>
+            </div>
+            <Switch
+              aria-label="Available Today"
+              checked={availableToday && stock > 0}
+              disabled={stock <= 0}
+              onCheckedChange={setAvailableToday}
+            />
+          </label>
       </div>
         <div className="rounded-[22px] border border-stone-200/80 bg-[#F3EBDA] p-4"><div className="flex items-center justify-between gap-3"><div><div className="text-xs font-black uppercase tracking-[.12em] text-stone-500">Nutrition source · optional</div><p className="mt-1 text-xs leading-5 text-stone-500">For a better estimate, paste package-label values or recipe/ingredient details, or upload a nutrition-label photo. You can also publish without nutrition.</p></div><Sparkles className="size-5 shrink-0 text-[#A33F27]" /></div><Textarea value={nutritionSource} onChange={(e) => setNutritionSource(e.target.value)} className="mt-3 min-h-20 rounded-xl bg-white" placeholder="Example: 250 g cooked rice, 120 g chicken, 15 g oil... or paste label text" /><label className="mt-3 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) { if (file.size === 0) { toast.error(`"${file.name}" is empty (0 bytes). Please upload a valid nutrition-label photo.`); e.target.value = ""; return; } readImage(file, setNutritionLabelImage); } }} /><ImageUp className="size-4" />{nutritionLabelImage ? "Nutrition label attached" : "Upload nutrition-label photo"}</label></div>
         <div className="grid gap-4 lg:grid-cols-2"><div className={`rounded-2xl p-4 ${nutritionStatus === "Pending review" ? "bg-amber-50/80" : "bg-[#F3EBDA]"}`}><div className={`text-xs font-black uppercase tracking-wider ${nutritionStatus === "Pending review" ? "text-amber-800" : "text-[#1E1F1A]"}`}>Per selected pack: {packSize}</div><div className="mt-3 grid grid-cols-2 gap-2">{metrics.map(([key, label]) => <Field key={key} label={label}><input type="number" min="0" step="0.1" value={nutrition[key] || ""} placeholder="Optional" onChange={(e) => { setNutrition((x) => ({ ...x, [key]: Number(e.target.value || 0) })); setNutritionConfidence(undefined); setNutritionNote("Nutrition entered manually; Operations review may be required."); setConfirmed(false); }} className={inputClass} /></Field>)}</div></div><div className="surface-card rounded-[22px] p-4"><div className="flex items-center justify-between gap-2"><div className="text-xs font-black uppercase tracking-wider text-stone-500">Nutrition status</div><Status className={nutritionStatus === "Pending review" ? "border-amber-200 bg-amber-50 text-amber-800" : nutritionStatus === "Verified" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : ""}>{nutritionStatus}</Status></div>{nutritionConfidence !== undefined && <p className="mt-2 text-xs text-stone-500">Estimate confidence: {Math.round(nutritionConfidence)}%</p>}{nutritionNote && <p className="mt-2 text-sm leading-5 text-stone-600">{nutritionNote}</p>}{per100 ? <div className="mt-3 space-y-2 text-sm"><div className="text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Comparable basis</div><Review label={`Calories / 100 ${["ml", "litre", "L"].includes(packSpec.measure) ? "ml" : "g"}`} value={`${per100.calories} kcal`} /><Review label="Protein" value={`${per100.protein} g`} /><Review label="Carbs" value={`${per100.carbs} g`} /><Review label="Fat" value={`${per100.fat} g`} /></div> : <p className="mt-3 text-sm text-stone-500">Nutrition can be left blank. Customers will see “Nutrition pending” until it is reviewed.</p>}{nutritionConsistent && <label className="mt-5 flex items-start gap-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900"><Switch checked={confirmed} onCheckedChange={setConfirmed} /><span><b>I verified these values.</b><br />I checked the estimate against the package label or recipe.</span></label>}</div></div>
