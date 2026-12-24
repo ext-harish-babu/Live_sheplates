@@ -716,7 +716,7 @@ useEffect(() => {
   const title = verificationSent ? "Verify your email" : customer ? (mode === "forgot" ? "Reset password" : mode === "create" ? "Create your account" : "Welcome back.") : mode === "create" ? "Register as a Vendor" : "Vendor / Team access";
   const blurb = verificationSent ? "Check your inbox to activate your account." : customer ? (mode === "forgot" ? "Enter your registered email address to receive password reset instructions." : mode === "create" ? "Discover trusted local food businesses around your neighbourhood." : "Sign in to discover, order and subscribe from kitchens and shops near you.") : mode === "create" ? "Join Sheplates as a local food vendor or home chef." : "Vendors, operations and super admins use this secure entry.";
   const heading = <DialogHeader><DialogTitle className="text-lg font-black">{title === "Vendor / Team access" ? <>Vendor / Team <i>access</i></> : title}</DialogTitle><DialogDescription className="text-white/75">{blurb}</DialogDescription></DialogHeader>;
-  const ordering = pendingVendorName ? <div className="sp-ordering mx-6 mt-3 rounded-2xl bg-[#FCF1C8] border border-[#EBD596] p-3 text-xs text-[#A33F27]"><b>Ordering from {pendingVendorName}</b><p className="mt-0.5 text-stone-600">Sign in to add items to your cart and complete your order.</p></div> : null;
+  const ordering = pendingVendorName ? <div className="sp-ordering mx-6 mt-3 rounded-2xl bg-[var(--s-fcf1c8,#E3EEE9)] border border-[var(--s-ebd596,#C9DDD4)] p-3 text-xs text-[var(--s-a33f27,#174C3C)]"><b>Ordering from {pendingVendorName}</b><p className="mt-0.5 text-stone-600">Sign in to add items to your cart and complete your order.</p></div> : null;
 
   return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }} showCloseButton={false} className={`sp-auth-dialog lp-login ${customer ? "" : "lp-team"} max-h-[92vh] overflow-y-auto rounded-4xl p-0 sm:max-w-lg`}>
     {customer ? (
@@ -780,7 +780,7 @@ useEffect(() => {
             {audience === "customer" && mode === "login" && (
               <p className="mt-2 text-center text-xs leading-5 text-stone-500">
                 New here? Continuing with Google creates your account and means you agree to the{" "}
-                <button type="button" onClick={() => setTermsOpen(true)} className="font-bold text-[#A33F27] underline">Terms &amp; Conditions</button>.
+                <button type="button" onClick={() => setTermsOpen(true)} className="font-bold text-[var(--s-a33f27,#174C3C)] underline">Terms &amp; Conditions</button>.
               </p>
             )}
           <div className="relative my-4 text-center">
@@ -816,7 +816,7 @@ useEffect(() => {
             type="button"
             disabled={resendingVerification || remainingResends === 0}
             onClick={handleResendVerification}
-            className="h-12 w-full rounded-xl bg-[#CC3A1E] text-sm font-black text-white hover:bg-black disabled:opacity-50"
+            className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-sm font-black text-white hover:bg-black disabled:opacity-50"
           >
             {resendingVerification ? "Resending email…" : remainingResends !== null ? `Resend email (${remainingResends} left)` : "Resend email"}
           </Button>
@@ -838,7 +838,7 @@ useEffect(() => {
               <button
                 type="button"
                 onClick={() => setChangingEmail(true)}
-                className="py-1 text-center text-xs font-bold text-[#A33F27] hover:underline"
+                className="py-1 text-center text-xs font-bold text-[var(--s-a33f27,#174C3C)] hover:underline"
               >
                 Change email
               </button>
@@ -881,7 +881,7 @@ useEffect(() => {
             <Button
               type="button"
               onClick={() => { setMode("login"); setError(""); setResetSent(false); }}
-              className="h-12 w-full rounded-xl bg-[#CC3A1E] text-sm font-black text-white hover:bg-black"
+              className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-sm font-black text-white hover:bg-black"
             >
               Back to sign in
             </Button>
@@ -915,7 +915,7 @@ useEffect(() => {
           {error && <div className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
           <Button
             disabled={busy}
-            className="h-12 w-full rounded-xl bg-[#CC3A1E] text-base font-black hover:bg-black"
+            className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-base font-black hover:bg-black"
           >
             {busy ? "Sending reset link…" : "Send password reset link"}
             <ArrowRight />
@@ -952,7 +952,7 @@ mode === "login" ? (
                     setError("");
                     setResetSent(false);
                   }}
-                  className="text-xs font-bold text-[#A33F27] hover:underline"
+                  className="text-xs font-bold text-[var(--s-a33f27,#174C3C)] hover:underline"
                 >
                   Forgot password?
                 </button>
@@ -963,21 +963,21 @@ mode === "login" ? (
             {mode === "create" && <p className="mt-1.5 text-xs text-stone-500">At least 8 characters; cannot be numbers only.</p>}
           </InputField>
           {/* Supported verification flow: autoComplete="one-time-code" */}
-          {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[#202923] bg-[#FCF1C8]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[#202923] bg-[#FCF1C8]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}
+          {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#E3EEE9)]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#E3EEE9)]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}
           {mode === "create" && audience === "customer" && (
             <label className="flex items-start gap-2.5 rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5 text-xs leading-5 text-stone-600 cursor-pointer">
               <input
                 type="checkbox"
                 checked={acceptedLegal}
                 onChange={(event) => setAcceptedLegal(event.target.checked)}
-                className="mt-0.5 size-4 shrink-0 rounded border-stone-300 accent-[#202923]"
+                className="mt-0.5 size-4 shrink-0 rounded border-stone-300 accent-[var(--s-202923,#174C3C)]"
               />
               <span>
                 I agree to the{" "}
                 <button
                   type="button"
                   onClick={(event) => { event.preventDefault(); event.stopPropagation(); setTermsOpen(true); }}
-                  className="font-bold text-[#A33F27] underline hover:text-[#8F3520]"
+                  className="font-bold text-[var(--s-a33f27,#174C3C)] underline hover:text-[var(--s-8f3520,#123C2F)]"
                 >
                   Terms &amp; Conditions
                 </button>.
@@ -993,18 +993,18 @@ mode === "login" ? (
                   type="button"
                   disabled={resendingVerification}
                   onClick={handleResendVerification}
-                  className="mt-2 block text-xs font-black text-[#A33F27] underline hover:text-black disabled:opacity-50"
+                  className="mt-2 block text-xs font-black text-[var(--s-a33f27,#174C3C)] underline hover:text-black disabled:opacity-50"
                 >
                   {resendingVerification ? "Resending email…" : "Click here to resend the verification email"}
                 </button>
               )}
             </div>
           )}
-          <Button disabled={busy} className="h-12 w-full rounded-xl bg-[#CC3A1E] text-base font-black hover:bg-black">{busy ? "Please wait…" : mode === "login" ? "Sign in" : audience === "team" ? "Register vendor account" : "Create account"}<ArrowRight /></Button>
+          <Button disabled={busy} className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-base font-black hover:bg-black">{busy ? "Please wait…" : mode === "login" ? "Sign in" : audience === "team" ? "Register vendor account" : "Create account"}<ArrowRight /></Button>
         </form>
       </>
     )}
-    {audience === "team" && !verificationSent && <button onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setVerificationSent(false); }} className="mt-4 w-full text-center text-sm text-stone-500">{mode === "login" ? <>Not a vendor? <span className="font-black text-[#A33F27]">Be part of our vendor team</span></> : <>Already registered? <span className="font-black text-[#A33F27]">Sign in</span></>}</button>}
+    {audience === "team" && !verificationSent && <button onClick={() => { setMode(mode === "login" ? "create" : "login"); setError(""); setVerificationSent(false); }} className="mt-4 w-full text-center text-sm text-stone-500">{mode === "login" ? <>Not a vendor? <span className="font-black text-[var(--s-a33f27,#174C3C)]">Be part of our vendor team</span></> : <>Already registered? <span className="font-black text-[var(--s-a33f27,#174C3C)]">Sign in</span></>}</button>}
     {customer && !verificationSent && <p className="lp-login-vendor">Selling on Sheplates? <button type="button" onClick={() => setAudience?.("team")}>Vendor sign in</button></p>}
   <TermsViewerDialog open={termsOpen} onClose={() => setTermsOpen(false)} title="Sheplates Terms & Conditions" onAccept={() => { setAcceptedLegal(true); setTermsOpen(false); }} />
   </div></DialogContent></Dialog>;

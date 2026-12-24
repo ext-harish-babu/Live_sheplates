@@ -13,9 +13,11 @@ test("customer purchase flow", async ({ page }, info) => {
   await page.getByRole("button", { name: /^Open Meena/ }).first().click();
   await page.waitForTimeout(800);
   await shot("kitchen");
-  await page.getByRole("button", { name: /^Add/ }).first().click().catch(() => undefined);
+  await page.getByRole("button", { name: /^(Add|Schedule)/ }).first().click({ timeout: 5000 }).catch(() => undefined); // the kitchen page offers "Schedule"
   await page.waitForTimeout(500);
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape"); // the plan sheet
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape"); // the kitchen page
   await page.locator('[data-tour="cart"]').click();
   await page.waitForTimeout(800);
   await shot("cart");

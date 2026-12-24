@@ -1,0 +1,9 @@
+/* Computers and large tablets open at 80% size. Phones stay at 100%.
+   --ui-k undoes the shrink for vw and vh (see scripts/postcss-ui-scale.mjs). */
+@media screen and (min-width: 1024px) {
+  html { zoom: 0.8; --ui-k: 1.25; }
+
+  /* Floating menus are placed from screen measurements: place them at full size, then shrink their contents. */
+  html [data-radix-popper-content-wrapper] { zoom: var(--ui-k); }
+  html [data-radix-popper-content-wrapper] > * { zoom: 0.8; }
+}

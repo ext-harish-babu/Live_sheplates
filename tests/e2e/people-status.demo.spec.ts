@@ -24,10 +24,17 @@ async function openAs(page: Page, extra: Record<string, unknown> = {}, session: 
   await expect(page.getByRole("button", { name: "Stories", exact: true })).toBeVisible({ timeout: 15_000 });
 }
 async function openProfile(page: Page) {
-  if ((page.viewportSize()?.width ?? 1280) >= 768) await page.locator('[data-tour="account"]').click(); // desktop: Profile lives in the account menu
+  if ((page.viewportSize()?.width ?? 1280) < 768) return fromMenu(page, "me");
+  await page.locator('[data-tour="account"]').click(); // desktop: Profile lives in the account menu
   await page.getByRole("button", { name: "Profile", exact: true }).click();
 }
-const tab = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** Phone: Profile, Orders and the rest sit in the side menu behind the burger button. */
+async function fromMenu(page: Page, row: "me" | "Orders") {
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Menu" });
+  await (row === "me" ? sheet.locator(".k-row-me") : sheet.getByRole("button", { name: row, exact: true })).click();
+}
+const tab = (page: Page, name: string) => page.getByRole("button", { name: name === "Maps" ? "Map" : name, exact: true });
 const ring = (page: Page, handle: string) => page.getByRole("button", { name: new RegExp(`^${handle.replace(".", "\\.")}'s status`) });
 const mineKey = `local-${DEMO_CUSTOMER.email}`;
 const ownStatus = (over: Record<string, unknown> = {}) => ({ id: "own-1", authorId: mineKey, handle: "raj", kind: "photo", caption: "My lunch", mediaUrl: `data:image/png;base64,${PNG.toString("base64")}`, createdAt: new Date(Date.now() - 3_600_000).toISOString(), expiresAt: new Date(Date.now() + 23 * 3_600_000).toISOString(), ...over });
@@ -63,11 +70,12 @@ test.describe("Statuses: one-time view, gone after 24 hours (demo data)", () => 
   test("post a photo status: it shows with its time left, counts views, and can be deleted", async ({ page }) => {
     await openAs(page);
     await tab(page, "Stories").click();
-    await page.getByRole("button", { name: "Add status", exact: true }).first().click();
+    await page.getByRole("button", { name: "Add a status", exact: true }).first().click(); // the + on your own circle
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText(/disappears after 24 hours and each person can watch it once/)).toBeVisible();
-    await dialog.getByLabel("Choose a photo").setInputFiles({ name: "thali.svg", mimeType: "image/svg+xml", buffer: RED_SVG });
+    await dialog.getByLabel("Choose a photo or a video").setInputFiles({ name: "thali.svg", mimeType: "image/svg+xml", buffer: RED_SVG });
     await expect(dialog.getByRole("img", { name: "Preview of your photo" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Next" }).click();
     await dialog.getByLabel("Status caption").fill("Sunday thali");
     await dialog.getByLabel("Tag a vendor").selectOption("v-meena");
     await dialog.getByRole("button", { name: "Post status" }).click();
@@ -115,14 +123,13 @@ test.describe("Statuses: one-time view, gone after 24 hours (demo data)", () => 
   test("a status is limited to 30 seconds of video", async ({ page }) => {
     await openAs(page);
     await tab(page, "Stories").click();
-    await page.getByRole("button", { name: "Add status", exact: true }).first().click();
+    await page.getByRole("button", { name: "Add a status", exact: true }).first().click(); // the + on your own circle
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("Video, up to 30 s")).toBeVisible();
+    await expect(dialog.getByText("Photo, or a video of up to 30 seconds", { exact: true })).toBeVisible();
     // a file that is not a video is refused before posting
-    await dialog.getByLabel("Choose a video").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
+    await dialog.getByLabel("Choose a photo or a video").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
     await expect(dialog.getByRole("alert")).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Post status" })).toHaveCount(1);
-    await expect(dialog.getByRole("button", { name: "Post status" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 });
 

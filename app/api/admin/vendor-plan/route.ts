@@ -1,14 +1,52 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
 import { createClient } from "@supabase/supabase-js";
-import { getPlanLimits } from "@/lib/plans";
+import { getPlanLimits, normalizeBillingCycle, normalizePlanCode, type BillingCycle, type PlanCode } from "@/lib/plans";
+import { getConfigurablePlans, getGstRatePercent, type PlanPriceRowInput } from "@/lib/vendor-onboarding-config";
 import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 
 type VendorPlanBody = {
+  action?: "assign_vendor_plan" | "update_plan_pricing" | "create_plan";
   vendorId?: string;
   planCode?: "taster" | "crave" | "thrive" | "crown";
+  billingCycle?: BillingCycle;
   reason?: string;
+  code?: string;
+  name?: string;
+  monthlyPrice?: number | string;
+  quarterlyPrice?: number | string;
+  halfYearlyPrice?: number | string;
+  yearlyPrice?: number | string;
+  gstPercent?: number | string;
 };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchVendorPlanRows(admin: any): Promise<PlanPriceRowInput[]> {
+  const res = await admin
+    .from("vendor_plans")
+    .select("id,code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,annual_price,gst_percent,active")
+    .order("monthly_price", { ascending: true });
+  if (!res.error && res.data) return res.data as PlanPriceRowInput[];
+  const fb = await admin
+    .from("vendor_plans")
+    .select("id,code,name,monthly_price,annual_price,gst_percent,active")
+    .order("monthly_price", { ascending: true });
+  return (fb.data || []) as PlanPriceRowInput[];
+}
+
+export async function GET() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const gstPercent = getGstRatePercent();
+  if (!url || !serviceRoleKey) {
+    return NextResponse.json({ ok: true, plans: getConfigurablePlans(gstPercent), gstPercent });
+  }
+  const admin = createClient(url, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const rows = await fetchVendorPlanRows(admin);
+  return NextResponse.json({ ok: true, plans: getConfigurablePlans(gstPercent, rows), gstPercent });
+}
 
 const PLAN_DISPLAY_NAMES: Record<string, string> = {
   taster: "Taster",
@@ -36,6 +74,133 @@ export async function POST(request: Request) {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   const body = (await request.json().catch(() => ({}))) as VendorPlanBody;
+
+  if (body.action === "update_plan_pricing" || body.action === "create_plan") {
+    const code = normalizePlanCode(String(body.code || body.planCode || "")) as PlanCode;
+    const monthlyPrice = Number(body.monthlyPrice);
+    const quarterlyPrice = Number(body.quarterlyPrice);
+    const halfYearlyPrice = Number(body.halfYearlyPrice);
+    const yearlyPrice = Number(body.yearlyPrice);
+    const gstPercent = body.gstPercent !== undefined && body.gstPercent !== "" ? Number(body.gstPercent) : getGstRatePercent();
+    const displayName = body.name?.trim();
+
+    for (const [label, val] of [
+      ["Monthly Price", monthlyPrice],
+      ["Quarterly Price", quarterlyPrice],
+      ["Half-Yearly Price", halfYearlyPrice],
+      ["Yearly Price", yearlyPrice],
+    ] as const) {
+      if (!Number.isFinite(val) || val <= 0) {
+        return NextResponse.json({ error: `${label} must be a valid positive amount.` }, { status: 400 });
+      }
+    }
+    if (!Number.isFinite(gstPercent) || gstPercent < 0 || gstPercent > 50) {
+      return NextResponse.json({ error: "GST percent must be between 0 and 50." }, { status: 400 });
+    }
+
+    if (!url || !anonKey || !serviceRoleKey) {
+      const plans = getConfigurablePlans(gstPercent, [{
+        code,
+        name: displayName || PLAN_DISPLAY_NAMES[code],
+        monthly_price: monthlyPrice,
+        quarterly_price: quarterlyPrice,
+        half_yearly_price: halfYearlyPrice,
+        yearly_price: yearlyPrice,
+        gst_percent: gstPercent,
+      }]);
+      return NextResponse.json({ ok: true, updated: true, plans });
+    }
+
+    const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+    if (!token) {
+      return NextResponse.json({ error: "Sign in as Super Admin to configure plan pricing." }, { status: 401 });
+    }
+    const caller = createClient(url, anonKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+      auth: { persistSession: false },
+    });
+    const { data: authData, error: authError } = await caller.auth.getUser(token);
+    if (authError || !authData.user) {
+      return NextResponse.json({ error: "Unauthorised." }, { status: 401 });
+    }
+    const { data: callerProfile } = await caller
+      .from("profiles")
+      .select("full_name, role")
+      .eq("id", authData.user.id)
+      .single();
+    if (!callerProfile || callerProfile.role !== "admin") {
+      return NextResponse.json({ error: "Only Super Admin can configure subscription plan pricing." }, { status: 403 });
+    }
+
+    const admin = createClient(url, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    const { data: existingPlan } = await admin
+      .from("vendor_plans")
+      .select("id,code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,annual_price,gst_percent,entitlements,active")
+      .eq("code", code)
+      .maybeSingle();
+
+    const updatePayload = {
+      ...(displayName ? { name: displayName } : {}),
+      monthly_price: Math.round(monthlyPrice * 100) / 100,
+      quarterly_price: Math.round(quarterlyPrice * 100) / 100,
+      half_yearly_price: Math.round(halfYearlyPrice * 100) / 100,
+      yearly_price: Math.round(yearlyPrice * 100) / 100,
+      annual_price: Math.round(yearlyPrice * 100) / 100,
+      gst_percent: gstPercent,
+    };
+
+    if (existingPlan) {
+      const { error: upErr } = await admin
+        .from("vendor_plans")
+        .update(updatePayload)
+        .eq("id", existingPlan.id);
+      if (upErr) {
+        return NextResponse.json({ error: upErr.message || "Could not update plan pricing." }, { status: 500 });
+      }
+    } else {
+      const limits = getPlanLimits(code);
+      const { error: insErr } = await admin
+        .from("vendor_plans")
+        .insert({
+          code,
+          name: displayName || limits.name,
+          ...updatePayload,
+          entitlements: {
+            maxProducts: limits.maxProducts === Infinity ? null : limits.maxProducts,
+            maxFoodDrops: limits.maxFoodDrops,
+            maxFoodShortsPerDay: limits.maxFoodShortsPerDay,
+            maxDeliveryStaff: limits.maxDeliveryStaff,
+            rfqAccess: limits.rfqAccess,
+            whatsappLeads: limits.whatsappLeads,
+          },
+          active: true,
+        });
+      if (insErr) {
+        return NextResponse.json({ error: insErr.message || "Could not save subscription plan." }, { status: 500 });
+      }
+    }
+
+    await admin.from("audit_logs").insert({
+      actor_id: authData.user.id,
+      actor_role: callerProfile.role,
+      action: "Vendor Subscription Plan Pricing Updated",
+      entity_type: "vendor_plan",
+      entity_id: existingPlan?.id || null,
+      before_data: existingPlan || null,
+      after_data: { code, ...updatePayload, actorName: callerProfile.full_name || "Super Admin" },
+    }).then(() => null, () => null);
+
+    const rows = await fetchVendorPlanRows(admin);
+    return NextResponse.json({
+      ok: true,
+      updated: true,
+      plans: getConfigurablePlans(gstPercent, rows),
+    });
+  }
+
   const vendorId = body.vendorId?.trim();
   const planCode = body.planCode?.trim().toLowerCase() as "taster" | "crave" | "thrive" | "crown";
   const reason = body.reason?.trim() || "Vendor plan updated by admin";
@@ -167,12 +332,16 @@ export async function POST(request: Request) {
   const newStatus = vendor.operational_status || "Active";
 
   // 6. Update vendor plan in database
+  const vendorPlanUpdate: Record<string, unknown> = {
+    plan_id: newPlanRecord.id,
+    updated_at: new Date().toISOString(),
+  };
+  if (body.billingCycle) {
+    vendorPlanUpdate.billing_cycle = normalizeBillingCycle(body.billingCycle);
+  }
   const { error: updateErr } = await admin
     .from("vendors")
-    .update({
-      plan_id: newPlanRecord.id,
-      updated_at: new Date().toISOString(),
-    })
+    .update(vendorPlanUpdate)
     .eq("id", vendorId);
 
   if (updateErr) {

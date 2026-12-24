@@ -45,10 +45,10 @@ export function NutritionFill({ who }: { who: "store" | "all" }) {
   if (missing === null || (missing === 0 && !note)) return null;
   return <section aria-label="Nutrition" className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5">
     <div className="flex min-w-0 items-start gap-3">
-      <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#FCF1C8] text-[#A33F27]"><Sparkles /></div>
+      <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]"><Sparkles /></div>
       <div className="min-w-0"><h3 className="font-black">Nutrition</h3>
-        <p className="text-sm text-[#565B50]">{missing === 0 ? "Every product has nutrition." : `${missing} ${who === "store" ? "of your " : ""}product${missing === 1 ? " has" : "s have"} no nutrition yet. AI can add a typical estimate, shown to customers as “AI estimate” until you or Operations verify it.`}</p>
-        {note && <p role="status" className="mt-1 text-sm font-semibold text-[#1E1F1A]">{note}</p>}</div>
+        <p className="text-sm text-[var(--s-565b50,#69756E)]">{missing === 0 ? "Every product has nutrition." : `${missing} ${who === "store" ? "of your " : ""}product${missing === 1 ? " has" : "s have"} no nutrition yet. AI can add a typical estimate, shown to customers as “AI estimate” until you or Operations verify it.`}</p>
+        {note && <p role="status" className="mt-1 text-sm font-semibold text-[var(--s-1e1f1a,#202923)]">{note}</p>}</div>
     </div>
     {(missing ?? 0) > 0 && <Button onClick={() => void run()} disabled={busy}>{busy ? "Adding estimates…" : "Fill with AI estimates"}</Button>}
   </section>;

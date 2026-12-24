@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 export const ART = "/design/landing";
 
-const SOCIAL = [
+export const SOCIAL = [
   ["facebook", "icon_facebook", "https://www.facebook.com/sheplates/"],
   ["Instagram", "icon-instagram", "https://www.instagram.com/sheplates_india/"],
   ["LinkedIn", "icon-linkedin", "https://in.linkedin.com/company/sheplates-private-limited"],

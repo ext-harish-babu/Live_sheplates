@@ -1,7 +1,16 @@
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { enqueueEmail } from "./email/outbox.ts";
-import { addBillingCycleMonth, formatSubscriptionDateDisplay, getPlanLimits, normalizePlanCode } from "./plans.ts";
+import {
+  addBillingCycleDuration,
+  addBillingCycleMonth,
+  computeSubscriptionPeriod,
+  formatSubscriptionDateDisplay,
+  getBillingCycleMeta,
+  getPlanLimits,
+  normalizeBillingCycle,
+  normalizePlanCode,
+} from "./plans.ts";
 
 export function verifyRazorpayCheckoutSignature(
   razorpayOrderId: string,
@@ -49,15 +58,25 @@ export async function confirmVendorSubscriptionPayment(
     paymentLinkId?: string;
     razorpayPaymentId: string;
     amountPaise?: number;
+    currency?: string | null;
+    expectedUserId?: string | null;
+    expectedVendorId?: string | null;
   },
 ): Promise<{
   ok: boolean;
   alreadyPaid?: boolean;
   reason?: string;
   changeType?: string;
+  billingCycle?: string;
+  periodStart?: string | null;
+  periodEnd?: string | null;
   subscriptionExpiresAt?: string | null;
   payment?: Record<string, unknown>;
 }> {
+  if (input.currency !== undefined && input.currency !== null && String(input.currency).trim() !== "" && String(input.currency).trim().toUpperCase() !== "INR") {
+    return { ok: false, reason: "currency_mismatch" };
+  }
+
   const query = admin.from("vendor_subscription_payments").select("*");
   const { data: paymentRow, error: fetchErr } = input.paymentLinkId
     ? await query.eq("payment_link_id", input.paymentLinkId).maybeSingle()
@@ -69,10 +88,26 @@ export async function confirmVendorSubscriptionPayment(
     return { ok: false, reason: "payment_not_found" };
   }
 
-  if (paymentRow.status === "paid") {
-    return { ok: true, alreadyPaid: true, payment: paymentRow as Record<string, unknown> };
+  if (input.expectedUserId && String(paymentRow.user_id) !== String(input.expectedUserId)) {
+    return { ok: false, reason: "ownership_mismatch" };
   }
-  if (paymentRow.status === "expired" || paymentRow.status === "cancelled") {
+  if (input.expectedVendorId && paymentRow.vendor_id && String(paymentRow.vendor_id) !== String(input.expectedVendorId)) {
+    return { ok: false, reason: "ownership_mismatch" };
+  }
+
+  if (paymentRow.status === "paid") {
+    return {
+      ok: true,
+      alreadyPaid: true,
+      changeType: String(paymentRow.change_type || "onboarding"),
+      billingCycle: normalizeBillingCycle(paymentRow.billing_cycle as string | null),
+      periodStart: (paymentRow.period_start as string | null) || null,
+      periodEnd: (paymentRow.period_end as string | null) || null,
+      subscriptionExpiresAt: (paymentRow.period_end as string | null) || null,
+      payment: paymentRow as Record<string, unknown>,
+    };
+  }
+  if (paymentRow.status === "expired" || paymentRow.status === "cancelled" || paymentRow.status === "failed") {
     return { ok: false, reason: `payment_${paymentRow.status}` };
   }
   if (paymentRow.expires_at && new Date(String(paymentRow.expires_at)).getTime() <= Date.now()) {
@@ -95,11 +130,20 @@ export async function confirmVendorSubscriptionPayment(
       .limit(1)
       .maybeSingle();
     if (priorPaid && priorPaid.id !== paymentRow.id && priorPaid.status === "paid") {
-      return { ok: true, alreadyPaid: true, payment: priorPaid as Record<string, unknown> };
+      return {
+        ok: true,
+        alreadyPaid: true,
+        changeType: String(priorPaid.change_type || "onboarding"),
+        billingCycle: normalizeBillingCycle(priorPaid.billing_cycle as string | null),
+        periodStart: (priorPaid.period_start as string | null) || null,
+        periodEnd: (priorPaid.period_end as string | null) || null,
+        subscriptionExpiresAt: (priorPaid.period_end as string | null) || null,
+        payment: priorPaid as Record<string, unknown>,
+      };
     }
   }
 
-  if (input.amountPaise && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
+  if (input.amountPaise !== undefined && input.amountPaise !== null && Number(input.amountPaise) !== Number(paymentRow.amount_paise)) {
     return { ok: false, reason: "amount_mismatch" };
   }
 
@@ -137,74 +181,279 @@ export async function confirmVendorSubscriptionPayment(
     .eq("code", planCode)
     .maybeSingle();
 
+  const billingCycle = normalizeBillingCycle(paymentRow.billing_cycle ? String(paymentRow.billing_cycle) : null);
+  const cycleMeta = getBillingCycleMeta(billingCycle);
   const changeType = String(paymentRow.change_type || "onboarding");
   const vendorId = paymentRow.vendor_id ? String(paymentRow.vendor_id) : "";
   const userId = String(paymentRow.user_id);
+  let periodStartIso: string | null = null;
   let nextExpiryIso: string | null = null;
 
   if (vendorId && changeType === "onboarding") {
-    nextExpiryIso = addBillingCycleMonth(paidAt).toISOString();
+    const agreedEffectiveDate = typeof paymentRow.effective_from === "string" ? paymentRow.effective_from.slice(0, 10) : "";
+    const onboardingAnchor =
+      agreedEffectiveDate && agreedEffectiveDate > paidAt.slice(0, 10)
+        ? `${agreedEffectiveDate}T00:00:00.000Z`
+        : paidAt;
+    const period = computeSubscriptionPeriod({ billingCycle, paidAt: onboardingAnchor, isRenewal: false });
+    periodStartIso = period.periodStart;
+    nextExpiryIso = period.periodEnd;
     // Payment confirmation MUST NOT automatically activate the vendor or open the shop.
-    await admin
+    const onboardingUpdateRes = await admin
       .from("vendors")
       .update({
         plan_id: planLookup.data?.id || undefined,
+        billing_cycle: billingCycle,
         billing_status: "paid",
         onboarding_status: "payment_confirmed_awaiting_activation",
         operational_status: "inactive",
         marketplace_visible: false,
         store_open_today: false,
-        subscription_started_at: paidAt,
+        period_start: periodStartIso,
+        period_end: nextExpiryIso,
+        subscription_started_at: periodStartIso,
         subscription_expires_at: nextExpiryIso,
+        base_amount_inr: paymentRow.base_amount_inr ?? null,
+        gst_amount_inr: paymentRow.gst_amount_inr ?? null,
+        subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+        subscription_status: "awaiting_activation",
+        grace_period_end: null,
+        subscription_hidden_at: null,
         subscription_reminder_sent_for_expiry: null,
+        last_reminder_days: null,
         updated_at: paidAt,
       })
       .eq("id", vendorId);
-  } else if (vendorId && changeType === "upgrade") {
-    nextExpiryIso = addBillingCycleMonth(paidAt).toISOString();
-    await admin
+    if (onboardingUpdateRes?.error && /base_amount_inr|gst_amount_inr|subscription_status|grace_period_end|subscription_hidden_at|last_reminder/i.test(onboardingUpdateRes.error.message || "")) {
+      await admin
+        .from("vendors")
+        .update({
+          plan_id: planLookup.data?.id || undefined,
+          billing_cycle: billingCycle,
+          billing_status: "paid",
+          onboarding_status: "payment_confirmed_awaiting_activation",
+          operational_status: "inactive",
+          marketplace_visible: false,
+          store_open_today: false,
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          subscription_started_at: periodStartIso,
+          subscription_expires_at: nextExpiryIso,
+          subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+          subscription_reminder_sent_for_expiry: null,
+          updated_at: paidAt,
+        })
+        .eq("id", vendorId);
+    }
+  } else if (vendorId && (changeType === "upgrade" || changeType === "downgrade" || changeType === "cycle_change")) {
+    const vendorSel = await admin
       .from("vendors")
-      .update({
-        plan_id: planLookup.data?.id || undefined,
-        billing_status: "paid",
-        subscription_started_at: paidAt,
-        subscription_expires_at: nextExpiryIso,
-        subscription_renewed_at: paidAt,
-        subscription_reminder_sent_for_expiry: null,
-        updated_at: paidAt,
-      })
-      .eq("id", vendorId);
-  } else if (vendorId && changeType === "renewal") {
-    const { data: currentVendor } = await admin
-      .from("vendors")
-      .select("name,subscription_started_at,subscription_expires_at")
+      .select("name,billing_cycle,period_start,period_end,subscription_started_at,subscription_expires_at,vendor_plans(code)")
       .eq("id", vendorId)
       .maybeSingle();
+    const currentVendor = vendorSel.error && /billing_cycle|period_/i.test(vendorSel.error.message || "")
+      ? (await admin
+          .from("vendors")
+          .select("name,subscription_started_at,subscription_expires_at,vendor_plans(code)")
+          .eq("id", vendorId)
+          .maybeSingle()).data
+      : vendorSel.data;
 
-    const existingExpiryMs = currentVendor?.subscription_expires_at
-      ? new Date(String(currentVendor.subscription_expires_at)).getTime()
-      : 0;
+    const cv = (currentVendor || {}) as {
+      period_start?: string | null;
+      period_end?: string | null;
+      subscription_started_at?: string | null;
+      subscription_expires_at?: string | null;
+    };
+    const existingEndIso = cv.period_end || cv.subscription_expires_at || null;
+    const existingEndMs = existingEndIso ? new Date(existingEndIso).getTime() : NaN;
     const paidMs = new Date(paidAt).getTime();
-    const baseForNextCycle = existingExpiryMs > paidMs
-      ? String(currentVendor?.subscription_expires_at)
-      : paidAt;
-    nextExpiryIso = addBillingCycleMonth(baseForNextCycle).toISOString();
-    const startedAt = existingExpiryMs > paidMs && currentVendor?.subscription_started_at
-      ? String(currentVendor.subscription_started_at)
-      : paidAt;
+    const hasActivePeriod = Number.isFinite(existingEndMs) && existingEndMs > paidMs;
 
-    await admin
+    if (hasActivePeriod && existingEndIso) {
+      // Founder-approved rule: current subscription stays active until existing period ends; new change stays Scheduled.
+      periodStartIso = new Date(existingEndMs).toISOString();
+      nextExpiryIso = addBillingCycleDuration(periodStartIso, billingCycle).toISOString();
+      await admin
+        .from("vendors")
+        .update({
+          scheduled_plan_code: planCode,
+          scheduled_billing_cycle: billingCycle,
+          scheduled_effective_date: periodStartIso,
+          scheduled_period_end: nextExpiryIso,
+          scheduled_change_type: changeType,
+          updated_at: paidAt,
+        })
+        .eq("id", vendorId)
+        .then(async (res) => {
+          if (!res.error || !/scheduled_/i.test(res.error.message || "")) return res;
+          return { data: null, error: null };
+        });
+
+      const activationLabel = formatSubscriptionDateDisplay(periodStartIso);
+      const revisedEndLabel = formatSubscriptionDateDisplay(nextExpiryIso);
+      try {
+        await admin.from("notifications").insert({
+          recipient_id: userId,
+          kind: "vendor_plan_scheduled",
+          title: `Subscription change scheduled — ${limits.name} (${cycleMeta.label})`,
+          body: `Payment confirmed (₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)}). Your current plan remains active until ${activationLabel}. Your ${limits.name} (${cycleMeta.label}) subscription activates on ${activationLabel} until ${revisedEndLabel}.`,
+          entity_type: "vendor_subscription",
+          entity_id: vendorId,
+        });
+      } catch { /* non-blocking notification */ }
+    } else {
+      // No active unexpired period: activate immediately
+      const period = computeSubscriptionPeriod({ billingCycle, paidAt, isRenewal: false });
+      periodStartIso = period.periodStart;
+      nextExpiryIso = period.periodEnd;
+      await admin
+        .from("vendors")
+        .update({
+          plan_id: planLookup.data?.id || undefined,
+          billing_cycle: billingCycle,
+          billing_status: "paid",
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          subscription_started_at: periodStartIso,
+          subscription_expires_at: nextExpiryIso,
+          subscription_renewed_at: paidAt,
+          subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+          subscription_reminder_sent_for_expiry: null,
+          scheduled_plan_code: null,
+          scheduled_billing_cycle: null,
+          scheduled_effective_date: null,
+          scheduled_period_end: null,
+          scheduled_change_type: null,
+          updated_at: paidAt,
+        })
+        .eq("id", vendorId)
+        .then(async (res) => {
+          if (!res.error || !/scheduled_/i.test(res.error.message || "")) return res;
+          return admin
+            .from("vendors")
+            .update({
+              plan_id: planLookup.data?.id || undefined,
+              billing_cycle: billingCycle,
+              billing_status: "paid",
+              period_start: periodStartIso,
+              period_end: nextExpiryIso,
+              subscription_started_at: periodStartIso,
+              subscription_expires_at: nextExpiryIso,
+              subscription_renewed_at: paidAt,
+              subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+              subscription_reminder_sent_for_expiry: null,
+              updated_at: paidAt,
+            })
+            .eq("id", vendorId);
+        });
+    }
+  } else if (vendorId && changeType === "renewal") {
+    const vendorSel = await admin
       .from("vendors")
-      .update({
-        plan_id: planLookup.data?.id || undefined,
-        billing_status: "paid",
-        subscription_started_at: startedAt,
-        subscription_expires_at: nextExpiryIso,
-        subscription_renewed_at: paidAt,
-        subscription_reminder_sent_for_expiry: null,
-        updated_at: paidAt,
-      })
+      .select(
+        "name,billing_cycle,period_start,period_end,subscription_started_at,subscription_expires_at,verification_status,operational_status,onboarding_status,marketplace_visible,subscription_status,subscription_hidden_at,admin_suspended",
+      )
+      .eq("id", vendorId)
+      .maybeSingle();
+    const currentVendor = vendorSel.error && /billing_cycle|period_|subscription_status|subscription_hidden_at|admin_suspended/i.test(vendorSel.error.message || "")
+      ? (await admin
+          .from("vendors")
+          .select("name,subscription_started_at,subscription_expires_at,verification_status,operational_status,onboarding_status,marketplace_visible")
+          .eq("id", vendorId)
+          .maybeSingle()).data
+      : vendorSel.data;
+
+    const cv = (currentVendor || {}) as {
+      period_start?: string | null;
+      period_end?: string | null;
+      subscription_started_at?: string | null;
+      subscription_expires_at?: string | null;
+      verification_status?: string | null;
+      operational_status?: string | null;
+      onboarding_status?: string | null;
+      marketplace_visible?: boolean | null;
+      subscription_status?: string | null;
+      subscription_hidden_at?: string | null;
+      admin_suspended?: boolean | null;
+    };
+    const period = computeSubscriptionPeriod({
+      billingCycle,
+      paidAt,
+      isRenewal: true,
+      existingPeriodStart: cv.period_start || cv.subscription_started_at,
+      existingPeriodEnd: cv.period_end || cv.subscription_expires_at,
+    });
+    periodStartIso = period.periodStart;
+    nextExpiryIso = period.periodEnd;
+
+    // Task H9 D5–D7: Restore shop visibility ONLY if previously hidden by grace/expiry
+    // AND vendor still satisfies verification/activation AND is NOT suspended by Admin/Operations.
+    // Never modifies vendor_menu_items.active (unpublished drafts stay unpublished; published stay published).
+    const wasHiddenByLifecycle =
+      Boolean(cv.subscription_hidden_at) ||
+      cv.subscription_status === "grace_period" ||
+      cv.subscription_status === "expired";
+    const eligibleToRestore =
+      wasHiddenByLifecycle &&
+      cv.admin_suspended !== true &&
+      cv.verification_status === "verified" &&
+      cv.operational_status === "active" &&
+      ["active", "live"].includes(String(cv.onboarding_status || "live"));
+
+    const h9RenewalPatch: Record<string, unknown> = {
+      plan_id: planLookup.data?.id || undefined,
+      billing_cycle: billingCycle,
+      billing_status: "paid",
+      period_start: periodStartIso,
+      period_end: nextExpiryIso,
+      subscription_started_at: periodStartIso,
+      subscription_expires_at: nextExpiryIso,
+      subscription_renewed_at: paidAt,
+      base_amount_inr: paymentRow.base_amount_inr ?? null,
+      gst_amount_inr: paymentRow.gst_amount_inr ?? null,
+      subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+      subscription_status: "active",
+      grace_period_end: null,
+      subscription_hidden_at: null,
+      subscription_reminder_sent_for_expiry: null,
+      last_reminder_days: null,
+      updated_at: paidAt,
+      ...(eligibleToRestore ? { marketplace_visible: true } : {}),
+    };
+
+    const renewalUpdateRes = await admin
+      .from("vendors")
+      .update(h9RenewalPatch)
       .eq("id", vendorId);
+    if (renewalUpdateRes?.error && /base_amount_inr|gst_amount_inr|subscription_status|grace_period_end|subscription_hidden_at|last_reminder/i.test(renewalUpdateRes.error.message || "")) {
+      await admin
+        .from("vendors")
+        .update({
+          plan_id: planLookup.data?.id || undefined,
+          billing_cycle: billingCycle,
+          billing_status: "paid",
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          subscription_started_at: periodStartIso,
+          subscription_expires_at: nextExpiryIso,
+          subscription_renewed_at: paidAt,
+          subscription_amount_inr: paymentRow.total_amount_inr ?? null,
+          subscription_reminder_sent_for_expiry: null,
+          updated_at: paidAt,
+          ...(eligibleToRestore ? { marketplace_visible: true } : {}),
+        })
+        .eq("id", vendorId);
+    }
+
+    // Stop any pending/failed reminders from the previous subscription period
+    try {
+      await admin
+        .from("vendor_subscription_reminders")
+        .update({ delivery_status: "cancelled", cancelled_at: paidAt })
+        .eq("vendor_id", vendorId)
+        .in("delivery_status", ["pending", "failed", "retrying"]);
+    } catch { /* non-blocking if columns not migrated yet */ }
 
     // Expire any remaining uncompleted renewal links for this vendor so they cannot be paid twice
     await admin
@@ -215,15 +464,43 @@ export async function confirmVendorSubscriptionPayment(
       .neq("id", paymentRow.id)
       .in("status", ["created", "pending"]);
 
-    const expiryLabel = formatSubscriptionDateDisplay(nextExpiryIso);
-    await admin.from("notifications").insert({
-      recipient_id: userId,
-      kind: "vendor_subscription_renewed",
-      title: `Subscription renewed — ${limits.name}`,
-      body: `Your ${limits.name} subscription has been renewed (₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)}) and is now valid until ${expiryLabel}.`,
-      entity_type: "vendor_subscription",
-      entity_id: vendorId,
-    }).then(() => null, () => null);
+    if (eligibleToRestore) {
+      try {
+        await admin.from("vendor_subscription_lifecycle_logs").insert({
+          vendor_id: vendorId,
+          event_type: "restored_after_renewal",
+          previous_status: cv.subscription_status || "expired",
+          next_status: "active",
+          period_end: nextExpiryIso,
+          grace_period_end: null,
+          details: { paymentId: paymentRow.id, planCode, billingCycle },
+        });
+      } catch { /* non-blocking */ }
+    }
+
+    try {
+      await admin.from("notifications").insert({
+        recipient_id: userId,
+        kind: "vendor_subscription_renewed",
+        title: `Subscription renewed — ${limits.name} (${cycleMeta.label})`,
+        body: "Your subscription has been successfully renewed. Your eligible shop visibility and subscription benefits have been restored. Thank you for continuing your journey with Sheplates.",
+        entity_type: "vendor_subscription",
+        entity_id: vendorId,
+      });
+    } catch { /* non-blocking notification */ }
+  }
+
+  if (periodStartIso || nextExpiryIso) {
+    try {
+      await admin
+        .from("vendor_subscription_payments")
+        .update({
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          updated_at: paidAt,
+        })
+        .eq("id", paymentRow.id);
+    } catch { /* non-blocking period sync */ }
   }
 
   if (changeType === "onboarding") {
@@ -239,16 +516,18 @@ export async function confirmVendorSubscriptionPayment(
       ]);
       const vName = vInfo?.name || "A vendor";
       if (opsStaff?.length) {
-        await admin.from("notifications").insert(
-          opsStaff.map((staff) => ({
-            recipient_id: staff.id,
-            kind: "vendor_payment_confirmed",
-            title: "Subscription payment confirmed — Ready for activation",
-            body: `${vName} completed ₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)} subscription payment (${limits.name}). Review & activate in Vendor Verification.`,
-            entity_type: "vendor",
-            entity_id: vendorId,
-          })),
-        ).then(() => null, () => null);
+        try {
+          await admin.from("notifications").insert(
+            opsStaff.map((staff) => ({
+              recipient_id: staff.id,
+              kind: "vendor_payment_confirmed",
+              title: "Subscription payment confirmed — Ready for activation",
+              body: `${vName} completed ₹${Number(paymentRow.total_amount_inr || 0).toFixed(2)} subscription payment (${limits.name}). Review & activate in Vendor Verification.`,
+              entity_type: "vendor",
+              entity_id: vendorId,
+            })),
+          );
+        } catch { /* non-blocking ops notification */ }
       }
     }
   }
@@ -264,34 +543,73 @@ export async function confirmVendorSubscriptionPayment(
   }
 
   if (vendorId) {
-    await admin.from("vendor_plan_changes").insert({
+    const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
+    const paymentRefStr = String(paymentRow.payment_reference || orderOrLinkRef || input.razorpayPaymentId || "");
+    const isScheduledChange =
+      (changeType === "upgrade" || changeType === "downgrade" || changeType === "cycle_change") &&
+      Boolean(periodStartIso && new Date(periodStartIso).getTime() > new Date(paidAt).getTime());
+
+    const planChangePayload: Record<string, unknown> = {
       vendor_id: vendorId,
       user_id: userId,
       old_plan_code: paymentRow.previous_plan_code || null,
       new_plan_code: planCode,
+      billing_cycle: billingCycle,
+      previous_billing_cycle: paymentRow.previous_billing_cycle || null,
+      new_billing_cycle: billingCycle,
+      adjustment_amount: Number(paymentRow.adjustment_amount || 0),
+      payment_reference: paymentRefStr || null,
       change_type: changeType,
       agreement_version: agreementVersion,
       agreement_record_id: paymentRow.agreement_record_id || null,
       payment_id: paymentRow.id,
-      effective_from: paymentRow.effective_from || paidAt.slice(0, 10),
-      status: changeType === "downgrade" ? "scheduled" : "applied",
-    });
+      effective_from: periodStartIso ? periodStartIso.slice(0, 10) : (paymentRow.effective_from || paidAt.slice(0, 10)),
+      scheduled_period_start: periodStartIso,
+      scheduled_period_end: nextExpiryIso,
+      status: isScheduledChange ? "scheduled" : "applied",
+      applied_at: isScheduledChange ? null : paidAt,
+    };
 
-    const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
-    await admin.from("audit_logs").insert({
-      actor_id: userId,
-      action: changeType === "onboarding" ? "vendor_onboarding_paid" : `vendor_plan_${changeType}_paid`,
-      entity_type: "vendor",
-      entity_id: vendorId,
-      after_data: {
+    const insertChangeRes = await admin.from("vendor_plan_changes").insert(planChangePayload);
+    if (insertChangeRes.error && /previous_billing_cycle|new_billing_cycle|adjustment_amount|payment_reference|scheduled_period|applied_at/i.test(insertChangeRes.error.message || "")) {
+      await admin.from("vendor_plan_changes").insert({
+        vendor_id: vendorId,
+        user_id: userId,
         old_plan_code: paymentRow.previous_plan_code || null,
         new_plan_code: planCode,
+        billing_cycle: billingCycle,
+        change_type: changeType === "cycle_change" ? "upgrade" : changeType,
         agreement_version: agreementVersion,
-        razorpay_order_id: orderOrLinkRef || null,
-        razorpay_payment_id: input.razorpayPaymentId,
-        total_amount_inr: paymentRow.total_amount_inr,
-      },
-    }).then(() => null, () => null);
+        agreement_record_id: paymentRow.agreement_record_id || null,
+        payment_id: paymentRow.id,
+        effective_from: periodStartIso ? periodStartIso.slice(0, 10) : (paymentRow.effective_from || paidAt.slice(0, 10)),
+        status: isScheduledChange ? "scheduled" : "applied",
+      });
+    }
+
+    try {
+      await admin.from("audit_logs").insert({
+        actor_id: userId,
+        action: changeType === "onboarding" ? "vendor_onboarding_paid" : isScheduledChange ? `vendor_plan_${changeType}_scheduled` : `vendor_plan_${changeType}_paid`,
+        entity_type: "vendor",
+        entity_id: vendorId,
+        after_data: {
+          old_plan_code: paymentRow.previous_plan_code || null,
+          new_plan_code: planCode,
+          previous_billing_cycle: paymentRow.previous_billing_cycle || null,
+          billing_cycle: billingCycle,
+          adjustment_amount: Number(paymentRow.adjustment_amount || 0),
+          payment_reference: paymentRefStr || null,
+          period_start: periodStartIso,
+          period_end: nextExpiryIso,
+          status: isScheduledChange ? "scheduled" : "applied",
+          agreement_version: agreementVersion,
+          razorpay_order_id: orderOrLinkRef || null,
+          razorpay_payment_id: input.razorpayPaymentId,
+          total_amount_inr: paymentRow.total_amount_inr,
+        },
+      });
+    } catch { /* non-blocking audit log */ }
   }
 
   const orderOrLinkRef = input.razorpayOrderId || String(paymentRow.razorpay_order_id || paymentRow.payment_link_id || input.paymentLinkId || "");
@@ -305,16 +623,174 @@ export async function confirmVendorSubscriptionPayment(
       data: {
         isRenewal: changeType === "renewal",
         planName: limits.name,
+        billingCycle: `${cycleMeta.label} (${cycleMeta.durationLabel})`,
         orderId: orderOrLinkRef || input.razorpayPaymentId,
         paymentId: input.razorpayPaymentId,
         baseAmount: `₹${Number(paymentRow.base_amount_inr).toFixed(2)}`,
         gstAmount: `₹${Number(paymentRow.gst_amount_inr).toFixed(2)} (${paymentRow.gst_percent}%)`,
         totalAmount: `₹${Number(paymentRow.total_amount_inr).toFixed(2)}`,
         paidAt: paidAt.slice(0, 10),
+        periodStart: periodStartIso ? formatSubscriptionDateDisplay(periodStartIso) : undefined,
         validUntil: nextExpiryIso ? formatSubscriptionDateDisplay(nextExpiryIso) : undefined,
       },
     }).catch(() => null);
   }
 
-  return { ok: true, alreadyPaid: false, changeType, subscriptionExpiresAt: nextExpiryIso, payment: updated.data as Record<string, unknown> };
+  return {
+    ok: true,
+    alreadyPaid: false,
+    changeType,
+    billingCycle,
+    periodStart: periodStartIso,
+    periodEnd: nextExpiryIso,
+    subscriptionExpiresAt: nextExpiryIso,
+    payment: updated.data as Record<string, unknown>,
+  };
+}
+
+/**
+ * Automatically activates any Scheduled plan or billing-cycle changes whose activation timestamp
+ * (`scheduled_period_start` / `effective_from`) has been reached or passed.
+ * Safe & idempotent across API requests and cron runs.
+ */
+export async function applyDueScheduledPlanChanges(
+  admin: SupabaseClient,
+  options: { vendorId?: string; now?: Date } = {},
+): Promise<{ appliedCount: number; appliedVendorIds: string[] }> {
+  const now = options.now || new Date();
+  const nowIso = now.toISOString();
+  const nowMs = now.getTime();
+
+  let q = admin
+    .from("vendor_plan_changes")
+    .select("*")
+    .eq("status", "scheduled")
+    .order("created_at", { ascending: true });
+  if (options.vendorId) q = q.eq("vendor_id", options.vendorId);
+
+  const { data: scheduledRows, error } = await q;
+  if (error || !scheduledRows?.length) {
+    return { appliedCount: 0, appliedVendorIds: [] };
+  }
+
+  const appliedVendorIds: string[] = [];
+
+  for (const row of scheduledRows as Array<Record<string, unknown>>) {
+    const startRaw = (row.scheduled_period_start || (row.effective_from ? `${String(row.effective_from).slice(0, 10)}T00:00:00.000Z` : null)) as string | null;
+    if (!startRaw) continue;
+    const startMs = new Date(startRaw).getTime();
+    if (!Number.isFinite(startMs) || startMs > nowMs) continue;
+
+    const vendorId = String(row.vendor_id || "");
+    const userId = String(row.user_id || "");
+    const newPlanCode = normalizePlanCode(String(row.new_plan_code || "crave"));
+    const newCycle = normalizeBillingCycle(String(row.new_billing_cycle || row.billing_cycle || "monthly"));
+    const endRaw = (row.scheduled_period_end as string | null) || addBillingCycleDuration(startRaw, newCycle).toISOString();
+    const newLimits = getPlanLimits(newPlanCode);
+
+    const [{ data: planRow }, { data: pmtRow }] = await Promise.all([
+      admin.from("vendor_plans").select("id").eq("code", newPlanCode).maybeSingle(),
+      row.payment_id
+        ? admin.from("vendor_subscription_payments").select("total_amount_inr").eq("id", String(row.payment_id)).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    await admin
+      .from("vendors")
+      .update({
+        plan_id: planRow?.id || undefined,
+        billing_cycle: newCycle,
+        billing_status: "paid",
+        period_start: startRaw,
+        period_end: endRaw,
+        subscription_started_at: startRaw,
+        subscription_expires_at: endRaw,
+        subscription_renewed_at: nowIso,
+        subscription_amount_inr: pmtRow?.total_amount_inr ?? null,
+        subscription_reminder_sent_for_expiry: null,
+        scheduled_plan_code: null,
+        scheduled_billing_cycle: null,
+        scheduled_effective_date: null,
+        scheduled_period_end: null,
+        scheduled_change_type: null,
+        updated_at: nowIso,
+      })
+      .eq("id", vendorId)
+      .then(async (res) => {
+        if (!res.error || !/scheduled_/i.test(res.error.message || "")) return res;
+        return admin
+          .from("vendors")
+          .update({
+            plan_id: planRow?.id || undefined,
+            billing_cycle: newCycle,
+            billing_status: "paid",
+            period_start: startRaw,
+            period_end: endRaw,
+            subscription_started_at: startRaw,
+            subscription_expires_at: endRaw,
+            subscription_renewed_at: nowIso,
+            subscription_amount_inr: pmtRow?.total_amount_inr ?? null,
+            subscription_reminder_sent_for_expiry: null,
+            updated_at: nowIso,
+          })
+          .eq("id", vendorId);
+      });
+
+    // Enforce plan entitlements when transitioning to a lower plan tier (deactivate newest excess items)
+    if (newLimits.maxProducts !== Infinity) {
+      const { data: activeProds } = await admin
+        .from("vendor_menu_items")
+        .select("id,created_at")
+        .eq("vendor_id", vendorId)
+        .eq("active", true)
+        .order("created_at", { ascending: false });
+      const prodsList = (activeProds || []) as Array<{ id: string }>;
+      if (prodsList.length > newLimits.maxProducts) {
+        const excessIds = prodsList.slice(0, prodsList.length - newLimits.maxProducts).map((p) => p.id);
+        if (excessIds.length) {
+          await admin.from("vendor_menu_items").update({ active: false }).in("id", excessIds);
+        }
+      }
+    }
+
+    await admin
+      .from("vendor_plan_changes")
+      .update({ status: "applied", applied_at: nowIso })
+      .eq("id", String(row.id))
+      .eq("status", "scheduled");
+
+    if (userId) {
+      try {
+        await admin.from("notifications").insert({
+          recipient_id: userId,
+          kind: "vendor_plan_activated",
+          title: `Scheduled subscription now active — ${newLimits.name}`,
+          body: `Your scheduled ${newLimits.name} (${getBillingCycleMeta(newCycle).label}) subscription is now active until ${formatSubscriptionDateDisplay(endRaw)}.`,
+          entity_type: "vendor_subscription",
+          entity_id: vendorId,
+        });
+      } catch { /* non-blocking */ }
+    }
+
+    try {
+      await admin.from("audit_logs").insert({
+        actor_id: userId || null,
+        actor_role: "system",
+        action: "vendor_scheduled_plan_activated",
+        entity_type: "vendor",
+        entity_id: vendorId,
+        after_data: {
+          plan_change_id: row.id,
+          new_plan_code: newPlanCode,
+          new_billing_cycle: newCycle,
+          period_start: startRaw,
+          period_end: endRaw,
+        },
+      });
+    } catch { /* non-blocking */ }
+
+    appliedVendorIds.push(vendorId);
+  }
+
+  return { appliedCount: appliedVendorIds.length, appliedVendorIds };
 }

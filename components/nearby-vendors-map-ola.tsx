@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { MapPin, ShoppingBag } from "@/components/icons";
 import { HANDLE_HTML, YOU_HTML, haversineKm, personPinHtml, photoPinHtml, pointAtDistanceNorth, spreadOverlaps, vendorPinHtml, zoomForRadius, type MapPerson, type MapVendor } from "./map-shared";
 import { olaAuthNow, type OlaAccess } from "@/lib/ola-client";
+import { staffColour } from "@/lib/staff-colour";
 
 // MapLibre zoom levels are one lower than the tile-zoom numbers the pin sizes and radius presets were written for.
 const toGl = (z: number) => z - 1;
@@ -31,10 +32,10 @@ function brand(map: maplibregl.Map) {
   const paint = (id: string, prop: string, value: string) => { try { if (map.getLayer(id)) map.setPaintProperty(id, prop, value); } catch { /* keep Ola's colour */ } };
   const hide = (id: string) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none"); } catch { /* keep it */ } };
   try {
-    paint("background", "background-color", "#F9F4EA");
-    paint("water", "fill-color", "#F3EBDA");
-    for (const id of ["waterway_river", "waterway_other", "waterway_tunnel"]) paint(id, "line-color", "#F3EBDA");
-    for (const id of ["park", "landcover_grass", "landcover_wood"]) paint(id, "fill-color", "#E3EFDC");
+    paint("background", "background-color", staffColour("#F9F4EA", "#EAEAEA"));
+    paint("water", "fill-color", staffColour("#F3EBDA", "#EAEAEA"));
+    for (const id of ["waterway_river", "waterway_other", "waterway_tunnel"]) paint(id, "line-color", staffColour("#F3EBDA", "#EAEAEA"));
+    for (const id of ["park", "landcover_grass", "landcover_wood"]) paint(id, "fill-color", staffColour("#E3EFDC", "#EAEAEA"));
     for (const layer of map.getStyle().layers || []) if (/^poi/.test(layer.id) || layer.id === "ola-pois" || layer.id === "3d_model_data") hide(layer.id);
   } catch { /* the style does not allow it: keep Ola's own look */ }
 }
@@ -85,8 +86,8 @@ export function NearbyVendorsMapOla({
     map.on("load", () => {
       if (loaded) return; loaded = true; window.clearTimeout(timer); brand(map);
       map.addSource("sp-radius", { type: "geojson", data: circle(customerLat, customerLng, latest.current.radiusKm) });
-      map.addLayer({ id: "sp-radius-fill", type: "fill", source: "sp-radius", paint: { "fill-color": "#CC3A1E", "fill-opacity": 0.08 } });
-      map.addLayer({ id: "sp-radius-line", type: "line", source: "sp-radius", paint: { "line-color": "#CC3A1E", "line-width": 2 } });
+      map.addLayer({ id: "sp-radius-fill", type: "fill", source: "sp-radius", paint: { "fill-color": staffColour("#CC3A1E", "#174C3C"), "fill-opacity": 0.08 } });
+      map.addLayer({ id: "sp-radius-line", type: "line", source: "sp-radius", paint: { "line-color": staffColour("#CC3A1E", "#174C3C"), "line-width": 2 } });
       setReady(true);
     });
     map.on("styleimagemissing", (e) => { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
@@ -132,7 +133,7 @@ export function NearbyVendorsMapOla({
         const body = document.createElement("div"); body.className = "min-w-[160px] text-sm";
         const name = document.createElement("div"); name.className = "font-black"; name.textContent = vendor.name + (vendor.id === closestId ? "  · Closest" : ""); body.append(name);
         const meta = document.createElement("div"); meta.className = "mt-1 text-xs text-stone-500"; meta.textContent = `${vendor.distanceKm.toFixed(1)} km away${vendor.verified ? " · Verified" : ""}`; body.append(meta);
-        if (onSelectVendor) { const b = document.createElement("button"); b.className = "mt-2 w-full rounded-lg bg-[#CC3A1E] px-2 py-1.5 text-xs font-black text-white"; b.textContent = "View products"; b.onclick = () => onSelectVendor(vendor.id); body.append(b); }
+        if (onSelectVendor) { const b = document.createElement("button"); b.className = "mt-2 w-full rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-2 py-1.5 text-xs font-black text-white"; b.textContent = "View products"; b.onclick = () => onSelectVendor(vendor.id); body.append(b); }
         marker.setPopup(new maplibregl.Popup({ offset: 18, closeButton: false }).setDOMContent(body));
       }
       marker.addTo(map); created.push(marker);
@@ -166,13 +167,13 @@ export function NearbyVendorsMapOla({
 
   const centre = useCallback(() => mapRef.current?.flyTo({ center: [customerLng, customerLat], zoom: toGl(zoomForRadius(radiusKm)), duration: 500 }), [customerLat, customerLng, radiusKm]);
   const inRange = vendors.filter((v) => v.distanceKm <= radiusKm).length;
-  const round = "grid size-9 place-items-center rounded-full border border-white/70 bg-white/95 text-lg font-black leading-none text-[#1E1F1A] shadow-md backdrop-blur";
+  const round = "grid size-9 place-items-center rounded-full border border-white/70 bg-white/95 text-lg font-black leading-none text-[var(--s-1e1f1a,#202923)] shadow-md backdrop-blur";
 
   return (
     <div className="sp-vendor-map relative overflow-hidden rounded-[26px] border border-stone-200/70" data-map-engine="ola">
       <div ref={box} style={{ height: `${height}px`, width: "100%" }} />
-      <div className="absolute left-3 top-3 z-[5] flex items-center gap-1 rounded-full border border-white/70 bg-white/92 py-1 pl-3 pr-1 text-xs font-black text-[#1E1F1A] shadow-sm backdrop-blur">
-        <MapPin className="size-3.5 shrink-0 text-[#A33F27]" />
+      <div className="absolute left-3 top-3 z-[5] flex items-center gap-1 rounded-full border border-white/70 bg-white/92 py-1 pl-3 pr-1 text-xs font-black text-[var(--s-1e1f1a,#202923)] shadow-sm backdrop-blur">
+        <MapPin className="size-3.5 shrink-0 text-[var(--s-a33f27,#174C3C)]" />
         <span className="whitespace-nowrap" data-testid="map-count">{people ? `${radiusKm} km · ${people.length} ${people.length === 1 ? "person" : "people"} nearby` : `${radiusKm} km · ${inRange} vendor${inRange === 1 ? "" : "s"} in range`}</span>
         <span className="ml-1 flex shrink-0 items-center gap-0.5">
           <button type="button" aria-label="Decrease radius" onClick={() => onRadiusChange(Math.max(1, radiusKm - 1))} className="grid size-6 place-items-center rounded-full bg-stone-100 text-sm font-black leading-none hover:bg-stone-200">−</button>
@@ -185,7 +186,7 @@ export function NearbyVendorsMapOla({
         <button type="button" aria-label="Centre the map on my location" title="Centre the map on my location" onClick={centre} className={round}>◎</button>
       </div>
       <div className="pointer-events-none absolute bottom-3 right-3 z-[5] flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full border border-white/70 bg-white/90 px-3 py-1.5 text-[10px] font-bold text-stone-500 shadow-sm backdrop-blur">
-        <ShoppingBag className="hidden size-3 shrink-0 text-[#A33F27] sm:block" /><span className="hidden sm:inline">Drag the pink handle, or use +/&minus; on the chip, to change your radius</span><span className="sm:hidden">© Ola Maps</span><span className="hidden sm:inline">&middot; © Ola Maps · OpenStreetMap contributors</span>
+        <ShoppingBag className="hidden size-3 shrink-0 text-[var(--s-a33f27,#174C3C)] sm:block" /><span className="hidden sm:inline">Drag the pink handle, or use +/&minus; on the chip, to change your radius</span><span className="sm:hidden">© Ola Maps</span><span className="hidden sm:inline">&middot; © Ola Maps · OpenStreetMap contributors</span>
       </div>
     </div>
   );

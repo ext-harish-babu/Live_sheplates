@@ -6,7 +6,7 @@ import {
   requiresAdminSpecialReview,
   vendorTypeToMarketplaceCategory,
 } from "@/lib/vendor-onboarding-config";
-import { normalizePlanCode } from "@/lib/plans";
+import { normalizeBillingCycle, normalizePlanCode } from "@/lib/plans";
 import {
   EMPTY_COMPLIANCE_FIELDS,
   GSTIN_PATTERN,
@@ -406,6 +406,7 @@ export async function POST(request: Request) {
       ...(body.bio ? { description: String(body.bio) } : body.description ? { description: String(body.description) } : {}),
       ...(body.operatingHours ? { operating_hours: body.operatingHours } : {}),
     };
+    const billingCycle = normalizeBillingCycle(body.billingCycle ? String(body.billingCycle) : null);
     const enhancedVendorPayload: Record<string, unknown> = {
       ...baseVendorPayload,
       legal_business_name: legalBusinessName,
@@ -416,12 +417,13 @@ export async function POST(request: Request) {
       admin_review_required: adminReviewNeeded,
       admin_review_status: adminReviewNeeded ? "pending" : "not_required",
       onboarding_status: "submitted_for_verification",
+      billing_cycle: billingCycle,
       ...(fixedDeliveryCharge !== null ? { fixed_delivery_charge: fixedDeliveryCharge } : {}),
       ...(serviceArea ? { service_area: serviceArea } : {}),
     };
 
     let vendorInsert = await c.admin.from("vendors").insert(enhancedVendorPayload).select("id").single();
-    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review|fixed_delivery_charge|service_area/i.test(vendorInsert.error.message || "")) {
+    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review|fixed_delivery_charge|service_area|billing_cycle/i.test(vendorInsert.error.message || "")) {
       vendorInsert = await c.admin.from("vendors").insert(baseVendorPayload).select("id").single();
     }
 

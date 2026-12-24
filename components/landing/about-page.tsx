@@ -94,7 +94,7 @@ export function AboutPage() {
           </div>
         </section>
 
-        <section data-s="ab-founders" className="pg-cream">
+        <section data-s="ab-founders" id="team" className="pg-cream">
           <Deco id="ab-dash7" />
           <p className="pg-eye pg-rust"><T id="ab-f-ey" /></p>
           <h2 className="pg-h"><T id="ab-f-h" /> <em className="pg-rust"><T id="ab-f-it" /></em></h2>

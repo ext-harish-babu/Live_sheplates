@@ -19,11 +19,11 @@ export function LegalPage({ title, version, file }: { title: string; version: st
   return <main className="mx-auto min-h-screen max-w-3xl bg-white px-5 py-8 sm:px-8">
     <div className="mb-6 flex items-center justify-between gap-3">
       <Link href="/" aria-label="Back to Sheplates"><Wordmark height={30} /></Link>
-      <Link href="/" className="text-sm font-bold text-[#A33F27] hover:underline">Back to Sheplates</Link>
+      <Link href="/" className="text-sm font-bold text-[var(--s-a33f27,#174C3C)] hover:underline">Back to Sheplates</Link>
     </div>
-    <h1 className="text-2xl font-black text-[#A33F27]">{title}</h1>
+    <h1 className="text-2xl font-black text-[var(--s-a33f27,#174C3C)]">{title}</h1>
     <p className="mb-6 mt-1 text-xs text-stone-500">{version}</p>
     {failed ? <p className="text-sm text-red-700">This document could not be loaded. Please try again, or write to support@sheplates.com.</p>
-      : <div data-testid="legal-text" className="whitespace-pre-wrap break-words text-sm leading-7 text-[#33362F]">{text || "Loading…"}</div>}
+      : <div data-testid="legal-text" className="whitespace-pre-wrap break-words text-sm leading-7 text-[var(--s-33362f,#2F3C3F)]">{text || "Loading…"}</div>}
   </main>;
 }

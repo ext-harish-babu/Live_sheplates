@@ -40,7 +40,8 @@ export function MarketBanner({ category, vendorCount }: { category: string; vend
 }
 
 export function SubCategoryChips({ category, subs, sub, total, onSelect }: { category: string; subs: SubCategory[]; sub: string; total: number; onSelect: (key: string) => void }) {
-  if (subs.length < 1) return null;
+  // A single group is the same list as "All", so there is nothing to choose.
+  if (subs.length < 2) return null;
   const allLabel = category === "All" ? "All items" : `All ${category}`;
   return <section className="sh k-subchips" aria-label="Sub-categories">
     <button type="button" aria-pressed={sub === "All"} className={`k-sub${sub === "All" ? " on" : ""}`} onClick={() => onSelect("All")}>{allLabel}<span>{total}</span></button>
@@ -68,7 +69,7 @@ export function VendorResultCard({ state, result, onOpen }: { state: V3State; re
       <span className="rate k-vcard-rate"><Star className="size-4" />{rating ? `${rating.average.toFixed(1)} (${rating.count} review${rating.count === 1 ? "" : "s"})` : "New"}</span>
     </button>
     <div className="k-vcard-main">
-      <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 text-[#A33F27]" aria-label="Verified" />}</h3>
+      <h3>{vendor.businessName}{vendor.verification === "Verified" && <BadgeCheck className="size-4 text-[var(--s-a33f27,#174C3C)]" aria-label="Verified" />}</h3>
       <span className="pill k-vcard-cat"><Store className="size-4" />{vendor.category}</span>
       {vendor.bio?.trim() && <p className="k-vcard-bio">{vendor.bio.trim()}</p>}
       <div className="k-vcard-meta">

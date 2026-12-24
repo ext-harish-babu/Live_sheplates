@@ -54,7 +54,7 @@ export function StoriesTab({ state, social, shorts, people, statuses, shortsRadi
       </div>
       {shorts.feedError && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">Food Shorts could not be loaded: {shorts.feedError}. Check that the Food Shorts database migrations are applied.</p>}
       {scope === "Nearby" && (hasPin ? <DistanceChips value={shortsRadius} onChange={onShortsRadius} /> : null)}
-      {scope === "Nearby" && !hasPin ? <EmptyState emoji="📍" title="Set your location to see Food Shorts" body="Shorts are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[#CC3A1E] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />
+      {scope === "Nearby" && !hasPin ? <EmptyState emoji="📍" title="Set your location to see Food Shorts" body="Shorts are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />
         : list.length ? <div className="st-grid" data-testid="shorts-grid">{list.map((s, i) => <ShortThumb key={s.id} short={s} onOpen={() => onOpenShorts(list, i)} />)}</div>
         : scope === "Following" ? <EmptyState emoji="💛" title={social.followed.length ? "No shorts from vendors you follow" : "You are not following any vendors yet"} body={social.followed.length ? "Shorts from vendors you follow appear here when they post one that reaches you." : "Open a vendor and tap Follow to see their Food Shorts here."} />
         : <EmptyState emoji="🎬" title={`No Food Shorts within ${shortsRadius} km`} body={shortsRadius < 30 ? "Try a wider distance. New shorts from nearby vendors appear here as they are posted." : "Vendors around you haven't posted a short yet."} />}
@@ -64,7 +64,7 @@ export function StoriesTab({ state, social, shorts, people, statuses, shortsRadi
     {watching && <StatusViewer items={watching.items} own={watching.own} onClose={() => setWatching(null)} onViewed={statuses.markViewed} onLike={statuses.toggleLike} onReport={statuses.report} loadViewers={statuses.viewers} onOpenVendor={onOpenVendor}
       onDelete={watching.own ? async (id) => { await statuses.remove(id); setWatching((w) => (w ? { ...w, items: w.items.filter((i) => i.id !== id) } : w)); } : undefined} />}
     <Dialog open={finder} onOpenChange={setFinder}><DialogContent className="gd gd-people max-h-[88vh] overflow-y-auto rounded-[28px] sm:max-w-md">
-      <DialogHeader><DialogTitle>Find people</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>Follow customers to see their statuses first.</DialogDescription></div>
+      <DialogHeader><DialogTitle className="flex items-center gap-3"><Search aria-hidden="true" />Find people</DialogTitle></DialogHeader><div className="gd-intro"><DialogDescription>Follow customers to see their statuses first.</DialogDescription></div>
       <PeoplePanel people={people} radius={peopleRadius} onRadius={onPeopleRadius} onSetLocation={() => { setFinder(false); onSetLocation?.(); }} />
     </DialogContent></Dialog>
     {statuses.mode === "local" && <p className="text-center text-[11px] font-bold text-stone-400">Statuses are stored on this device until the community database is enabled.</p>}

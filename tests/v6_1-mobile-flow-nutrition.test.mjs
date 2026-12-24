@@ -25,7 +25,7 @@ test('v6.1 mobile auth remains usable with the keyboard open', () => {
 });
 
 test('mobile marketplace avoids button collisions and overlay nav conflicts', () => {
-  assert.match(app, /k-plist/);
+  assert.match(app, /wl-grid/); // the wishlist is the card grid of the design
   assert.match(app, /k-pr-btns/);
   assert.match(fs.readFileSync(new URL('../app/shell-kit.css', import.meta.url), 'utf8'), /@media \(max-width: 640px\)[\s\S]*\.k-pr \{ grid-template-columns: 64px/);
   assert.match(app, /!notificationsOpen && <CustomerBottomNav/);

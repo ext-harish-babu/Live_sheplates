@@ -121,11 +121,11 @@ function P0PayContent() {
     Boolean(summary?.paymentLinkUrl) && !String(summary?.paymentLinkId || "").startsWith("plink_sim_");
 
   return (
-    <main className="min-h-screen bg-[#FBF7ED] px-4 py-10 text-[#1E1F1A]">
+    <main className="min-h-screen bg-[#FAF8F5] px-4 py-10 text-[#202827]">
       <div className="mx-auto max-w-xl space-y-6">
         <div className="flex items-center justify-between">
           <Wordmark />
-          <Link href="/" className="text-xs font-bold text-[#A33F27] hover:underline">
+          <Link href="/" className="text-xs font-bold text-[#174C3C] hover:underline">
             Back to Sheplates
           </Link>
         </div>
@@ -152,10 +152,10 @@ function P0PayContent() {
                 </div>
               )}
 
-              <div className="rounded-2xl bg-[#F3EBDA] p-4 text-sm">
+              <div className="rounded-2xl bg-[#EEF2F2] p-4 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-base font-bold text-[#1E1F1A]">{summary.vendorName}</p>
+                    <p className="text-base font-bold text-[#202827]">{summary.vendorName}</p>
                     <p className="text-xs text-stone-600">
                       {summary.locality} · {summary.maskedEmail}
                     </p>
@@ -216,7 +216,7 @@ function P0PayContent() {
               </div>
 
               {summary.paymentStatus === "paid" ? (
-                <div className="rounded-2xl border border-emerald-200 bg-[#EAF5EC] p-4 text-sm text-[#21683B]">
+                <div className="rounded-2xl border border-emerald-200 bg-[#eaf5ec] p-4 text-sm text-[#21683b]">
                   <p className="font-bold">Payment Confirmed</p>
                   <p className="mt-1 text-xs">
                     {summary.operationalStatus === "active"
@@ -258,7 +258,7 @@ function P0PayContent() {
                       href={summary.paymentLinkUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#CC3A1E] px-5 text-sm font-bold text-white transition hover:bg-[#A8301A]"
+                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#174C3C] px-5 text-sm font-bold text-white transition hover:bg-[#123C2F]"
                     >
                       Pay ₹{summary.totalAmountInr.toFixed(2)} via Razorpay
                     </a>
@@ -267,7 +267,7 @@ function P0PayContent() {
                       type="button"
                       disabled={busy || summary.cancelled}
                       onClick={() => void completeSimulatedPayment()}
-                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#CC3A1E] px-5 text-sm font-bold text-white transition hover:bg-[#A8301A] disabled:opacity-50"
+                      className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#174C3C] px-5 text-sm font-bold text-white transition hover:bg-[#123C2F] disabled:opacity-50"
                     >
                       {busy
                         ? "Confirming payment…"

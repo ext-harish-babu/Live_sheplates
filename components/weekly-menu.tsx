@@ -58,7 +58,7 @@ import type { Product, V3State, Vendor } from "@/components/sheplates-v3";
 
 type SetState = React.Dispatch<React.SetStateAction<V3State>>;
 const chip = MENU_FILTER_CHIP;
-const field = "w-full rounded-2xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-[#202923] focus:ring-2 focus:ring-[#CC3A1E]/10";
+const field = "w-full rounded-2xl border border-stone-200 bg-white p-3 text-sm outline-none focus:border-[var(--s-202923,#174C3C)] focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/10";
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
 export function planProductOf(products: Product[], vendorId: string, meal: Meal, diet: Diet) {
@@ -158,7 +158,7 @@ export function WeeklyMenuManager({ vendor, state, setState }: { vendor: Vendor;
 
   // Re-keyed by meal, diet, and revision so each plan starts from its own saved values.
   return <div className="space-y-5">
-    <div><p className="sp-eyebrow">HOME FOOD</p><h1 className="sp-title"><TwoTone text="Weekly menu" /></h1><p className="mt-1 max-w-2xl text-sm leading-6 text-[#565B50]">Set a price for each plan, then write what you cook on each day. Customers see the whole week and can order one day, a weekday every week, or the full week, starting from tomorrow.</p></div>
+    <div><p className="sp-eyebrow">HOME FOOD</p><h1 className="sp-title"><TwoTone text="Weekly menu" /></h1><p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--s-565b50,#69756E)]">Set a price for each plan, then write what you cook on each day. Customers see the whole week and can order one day, a weekday every week, or the full week, starting from tomorrow.</p></div>
 
     {savedPlans.length > 0 && (
       <section aria-label="Saved weekly plans" className="space-y-2.5" data-testid="saved-weekly-plans">
@@ -170,25 +170,25 @@ export function WeeklyMenuManager({ vendor, state, setState }: { vendor: Vendor;
             return (
               <div
                 key={`${sp.meal}-${sp.diet}`}
-                className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 bg-white transition ${isCurrent ? "border-[#202923] ring-2 ring-[#CC3A1E]/15" : "border-stone-200"}`}
+                className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 bg-white transition ${isCurrent ? "border-[var(--s-202923,#174C3C)] ring-2 ring-[var(--s-cc3a1e,#174C3C)]/15" : "border-stone-200"}`}
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <b className="flex items-center gap-1.5 text-sm text-[#1E1F1A]">
+                    <b className="flex items-center gap-1.5 text-sm text-[var(--s-1e1f1a,#202923)]">
                       <FoodTypeMark type={sp.diet === "veg" ? "veg" : "non_veg"} />
                       {title}
                     </b>
                     {isCurrent && (
-                      <span className="rounded-full bg-[#FCF1C8] px-2 py-0.5 text-[10px] font-black text-[#A33F27]">In editor</span>
+                      <span className="rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-2 py-0.5 text-[10px] font-black text-[var(--s-a33f27,#174C3C)]">In editor</span>
                     )}
                   </div>
-                  <p className="text-xs text-[#565B50]">
+                  <p className="text-xs text-[var(--s-565b50,#69756E)]">
                     {sp.daysCount} of 7 days{sp.lowestPrice > 0 ? ` · From ₹${sp.lowestPrice}` : ""}
                   </p>
                   {(sp.tags.cuisineTags.length > 0 || sp.tags.healthTags.length > 0) && (
                     <div className="flex flex-wrap gap-1 pt-0.5">
                       {sp.tags.cuisineTags.map((t) => (
-                        <span key={t} className="rounded-full bg-[#FCF1C8] px-2 py-0.5 text-[10px] font-bold text-[#A33F27]">{t}</span>
+                        <span key={t} className="rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-2 py-0.5 text-[10px] font-bold text-[var(--s-a33f27,#174C3C)]">{t}</span>
                       ))}
                       {sp.tags.healthTags.map((t) => (
                         <span key={t} className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">{t}</span>
@@ -202,7 +202,7 @@ export function WeeklyMenuManager({ vendor, state, setState }: { vendor: Vendor;
                     size="sm"
                     variant={isCurrent ? "default" : "outline"}
                     onClick={() => openPlanInEditor(sp.meal, sp.diet)}
-                    className={`h-8 flex-1 rounded-xl text-xs font-bold ${isCurrent ? "bg-[#CC3A1E] text-white" : ""}`}
+                    className={`h-8 flex-1 rounded-xl text-xs font-bold ${isCurrent ? "bg-[var(--s-cc3a1e,#174C3C)] text-white" : ""}`}
                   >
                     <Pencil className="size-3.5 mr-1" />
                     {isCurrent ? "Edit plan" : "Edit"}
@@ -302,7 +302,7 @@ function MultiSelectTagDropdown({
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-black uppercase tracking-wider text-stone-700">{label}</span>
         {selected.length > 0 && (
-          <button type="button" onClick={() => onChange([])} className="text-[11px] font-bold text-[#A33F27] hover:underline">
+          <button type="button" onClick={() => onChange([])} className="text-[11px] font-bold text-[var(--s-a33f27,#174C3C)] hover:underline">
             Clear ({selected.length})
           </button>
         )}
@@ -312,9 +312,9 @@ function MultiSelectTagDropdown({
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => setOpen((v) => !v)}
-        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-left text-sm transition hover:border-[#202923] focus:border-[#202923] focus:outline-none"
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-left text-sm transition hover:border-[var(--s-202923,#174C3C)] focus:border-[var(--s-202923,#174C3C)] focus:outline-none"
       >
-        <span className={`truncate ${selected.length ? "font-bold text-[#1E1F1A]" : "text-stone-400"}`}>
+        <span className={`truncate ${selected.length ? "font-bold text-[var(--s-1e1f1a,#202923)]" : "text-stone-400"}`}>
           {selected.length ? `${selected.length} selected: ${selected.join(", ")}` : placeholder}
         </span>
         <ChevronDown className={`size-4 shrink-0 text-stone-500 transition ${open ? "rotate-180" : ""}`} />
@@ -335,11 +335,11 @@ function MultiSelectTagDropdown({
                 aria-selected={active}
                 onClick={() => toggle(opt)}
                 className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition ${
-                  active ? "bg-[#FCF1C8] font-bold text-[#A33F27]" : "text-stone-700 hover:bg-stone-50"
+                  active ? "bg-[var(--s-fcf1c8,#EAEAEA)] font-bold text-[var(--s-a33f27,#174C3C)]" : "text-stone-700 hover:bg-stone-50"
                 }`}
               >
                 <span>{opt}</span>
-                <span className={`grid size-4 place-items-center rounded border ${active ? "border-[#202923] bg-[#202923] text-white" : "border-stone-300 bg-white"}`}>
+                <span className={`grid size-4 place-items-center rounded border ${active ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-202923,#174C3C)] text-white" : "border-stone-300 bg-white"}`}>
                   {active && <Check className="size-3" />}
                 </span>
               </button>
@@ -385,7 +385,7 @@ export function WeeklyPlanTagBadges({
         {cuisines.map((tag) => (
           <span
             key={`cuisine-${tag}`}
-            className="inline-flex items-center rounded-full border border-[#EBD596] bg-[#FCF1C8] px-2.5 py-0.5 text-[11px] font-bold text-[#A33F27]"
+            className="inline-flex items-center rounded-full border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--s-a33f27,#174C3C)]"
           >
             {tag}
           </span>
@@ -609,11 +609,11 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
   return <div className="space-y-4">
     <section className="space-y-4 rounded-3xl bg-white p-5">
       <div className="flex flex-wrap items-end gap-4">
-        <div><h2 className="flex items-center gap-2 text-lg font-black"><FoodTypeMark type={diet === "veg" ? "veg" : "non_veg"} />{planName(meal, diet).replace(/^./, (c) => c.toUpperCase())}</h2><p className="mt-1 text-xs text-[#565B50]">Each day has its own price. Customers pay the price of the day they order.</p></div>
+        <div><h2 className="flex items-center gap-2 text-lg font-black"><FoodTypeMark type={diet === "veg" ? "veg" : "non_veg"} />{planName(meal, diet).replace(/^./, (c) => c.toUpperCase())}</h2><p className="mt-1 text-xs text-[var(--s-565b50,#69756E)]">Each day has its own price. Customers pay the price of the day they order.</p></div>
         <label className="text-sm font-semibold">Same price for all days (₹)<span className="mt-1 flex gap-2"><input aria-label="Same price for all days" inputMode="decimal" value={sameFor} onChange={(e) => setSameFor(e.target.value.replace(/[^\d.]/g, ""))} className={`${field} h-11 w-32 p-0 px-3`} /><Button type="button" variant="outline" onClick={applyPrice} className="h-11 rounded-xl">Apply</Button></span></label>
         <label className="text-sm font-semibold">HSN / SAC{isVendorGstRegistered ? " *" : ""}<span className="mt-1 flex items-center gap-2"><input aria-label="Weekly plan HSN/SAC code" value={planHsnCode} maxLength={8} inputMode="numeric" onChange={(e) => { setDirty(true); setPlanHsnManuallyEdited(true); setPlanHsnCode(e.target.value.replace(/\D/g, "").slice(0, 8)); }} className={`${field} h-11 w-28 p-0 px-3 font-mono`} placeholder="996331" /></span></label>
         <label className="text-sm font-semibold">GST %{isVendorGstRegistered ? " *" : ""}<span className="mt-1 flex items-center gap-2"><input aria-label="Weekly plan GST rate (%)" type="number" min="0" max="100" step="0.5" value={planGstRateInput} onChange={(e) => { setDirty(true); setPlanHsnManuallyEdited(true); setPlanGstRateInput(e.target.value); }} className={`${field} h-11 w-20 p-0 px-3`} placeholder="5" /></span></label>
-        <p className="text-sm font-semibold text-[#A33F27]">{filledDays} of 7 days on the menu</p>
+        <p className="text-sm font-semibold text-[var(--s-a33f27,#174C3C)]">{filledDays} of 7 days on the menu</p>
         {hasSavedPlanData && onRequestDeletePlan && (
           <Button
             type="button"
@@ -634,7 +634,7 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
           options={CUISINE_TAGS}
           selected={cuisineTags}
           onChange={(next) => { setDirty(true); setCuisineTags(next); }}
-          badgeClass="bg-[#FCF1C8] text-[#A33F27] ring-1 ring-[#EBD596]"
+          badgeClass="bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)] ring-1 ring-[var(--s-ebd596,#E8EDE8)]"
           hint="Select one or more regional cuisines represented in this weekly plan."
           testId="weekly-cuisine-tags-select"
         />
@@ -694,13 +694,13 @@ function PlanEditor({ vendor, state, setState, meal, diet, onRequestDeletePlan }
               {clearingDay === d ? "Deleting…" : "Delete day"}
             </button>
           )}
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-bold"><input type="checkbox" checked={draft[d].open} onChange={(e) => set(d, { open: e.target.checked })} className="size-4 accent-[#202923]" />{draft[d].open ? "Cooking" : "Off"}</label>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-bold"><input type="checkbox" checked={draft[d].open} onChange={(e) => set(d, { open: e.target.checked })} className="size-4 accent-[var(--s-202923,#174C3C)]" />{draft[d].open ? "Cooking" : "Off"}</label>
         </div></div>
       <textarea aria-label={`${WEEKDAY_NAMES[d]} dishes`} disabled={!draft[d].open} value={draft[d].text} onChange={(e) => set(d, { text: e.target.value })} rows={4} placeholder={"One dish per line\nRice\nSambar\nCurd"} className={`${field} mt-2 disabled:opacity-50`} />
-      <div className="mt-2 flex items-center justify-between gap-2"><label className="flex items-center gap-2 text-xs font-bold text-[#33362F]">Price ₹<input aria-label={`${WEEKDAY_NAMES[d]} price`} inputMode="decimal" disabled={!draft[d].open} value={draft[d].price} onChange={(e) => set(d, { price: e.target.value.replace(/[^\d.]/g, "") })} className={`${field} h-9 w-24 p-0 px-2.5 disabled:opacity-50`} /></label>
-        <button type="button" onClick={() => copyToAll(d)} disabled={!draft[d].open} className="text-[11px] font-bold text-[#A33F27] underline disabled:opacity-40">Copy dishes to all days</button></div>
-      <div className="mt-1 text-[11px] text-[#565B50]">{normalizeDishes(draft[d].text).length} / {MAX_DISHES} dishes</div></section>)}</div>
-    <div className="sticky bottom-3 flex justify-start"><Button onClick={() => void save()} disabled={busy} className="h-12 rounded-2xl bg-[#CC3A1E] px-8 shadow-lg">{busy ? "Saving…" : `Save ${planName(meal, diet)}`}</Button></div>
+      <div className="mt-2 flex items-center justify-between gap-2"><label className="flex items-center gap-2 text-xs font-bold text-[var(--s-33362f,#202923)]">Price ₹<input aria-label={`${WEEKDAY_NAMES[d]} price`} inputMode="decimal" disabled={!draft[d].open} value={draft[d].price} onChange={(e) => set(d, { price: e.target.value.replace(/[^\d.]/g, "") })} className={`${field} h-9 w-24 p-0 px-2.5 disabled:opacity-50`} /></label>
+        <button type="button" onClick={() => copyToAll(d)} disabled={!draft[d].open} className="text-[11px] font-bold text-[var(--s-a33f27,#174C3C)] underline disabled:opacity-40">Copy dishes to all days</button></div>
+      <div className="mt-1 text-[11px] text-[var(--s-565b50,#69756E)]">{normalizeDishes(draft[d].text).length} / {MAX_DISHES} dishes</div></section>)}</div>
+    <div className="sticky bottom-3 flex justify-start"><Button onClick={() => void save()} disabled={busy} className="h-12 rounded-2xl bg-[var(--s-cc3a1e,#174C3C)] px-8 shadow-lg">{busy ? "Saving…" : `Save ${planName(meal, diet)}`}</Button></div>
   </div>;
 }
 
@@ -809,7 +809,7 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
       {dietsOffered.length > 0 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Food preference">{dietsOffered.map((x) => <button key={x} type="button" aria-pressed={dt === x} onClick={() => setDiet(x)} className={chip(dt === x)}>{prefLabel(x)}</button>)}</div>}
     </div>
     {(vendorTags.cuisineTags.length > 0 || vendorTags.healthTags.length > 0) && (
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#FAF6EC] p-2.5" data-testid="weekly-cuisine-health-filters">
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[var(--s-faf6ec,#EAEAEA)] p-2.5" data-testid="weekly-cuisine-health-filters">
         {vendorTags.cuisineTags.length > 0 && (
           <label className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
             <span>Cuisine</span>
@@ -817,7 +817,7 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
               aria-label="Filter weekly plans by cuisine"
               value={cuisineFilter}
               onChange={(e) => setCuisineFilter(e.target.value)}
-              className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#1E1F1A] outline-none focus:border-[#202923]"
+              className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[var(--s-1e1f1a,#202923)] outline-none focus:border-[var(--s-202923,#174C3C)]"
             >
               <option value="all">All cuisines</option>
               {vendorTags.cuisineTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
@@ -831,7 +831,7 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
               aria-label="Filter weekly plans by health tag"
               value={healthFilter}
               onChange={(e) => setHealthFilter(e.target.value)}
-              className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[#1E1F1A] outline-none focus:border-[#202923]"
+              className="h-9 rounded-full border border-stone-200 bg-white px-3 text-xs font-bold text-[var(--s-1e1f1a,#202923)] outline-none focus:border-[var(--s-202923,#174C3C)]"
             >
               <option value="all">All health tags</option>
               {vendorTags.healthTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
@@ -842,7 +842,7 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
           <button
             type="button"
             onClick={() => { setCuisineFilter("all"); setHealthFilter("all"); }}
-            className="text-xs font-bold text-[#A33F27] hover:underline px-2"
+            className="text-xs font-bold text-[var(--s-a33f27,#174C3C)] hover:underline px-2"
           >
             Reset tag filters
           </button>
@@ -852,7 +852,7 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
     {(!m || !dt) ? (
       <div className="rounded-2xl bg-stone-50 p-6 text-center space-y-2">
         <p className="text-sm font-bold text-stone-700">No weekly plans match the selected Cuisine or Health tags</p>
-        <button type="button" onClick={() => { setCuisineFilter("all"); setHealthFilter("all"); }} className="inline-flex h-9 items-center rounded-full bg-[#CC3A1E] px-4 text-xs font-bold text-white">Reset tag filters</button>
+        <button type="button" onClick={() => { setCuisineFilter("all"); setHealthFilter("all"); }} className="inline-flex h-9 items-center rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 text-xs font-bold text-white">Reset tag filters</button>
       </div>
     ) : (
       <>
@@ -863,9 +863,9 @@ export function WeeklyMenuTab({ vendor, state, tomorrow, onPlan }: { vendor: Ven
         />
         <p className="text-xs font-bold text-stone-500">Same price every day. Each day has its own price. Orders and schedules start from tomorrow.</p>
         {!plan || !plan.active ? <div className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">This plan is not on sale right now.</div> : <>
-          <button type="button" onClick={() => onPlan(plan, planChoice("whole_week", open[0], open, tomorrow))} className="w-full rounded-2xl bg-[#CC3A1E] px-4 py-3 text-sm font-black text-white">Schedule the whole week ({open.length} day{open.length === 1 ? "" : "s"}) · ₹{Math.round(weekTotal)} a week</button>
+          <button type="button" onClick={() => onPlan(plan, planChoice("whole_week", open[0], open, tomorrow))} className="w-full rounded-2xl bg-[var(--s-cc3a1e,#174C3C)] px-4 py-3 text-sm font-black text-white">Schedule the whole week ({open.length} day{open.length === 1 ? "" : "s"}) · ₹{Math.round(weekTotal)} a week</button>
           <ul className="space-y-2">{WEEKDAYS.map((d) => { const cell = cellFor(menus, vendor.id, d, m, dt); const ok = isOrderable(cell); return <li key={d} className={`rounded-2xl p-3 ${ok ? "bg-white shadow-sm ring-1 ring-stone-200/70" : "bg-stone-100 text-stone-400"}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2"><b>{WEEKDAY_NAMES[d]}{ok && <span className="ml-2 text-sm font-black text-[#A33F27]">₹{Math.round(unitOn(d))}</span>}</b>{ok ? <span className="flex gap-1.5"><button type="button" onClick={() => onPlan(plan, planChoice("single_day", d, open, tomorrow))} className="h-9 rounded-full bg-[#CC3A1E] px-4 text-xs font-bold text-white">Order this day</button><button type="button" onClick={() => onPlan(plan, planChoice("weekly_day", d, open, tomorrow))} className="h-9 rounded-full bg-white px-4 text-xs font-bold ring-1 ring-stone-300">Every {d}</button></span> : <span className="text-xs font-bold">Not cooking</span>}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><b>{WEEKDAY_NAMES[d]}{ok && <span className="ml-2 text-sm font-black text-[var(--s-a33f27,#174C3C)]">₹{Math.round(unitOn(d))}</span>}</b>{ok ? <span className="flex gap-1.5"><button type="button" onClick={() => onPlan(plan, planChoice("single_day", d, open, tomorrow))} className="h-9 rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 text-xs font-bold text-white">Order this day</button><button type="button" onClick={() => onPlan(plan, planChoice("weekly_day", d, open, tomorrow))} className="h-9 rounded-full bg-white px-4 text-xs font-bold ring-1 ring-stone-300">Every {d}</button></span> : <span className="text-xs font-bold">Not cooking</span>}</div>
             {ok && <p className="mt-1.5 text-sm leading-6 text-stone-600">{cell!.dishes.join(" · ")}</p>}</li>; })}</ul></>}
       </>
     )}

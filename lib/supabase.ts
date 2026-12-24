@@ -3,6 +3,7 @@ import { uniqueById } from "./connect-map";
 import type { Role } from "./sheplates-data";
 import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validateFoodDropEditUnits, validateFoodDropMaxPerCustomer } from "./food-drops";
 import { canAddProduct, canCreateFoodDrop, getPlanLimits, extractPlanCode, getIstMidnightDate, canAccessWhatsAppLeads } from "./plans";
+import { getIstNow } from "./same-day-scheduling";
 import { REQUIRED_COMPLIANCE_KEYS, documentTitle } from "./vendor-compliance";
 import { passwordProblem } from "./password-rules";
 import { isFoodBrandVendor } from "./city-wide-brands";
@@ -38,6 +39,8 @@ export type LiveMarketplaceRow = {
   pack_size?: string | null;
   unit_type?: string | null;
   description?: string | null;
+  available_today?: boolean | null;
+  available_today_date?: string | null;
 };
 
 export type MarketplaceDiagnostics = {
@@ -53,6 +56,25 @@ export type LiveVendorRow = {
   subscription_started_at?: string | null;
   subscription_expires_at?: string | null;
   subscription_renewed_at?: string | null;
+  billing_cycle?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  subscription_amount_inr?: number | null;
+  base_amount_inr?: number | null;
+  gst_amount_inr?: number | null;
+  billing_status?: string | null;
+  subscription_status?: string | null;
+  grace_period_end?: string | null;
+  subscription_hidden_at?: string | null;
+  last_reminder_sent_at?: string | null;
+  last_reminder_days?: number | null;
+  admin_suspended?: boolean | null;
+  subscription_date_verification_status?: string | null;
+  scheduled_plan_code?: string | null;
+  scheduled_billing_cycle?: string | null;
+  scheduled_effective_date?: string | null;
+  scheduled_period_end?: string | null;
+  scheduled_change_type?: string | null;
   latitude: number | null; longitude: number | null; service_radius_km: number;
   delivery_enabled: boolean; pickup_enabled: boolean; store_open_today: boolean;
   verification_status: string; operational_status: string; marketplace_visible: boolean;
@@ -104,6 +126,8 @@ export type LiveMenuItemRow = {
   health_tags?: string[] | null;
   health_tags_status?: string | null;
   health_tags_review_note?: string | null;
+  available_today?: boolean | null;
+  available_today_date?: string | null;
 };
 
 export function getSupabaseBrowserClient() {
@@ -524,7 +548,7 @@ export async function clearLiveCustomerMemory(userId: string) {
  * Adds each product's food type (veg, non_veg, egg) to rows already loaded. It reads through one small function so it
  * respects who may see what, and it is quiet when the function or column is not deployed yet: products then show no mark.
  */
-async function attachFoodTypes<T extends { food_type?: string | null; description?: string | null }>(supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>, rows: T[], idOf: (row: T) => string) {
+async function attachFoodTypes<T extends { food_type?: string | null; description?: string | null; available_today?: boolean | null; available_today_date?: string | null }>(supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>, rows: T[], idOf: (row: T) => string) {
   const ids = rows.map(idOf).filter(Boolean).slice(0, 1000);
   if (!ids.length) return;
   try {
@@ -538,25 +562,79 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
     }
   } catch { /* not deployed yet */ }
 
+  let hydratedAvailViaRpc = false;
+  try {
+    const { data: availData, error: availErr } = await supabase.rpc("product_today_availability", { p_ids: ids });
+    if (!availErr && Array.isArray(availData)) {
+      hydratedAvailViaRpc = true;
+      const availMap = new Map(
+        (availData as Array<{ id: string; available_today: boolean | null; available_today_date: string | null }>).map((r) => [
+          r.id,
+          r,
+        ]),
+      );
+      for (const row of rows) {
+        const val = availMap.get(idOf(row));
+        if (val) {
+          row.available_today = Boolean(val.available_today);
+          row.available_today_date = val.available_today_date ?? null;
+        }
+      }
+    }
+  } catch { /* RPC not deployed yet */ }
+
+  let hydratedAvailViaDirect = false;
   try {
     // A long list of ids in one address makes the request too big for the server (HTTP 400), so they go in small groups.
-    const collected: Array<{ id: string; food_type: string | null; description: string | null }> = [];
+    const collected: Array<{ id: string; food_type: string | null; description: string | null; available_today?: boolean | null; available_today_date?: string | null }> = [];
     for (let i = 0; i < ids.length; i += 40) {
-      const part = await supabase.from("vendor_menu_items").select("id, food_type, description").in("id", ids.slice(i, i + 40));
+      let part = await supabase.from("vendor_menu_items").select("id, food_type, description, available_today, available_today_date").in("id", ids.slice(i, i + 40));
+      if (part.error && /available_today/i.test(part.error.message || "")) {
+        part = await supabase.from("vendor_menu_items").select("id, food_type, description").in("id", ids.slice(i, i + 40)) as typeof part;
+      }
       if (!part.error && Array.isArray(part.data)) collected.push(...(part.data as typeof collected));
     }
-    const data = collected, error = null;
-    if (!error && Array.isArray(data) && data.length) {
-      const itemsMap = new Map(data.map((row) => [row.id, row]));
+    if (collected.length) {
+      const itemsMap = new Map(collected.map((row) => [row.id, row]));
       for (const row of rows) {
         const val = itemsMap.get(idOf(row));
         if (val) {
           if (val.food_type !== undefined && row.food_type === undefined) row.food_type = val.food_type;
           if (val.description !== undefined && !row.description) row.description = val.description;
+          if (val.available_today !== undefined) {
+            hydratedAvailViaDirect = true;
+            row.available_today = Boolean(val.available_today);
+          }
+          if (val.available_today_date !== undefined) row.available_today_date = val.available_today_date ?? null;
         }
       }
     }
   } catch { /* direct select fallback failed */ }
+
+  // Customers cannot SELECT vendor_menu_items directly due to RLS; if product_today_availability RPC
+  // hasn't been deployed yet in Supabase, hydrate via our read-only server endpoint.
+  if (!hydratedAvailViaRpc && !hydratedAvailViaDirect && typeof window !== "undefined") {
+    try {
+      for (let i = 0; i < ids.length; i += 100) {
+        const chunk = ids.slice(i, i + 100);
+        const res = await fetch(`/api/commerce?action=today_availability&ids=${encodeURIComponent(chunk.join(","))}`, {
+          cache: "no-store",
+        }).catch(() => null);
+        if (!res || !res.ok) continue;
+        const json = await res.json().catch(() => null) as { items?: Array<{ id: string; available_today?: boolean; available_today_date?: string | null }> } | null;
+        if (json?.items && Array.isArray(json.items)) {
+          const map = new Map(json.items.map((item) => [item.id, item]));
+          for (const row of rows) {
+            const val = map.get(idOf(row));
+            if (val) {
+              row.available_today = Boolean(val.available_today);
+              row.available_today_date = val.available_today_date ?? null;
+            }
+          }
+        }
+      }
+    } catch { /* ignore fallback errors */ }
+  }
 }
 
 export type LiveVendorBranding = {
@@ -713,6 +791,8 @@ export async function loadLiveGuestVendorStore(vendorId: string): Promise<{
           pack_amount: item.pack_amount != null ? Number(item.pack_amount) : null,
           pack_measure: (item.pack_measure as string) || null,
           active: Boolean(item.active ?? true),
+          available_today: Boolean(item.available_today ?? false),
+          available_today_date: (item.available_today_date as string | null) ?? null,
         }));
         await attachFoodTypes(supabase, liveProducts, (p) => p.id);
         const liveBranding: LiveVendorBranding = {
@@ -819,14 +899,23 @@ export async function loadConnectVendorsNearby(
 export async function loadLiveVendorWorkspace(vendorId: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  let vendorResult: { data: unknown; error: { message?: string; code?: string } | null } = await supabase.from("vendors").select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,subscription_started_at,subscription_expires_at,subscription_renewed_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
-  if (vendorResult.error && /subscription_/i.test(vendorResult.error.message || "")) {
-    vendorResult = await supabase.from("vendors").select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)").eq("id", vendorId).single();
+  const fullVendorSelect = "id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)";
+  let vendorResult: { data: unknown; error: { message?: string; code?: string } | null } = await supabase.from("vendors").select(fullVendorSelect).eq("id", vendorId).single();
+  if (vendorResult.error && /subscription_|billing_cycle|period_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr/i.test(vendorResult.error.message || "")) {
+    const legacyVendorSelect = fullVendorSelect
+      .replace("billing_status,", "")
+      .replace("subscription_date_verification_status,", "")
+      .replace("subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,", "")
+      .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
+    vendorResult = await supabase.from("vendors").select(legacyVendorSelect).eq("id", vendorId).single();
   }
   const vendorPromise = Promise.resolve(vendorResult);
   const documentsPromise = supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   const outletsPromise = supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").eq("vendor_id", vendorId).order("created_at", { ascending: true });
-  let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  if (productResult.error && /available_today/i.test(productResult.error.message || "")) {
+    productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  }
   if (productResult.error && /hsn_code|gst_rate/i.test(productResult.error.message || "")) {
     productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   }
@@ -905,16 +994,30 @@ export async function loadLiveVendorWorkspaceForOwner(userId: string) {
 export async function loadLiveOperationsWorkspace() {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const [vendors, productsResult, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
-    supabase.from("vendors").select("id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,gst_registered,admin_review_required,admin_review_status,activated_at,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference").order("created_at", { ascending: false }),
-    supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
+  const [vendorRes, productsResult, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
+    (async () => {
+      const opsFullSelect = "id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference";
+      const full = await supabase.from("vendors").select(opsFullSelect).order("created_at", { ascending: false });
+      if (!full.error || !/billing_cycle|period_|subscription_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr/i.test(full.error.message || "")) return full;
+      const opsLegacySelect = opsFullSelect
+        .replace("billing_status,", "")
+        .replace("subscription_date_verification_status,", "")
+        .replace("subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,", "")
+        .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
+      return supabase.from("vendors").select(opsLegacySelect).order("created_at", { ascending: false });
+    })(),
+    supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
     supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,access_revoked_at,metadata,created_at").order("created_at", { ascending: false }),
     supabase.from("platform_settings").select("config").eq("setting_key", "marketplace_home").maybeSingle(),
     supabase.from("marketing_campaigns").select("*").order("created_at", { ascending: false }).limit(100),
     supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").order("created_at", { ascending: true }),
   ]);
+  const vendors = vendorRes;
   let products: { data: unknown; error: { message?: string } | null } = productsResult;
+  if (products.error && /available_today/i.test(products.error.message || "")) {
+    products = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false });
+  }
   if (products.error && /hsn_code|gst_rate/i.test(products.error.message || "")) {
     products = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description").order("created_at", { ascending: false });
   }
@@ -1138,6 +1241,7 @@ export async function saveLiveProductFoodType(productId: string, foodType: "veg"
 export async function saveLiveVendorProduct(input: {
   vendorId: string; name: string; category: string; unit: string; price: number; stock: number;
   active: boolean; calories: number; protein: number; carbs: number; fat: number; fibre: number;
+  availableToday?: boolean; availableTodayDate?: string | null;
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
   hsnCode?: string | null; gstRate?: number | null;
@@ -1156,11 +1260,14 @@ export async function saveLiveVendorProduct(input: {
   }
   const canPublish = vendorData?.verification_status === "verified" && vendorData?.operational_status === "active" && ["active", "live"].includes(String(vendorData?.onboarding_status || "live"));
   const effectiveActive = input.active && canPublish;
+  const effectiveAvailableToday = Boolean(input.availableToday) && effectiveActive && input.stock > 0;
+  const effectiveAvailableTodayDate = effectiveAvailableToday ? (input.availableTodayDate || getIstNow().dateIso) : null;
   const hsnVal = input.hsnCode ? String(input.hsnCode).trim() : null;
   const gstVal = input.gstRate !== undefined && input.gstRate !== null && Number.isFinite(Number(input.gstRate)) ? Number(input.gstRate) : null;
   const basePayload = {
     vendor_id: input.vendorId, name: input.name, category: input.category, unit: input.unit,
     quantity_step: 1, vendor_base_price: input.price, stock_quantity: input.stock, active: effectiveActive,
+    available_today: effectiveAvailableToday, available_today_date: effectiveAvailableTodayDate,
     calories_per_unit: input.calories, protein_g: input.protein, carbs_g: input.carbs,
     fat_g: input.fat, fibre_g: input.fibre, dietary_tags: input.dietaryTags,
     pack_amount: input.packAmount, pack_measure: input.packMeasure, image_url: input.imageUrl || null,
@@ -1180,6 +1287,11 @@ export async function saveLiveVendorProduct(input: {
   };
   const payload = input.foodType ? { ...basePayload, food_type: input.foodType } : basePayload;
   let result = await supabase.from("vendor_menu_items").insert(payload).select("id").single();
+  if (result.error && /available_today/i.test(result.error.message || "")) {
+    const { available_today: _at, available_today_date: _atd, ...withoutAvail } = payload as Record<string, unknown>;
+    void _at; void _atd;
+    result = await supabase.from("vendor_menu_items").insert(withoutAvail).select("id").single();
+  }
   if (result.error && /cuisine_tags|health_tags|health_tags_status/i.test(result.error.message || "")) {
     const { cuisine_tags: _ct, health_tags: _ht, health_tags_status: _hts, ...withoutPlanTags } = payload as Record<string, unknown>;
     void _ct; void _ht; void _hts;
@@ -1217,6 +1329,7 @@ export async function saveLiveVendorProduct(input: {
 export async function updateLiveVendorProduct(input: {
   id: string; vendorId: string; name: string; category: string; unit: string; price: number; stock: number;
   active: boolean; calories: number; protein: number; carbs: number; fat: number; fibre: number;
+  availableToday?: boolean; availableTodayDate?: string | null;
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
   hsnCode?: string | null; gstRate?: number | null;
@@ -1228,9 +1341,12 @@ export async function updateLiveVendorProduct(input: {
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const hsnVal = input.hsnCode ? String(input.hsnCode).trim() : null;
   const gstVal = input.gstRate !== undefined && input.gstRate !== null && Number.isFinite(Number(input.gstRate)) ? Number(input.gstRate) : null;
+  const effectiveAvailableToday = input.availableToday !== undefined ? (Boolean(input.availableToday) && input.active && input.stock > 0) : undefined;
+  const effectiveAvailableTodayDate = effectiveAvailableToday === undefined ? undefined : (effectiveAvailableToday ? (input.availableTodayDate || getIstNow().dateIso) : null);
   const payload = {
     name: input.name, category: input.category, unit: input.unit,
     vendor_base_price: input.price, stock_quantity: input.stock, active: input.active,
+    ...(effectiveAvailableToday !== undefined ? { available_today: effectiveAvailableToday, available_today_date: effectiveAvailableTodayDate } : {}),
     calories_per_unit: input.calories, protein_g: input.protein, carbs_g: input.carbs,
     fat_g: input.fat, fibre_g: input.fibre, dietary_tags: input.dietaryTags,
     pack_amount: input.packAmount, pack_measure: input.packMeasure, image_url: input.imageUrl || null,
@@ -1249,6 +1365,11 @@ export async function updateLiveVendorProduct(input: {
     updated_at: new Date().toISOString(),
   };
   let result = await supabase.from("vendor_menu_items").update(payload).eq("id", input.id).select("id").maybeSingle();
+  if (result.error && /available_today/i.test(result.error.message || "")) {
+    const { available_today: _at, available_today_date: _atd, ...withoutAvail } = payload as Record<string, unknown>;
+    void _at; void _atd;
+    result = await supabase.from("vendor_menu_items").update(withoutAvail).eq("id", input.id).select("id").maybeSingle();
+  }
   if (result.error && /hsn_code|gst_rate/i.test(result.error.message || "")) {
     const { hsn_code: _h, gst_rate: _gr, ...withoutGst } = payload;
     result = await supabase.from("vendor_menu_items").update(withoutGst).eq("id", input.id).select("id").maybeSingle();
@@ -1338,8 +1459,46 @@ export async function setLiveProductActive(productId: string, active: boolean) {
       }
     }
   }
-  const result = await supabase.from("vendor_menu_items").update({ active, updated_at: new Date().toISOString() }).eq("id", productId);
+  const patch = active
+    ? { active, updated_at: new Date().toISOString() }
+    : { active: false, available_today: false, available_today_date: null, updated_at: new Date().toISOString() };
+  let result = await supabase.from("vendor_menu_items").update(patch).eq("id", productId);
+  if (result.error && /available_today/i.test(result.error.message || "")) {
+    result = await supabase.from("vendor_menu_items").update({ active, updated_at: new Date().toISOString() }).eq("id", productId);
+  }
   if (result.error) throw result.error;
+}
+
+export async function setLiveProductAvailableToday(productId: string, availableToday: boolean): Promise<{ availableToday: boolean; availableTodayDate: string | null }> {
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error("Live account access is not available in this deployment.");
+  if (availableToday) {
+    const { data: item } = await supabase.from("vendor_menu_items").select("vendor_id,active,stock_quantity").eq("id", productId).maybeSingle();
+    if (!item) throw new Error("Product not found.");
+    if (!item.active || Number(item.stock_quantity || 0) <= 0) {
+      throw new Error("Only active products with stock can be marked Available Today.");
+    }
+    const { data: v } = await supabase.from("vendors").select("verification_status,operational_status,onboarding_status").eq("id", item.vendor_id).maybeSingle();
+    if (v && (v.verification_status !== "verified" || v.operational_status !== "active" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
+      throw new Error("Available Today cannot be enabled until Operations activates your vendor account.");
+    }
+  }
+  const todayIst = availableToday ? getIstNow().dateIso : null;
+  const result = await supabase
+    .from("vendor_menu_items")
+    .update({
+      available_today: availableToday,
+      available_today_date: todayIst,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", productId);
+  if (result.error) {
+    if (/available_today/i.test(result.error.message || "")) {
+      throw new Error("Ask Operations/Admin to run the Available Today SQL migration (20261223000400_product_available_today.sql).");
+    }
+    throw result.error;
+  }
+  return { availableToday, availableTodayDate: todayIst };
 }
 
 export async function updateLiveVendorControls(vendorId: string, patch: {
@@ -1348,13 +1507,16 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type").eq("id", vendorId).maybeSingle();
+  const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status").eq("id", vendorId).maybeSingle();
   if (v && (isFoodBrandVendor(v.category) || isFoodBrandVendor(v.vendor_type)) && patch.pickup_enabled === true) {
     throw new Error("Self pickup is disabled for Food Brand vendors.");
   }
   if (patch.store_open_today === true || patch.operational_status === "active" || patch.marketplace_visible === true) {
     if (v && v.vendor_kind === "subscription" && (v.verification_status !== "verified" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
       throw new Error("Your store cannot be opened until verification, payment, and final Operations activation are complete.");
+    }
+    if (v && v.vendor_kind === "subscription" && ["grace_period", "expired"].includes(String(v.subscription_status || "").toLowerCase())) {
+      throw new Error("Your subscription has expired. Renew your subscription before reopening your store to customers.");
     }
   }
   const result = await supabase.from("vendors").update({
@@ -1803,8 +1965,8 @@ export async function adminReviewLiveSpecialCase(vendorId: string, decision: "ap
   return callVendorOnboardingFlowApi("admin_special_review", { vendorId, decision, note, activityPermitted });
 }
 
-export async function createLiveVendorPaymentLink(vendorId: string, planCode?: string) {
-  return callVendorOnboardingFlowApi("create_payment_link", { vendorId, planCode });
+export async function createLiveVendorPaymentLink(vendorId: string, planCode?: string, billingCycle?: string) {
+  return callVendorOnboardingFlowApi("create_payment_link", { vendorId, planCode, billingCycle });
 }
 
 export async function activateLiveVerifiedVendor(vendorId: string) {
@@ -1822,7 +1984,7 @@ async function submitLiveVendorApplicationOnce(input: {
   gstRegistered?: boolean; gstin?: string; gstSupplyType?: string; gstEnrolmentEligible?: boolean; gstEnrolmentNumber?: string; gstUnregisteredDeclaration?: boolean;
   addressFssaiConfirmed?: boolean;
   fssaiLicenceType?: string; fssaiBusinessName?: string; fssaiPremisesAddress?: string; fssaiFoodActivity?: string;
-  repKycType?: string; selectedPlanCode?: string; requiredKeys?: string[];
+  repKycType?: string; selectedPlanCode?: string; billingCycle?: string; requiredKeys?: string[];
   fssaiNumber: string; expiryDate: string; certificate: File; address?: string;
   latitude?: number; longitude?: number; radiusKm?: number; delivery?: boolean; pickup?: boolean;
   fixedDeliveryCharge?: number; serviceArea?: string;
@@ -1931,6 +2093,7 @@ async function submitLiveVendorApplicationOnce(input: {
           fssaiFoodActivity: input.fssaiFoodActivity,
           repKycType: input.repKycType,
           selectedPlanCode: isFoodBrandVendor(input.vendorType || input.category) ? "crown" : input.selectedPlanCode,
+          billingCycle: input.billingCycle || "monthly",
           fixedDeliveryCharge: input.fixedDeliveryCharge,
           serviceArea: input.serviceArea,
           certificateStoragePath: objectPath,
@@ -2964,6 +3127,8 @@ type MenuRow = {
   health_tags?: string[] | null;
   health_tags_status?: string | null;
   health_tags_review_note?: string | null;
+  available_today?: boolean | null;
+  available_today_date?: string | null;
 };
 const mapMenuRow = (r: MenuRow): import("@/lib/weekly-menu").MenuCell => {
   const healthTags = Array.isArray(r.health_tags) ? r.health_tags.filter(Boolean) : [];

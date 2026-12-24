@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { processScheduleDeadlines } from "@/lib/schedule-pause";
+import { getIstNow } from "@/lib/same-day-scheduling";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,32 @@ export async function POST(request: Request) {
     const result = await processScheduleDeadlines(admin);
     // Unpaid orders older than 30 minutes expire and give their Food Drop units back.
     const expired = await admin.rpc("expire_unpaid_orders", { p_timeout_minutes: 30 });
-    return NextResponse.json({ ok: true, ...result, expiredUnpaidOrders: expired.error ? 0 : Number(expired.data || 0), expireError: expired.error?.message });
+    // Reset stale product-level "Available Today" flags after midnight Asia/Kolkata (existing confirmed orders remain untouched).
+    let resetAvailableTodayCount = 0;
+    try {
+      const todayIst = getIstNow().dateIso;
+      const rpcReset = await admin.rpc("reset_stale_available_today_flags");
+      if (!rpcReset.error && rpcReset.data != null) {
+        resetAvailableTodayCount = Number(rpcReset.data || 0);
+      } else {
+        const directReset = await admin
+          .from("vendor_menu_items")
+          .update({ available_today: false, available_today_date: null, updated_at: new Date().toISOString() })
+          .eq("available_today", true)
+          .or(`available_today_date.is.null,available_today_date.lt.${todayIst}`)
+          .select("id");
+        if (!directReset.error && Array.isArray(directReset.data)) {
+          resetAvailableTodayCount = directReset.data.length;
+        }
+      }
+    } catch { /* non-blocking cleanup if migration pending */ }
+    return NextResponse.json({
+      ok: true,
+      ...result,
+      expiredUnpaidOrders: expired.error ? 0 : Number(expired.data || 0),
+      expireError: expired.error?.message,
+      resetAvailableTodayCount,
+    });
   } catch (error) {
     return NextResponse.json({ error: (error as Error).message }, { status: 500 });
   }

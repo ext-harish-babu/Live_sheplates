@@ -3,6 +3,35 @@
 
 export type PlanCode = "taster" | "crave" | "thrive" | "crown";
 export type PlanName = "Taster" | "Crave" | "Thrive" | "Crown";
+export type BillingCycle = "monthly" | "quarterly" | "half_yearly" | "yearly";
+
+export type BillingCycleMeta = {
+  code: BillingCycle;
+  label: string;
+  shortLabel: string;
+  durationLabel: string;
+  months: 1 | 3 | 6 | 12;
+};
+
+export const BILLING_CYCLES: readonly BillingCycleMeta[] = [
+  { code: "monthly", label: "Monthly", shortLabel: "Monthly", durationLabel: "1 month", months: 1 },
+  { code: "quarterly", label: "Quarterly", shortLabel: "Quarterly", durationLabel: "3 months", months: 3 },
+  { code: "half_yearly", label: "Half-Yearly", shortLabel: "Half-Yearly", durationLabel: "6 months", months: 6 },
+  { code: "yearly", label: "Yearly", shortLabel: "Yearly", durationLabel: "12 months", months: 12 },
+] as const;
+
+export function normalizeBillingCycle(value?: string | null): BillingCycle {
+  const raw = String(value || "").toLowerCase().trim().replace(/[\s-]+/g, "_");
+  if (raw === "quarterly" || raw === "quarter" || raw === "3_months" || raw === "3m") return "quarterly";
+  if (raw === "half_yearly" || raw === "halfyearly" || raw === "semi_annual" || raw === "6_months" || raw === "6m") return "half_yearly";
+  if (raw === "yearly" || raw === "annual" || raw === "annually" || raw === "12_months" || raw === "12m" || raw === "1_year") return "yearly";
+  return "monthly";
+}
+
+export function getBillingCycleMeta(cycle?: string | null): BillingCycleMeta {
+  const norm = normalizeBillingCycle(cycle);
+  return BILLING_CYCLES.find((c) => c.code === norm) || BILLING_CYCLES[0];
+}
 
 export interface PlanLimits {
   code: PlanCode;
@@ -462,8 +491,8 @@ export function getIstDateKeyFromValue(value: Date | string = new Date()): strin
   return getIstDateKey(dt);
 }
 
-/** Adds one billing month to a Date, clamping day-of-month safely (e.g. Jan 31 -> Feb 28/29). */
-export function addBillingCycleMonth(from: Date | string = new Date()): Date {
+/** Adds `months` calendar months (default 1) to a Date, clamping day-of-month safely (e.g. Jan 31 -> Feb 28/29). */
+export function addBillingCycleMonth(from: Date | string = new Date(), months = 1): Date {
   const start = from instanceof Date ? new Date(from.getTime()) : new Date(from);
   const year = start.getUTCFullYear();
   const month = start.getUTCMonth();
@@ -471,9 +500,186 @@ export function addBillingCycleMonth(from: Date | string = new Date()): Date {
   const hours = start.getUTCHours();
   const minutes = start.getUTCMinutes();
   const seconds = start.getUTCSeconds();
-  const targetMonthIndex = month + 1;
-  const maxDayInTarget = new Date(Date.UTC(year, targetMonthIndex + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(year, targetMonthIndex, Math.min(day, maxDayInTarget), hours, minutes, seconds));
+  const totalMonths = month + Math.max(1, Math.trunc(months));
+  const targetYear = year + Math.floor(totalMonths / 12);
+  const targetMonthIndex = totalMonths % 12;
+  const maxDayInTarget = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, targetMonthIndex, Math.min(day, maxDayInTarget), hours, minutes, seconds));
+}
+
+/** Adds the exact calendar months (1, 3, 6, or 12) for a billing cycle. */
+export function addBillingCycleDuration(from: Date | string = new Date(), billingCycle?: string | null): Date {
+  const meta = getBillingCycleMeta(billingCycle);
+  return addBillingCycleMonth(from, meta.months);
+}
+
+/**
+ * Calculates Period Start and Period End for new purchases, early renewals, and expired renewals:
+ * - New / upgrade: periodStart = paidAt, periodEnd = paidAt + billing cycle months.
+ * - Early renewal (existingPeriodEnd > paidAt): preserves periodStart and extends from existingPeriodEnd.
+ * - Expired renewal (existingPeriodEnd <= paidAt or absent): restarts from paidAt + billing cycle months.
+ */
+export function computeSubscriptionPeriod(input: {
+  billingCycle?: string | null;
+  paidAt: Date | string;
+  isRenewal?: boolean;
+  existingPeriodStart?: string | null;
+  existingPeriodEnd?: string | null;
+}): {
+  billingCycle: BillingCycle;
+  periodStart: string;
+  periodEnd: string;
+} {
+  const billingCycle = normalizeBillingCycle(input.billingCycle);
+  const paidDate = input.paidAt instanceof Date ? new Date(input.paidAt.getTime()) : new Date(input.paidAt);
+  const paidIso = Number.isNaN(paidDate.getTime()) ? new Date().toISOString() : paidDate.toISOString();
+
+  if (input.isRenewal && input.existingPeriodEnd) {
+    const existingEnd = new Date(input.existingPeriodEnd);
+    if (!Number.isNaN(existingEnd.getTime()) && existingEnd.getTime() > paidDate.getTime()) {
+      const nextEnd = addBillingCycleDuration(existingEnd, billingCycle).toISOString();
+      const startIso = input.existingPeriodStart && !Number.isNaN(new Date(input.existingPeriodStart).getTime())
+        ? new Date(input.existingPeriodStart).toISOString()
+        : paidIso;
+      return { billingCycle, periodStart: startIso, periodEnd: nextEnd };
+    }
+  }
+
+  return {
+    billingCycle,
+    periodStart: paidIso,
+    periodEnd: addBillingCycleDuration(paidDate, billingCycle).toISOString(),
+  };
+}
+
+export const SUBSCRIPTION_REMINDER_INTERVALS = [7, 3, 1] as const;
+
+/** Founder-approved H9 grace period rules: 3 calendar days after period_end; shop hidden & ordering blocked immediately. */
+export const SUBSCRIPTION_GRACE_PERIOD_DAYS = 3;
+
+export type SubscriptionLifecycleConfig = {
+  gracePeriodDays: number;
+  gracePeriodShopVisible: boolean;
+  gracePeriodOrderingEnabled: boolean;
+  reminderIntervalsDays: number[];
+};
+
+export const DEFAULT_SUBSCRIPTION_LIFECYCLE_CONFIG: SubscriptionLifecycleConfig = {
+  gracePeriodDays: SUBSCRIPTION_GRACE_PERIOD_DAYS,
+  gracePeriodShopVisible: false,
+  gracePeriodOrderingEnabled: false,
+  reminderIntervalsDays: [...SUBSCRIPTION_REMINDER_INTERVALS],
+};
+
+export type VendorSubscriptionStatusLabel =
+  | "Active"
+  | "Expiring Soon"
+  | "Grace Period"
+  | "Expired"
+  | "Pending Payment"
+  | "Awaiting Activation";
+
+/** Computes grace_period_end by adding whole calendar days to period_end. */
+export function computeGracePeriodEndIso(
+  periodEndIso?: string | null,
+  gracePeriodDays: number = SUBSCRIPTION_GRACE_PERIOD_DAYS,
+): string | null {
+  if (!periodEndIso) return null;
+  const base = new Date(periodEndIso);
+  if (Number.isNaN(base.getTime())) return null;
+  const days = Math.max(0, Math.trunc(Number(gracePeriodDays) || 0));
+  base.setUTCDate(base.getUTCDate() + days);
+  return base.toISOString();
+}
+
+/** Remaining whole IST calendar days in the grace period (0 on final grace day, negative once expired). */
+export function computeRemainingGraceDays(input: {
+  periodEnd?: string | null;
+  gracePeriodEnd?: string | null;
+  gracePeriodDays?: number;
+  now?: Date;
+}): number | null {
+  const effectiveGraceEnd =
+    input.gracePeriodEnd ||
+    computeGracePeriodEndIso(input.periodEnd, input.gracePeriodDays ?? SUBSCRIPTION_GRACE_PERIOD_DAYS);
+  if (!effectiveGraceEnd) return null;
+  return computeRemainingSubscriptionDays(effectiveGraceEnd, input.now);
+}
+
+export function deriveVendorSubscriptionStatus(input: {
+  periodEnd?: string | null;
+  gracePeriodEnd?: string | null;
+  gracePeriodDays?: number;
+  subscriptionStatus?: string | null;
+  operationalStatus?: string | null;
+  verificationStatus?: string | null;
+  onboardingStatus?: string | null;
+  billingStatus?: string | null;
+  subscriptionDateVerificationStatus?: string | null;
+  now?: Date;
+}): VendorSubscriptionStatusLabel {
+  const dateVer = String(input.subscriptionDateVerificationStatus || "").toLowerCase();
+  const rem = computeRemainingSubscriptionDays(input.periodEnd, input.now);
+  const op = String(input.operationalStatus || "").toLowerCase();
+  const ver = String(input.verificationStatus || "").toLowerCase();
+  const ob = String(input.onboardingStatus || "").toLowerCase();
+  const bill = String(input.billingStatus || "").toLowerCase();
+  const storedSub = String(input.subscriptionStatus || "").toLowerCase();
+  const graceDays = Math.max(0, Math.trunc(input.gracePeriodDays ?? SUBSCRIPTION_GRACE_PERIOD_DAYS));
+
+  if (ob === "payment_confirmed_awaiting_activation") return "Awaiting Activation";
+  if (op === "active" || ob === "live" || ob === "active") {
+    // Vendors awaiting Operations date confirmation must NEVER be marked Expired or hidden automatically.
+    if (dateVer === "pending_review" || dateVer === "incomplete_payment_record") return "Active";
+    if (rem !== null && rem < 0) {
+      const graceRem = computeRemainingGraceDays({
+        periodEnd: input.periodEnd,
+        gracePeriodEnd: input.gracePeriodEnd,
+        gracePeriodDays: graceDays,
+        now: input.now,
+      });
+      if (graceDays > 0 && graceRem !== null && graceRem >= 0) return "Grace Period";
+      return "Expired";
+    }
+    if (rem === null && storedSub === "grace_period") return "Grace Period";
+    if (rem === null && storedSub === "expired") return "Expired";
+    if (rem !== null && rem <= 3) return "Expiring Soon";
+    return "Active";
+  }
+  if (bill === "paid" || ob === "paid") return "Awaiting Activation";
+  if (ver === "verified" || ob === "payment_link_sent" || ob === "verified_awaiting_payment") return "Pending Payment";
+  return "Pending Payment";
+}
+
+/**
+ * Single source of truth for whether a vendor's store/products are blocked from customers
+ * under Founder-approved Grace Period & Expiry rules (hidden & ordering blocked during Grace Period and Expired).
+ */
+export function isVendorSubscriptionCustomerBlocked(input: {
+  vendorKind?: string | null;
+  periodEnd?: string | null;
+  gracePeriodEnd?: string | null;
+  gracePeriodDays?: number;
+  gracePeriodShopVisible?: boolean;
+  subscriptionStatus?: string | null;
+  operationalStatus?: string | null;
+  verificationStatus?: string | null;
+  onboardingStatus?: string | null;
+  billingStatus?: string | null;
+  subscriptionDateVerificationStatus?: string | null;
+  now?: Date;
+}): { blocked: boolean; reason: "grace_period" | "expired" | null } {
+  if (input.vendorKind === "p0_connect") return { blocked: false, reason: null };
+  const dateVer = String(input.subscriptionDateVerificationStatus || "").toLowerCase();
+  if (dateVer === "pending_review" || dateVer === "incomplete_payment_record") {
+    return { blocked: false, reason: null };
+  }
+  const status = deriveVendorSubscriptionStatus(input);
+  if (status === "Expired") return { blocked: true, reason: "expired" };
+  if (status === "Grace Period" && input.gracePeriodShopVisible !== true) {
+    return { blocked: true, reason: "grace_period" };
+  }
+  return { blocked: false, reason: null };
 }
 
 /** Signed difference in whole IST calendar days (`expiryIstDay - nowIstDay`). */
