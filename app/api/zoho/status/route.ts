@@ -7,6 +7,7 @@ import {
   ZohoOAuthError,
 } from "@/lib/zoho-oauth";
 import { verifyZohoOrganizationConnection, type ZohoOrganizationInfo } from "@/lib/zoho-books-client";
+import { getZohoSyncDashboardData } from "@/lib/zoho-books-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +65,8 @@ export async function GET(request: Request) {
     connected = Boolean(config.configured && config.hasRefreshToken && tokenCache.hasCachedAccessToken);
   }
 
+  const { metrics: syncMetrics } = await getZohoSyncDashboardData(auth.admin, { includeRecords: false });
+
   return NextResponse.json(
     {
       ok: true,
@@ -74,13 +77,7 @@ export async function GET(request: Request) {
       tokenCache: getZohoTokenCacheSummary(config),
       error: verificationError,
       errorCode: verificationErrorCode,
-      // Phase 2 outbox counters (0 until accounting sync outbox migration is applied)
-      syncMetrics: {
-        lastSuccessfulSyncAt: null,
-        pendingCount: 0,
-        syncedCount: 0,
-        failedCount: 0,
-      },
+      syncMetrics,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

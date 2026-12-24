@@ -31,6 +31,12 @@ export type ZohoConfig = {
   accountsUrl: string;
   apiBaseUrl: string;
   syncEnabled: boolean;
+  syncMode: "mock" | "live";
+  syncVendorSubscriptions: boolean;
+  syncP0Activation: boolean;
+  syncCustomerOrders: boolean;
+  syncRefundsAndPayouts: boolean;
+  sendEmailInvoices: boolean;
   hasClientCredentials: boolean;
   hasOrganizationId: boolean;
   hasRefreshToken: boolean;
@@ -49,6 +55,12 @@ export type SafeZohoConfigSummary = {
   accountsUrl: string;
   apiBaseUrl: string;
   syncEnabled: boolean;
+  syncMode: "mock" | "live";
+  syncVendorSubscriptions: boolean;
+  syncP0Activation: boolean;
+  syncCustomerOrders: boolean;
+  syncRefundsAndPayouts: boolean;
+  sendEmailInvoices: boolean;
   readOnlyScope: string;
   futureBillingScopes: readonly string[];
   missingFields: string[];
@@ -126,6 +138,12 @@ export function getZohoConfig(options?: {
   const accountsUrl = normalizeBaseUrl(env.ZOHO_ACCOUNTS_URL, DEFAULT_ZOHO_ACCOUNTS_URL);
   const apiBaseUrl = normalizeBaseUrl(env.ZOHO_API_BASE_URL, DEFAULT_ZOHO_API_BASE_URL);
   const syncEnabled = String(env.ZOHO_SYNC_ENABLED || "").trim().toLowerCase() === "true";
+  const syncMode: "mock" | "live" = String(env.ZOHO_SYNC_MODE || "").trim().toLowerCase() === "live" ? "live" : "mock";
+  const syncVendorSubscriptions = String(env.ZOHO_SYNC_VENDOR_SUBSCRIPTIONS ?? "true").trim().toLowerCase() !== "false";
+  const syncP0Activation = String(env.ZOHO_SYNC_P0_ACTIVATION ?? "true").trim().toLowerCase() !== "false";
+  const syncCustomerOrders = String(env.ZOHO_SYNC_CUSTOMER_ORDERS || "").trim().toLowerCase() === "true";
+  const syncRefundsAndPayouts = String(env.ZOHO_SYNC_REFUNDS_AND_PAYOUTS || "").trim().toLowerCase() === "true";
+  const sendEmailInvoices = String(env.ZOHO_SEND_EMAIL_INVOICES || "").trim().toLowerCase() === "true";
 
   const missingFields: string[] = [];
   if (!clientId) missingFields.push("ZOHO_CLIENT_ID");
@@ -146,6 +164,12 @@ export function getZohoConfig(options?: {
     accountsUrl,
     apiBaseUrl,
     syncEnabled,
+    syncMode,
+    syncVendorSubscriptions,
+    syncP0Activation,
+    syncCustomerOrders,
+    syncRefundsAndPayouts,
+    sendEmailInvoices,
     hasClientCredentials,
     hasOrganizationId,
     hasRefreshToken,
@@ -166,6 +190,12 @@ export function toSafeZohoConfigSummary(config: ZohoConfig): SafeZohoConfigSumma
     accountsUrl: config.accountsUrl,
     apiBaseUrl: config.apiBaseUrl,
     syncEnabled: config.syncEnabled,
+    syncMode: config.syncMode,
+    syncVendorSubscriptions: config.syncVendorSubscriptions,
+    syncP0Activation: config.syncP0Activation,
+    syncCustomerOrders: config.syncCustomerOrders,
+    syncRefundsAndPayouts: config.syncRefundsAndPayouts,
+    sendEmailInvoices: config.sendEmailInvoices,
     readOnlyScope: ZOHO_READ_ONLY_SCOPE,
     futureBillingScopes: ZOHO_BILLING_SCOPES,
     missingFields: config.missingFields,
