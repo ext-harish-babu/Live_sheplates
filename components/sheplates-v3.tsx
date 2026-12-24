@@ -3939,7 +3939,6 @@ function Marketplace({
     draftSortBy !== sortBy ||
     draftDeliveryDate !== deliveryDate ||
     draftPeriodDays !== periodDays;
-  const [showAiPicks, setShowAiPicks] = useState(true);
   const [aiPickIds, setAiPickIds] = useState<string[]>([]);
   const [aiPickMessage, setAiPickMessage] = useState("");
   const [aiPicksLoading, setAiPicksLoading] = useState(false);
@@ -4115,7 +4114,7 @@ function Marketplace({
   }, [serviceable, serviceableSignature, setState, state.productAttributes]);
   const recommendationsEnabled = state.merchandising.recommendationPopupEnabled;
   useEffect(() => {
-    if (!showAiPicks || !recommendationsEnabled || !serviceable.length) return;
+    if (!recommendationsEnabled || !serviceable.length) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setAiPicksLoading(true);
@@ -4135,7 +4134,7 @@ function Marketplace({
     }, 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
     // Serviceability, stock and price are the grounding boundary for this recommendation call.
-  }, [serviceable.length, serviceableSignature, showAiPicks, recommendationsEnabled]);
+  }, [serviceable.length, serviceableSignature, recommendationsEnabled]);
 
   // The Vegetarian / Non-vegetarian / Contains egg choices come from the mark each vendor set on the product (never guessed), so a product with
   // no mark is never listed as vegetarian. Other dietary tags (for example "High protein") still filter by tag.
@@ -4482,8 +4481,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <PromoBand campaigns={campaigns.slice(1)} onCta={runCampaign} />
     <TrendingStories shorts={shorts.nearby(shortsRadius)} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch(() => toast.error("Could not save your like. Try again."))} onOpen={openShorts} onSeeAll={onSeeAllShorts} />
     <HomeMap state={state} profile={profile} vendors={popularVendors} onOpenVendor={openVendor} onOpenMap={() => navigate("Maps")} />
-    {!showAiPicks && state.merchandising.recommendationPopupEnabled && <div className="hm-in hm-chip"><button onClick={() => setShowAiPicks(true)} className="soft-chip"><Sparkles className="size-3.5" />Show AI picks</button></div>}
-    {showAiPicks && state.merchandising.recommendationPopupEnabled && aiPicks.length > 0 && <AgentPicks tiles={aiPicks.slice(0, 5).map(tileOf)} intro="These are grounded in currently serviceable products. She Agent can refine by budget, calories, protein, diet, schedule or anything you ask naturally." onAsk={openAgent} onHide={() => setShowAiPicks(false)} />}
+    {state.merchandising.recommendationPopupEnabled && aiPicks.length > 0 && <AgentPicks tiles={aiPicks.slice(0, 5).map(tileOf)} intro="These are grounded in currently serviceable products. She Agent can refine by budget, calories, protein, diet, schedule or anything you ask naturally." onAsk={openAgent} />}
     <ProductRow title="Fresh Fruits & Vegetables" tiles={serviceable.filter((product) => groupMatches("Vegetables & Fruits", product.category)).slice(0, 10).map(tileOf)} onSeeAll={() => { setCategory("Vegetables & Fruits"); setSubPick({ category: "Vegetables & Fruits", sub: "All" }); navigate("Search"); }} />
     <GroceryTiles onOpen={(q) => { setQuery(q); navigate("Search"); }} />
     <PopularToday tiles={[...featured, ...visible.filter((p) => !featured.some((f) => f.id === p.id))].slice(0, 6).map(tileOf)} onSeeAll={() => navigate("Search")} />
