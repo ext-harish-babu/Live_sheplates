@@ -48,6 +48,8 @@
 .lp-slide.on { opacity: 1; visibility: visible; }
 .lp-slide.s-orange { display: flex; flex-direction: column; justify-content: center; background: var(--lp-orange); }
 .lp-slide.s-yellow { background: var(--lp-yellow); }
+.lp .lp-slide.s-video { position: relative; min-height: 56.25cqw; padding: 0; overflow: hidden; background: var(--lp-night); }
+.lp-slide.s-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 68% center; }
 .lp .lp-hero-title { font-family: var(--lp-head-font); color: var(--lp-yellow); line-height: 1; text-align: center; }
 .lp-hero-title span { display: block; letter-spacing: -.06em; }
 .lp-hero-title span:nth-child(1) { font-size: 13.6cqw; }
@@ -70,6 +72,8 @@
 .lp-slide-dots { position: absolute; left: 0; right: 0; bottom: 30px; display: flex; justify-content: center; gap: 8px; z-index: 2; }
 .lp .lp-slide-dots button, .lp .lp-review-dots button { width: 10px; height: 10px; border-radius: 50%; background: rgba(30, 31, 26, .28); }
 .lp .lp-slide-dots button[aria-pressed="true"] { background: var(--lp-ink); }
+.lp .lp-slide-dots.on-video button { background: rgba(255, 255, 255, .55); }
+.lp .lp-slide-dots.on-video button[aria-pressed="true"] { background: #FFFFFF; }
 
 .lp-ticker { overflow: hidden; white-space: nowrap; color: var(--lp-cream); font-family: var(--lp-head-font); font-size: 15px; padding: 12px 0; position: relative; z-index: 3; width: 104%; margin-left: -2%; }
 .lp-ticker.orange { background: var(--lp-orange); transform: rotate(.5deg); }
@@ -194,6 +198,7 @@
 
   .lp-hero { display: block; height: calc(774 * var(--u)); }
   .lp-slide { position: absolute; inset: 0; padding: 0; }
+  .lp .lp-slide.s-video { position: absolute; min-height: 0; }
   .lp .lp-hero-title { text-align: left; }
   .lp-hero-title span[data-t] { line-height: 1; }
   .lp-stores { display: contents; }
@@ -520,7 +525,7 @@ html .sp-auth-dialog.lp-login form [data-slot="button"], html .sp-auth-dialog.lp
 html .sp-auth-dialog.lp-login [data-slot="button"]:hover { filter: brightness(1.07); }
 html .sp-auth-dialog.lp-login fieldset, html .sp-auth-dialog.lp-login label.flex { border-color: #cfcab8; background: var(--lp-field); }
 html .sp-auth-dialog.lp-login fieldset button[aria-pressed="true"] { border-color: var(--lp-ink) !important; background: #FBEBB8 !important; }
-html .sp-auth-dialog.lp-login :is(.text-\[\#A33F27\]) { color: var(--lp-orange) !important; }
+html .sp-auth-dialog.lp-login :is(:is(.text-\[\#174C3C\], .text-\[var\(--s-21683b\,\#174C3C\)\], .text-\[var\(--s-a33f27\,\#174C3C\)\])) { color: var(--lp-orange) !important; }
 html .sp-auth-dialog.lp-login input[type="checkbox"] { accent-color: var(--lp-orange); }
 html .sp-auth-dialog.lp-login .k-auth-form p > button { min-height: 0; font-size: inherit !important; line-height: inherit; }
 html .sp-auth-dialog.lp-login label > div:first-child > button { min-height: 0; font-size: 13px !important; }

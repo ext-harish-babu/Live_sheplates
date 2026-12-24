@@ -27,7 +27,7 @@ test.describe("Marketplace — Add to Cart and Schedule are independent", () => 
     await cartButton.click();
     await page.getByRole("button", { name: "Continue to payment" }).click();
     await expect(page.getByRole("dialog")).toContainText("Choose a delivery address");
-    await expect(page.getByRole("dialog")).toContainText("Use a new address");
+    await expect(page.getByRole("dialog")).toContainText("Add New Address");
   });
 
   test("Plan opens a schedule dialog independent of the cart, and states the payment-gating rule", async ({ page }) => {

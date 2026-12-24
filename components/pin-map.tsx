@@ -8,6 +8,7 @@ import { Circle, MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
 import L from "leaflet";
 import { loadOlaAccess, olaAuthNow, resetOlaAccess, type OlaAccess } from "@/lib/ola-client";
 import { YOU_HTML } from "./map-shared";
+import { staffColour } from "@/lib/staff-colour";
 
 const pinIcon = L.divIcon({ html: YOU_HTML, className: "sp-map-icon", iconSize: [28, 28], iconAnchor: [14, 14] });
 const zoomFor = (radiusKm: number) => (radiusKm <= 0 ? 15 : radiusKm <= 1 ? 14 : radiusKm <= 2 ? 13 : radiusKm <= 5 ? 12 : radiusKm <= 10 ? 11 : radiusKm <= 20 ? 10 : 9);
@@ -47,12 +48,12 @@ function OlaPin({ lat, lng, radiusKm, access, onFail, onChange }: { lat: number;
     m.on("load", () => {
       if (done) return; done = true; window.clearTimeout(timer);
       try {
-        m.setPaintProperty("background", "background-color", "#F9F4EA");
+        m.setPaintProperty("background", "background-color", staffColour("#F9F4EA", "#EAEAEA"));
         for (const l of m.getStyle().layers || []) if (/^poi/.test(l.id) || l.id === "ola-pois" || l.id === "3d_model_data") m.setLayoutProperty(l.id, "visibility", "none");
       } catch { /* keep Ola's look */ }
       m.addSource("sp-area", { type: "geojson", data: ring(lat, lng, radiusKm) });
-      m.addLayer({ id: "sp-area-fill", type: "fill", source: "sp-area", paint: { "fill-color": "#CC3A1E", "fill-opacity": radiusKm > 0 ? 0.08 : 0 } });
-      m.addLayer({ id: "sp-area-line", type: "line", source: "sp-area", paint: { "line-color": "#CC3A1E", "line-width": radiusKm > 0 ? 2 : 0 } });
+      m.addLayer({ id: "sp-area-fill", type: "fill", source: "sp-area", paint: { "fill-color": staffColour("#CC3A1E", "#174C3C"), "fill-opacity": radiusKm > 0 ? 0.08 : 0 } });
+      m.addLayer({ id: "sp-area-line", type: "line", source: "sp-area", paint: { "line-color": staffColour("#CC3A1E", "#174C3C"), "line-width": radiusKm > 0 ? 2 : 0 } });
     });
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     const el = document.createElement("div"); el.className = "sp-map-icon"; el.style.width = "28px"; el.style.height = "28px"; el.innerHTML = YOU_HTML;
@@ -80,7 +81,7 @@ function StandardPin({ lat, lng, radiusKm, onChange }: { lat: number; lng: numbe
   return <div className="h-full w-full relative isolate z-0" data-map-engine="standard"><MapContainer center={[lat, lng]} zoom={zoomFor(radiusKm)} scrollWheelZoom={false} style={{ height: "100%", width: "100%" }} attributionControl={false}>
     <TileLayer url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}" maxZoom={19} />
     <Recenter lat={lat} lng={lng} radiusKm={radiusKm} />
-    {radiusKm > 0 && <Circle center={[lat, lng]} radius={radiusKm * 1000} pathOptions={{ color: "#A33F27", weight: 2, fillColor: "#A33F27", fillOpacity: 0.08 }} />}
+    {radiusKm > 0 && <Circle center={[lat, lng]} radius={radiusKm * 1000} pathOptions={{ color: staffColour("#A33F27", "#174C3C"), weight: 2, fillColor: staffColour("#A33F27", "#174C3C"), fillOpacity: 0.08 }} />}
     <Marker position={[lat, lng]} icon={pinIcon} draggable={Boolean(onChange)} eventHandlers={onChange ? { dragend: (event) => { const position = event.target.getLatLng(); onChange({ lat: Number(position.lat.toFixed(6)), lng: Number(position.lng.toFixed(6)) }); } } : undefined} />
   </MapContainer></div>;
 }

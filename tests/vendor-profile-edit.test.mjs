@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+// Shared styles carry a staff override as var(--s-x,<customer value>); these checks are about the customer value.
+const customerValues = (source) => source.replace(/var\(--s-[a-z0-9-]+,((?:[^()]|\([^()]*\))*)\)/g, "$1");
 
 test("Vendor Profile Edit: designation options, EditVendorProfileDialog, and Representative details", () => {
   const sheplates = fs.readFileSync("components/sheplates-v3.tsx", "utf8");
@@ -34,12 +36,12 @@ test("Compliance Step: dropdown selector for compliance documents", () => {
   assert.ok(compliance.includes("Next:"));
 });
 
-test("Food Drops: the disabled claim button is a muted grey, not orange or pink", () => {
-  const discover = fs.readFileSync("components/customer-v2/discover.tsx", "utf8");
-  const profile = fs.readFileSync("components/customer-v2/profile.tsx", "utf8");
+test("Food Drops: the disabled claim button is a muted olive grey, not orange or pink", () => {
+  const discover = customerValues(fs.readFileSync("components/customer-v2/discover.tsx", "utf8"));
+  const profile = customerValues(fs.readFileSync("components/customer-v2/profile.tsx", "utf8"));
 
-  assert.match(discover, /bg-\[#62675B\]/);
-  assert.match(profile, /bg-\[#62675B\]/);
+  assert.match(discover, /bg-\[#69756E\]/);
+  assert.match(profile, /bg-\[#69756E\]/);
   assert.doesNotMatch(discover, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.doesNotMatch(profile, /bg-\[#E1AE9B\]/, "the orange is gone");
   assert.match(discover, /Upcoming/);

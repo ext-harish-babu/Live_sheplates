@@ -5,7 +5,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const read = (file) => readFile(path.join(root, file), "utf8");
+// Shared styles carry a staff override as var(--s-x,<customer value>); these checks are about the customer value.
+const customerValues = (source) => source.replace(/var\(--s-[a-z0-9-]+,((?:[^()]|\([^()]*\))*)\)/g, "$1");
+const read = async (file) => customerValues(await readFile(path.join(root, file), "utf8"));
 
 async function sourceFiles(dir, exts) {
   const out = [];
@@ -25,18 +27,18 @@ const root_block = async () => {
 test("the brand tokens are the launch palette, one value per role", async () => {
   const block = await root_block();
   const expected = {
-    "--brand-primary": "#CC3A1E", "--brand-primary-hover": "#A8301A", "--brand-secondary": "#FFFDF8", "--brand-accent": "#F5CA46",
-    "--brand-mint": "#FDEBA8", "--background": "#F7F0E4", "--card": "#FFFDF8", "--surface-soft": "#F3EBDA", "--border": "#E4DAC6",
-    "--foreground": "#1E1F1A", "--text-secondary": "#565B50", "--text-muted": "#62675B", "--selected-soft": "#FCF1C8", "--selected": "#202923",
+    "--brand-primary": "#174C3C", "--brand-primary-hover": "#123C2F", "--brand-secondary": "#FFFFFF", "--brand-accent": "#3DBE74",
+    "--brand-mint": "#D9F5E7", "--background": "#FFFFFF", "--card": "#FFFFFF", "--surface-soft": "#EEF2F2", "--border": "#DDE3E4",
+    "--foreground": "#202827", "--text-secondary": "#55656A", "--text-muted": "#5F6F74", "--selected-soft": "#E3EEE9",
     "--label-green": "#247343", "--success": "#26834A", "--warning": "#795900", "--destructive": "#B42332",
   };
   for (const [token, value] of Object.entries(expected)) assert.match(block, new RegExp(`${token}:\\s*${value};`, "i"), token);
   assert.match(block, /--action-primary:\s*var\(--brand-primary\)/);
-  assert.match(block, /--selected:\s*#202923/);
+  assert.match(block, /--selected:\s*var\(--brand-primary\)/);
   assert.match(block, /--focus-ring:\s*var\(--brand-primary\)/);
   assert.match(block, /--radius-card:\s*24px/);
   assert.match(block, /--radius-control:\s*999px/);
-  assert.equal(await read("design/colors.css").then((c) => /--brand-primary:\s*#CC3A1E/.test(c)), true, "the reference copy matches");
+  assert.equal(await read("design/colors.css").then((c) => /--brand-primary:\s*#174C3C/.test(c)), true, "the reference copy matches");
 });
 
 test("legacy token families keep distinct meanings instead of all pointing at one colour", async () => {
@@ -49,7 +51,7 @@ test("legacy token families keep distinct meanings instead of all pointing at on
   assert.ok(targets.size >= 4, "legacy families map to at least four different roles");
 });
 
-test("primary actions are tomato red, navigation is night green, and the yellow accent carries dark text", async () => {
+test("primary actions and navigation are teal, and the accent is fresh green with dark text", async () => {
   const theme = await read("app/theme-2.css");
   assert.match(theme, /\[data-variant="default"\] \{\s*background: var\(--action-primary\)/);
   assert.match(theme, /\[data-variant="default"\]:hover \{\s*background: var\(--action-hover\)/);
@@ -73,8 +75,8 @@ test("source colours come from the palette: no retired plum, terracotta, gold or
 });
 
 test("brand colours used in components are only the approved palette values", async () => {
-  const allowed = new Set(["#CC3A1E", "#A8301A", "#A33F27", "#8F3520", "#F5CA46", "#FDEBA8", "#FCF1C8", "#EBD596", "#202923", "#2F3B32",
-    "#1E1F1A", "#33362F", "#565B50", "#62675B", "#F7F0E4", "#FFFDF8", "#FFFFFF", "#F3EBDA", "#FBF7EE", "#EADFC8", "#E4DAC6", "#247343",
+  const allowed = new Set(["#174C3C", "#123C2F", "#3DBE74", "#D9F5E7", "#FFFFFF", "#FFFFFF", "#EEF2F2", "#E3E9E9", "#E3EEE9", "#C9DDD4", "#DDE3E4",
+    "#202827", "#2F3C3F", "#55656A", "#5F6F74", "#B6C0C2", "#E3EEE9", "#247343",
     // the Sheplates wordmark coral and the five opening-animation colours (components/brand.tsx)
     "#F15B5A", "#FFF4E6", "#F4B942", "#8AC43F", "#A78BFA"]);
   const status = /^(#(?:b42332|795900|fff4cf|eaf5ec|21683b|edf3fd|285fba|fdecef|f0c3c9|26834a|e3a008|f5a524|c98a00|a67c00|d63a4a))$/i;
@@ -97,16 +99,16 @@ test("status colours stay their own hues and are not remapped to the brand", asy
   const tail = css.slice(css.indexOf("/* ---- stock Tailwind palettes"));
   for (const [token, value] of [["--color-emerald-600", "#21683b"], ["--color-amber-700", "#795900"], ["--color-red-600", "#b42332"], ["--color-sky-700", "#285fba"]])
     assert.match(tail, new RegExp(`${token}:\\s*${value}`, "i"), token);
-  assert.match(tail, /--color-orange-500:\s*#F5CA46/i, "the stock orange family follows the yellow accent");
-  assert.match(tail, /--color-violet-700:\s*#CC3A1E/i, "the stock violet family is the primary red");
+  assert.match(tail, /--color-orange-500:\s*#3DBE74/i, "the stock orange family follows the fresh-green accent");
+  assert.match(tail, /--color-violet-700:\s*#174C3C/i, "the stock violet family is the primary teal");
 });
 
 test("the focus ring is a solid token colour and the manifest and meta colour match the brand", async () => {
   assert.match(await read("app/theme-2.css"), /outline: 3px solid var\(--focus-ring\)/);
   const manifest = JSON.parse(await read("public/manifest.webmanifest"));
-  assert.equal(manifest.theme_color, "#202923");
-  assert.equal(manifest.background_color, "#F7F0E4");
-  assert.match(await read("app/layout.tsx"), /themeColor: "#202923"/);
+  assert.equal(manifest.theme_color, "#174C3C");
+  assert.equal(manifest.background_color, "#FFFFFF");
+  assert.match(await read("app/layout.tsx"), /themeColor: "#174C3C"/);
 });
 
 test("phone dialogs stay on screen even after the production CSS minifier merges transform and translate", async () => {

@@ -25,13 +25,13 @@ export function ShortThumb({ short, onOpen, className = "" }: { short: FoodShort
 
 export function DistanceChips({ value, onChange }: { value: number; onChange: (km: number) => void }) {
   return <div role="tablist" aria-label="Distance" className="flex gap-2 overflow-x-auto pb-1 hide-scrollbar">
-    {VIEW_RADIUS_OPTIONS_KM.map((km) => <button key={km} role="tab" type="button" aria-selected={km === value} onClick={() => onChange(km)} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-bold transition ${km === value ? "border-[#202923] bg-[#202923] text-white shadow-none" : "border-stone-200 bg-white text-stone-600 hover:border-[#EBD596]"}`}>{km} km</button>)}
+    {VIEW_RADIUS_OPTIONS_KM.map((km) => <button key={km} role="tab" type="button" aria-selected={km === value} onClick={() => onChange(km)} className={`shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-bold transition ${km === value ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-202923,#174C3C)] text-white shadow-none" : "border-stone-200 bg-white text-stone-600 hover:border-[var(--s-ebd596,#E8EDE8)]"}`}>{km} km</button>)}
   </div>;
 }
 
 /** The Shorts section inside the Stories tab: distance chips plus a grid. */
 export function ShortsFeed({ shorts, radius, onRadius, onOpen, hasPin, onSetLocation }: { shorts: FoodShort[]; radius: number; onRadius: (km: number) => void; onOpen: (index: number) => void; hasPin: boolean; onSetLocation?: () => void }) {
-  if (!hasPin) return <EmptyState emoji="📍" title="Set your location to see Food Shorts" body="Shorts are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[#CC3A1E] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />;
+  if (!hasPin) return <EmptyState emoji="📍" title="Set your location to see Food Shorts" body="Shorts are shown by distance, so we need your delivery pin first." action={onSetLocation ? <button type="button" onClick={onSetLocation} className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-5 py-2 text-sm font-black text-white">Set my location</button> : undefined} />;
   return <div className="space-y-4">
     <div><h2 className="text-lg font-black tracking-[-.02em]">Food Shorts near you</h2><p className="mt-0.5 text-xs font-bold text-stone-500">Videos from vendors within {radius} km. A vendor only reaches customers inside the distance they chose.</p></div>
     <DistanceChips value={radius} onChange={onRadius} />
@@ -44,7 +44,7 @@ export function ShortsFeed({ shorts, radius, onRadius, onOpen, hasPin, onSetLoca
 export function ShortsRail({ shorts, onOpen, title = "Food Shorts near you", onSeeAll }: { shorts: FoodShort[]; onOpen: (index: number) => void; title?: string; onSeeAll?: () => void }) {
   if (!shorts.length) return null;
   return <section aria-label={title} data-testid="shorts-rail" className="space-y-3">
-    <div className="flex items-end justify-between gap-3"><h2 className="text-lg font-black tracking-[-.02em]">{title}</h2>{onSeeAll && <button type="button" onClick={onSeeAll} className="text-sm font-black text-[#A33F27]">See all</button>}</div>
+    <div className="flex items-end justify-between gap-3"><h2 className="text-lg font-black tracking-[-.02em]">{title}</h2>{onSeeAll && <button type="button" onClick={onSeeAll} className="text-sm font-black text-[var(--s-a33f27,#174C3C)]">See all</button>}</div>
     <div className="flex gap-3 overflow-x-auto pb-1 hide-scrollbar">{shorts.slice(0, 12).map((s, i) => <ShortThumb key={s.id} short={s} onOpen={() => onOpen(i)} className="w-[128px] shrink-0 sm:w-[148px]" />)}</div>
   </section>;
 }
@@ -124,14 +124,14 @@ export function ShortsViewer({ shorts, startIndex, onClose, liked, onLike, onVie
                 aria-label={`Shop from ${s.vendorName}`}
                 className="absolute right-4 bottom-32 z-10 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-black text-stone-900 shadow-lg transition hover:bg-stone-100 active:scale-95"
               >
-                <ShoppingBag className="size-4 text-[#A33F27]" />
+                <ShoppingBag className="size-4 text-[var(--s-a33f27,#174C3C)]" />
                 Shop now
               </button>
             );
           })()}
           {s.videoUrl
             ? <video ref={(el) => { videos.current[i] = el; }} src={s.videoUrl} poster={s.thumbUrl} muted={muted} loop playsInline preload={Math.abs(i - active) <= 1 ? "auto" : "metadata"} onTimeUpdate={(e) => { if (i === active) setProgress(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }} className="h-full w-full object-cover" />
-            : <div className="grid h-full w-full place-items-center bg-gradient-to-br from-[#202923] via-[#202923] to-[#202923]">{s.thumbUrl ? <Image src={s.thumbUrl} alt="" fill unoptimized sizes="460px" className="object-cover opacity-80" /> : <span className="text-[120px]" aria-hidden>{categoryEmoji(s.vendorCategory)}</span>}<span className="absolute left-1/2 top-24 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-[11px] font-black text-stone-800">Sample clip, no video</span></div>}
+            : <div className="grid h-full w-full place-items-center bg-gradient-to-br from-[var(--s-202923,#174C3C)] via-[var(--s-202923,#174C3C)] to-[var(--s-202923,#174C3C)]">{s.thumbUrl ? <Image src={s.thumbUrl} alt="" fill unoptimized sizes="460px" className="object-cover opacity-80" /> : <span className="text-[120px]" aria-hidden>{categoryEmoji(s.vendorCategory)}</span>}<span className="absolute left-1/2 top-24 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-[11px] font-black text-stone-800">Sample clip, no video</span></div>}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/80 to-transparent" />
           <div className="absolute inset-x-4 bottom-6 flex items-end justify-between gap-3 text-white">
             <div className="min-w-0 flex-1">
@@ -144,11 +144,11 @@ export function ShortsViewer({ shorts, startIndex, onClose, liked, onLike, onVie
               </div>
             </div>
             <div className="flex shrink-0 flex-col items-center gap-3">
-              <button type="button" aria-label={liked.includes(s.id) ? "Unlike" : "Like"} onClick={() => onLike(s.id)} className="grid size-12 place-items-center rounded-full bg-white/15 backdrop-blur transition active:scale-90"><Heart className={`size-6 ${liked.includes(s.id) ? "fill-[#CC3A1E] text-[#A33F27]" : "text-white"}`} /></button>
+              <button type="button" aria-label={liked.includes(s.id) ? "Unlike" : "Like"} onClick={() => onLike(s.id)} className="grid size-12 place-items-center rounded-full bg-white/15 backdrop-blur transition active:scale-90"><Heart className={`size-6 ${liked.includes(s.id) ? "fill-[var(--s-cc3a1e,#174C3C)] text-[var(--s-a33f27,#174C3C)]" : "text-white"}`} /></button>
               <span className="-mt-2 text-xs font-black" data-testid="short-likes">{s.likeCount + (liked.includes(s.id) ? 1 : 0) - (baseLiked.has(s.id) ? 1 : 0)}</span>
             </div>
           </div>
-          {i === active && s.videoUrl && <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20"><div className="h-full bg-[#CC3A1E]" style={{ width: `${progress * 100}%` }} /></div>}
+          {i === active && s.videoUrl && <div className="absolute inset-x-0 bottom-0 h-1 bg-white/20"><div className="h-full bg-[var(--s-cc3a1e,#174C3C)]" style={{ width: `${progress * 100}%` }} /></div>}
         </div>
       </section>)}
     </div>

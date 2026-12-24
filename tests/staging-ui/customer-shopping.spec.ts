@@ -59,7 +59,7 @@ test("scheduling asks where to deliver", async () => {
   const picker = page.getByTestId("schedule-address");
   await expect(picker).toBeVisible({ timeout: 20_000 });
   await expect(picker.getByText("Deliver to")).toBeVisible();
-  await picker.getByRole("button", { name: /Use a new address/ }).click();
+  await picker.getByRole("button", { name: /Add New Address/ }).click();
   await expect(picker.getByPlaceholder(/Flat, street, landmark/)).toBeVisible();
 });
 

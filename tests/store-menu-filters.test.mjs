@@ -68,7 +68,7 @@ test("displays dynamic filters based strictly on available menu items and filter
 
 test("Menu, Weekly menu, and Schedule share consistent filter design and preserve ordering/scheduling", () => {
   assert.match(MENU_FILTER_CHIP(true), /rounded-full/);
-  assert.match(MENU_FILTER_CHIP(true), /#CC3A1E|#202923|#A33F27/);
+  assert.match(MENU_FILTER_CHIP(true), /#174C3C/);
   assert.match(MENU_FILTER_CHIP(false), /ring-stone-200/);
 
   const weeklyUi = read("components/weekly-menu.tsx");

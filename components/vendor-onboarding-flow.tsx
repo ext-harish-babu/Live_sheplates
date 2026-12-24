@@ -179,7 +179,7 @@ export function VendorPlanAndPaymentFlow({
             key={key}
             className={`rounded-full px-3 py-1.5 ${
               stage === key
-                ? "bg-[#202923] text-white"
+                ? "bg-[var(--s-202923,#174C3C)] text-white"
                 : "bg-stone-100 text-stone-500"
             }`}
           >
@@ -192,7 +192,7 @@ export function VendorPlanAndPaymentFlow({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black text-[#1E1F1A]">Choose your subscription plan</h2>
+              <h2 className="text-xl font-black text-[var(--s-1e1f1a,#202923)]">Choose your subscription plan</h2>
               <p className="text-xs text-stone-500">Select your preferred billing cycle and plan. Nothing is charged until verification.</p>
             </div>
             <Button type="button" variant="outline" onClick={onBackToDetails} className="rounded-xl">
@@ -241,7 +241,7 @@ export function VendorPlanAndPaymentFlow({
                   lockedOut
                     ? "border-stone-200 bg-stone-50 opacity-60"
                     : effectiveSelectedPlan === plan.code
-                      ? "border-[#202923] bg-[#FCF1C8]/60 ring-2 ring-[#CC3A1E]/20"
+                      ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)]/60 ring-2 ring-[var(--s-cc3a1e,#174C3C)]/20"
                       : "border-stone-200 bg-white"
                 }`}
               >
@@ -271,7 +271,7 @@ export function VendorPlanAndPaymentFlow({
                   <ul className="mt-4 space-y-1.5 text-xs text-stone-600">
                     {plan.highlights.map((item) => (
                       <li key={item} className="flex items-center gap-2">
-                        <Check className="size-3.5 text-[#A33F27] shrink-0" />
+                        <Check className="size-3.5 text-[var(--s-a33f27,#174C3C)] shrink-0" />
                         <span>{item}</span>
                       </li>
                     ))}
@@ -281,7 +281,7 @@ export function VendorPlanAndPaymentFlow({
                   type="button"
                   disabled={busy || lockedOut}
                   onClick={() => void handleSelectPlan(plan.code)}
-                  className="mt-5 h-11 w-full rounded-xl bg-[#CC3A1E] font-black text-white disabled:bg-stone-300 disabled:text-stone-600"
+                  className="mt-5 h-11 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black text-white disabled:bg-stone-300 disabled:text-stone-600"
                 >
                   {lockedOut ? "Crown Plan Required" : `Select ${plan.name} (${cycleMeta.label})`}
                   {!lockedOut && <ArrowRight className="size-4 ml-1" />}
@@ -299,18 +299,18 @@ export function VendorPlanAndPaymentFlow({
             <Button type="button" variant="outline" onClick={() => setStage("plan")} className="rounded-xl">
               <ArrowLeft className="size-4 mr-1" /> Change plan / cycle
             </Button>
-            <div className="rounded-full bg-[#FCF1C8] px-3 py-1 text-xs font-bold text-[#A33F27]">
+            <div className="rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-3 py-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">
               Selected: {billing.planName} · {cycleMeta.label} (Total ₹{billing.totalInr.toFixed(2)} · billed after verification)
             </div>
           </div>
           <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs" data-testid="onboarding-price-breakdown">
             <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-stone-500">Subscription Price Breakdown</p>
             <div className="grid gap-2 sm:grid-cols-5">
-              <div><span className="text-stone-500">Subscription Plan</span><div className="font-black text-[#1E1F1A]">{billing.planName}</div></div>
-              <div><span className="text-stone-500">Billing Cycle</span><div className="font-black text-[#1E1F1A]">{cycleMeta.label} ({cycleMeta.durationLabel})</div></div>
-              <div><span className="text-stone-500">Base Amount</span><div className="font-black text-[#1E1F1A]">₹{billing.baseInr.toFixed(2)}</div></div>
-              <div><span className="text-stone-500">GST ({billing.gstPercent}%)</span><div className="font-black text-[#1E1F1A]">₹{billing.gstInr.toFixed(2)}</div></div>
-              <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[#A33F27]">₹{billing.totalInr.toFixed(2)}</div></div>
+              <div><span className="text-stone-500">Subscription Plan</span><div className="font-black text-[var(--s-1e1f1a,#202923)]">{billing.planName}</div></div>
+              <div><span className="text-stone-500">Billing Cycle</span><div className="font-black text-[var(--s-1e1f1a,#202923)]">{cycleMeta.label} ({cycleMeta.durationLabel})</div></div>
+              <div><span className="text-stone-500">Base Amount</span><div className="font-black text-[var(--s-1e1f1a,#202923)]">₹{billing.baseInr.toFixed(2)}</div></div>
+              <div><span className="text-stone-500">GST ({billing.gstPercent}%)</span><div className="font-black text-[var(--s-1e1f1a,#202923)]">₹{billing.gstInr.toFixed(2)}</div></div>
+              <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[var(--s-a33f27,#174C3C)]">₹{billing.totalInr.toFixed(2)}</div></div>
             </div>
           </div>
           <VendorAgreementSection
@@ -324,16 +324,16 @@ export function VendorPlanAndPaymentFlow({
               setAgreementRecord(rec);
             }}
           />
-          <div className="rounded-2xl border border-[#EBD596] bg-[#FBF8EF] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fbf8ef,#EAEAEA)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-stone-600">
-              <p className="font-bold text-[#1E1F1A]">No payment is collected before verification</p>
+              <p className="font-bold text-[var(--s-1e1f1a,#202923)]">No payment is collected before verification</p>
               <p>Once Operations verifies your documents, you will receive a dedicated Razorpay payment link to complete subscription payment.</p>
             </div>
             <Button
               type="button"
               disabled={busy || !agreementRecord || !documentsReady}
               onClick={() => void handleSubmitForVerification()}
-              className="h-11 rounded-xl bg-[#CC3A1E] font-black text-white hover:bg-[#A8301A]"
+              className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]"
             >
               <ShieldCheck className="size-4 mr-1.5" />
               {busy ? "Submitting…" : "Submit for Verification"}

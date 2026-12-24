@@ -137,7 +137,8 @@ test("3. the Maps People view shows Bea, the profile switch stores only a coarse
   await tab(page, "Stories").click();
   await page.getByRole("button", { name: "Add status", exact: true }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Choose a photo").setInputFiles({ name: "thali.png", mimeType: "image/png", buffer: PNG });
+  await dialog.getByLabel("Choose a photo or a video").setInputFiles({ name: "thali.png", mimeType: "image/png", buffer: PNG });
+  await dialog.getByRole("button", { name: "Next" }).click();
   await dialog.getByLabel("Status caption").fill(`Mine ${tag}`);
   await dialog.getByRole("button", { name: "Post status" }).click();
   await expect(page.getByText(/Status posted/)).toBeVisible({ timeout: 20_000 });

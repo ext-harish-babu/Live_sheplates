@@ -7,7 +7,7 @@
  * window width (app/landing.css). Each element with data-t="..." has its position and type size there.
  * Narrower screens get the same content in one column.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ART, Arrow, SiteFooter, SiteHeader, soon } from "./site-chrome";
 
 const TICKER = ["DISCOVER FOOD", "PRE-ORDER MEALS", "SUBSCRIBE & SAVE", "CONNECT", "SUPPORT LOCAL", "SHOP LOCAL", "EXPLORE PRODUCTS", "SUPPORT VENDORS"];
@@ -65,11 +65,20 @@ function Ticker({ tone }: { tone: "orange" | "dark" }) {
 function Hero({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void }) {
   const [slide, setSlide] = useState(0);
   const [paused, setPaused] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     if (paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => setSlide((current) => (current + 1) % 2), 6000);
-    return () => window.clearInterval(timer);
-  }, [paused]);
+    const timer = window.setTimeout(() => setSlide((current) => (current + 1) % 3), slide === 2 ? 12000 : 6000);
+    return () => window.clearTimeout(timer);
+  }, [paused, slide]);
+  // The video only loads and plays while its banner is showing.
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    if (slide !== 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { element.pause(); return; }
+    element.currentTime = 0;
+    element.play().catch(() => undefined);
+  }, [slide]);
   return (
     <section className="lp-hero" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       <div className={`lp-slide s-orange ${slide === 0 ? "on" : ""}`} inert={slide !== 0}>
@@ -91,8 +100,11 @@ function Hero({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void
         <button type="button" className="lp-link lp-y-join" onClick={onVendor}><span data-t="yj">JOIN AS VENDOR</span></button>
         <img className="lp-y-art" src={`${ART}/hero-collage.webp`} alt="" />
       </div>
-      <div className="lp-slide-dots">
-        {["Sheplates, your neighbourhood marketplace", "Good food, good mood"].map((label, index) => (
+      <div className={`lp-slide s-video ${slide === 2 ? "on" : ""}`} inert={slide !== 2}>
+        <video ref={video} src="/api/media/banner" poster={`${ART}/banner-poster.jpg`} muted loop playsInline preload="none" aria-label="Fresh food packed for delivery" />
+      </div>
+      <div className={`lp-slide-dots ${slide === 2 ? "on-video" : ""}`}>
+        {["Sheplates, your neighbourhood marketplace", "Good food, good mood", "Watch: food packed for delivery"].map((label, index) => (
           <button key={label} type="button" aria-label={label} aria-pressed={slide === index} onClick={() => setSlide(index)} />
         ))}
       </div>

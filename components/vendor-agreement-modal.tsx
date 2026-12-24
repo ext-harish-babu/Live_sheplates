@@ -195,9 +195,9 @@ export function VendorAgreementSection({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <FileText className="size-5 text-[#A33F27]" />
+          <FileText className="size-5 text-[var(--s-a33f27,#174C3C)]" />
           <div>
-            <h3 className="text-base font-black text-[#1E1F1A]">
+            <h3 className="text-base font-black text-[var(--s-1e1f1a,#202923)]">
               {filled.title} (v{filled.version})
             </h3>
             <p className="text-xs text-stone-500">
@@ -229,19 +229,19 @@ export function VendorAgreementSection({
       </div>
 
       {!alreadyAgreedForCurrent ? (
-        <div className="space-y-3 rounded-2xl border border-stone-200 bg-[#FBF8EF] p-4">
+        <div className="space-y-3 rounded-2xl border border-stone-200 bg-[var(--s-fbf8ef,#EAEAEA)] p-4">
           {!scrolledToEnd && (
             <p className="text-xs font-semibold text-amber-700">
               Scroll to the end of the agreement above to enable the checkbox.
             </p>
           )}
-          <label className="flex items-start gap-2.5 text-xs font-semibold text-[#1E1F1A]">
+          <label className="flex items-start gap-2.5 text-xs font-semibold text-[var(--s-1e1f1a,#202923)]">
             <input
               type="checkbox"
               disabled={!scrolledToEnd}
               checked={consent}
               onChange={(e) => setConsent(e.target.checked)}
-              className="mt-0.5 size-4 accent-[#202923] disabled:opacity-40"
+              className="mt-0.5 size-4 accent-[var(--s-202923,#174C3C)] disabled:opacity-40"
             />
             <span>
               I have read the full  Vendor Partnership Agreement (v{filled.version}) and I agree to be bound by them.
@@ -251,7 +251,7 @@ export function VendorAgreementSection({
             type="button"
             disabled={!scrolledToEnd || !consent || busy}
             onClick={() => void handleAgree()}
-            className="h-11 rounded-xl bg-[#CC3A1E] font-black text-white hover:bg-[#A8301A]"
+            className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]"
           >
             <Check className="size-4 mr-1.5" />
             {busy ? "Recording agreement…" : "Agree and continue"}
