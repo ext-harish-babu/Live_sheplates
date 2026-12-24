@@ -307,8 +307,61 @@ html.theme-customer .hm-extra { padding-block: 40px; }
 
 /* ---- Offers band ---- */
 html.theme-customer .hm-promo { background: var(--band-grey); padding: 80px 0; }
-html.theme-customer .hm-promo-row { display: flex; gap: 30px; margin-inline: -24px; padding: 0 24px; overflow-x: auto; }
-html.theme-customer .hm-promo-card { position: relative; display: flex; flex: none; flex-direction: column; justify-content: center; gap: 10px; width: 500px; height: 300px; padding: 0 44px; border: 0; border-radius: 16px; text-align: left; color: #fff; cursor: pointer; overflow: hidden; }
+html.theme-customer .hm-promo-row {
+  --offer-gap: 24px;
+  --offer-columns: 3;
+  display: flex;
+  gap: var(--offer-gap);
+  align-items: stretch;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+html.theme-customer .hm-promo-card {
+  display: flex;
+  flex: 0 0 calc((100% + var(--offer-gap)) / var(--offer-columns) - var(--offer-gap));
+  min-width: 0;
+  min-height: 300px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  border: 0;
+  border-radius: 16px;
+  text-align: left;
+  color: #fff;
+  cursor: pointer;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  scroll-snap-align: start;
+}
+html.theme-customer .hm-promo-card:focus-visible { outline: 3px solid var(--brand-primary); outline-offset: -4px; }
+html.theme-customer .hm-promo-card:not(.hm-promo-poster) > :first-child { margin-top: auto; }
+html.theme-customer .hm-promo-card.hm-promo-poster { padding-top: 0; background: #fff; color: var(--foreground); }
+html.theme-customer .hm-promo-poster img {
+  flex: none;
+  width: calc(100% + 48px);
+  max-width: none;
+  aspect-ratio: 5 / 3;
+  object-fit: contain;
+  margin: 0 -24px 8px;
+  background: var(--band-cream);
+}
+html.theme-customer .hm-promo-card.hm-promo-poster b { font-size: clamp(21px, 2vw, 26px); line-height: 1.2; max-width: none; }
+html.theme-customer .hm-promo-card.hm-promo-poster i { max-width: none; }
+html.theme-customer .hm-promo-poster .hm-promo-offer { background: var(--band-cream); color: var(--brand-primary); }
+html.theme-customer .hm-promo-poster .hm-promo-cta { background: var(--brand-primary); color: #fff; }
+html.theme-customer .hm-promo-controls { display: flex; justify-content: center; gap: 12px; margin-top: 16px; }
+html.theme-customer .hm-promo-controls button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 0; background: #fff; color: var(--brand-primary); cursor: pointer; }
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-customer .hm-promo-row { scroll-behavior: smooth; }
+}
+@media (max-width: 1099px) {
+  html.theme-customer .hm-promo-row { --offer-columns: 2; --offer-gap: 18px; }
+}
+@media (max-width: 679px) {
+  html.theme-customer .hm-promo-row { --offer-columns: 1; --offer-gap: 14px; }
+  html.theme-customer .hm-promo-card { min-height: 190px; }
+}
 html.theme-customer .hm-promo-card.tone0 { background: linear-gradient(135deg, #1F5FBF, #2E86DE); }
 html.theme-customer .hm-promo-card.tone1 { background: linear-gradient(135deg, #D4568A, #F2A6C5); }
 html.theme-customer .hm-promo-card.tone2 { background: linear-gradient(135deg, #174C3C, #2F8F5B); }
@@ -316,7 +369,7 @@ html.theme-customer .hm-promo-card.tone3 { background: linear-gradient(135deg, #
 html.theme-customer .hm-promo-card b { font: 800 36px/42px var(--font-app); max-width: 330px; }
 html.theme-customer .hm-promo-card i { font: 500 16px/22px var(--font-sub); font-style: normal; max-width: 330px; opacity: .92; }
 html.theme-customer .hm-promo-offer { align-self: flex-start; padding: 4px 12px; border-radius: 14px; background: rgba(255, 255, 255, .22); font: 700 13px var(--font-sub); }
-html.theme-customer .hm-promo-cta { align-self: flex-start; margin-top: 8px; padding: 10px 24px; border-radius: 22px; background: #fff; color: #174C3C; font: 700 14px var(--font-sub); }
+html.theme-customer .hm-promo-cta { align-self: flex-start; margin-top: auto; padding: 10px 24px; border-radius: 22px; background: #fff; color: #174C3C; font: 700 14px var(--font-sub); }
 
 /* ---- Trending Stories ---- */
 html.theme-customer .hm-stories { background: #fff; padding: 80px 0 87px; }
@@ -364,7 +417,6 @@ html.theme-customer .hm-map-canvas > div, html.theme-customer .hm-map-canvas .le
 }
 @media (max-width: 767px) {
   html.theme-customer .hm-promo, html.theme-customer .hm-stories, html.theme-customer .hm-map { padding: 40px 0 44px; }
-  html.theme-customer .hm-promo-card { width: 300px; height: 190px; padding: 0 24px; }
   html.theme-customer .hm-promo-card b { font-size: 24px; line-height: 28px; }
   html.theme-customer .hm-st { width: 78vw; }
   html.theme-customer .hm-st-media { height: 200px; }

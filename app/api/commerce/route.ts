@@ -3,6 +3,8 @@ import { insertOrderWithBilling, priceSchedule } from "@/lib/schedule-billing";
 import { canCancelOrder } from "@/lib/order-cancel-rules";
 import { canProcessCancellations, canUpdateOrders, maskOrdersForStaff, canRead } from "@/lib/staff-access";
 import { pauseScheduleServer, resumeScheduleServer, closeScheduleServer, processScheduleDeadlines } from "@/lib/schedule-pause";
+import { CAMPAIGN_CHANNEL } from "@/lib/campaigns-rules";
+import { POSTER_LIMIT, posterMime, storeCampaignPoster } from "@/lib/campaign-poster";
 import { createClient } from "@supabase/supabase-js";
 import { generateDeliveryVerificationCode, hashDeliveryVerificationCode } from "@/lib/third-party-delivery.mjs";
 import {
@@ -469,6 +471,15 @@ function isFoodDropAvailable(drop: Record<string, unknown> | undefined, quantity
   const start = new Date(String(drop.starts_at || 0)).getTime();
   const end = new Date(String(drop.ends_at || 0)).getTime();
   return Number.isFinite(start) && Number.isFinite(end) && now >= start && now < end;
+}
+
+function parseCampaignPoster(value: unknown) {
+  if (typeof value !== "string" || value.length > 4 * Math.ceil(POSTER_LIMIT / 3) + 32) return null;
+  const header = /^data:(image\/(?:jpeg|png|webp));base64,/.exec(value);
+  if (!header) return null;
+  const bytes = Buffer.from(value.slice(header[0].length), "base64");
+  if (bytes.length < 16 || bytes.length > POSTER_LIMIT || posterMime(bytes) !== header[1]) return null;
+  return { bytes, contentType: header[1], extension: header[1].slice(6) };
 }
 
 export async function POST(request: Request) {
@@ -2824,9 +2835,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, approved, category: approved ? requestedCategory : undefined });
     }
 
+    if (action === "upload_campaign_poster") {
+      if (profile.role !== "admin") return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+      const poster = parseCampaignPoster(body.poster);
+      if (!poster) return NextResponse.json({ error: "Upload a JPG, PNG or WebP poster up to 2 MB." }, { status: 400 });
+      const path = `admin/${crypto.randomUUID()}.${poster.extension}`;
+      await storeCampaignPoster(admin.storage, path, poster);
+      return NextResponse.json({ path });
+    }
+
     if (action === "submit_campaign_request") {
       if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
       const clip = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
+      if (body.channel !== undefined && body.channel !== CAMPAIGN_CHANNEL) {
+        return NextResponse.json({ error: "Campaigns only support Homepage Banner." }, { status: 400 });
+      }
       const campaignName = clip(body.campaignName, 120);
       const offer = clip(body.offer, 300);
       if (!campaignName) return NextResponse.json({ error: "Campaign name is required." }, { status: 400 });
@@ -2836,20 +2859,31 @@ export async function POST(request: Request) {
       if (!vendorRow) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
       // a handful of open requests is plenty; this also stops a loop from flooding the Super Admin
       const open = await admin.from("campaign_requests").select("id", { count: "exact", head: true }).eq("vendor_id", vendorRow.id).eq("status", "pending");
+      if (open.error && ["PGRST205", "42P01", "42703"].includes(open.error.code)) {
+        return NextResponse.json({ error: "Campaign requests are unavailable until Admin completes the campaign database setup." }, { status: 503 });
+      }
       if (open.error) throw open.error;
       if ((open.count || 0) >= 5) return NextResponse.json({ error: "You already have 5 campaign requests waiting for review. Please wait for Admin to review them." }, { status: 429 });
+      const poster = parseCampaignPoster(body.poster);
+      if (!poster) return NextResponse.json({ error: "Upload a JPG, PNG or WebP poster up to 2 MB." }, { status: 400 });
+      const path = `requests/${ctx.user.id}/${crypto.randomUUID()}.${poster.extension}`;
+      const bucket = await storeCampaignPoster(admin.storage, path, poster);
       const inserted = await admin.from("campaign_requests").insert({
+        poster_path: path,
         vendor_id: vendorRow.id,
         vendor_name: vendorRow.name || "",
         contact_email: ctx.user.email || null,
         campaign_name: campaignName,
         offer,
         audience: clip(body.audience, 200) || "All local customers",
-        channel: clip(body.channel, 60),
+        channel: CAMPAIGN_CHANNEL,
         notes: clip(body.notes, 1000) || null,
         created_by: ctx.user.id,
       }).select("*").single();
-      if (inserted.error) throw inserted.error;
+      if (inserted.error) {
+        await bucket.remove([path]);
+        throw inserted.error;
+      }
       const admins = await admin.from("profiles").select("id").eq("role", "admin").limit(20);
       if (admins.data?.length) {
         const sent = await admin.from("notifications").insert(admins.data.map((recipient) => ({

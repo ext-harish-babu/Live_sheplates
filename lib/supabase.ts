@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { CAMPAIGN_CHANNEL } from "./campaigns-rules";
 import { uniqueById } from "./connect-map";
 import type { Role } from "./sheplates-data";
 import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validateFoodDropEditUnits, validateFoodDropMaxPerCustomer } from "./food-drops";
@@ -1135,8 +1136,15 @@ export async function saveLiveMarketplaceHome(config: { featuredProductIds: stri
   if (result.error) throw result.error;
 }
 
+export async function uploadCampaignPoster(poster: string) {
+  const result = await commerceRequest({ action: "upload_campaign_poster", poster });
+  if (typeof result.path !== "string") throw new Error("Campaign poster upload failed.");
+  return result.path;
+}
+
 export type CampaignSaveInput = {
-  id?: string; name: string; audience: string; offer: string; channel: string; status: string; aiRationale: string;
+  posterPath?: string;
+  id?: string; name: string; audience: string; offer: string; status: string; aiRationale: string;
   headline?: string; subline?: string; emoji?: string; ctaLabel?: string; targetType?: string; targetValue?: string;
   segment?: string; startsAt?: string | null; endsAt?: string | null; priority?: number;
 };
@@ -1148,11 +1156,12 @@ export async function saveLiveCampaign(input: CampaignSaveInput) {
     name: input.name,
     audience: input.audience,
     offer: input.offer,
-    channel: input.channel,
+    channel: CAMPAIGN_CHANNEL,
     status: input.status.toLowerCase(),
     ai_rationale: input.aiRationale,
     updated_at: new Date().toISOString(),
   };
+  if (input.posterPath) row.poster_path = input.posterPath;
   if (input.headline !== undefined) {
     Object.assign(row, {
       headline: input.headline.trim(),
@@ -2663,6 +2672,7 @@ export async function decideLiveCategoryChange(vendorId: string, approved: boole
 }
 
 export type LiveCampaignRequest = {
+  posterPath?: string;
   id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string;
   status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string;
 };
@@ -2671,7 +2681,7 @@ function campaignRequestFromRow(row: Record<string, unknown>): LiveCampaignReque
   const status = String(row.status || "pending");
   return {
     id: String(row.id), vendorId: String(row.vendor_id), vendorName: String(row.vendor_name || "Vendor"), vendorEmail: String(row.contact_email || ""),
-    campaignName: String(row.campaign_name || ""), audience: String(row.audience || ""), offer: String(row.offer || ""), channel: String(row.channel || ""),
+    posterPath: String(row.poster_path || ""), campaignName: String(row.campaign_name || ""), audience: String(row.audience || ""), offer: String(row.offer || ""), channel: String(row.channel || ""),
     notes: (row.notes as string | null) || undefined, status: status === "approved" ? "Approved" : status === "rejected" ? "Rejected" : "Pending",
     adminNote: (row.admin_note as string | null) || undefined, createdAt: new Date(String(row.created_at)).toLocaleString("en-IN"),
     reviewedBy: (row.reviewed_by as string | null) || undefined, reviewedAt: row.reviewed_at ? new Date(String(row.reviewed_at)).toLocaleString("en-IN") : undefined,
@@ -2687,8 +2697,8 @@ export async function loadLiveCampaignRequests(): Promise<LiveCampaignRequest[]>
   return (data || []).map((row) => campaignRequestFromRow(row as Record<string, unknown>));
 }
 
-export async function submitLiveCampaignRequest(input: { campaignName: string; offer: string; audience?: string; channel?: string; notes?: string }): Promise<LiveCampaignRequest> {
-  const result = await commerceRequest({ action: "submit_campaign_request", ...input });
+export async function submitLiveCampaignRequest(input: { poster: string; campaignName: string; offer: string; audience?: string; notes?: string }): Promise<LiveCampaignRequest> {
+  const result = await commerceRequest({ action: "submit_campaign_request", ...input, channel: CAMPAIGN_CHANNEL });
   return campaignRequestFromRow(result.request as Record<string, unknown>);
 }
 

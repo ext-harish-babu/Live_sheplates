@@ -201,8 +201,10 @@ import {
   requestLiveTicketChat, enableLiveTicketChat, sendLiveTicketChatMessage, markLiveTicketChatRead, subscribeLiveTicketChat,
   type CommunicationMethod, type TicketChatMessage,
 } from "@/lib/tickets";
+import { PosterField, PosterPreview } from "@/components/campaign-poster";
+import { uploadCampaignPoster } from "@/lib/supabase";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
-import { isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
+import { CAMPAIGN_CHANNEL, isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
 import { usePeople, type PeopleApi } from "@/lib/people";
 import { useStatuses } from "@/lib/statuses";
 import { useFoodShorts, type FoodShort, type ShortsApi } from "@/lib/food-shorts";
@@ -414,7 +416,7 @@ type Notification = { id: string; recipient: string; recipientRole: Role; title:
 type Cancellation = { id: string; orderId: string; customerEmail: string; reason: string; aiDecision: string; confidence: number; status: "Awaiting operations" | "Approved" | "Rejected" | "Refunded"; kind?: "cancellation" | "quality_complaint"; recommendedRefundAmount?: number; attachmentName?: string };
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
-type CampaignRequest = { id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
+type CampaignRequest = { posterPath?: string; id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
 type Ticket = {
   id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string;
   priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved";
@@ -2208,6 +2210,7 @@ export function SheplatesV3() {
           merchandising: workspace.merchandising || current.merchandising,
           merchandisingError: workspace.merchandisingError || null,
           campaigns: (workspace.campaigns || []).map((row: Record<string, unknown>) => ({
+            posterPath: String(row.poster_path || ""),
             id: String(row.id), name: String(row.name), audience: String(row.audience), offer: String(row.offer), channel: String(row.channel), status: row.status === "active" ? "Active" : row.status === "paused" ? "Paused" : "Draft", aiRationale: String(row.ai_rationale || ""), createdAt: String(row.created_at),
             headline: (row.headline as string | null) || undefined, subline: (row.subline as string | null) || undefined, emoji: (row.emoji as string | null) || undefined, ctaLabel: (row.cta_label as string | null) || undefined,
             targetType: (row.target_type as Campaign["targetType"]) || undefined, targetValue: (row.target_value as string | null) || undefined, segment: (row.segment as Campaign["segment"]) || undefined,
@@ -4553,7 +4556,7 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     <VendorRow title="Nearby Business" alignActions vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <VendorRow title="Food Brands" vendors={popularVendors.filter((v) => isCityWideBrandsVendor(v.category) || isCityWideBrandsVendor(v.vendorType))} state={state} profile={profile} onOpen={openVendor} />
     <CategoryTiles selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
-    <PromoBand campaigns={campaigns.slice(1)} onCta={runCampaign} />
+    <PromoBand campaigns={campaigns} onCta={runCampaign} />
     <TrendingStories shorts={shorts.nearby(shortsRadius)} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch(() => toast.error("Could not save your like. Try again."))} onOpen={openShorts} onSeeAll={onSeeAllShorts} />
     <HomeMap state={state} profile={profile} vendors={popularVendors} onOpenVendor={openVendor} onOpenMap={() => navigate("Maps")} />
     {!showAiPicks && state.merchandising.recommendationPopupEnabled && <div className="hm-in hm-chip"><button onClick={() => setShowAiPicks(true)} className="soft-chip"><Sparkles className="size-3.5" />Show AI picks</button></div>}
@@ -7728,10 +7731,11 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
 
 
 function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: Vendor; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+  const [readingPoster, setReadingPoster] = useState(false);
+  const [poster, setPoster] = useState("");
   const [campaignName, setCampaignName] = useState("");
   const [offer, setOffer] = useState("");
   const [audience, setAudience] = useState("");
-  const [channel, setChannel] = useState("In-app + WhatsApp opt-in");
   const [notes, setNotes] = useState("");
 
   const myRequests = (state.campaignRequests || []).filter((r) => r.vendorId === vendor.id);
@@ -7739,25 +7743,28 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
   const [submitting, setSubmitting] = useState(false);
   async function submitRequest(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (readingPoster) return;
+    if (!poster) return toast.error("Upload a campaign poster image.");
     if (!campaignName.trim()) return toast.error("Enter a campaign name");
     if (!offer.trim()) return toast.error("Enter the offer or promotion details");
     setSubmitting(true);
     try {
       let req: CampaignRequest = {
         id: id("CREQ"),
+        posterPath: poster,
         vendorId: vendor.id,
         vendorName: vendor.businessName,
         vendorEmail: session.email,
         campaignName: campaignName.trim(),
         audience: audience.trim() || "All local customers",
         offer: offer.trim(),
-        channel,
+        channel: CAMPAIGN_CHANNEL,
         notes: notes.trim() || undefined,
         status: "Pending",
         createdAt: now(),
       };
       // saved on the server, which also tells the Super Admin
-      if (isLiveSupabaseMode()) req = await submitLiveCampaignRequest({ campaignName: req.campaignName, offer: req.offer, audience: req.audience, channel: req.channel, notes: req.notes });
+      if (isLiveSupabaseMode()) req = await submitLiveCampaignRequest({ poster, campaignName: req.campaignName, offer: req.offer, audience: req.audience, notes: req.notes });
       const saved = req;
       setState((current) => ({
         ...current,
@@ -7769,6 +7776,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
         audit: [audit(session, "Submitted campaign request", `${vendor.businessName} · ${saved.campaignName}`), ...current.audit],
       }));
       setCampaignName("");
+      setPoster("");
       setOffer("");
       setAudience("");
       setNotes("");
@@ -7793,6 +7801,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
             <Megaphone className="size-5 text-[var(--s-a33f27,#174C3C)]" />
             <h3 className="text-base font-black">Request a new campaign</h3>
           </div>
+          <PosterField value={poster} onReading={setReadingPoster} onChange={setPoster} disabled={submitting} />
           <Field label="Campaign name *">
             <input
               value={campaignName}
@@ -7817,15 +7826,10 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
               className={inputClass}
             />
           </Field>
-          <Field label="Preferred channel">
-            <Select value={channel} onValueChange={setChannel}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {["In-app + WhatsApp opt-in", "In-app", "Homepage banner", "Push notification"].map((c) => (
-                  <SelectItem key={c} value={c}>{c}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <Field label="Preferred Channel">
+            <select disabled aria-label="Preferred Channel" className={inputClass}>
+              <option>{CAMPAIGN_CHANNEL}</option>
+            </select>
           </Field>
           <Field label="Notes for Admin">
             <Textarea
@@ -7835,7 +7839,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
               className="min-h-24 rounded-xl"
             />
           </Field>
-          <Button type="submit" disabled={submitting} className="w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">
+          <Button type="submit" disabled={submitting || readingPoster} className="w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">
             <Send className="size-4" />
             {submitting ? "Sending…" : "Submit campaign request"}
           </Button>
@@ -16454,10 +16458,10 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
       const json = await response.json() as { result?: { campaigns?: Array<{ name: string; audience: string; offer: string; rationale: string; channel: string }> }; error?: string };
       if (!response.ok) throw new Error(json.error || "AI campaign analysis failed");
       const result = json.result?.campaigns || [];
-      if (result.length) setSuggestions(result);
+      if (result.length) setSuggestions(result.map((item) => ({ ...item, channel: CAMPAIGN_CHANNEL })));
       else {
         const topCategory = [...state.products].sort((a, b) => b.stock - a.stock)[0]?.category || "Groceries";
-        setSuggestions([{ name: `${topCategory} discovery`, audience: `Customers who have not purchased ${topCategory} recently`, offer: "Personalised discovery bundle or limited introductory offer", rationale: "Uses non-sensitive commerce behaviour only and gives customers a relevant reason to explore an available category.", channel: "In-app + WhatsApp opt-in" }]);
+        setSuggestions([{ name: `${topCategory} discovery`, audience: `Customers who have not purchased ${topCategory} recently`, offer: "Personalised discovery bundle or limited introductory offer", rationale: "Uses non-sensitive commerce behaviour only and gives customers a relevant reason to explore an available category.", channel: CAMPAIGN_CHANNEL }]);
 }
     } catch (error) { toast.error(errorMessage(error, "Campaign suggestions could not be generated")); }
     finally { setBusy(false); }
@@ -16467,14 +16471,15 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
     const known = state.campaigns.some((item) => item.id === campaign.id);
     let final = campaign;
       if (isLiveSupabaseMode()) {
-      const liveId = await saveLiveCampaign({ id: known ? campaign.id : undefined, name: campaign.name, audience: campaign.audience, offer: campaign.offer, channel: campaign.channel, status: campaign.status, aiRationale: campaign.aiRationale, headline: campaign.headline, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
-      final = { ...campaign, id: liveId };
+      const posterPath = campaign.posterPath?.startsWith("data:") ? await uploadCampaignPoster(campaign.posterPath) : campaign.posterPath;
+      const liveId = await saveLiveCampaign({ posterPath, id: known ? campaign.id : undefined, name: campaign.name, audience: campaign.audience, offer: campaign.offer, status: campaign.status, aiRationale: campaign.aiRationale, headline: campaign.headline, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
+      final = { ...campaign, posterPath, id: liveId };
 }
     setState((current) => ({ ...current, campaigns: known ? current.campaigns.map((item) => (item.id === campaign.id ? final : item)) : [final, ...current.campaigns], audit: [audit(session, known ? "Updated campaign" : "Created campaign", `${final.name} · ${final.status}`), ...current.audit] }));
 }
   async function setCampaignStatus(campaign: Campaign, status: Campaign["status"]) {
     const next = { ...campaign, status };
-    if (isLiveSupabaseMode()) await saveLiveCampaign({ id: campaign.id, name: campaign.name, audience: campaign.audience, offer: campaign.offer, channel: campaign.channel, status, aiRationale: campaign.aiRationale, headline: campaign.headline || campaign.name, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
+    if (isLiveSupabaseMode()) await saveLiveCampaign({ id: campaign.id, name: campaign.name, audience: campaign.audience, offer: campaign.offer, status, aiRationale: campaign.aiRationale, headline: campaign.headline || campaign.name, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
     setState((current) => ({ ...current, campaigns: current.campaigns.map((item) => item.id === campaign.id ? next : item), audit: [audit(session, status === "Active" ? "Campaign went live" : `Campaign ${status.toLowerCase()}`, campaign.name), ...current.audit] }));
 }
   async function removeCampaign(campaign: Campaign) {
@@ -16499,10 +16504,10 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
       }));
       if (approved) {
         setPrefill({
+          posterPath: req.posterPath,
           name: req.campaignName,
           headline: req.campaignName,
           offer: req.offer,
-          channel: req.channel,
           targetType: "vendor",
           targetValue: req.vendorId,
           subline: req.notes || req.audience,
@@ -16522,7 +16527,7 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
     {state.merchandisingError && <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><AlertTriangle className="mt-0.5 size-5 shrink-0" /><div><b>Homepage merchandising is not connected to the database.</b><p className="mt-1 leading-5">Featuring a product will not save and featured products will not appear to customers until this is fixed. Ask an engineer to run <code className="rounded bg-red-100 px-1 py-0.5 font-mono text-xs">supabase/V4_6_AGENTIC_COMMERCE.sql</code> in the Supabase SQL Editor. Database says: “{state.merchandisingError}”.</p></div></div>}
     <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_.85fr]"><section id="featured-products" className="surface-card scroll-mt-24 rounded-[28px] p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-black">Featured products</h3><p className="mt-1 text-sm text-stone-500">Feature up to {state.merchandising.maxFeatured} active products. Featured products appear before algorithmic recommendations.</p></div><label className="flex items-center gap-2 rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-3 py-2 text-xs font-black text-[var(--s-a33f27,#174C3C)]"><Switch checked={state.merchandising.recommendationPopupEnabled} onCheckedChange={(value) => void saveHome({ ...state.merchandising, recommendationPopupEnabled: value })} />AI recommendation popup</label></div><div className="mt-4 flex flex-wrap items-center gap-2"><span className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-sm font-semibold text-white">Featured · {featured.length} of {state.merchandising.maxFeatured}</span><button type="button" aria-pressed={onlyFeatured} onClick={() => setOnlyFeatured((v) => !v)} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${onlyFeatured ? "bg-[var(--s-202923,#174C3C)] text-white shadow-sm" : "border border-[var(--s-202923,#174C3C)]/30 bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)] hover:bg-[var(--s-fdeba8,#EAEAEA)]"}`}>Featured products ({featured.length})</button><input value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="Search products" aria-label="Search products to feature" className="h-10 min-w-[12rem] flex-1 rounded-full bg-[var(--s-f3ebda,#EAEAEA)] px-4 text-sm outline-none" /><Select value={pickVendor} onValueChange={setPickVendor}><SelectTrigger aria-label="Filter by vendor" className="h-10 w-48 rounded-full bg-[var(--s-f3ebda,#EAEAEA)]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{state.vendors.filter((v) => eligibleProducts.some((p) => p.vendorId === v.id)).map((v) => <SelectItem key={v.id} value={v.id}>{v.businessName}</SelectItem>)}</SelectContent></Select></div><div className="mt-4 grid max-h-[560px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">{pickable.map((product) => { const selected = featured.includes(product.id); const vendor = state.vendors.find((item) => item.id === product.vendorId); return <button key={product.id} data-testid="featured-toggle" onClick={() => toggleFeatured(product.id)} className={`rounded-[22px] border p-3 text-left transition ${selected ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)] ring-2 ring-[var(--s-cc3a1e,#174C3C)]/10" : "bg-white hover:border-stone-300"}`}><div className="flex items-center gap-3"><div className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="line-clamp-2 font-black leading-tight">{product.name}</div><div className="truncate text-xs text-stone-500">{vendor?.businessName || "Vendor"} · {money(finalPrice(product, state))}</div></div><span className={`grid size-6 place-items-center rounded-full ${selected ? "bg-[var(--s-202923,#174C3C)] text-white" : "border"}`}>{selected ? <Check className="size-3" /> : <Plus className="size-3" />}</span></div></button>; })}</div>{onlyFeatured && !pickable.length && <div className="mt-4 rounded-2xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500"><p>{featured.length ? "No featured products match the current search or vendor filter." : "No products are featured yet."}</p><button type="button" onClick={() => setOnlyFeatured(false)} className="mt-2 font-bold text-[var(--s-a33f27,#174C3C)] underline">Show all products</button></div>}{!onlyFeatured && !eligibleProducts.length && <Empty icon={ShoppingBag} title="No active products" body="Verify vendors and publish products before choosing homepage features." />}</section>
       <section className="surface-dark rounded-[28px] p-6 text-white"><Megaphone className="text-[var(--s-fdeba8,#EAEAEA)]" /><h3 className="mt-4 text-xl font-black">AI campaign guardrails</h3><p className="mt-2 text-sm leading-6 text-white/60">Campaign suggestions use commerce behaviour such as category affinity, purchase recency, frequency and budget bands. Sheplates does not ask AI to infer sensitive personal traits. Every draft requires Super Admin approval before activation.</p><div className="mt-5 space-y-2 text-xs text-white/70"><div className="rounded-xl bg-white/8 p-3">✓ Behavioural segmentation only</div><div className="rounded-xl bg-white/8 p-3">✓ Offers remain editable</div><div className="rounded-xl bg-white/8 p-3">✓ No automatic send or payment action</div></div></section></div>
-    {suggestions.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[var(--s-a33f27,#174C3C)]">AI suggestions</p><h3 className="mt-1 text-lg font-black">Campaign drafts to consider</h3></div><button onClick={() => setSuggestions([])} className="text-xs font-black text-stone-500">Clear suggestions</button></div><div className="mt-4 grid gap-4 lg:grid-cols-3">{suggestions.map((suggestion, index) => <div key={`${suggestion.name}-${index}`} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-2"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><Status>AI proposed</Status></div><h4 className="mt-3 text-lg font-black">{suggestion.name}</h4><div className="mt-4 space-y-3 text-sm"><Review label="Audience" value={suggestion.audience} /><Review label="Offer" value={suggestion.offer} /><Review label="Channel" value={suggestion.channel} /></div><p className="mt-4 rounded-xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-xs leading-5 text-stone-600">{suggestion.rationale}</p><Button onClick={() => { setPrefill({ name: suggestion.name, offer: suggestion.offer, channel: suggestion.channel, aiRationale: suggestion.rationale }); setCreateOpen(true); }} className="mt-4 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Edit and use</Button></div>)}</div></section>}
+    {suggestions.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[var(--s-a33f27,#174C3C)]">AI suggestions</p><h3 className="mt-1 text-lg font-black">Campaign drafts to consider</h3></div><button onClick={() => setSuggestions([])} className="text-xs font-black text-stone-500">Clear suggestions</button></div><div className="mt-4 grid gap-4 lg:grid-cols-3">{suggestions.map((suggestion, index) => <div key={`${suggestion.name}-${index}`} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-2"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><Status>AI proposed</Status></div><h4 className="mt-3 text-lg font-black">{suggestion.name}</h4><div className="mt-4 space-y-3 text-sm"><Review label="Audience" value={suggestion.audience} /><Review label="Offer" value={suggestion.offer} /><Review label="Channel" value={suggestion.channel} /></div><p className="mt-4 rounded-xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-xs leading-5 text-stone-600">{suggestion.rationale}</p><Button onClick={() => { setPrefill({ name: suggestion.name, offer: suggestion.offer, aiRationale: suggestion.rationale }); setCreateOpen(true); }} className="mt-4 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Edit and use</Button></div>)}</div></section>}
       <section className="surface-card rounded-[28px] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -16542,6 +16547,7 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
                 <div key={req.id} className="rounded-2xl border border-stone-200 bg-white p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <b className="text-base">{req.campaignName}</b>
+                    {req.posterPath && <PosterPreview path={req.posterPath} />}
                     <Status>{req.status}</Status>
                     <span className="ml-auto font-mono text-xs text-stone-400">{req.id.slice(0, 8)}</span>
                   </div>

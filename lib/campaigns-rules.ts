@@ -2,6 +2,8 @@
 // (tests/campaigns-rules.test.mjs). The database applies the same rules in live_campaigns()
 // (supabase/V9_2_LIVE_CAMPAIGNS.sql); this mirrors them for demo mode and for the admin preview.
 
+export const CAMPAIGN_CHANNEL = "Homepage Banner";
+
 export type CampaignStatus = "Draft" | "Active" | "Paused";
 export type CampaignTargetType = "none" | "category" | "vendor" | "product";
 export type CampaignSegment = "everyone" | "new_customers" | "returning_customers";

@@ -7,23 +7,25 @@ import { AUTO_REFRESH_INTERVAL_MS, startAutoRefresh } from "@/lib/auto-refresh";
 import { liveForCustomer, type CampaignSegment, type CampaignStatus, type CampaignTargetType } from "@/lib/campaigns-rules";
 
 export type LiveCampaign = {
+  posterPath?: string;
   id: string; name: string; headline: string; subline: string; offer: string; emoji: string; ctaLabel: string;
   targetType: CampaignTargetType; targetValue: string; endsAt?: string; priority: number;
 };
 
 /** The shape of a campaign in the app's own data (admin screen and demo mode). */
 export type CampaignRecord = {
+  posterPath?: string;
   id: string; name: string; audience: string; offer: string; channel: string; status: CampaignStatus; aiRationale: string; createdAt: string;
   headline?: string; subline?: string; emoji?: string; ctaLabel?: string; targetType?: CampaignTargetType; targetValue?: string;
   segment?: CampaignSegment; startsAt?: string; endsAt?: string; priority?: number; views?: number; clicks?: number;
 };
 
 export const toLiveCampaign = (c: CampaignRecord): LiveCampaign => ({
-  id: c.id, name: c.name, headline: c.headline || c.name, subline: c.subline || "", offer: c.offer, emoji: c.emoji || "🎉", ctaLabel: c.ctaLabel || "Shop now",
+  posterPath: c.posterPath, id: c.id, name: c.name, headline: c.headline || c.name, subline: c.subline || "", offer: c.offer, emoji: c.emoji || "🎉", ctaLabel: c.ctaLabel || "Shop now",
   targetType: c.targetType || "none", targetValue: c.targetValue || "", endsAt: c.endsAt || undefined, priority: c.priority ?? 0,
 });
 
-type LiveRow = { id: string; name: string; headline: string | null; subline: string | null; offer: string; emoji: string; cta_label: string; target_type: CampaignTargetType; target_value: string | null; ends_at: string | null; priority: number };
+type LiveRow = { poster_path?: string | null; id: string; name: string; headline: string | null; subline: string | null; offer: string; emoji: string; cta_label: string; target_type: CampaignTargetType; target_value: string | null; ends_at: string | null; priority: number };
 
 export async function loadLiveCampaigns(): Promise<LiveCampaign[]> {
   const sb = getSupabaseBrowserClient();
@@ -31,7 +33,7 @@ export async function loadLiveCampaigns(): Promise<LiveCampaign[]> {
   const res = await sb.rpc("live_campaigns");
   if (res.error) return [];
   return ((res.data || []) as LiveRow[]).map((r) => ({
-    id: r.id, name: r.name, headline: r.headline || r.name, subline: r.subline || "", offer: r.offer, emoji: r.emoji || "🎉", ctaLabel: r.cta_label || "Shop now",
+    posterPath: r.poster_path || undefined, id: r.id, name: r.name, headline: r.headline || r.name, subline: r.subline || "", offer: r.offer, emoji: r.emoji || "🎉", ctaLabel: r.cta_label || "Shop now",
     targetType: r.target_type, targetValue: r.target_value || "", endsAt: r.ends_at || undefined, priority: r.priority,
   }));
 }
