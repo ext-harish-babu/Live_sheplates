@@ -2774,6 +2774,9 @@ export async function operationsOverrideLiveOrderCompletion(orderId: string, rea
 export async function rescheduleLiveOrder(orderId: string, date: string, slot: string) {
   return commerceRequest({ action: "reschedule_order", orderId, date, slot });
 }
+export async function rescheduleLiveSchedule(input: { scheduleId: string; startDate: string; recurrence: string; weekdays: string[]; slot: string }) {
+  return commerceRequest({ action: "reschedule_schedule", ...input });
+}
 
 // --- Taste Match (V8_1_TASTE_MATCH.sql) ---------------------------------
 // Best-effort throughout: a missing table (migration not yet applied) or a

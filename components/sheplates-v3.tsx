@@ -119,7 +119,7 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
@@ -204,6 +204,7 @@ import {
 import { PosterField, PosterPreview } from "@/components/campaign-poster";
 import { uploadCampaignPoster } from "@/lib/supabase";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
+import { usePastScheduleDismissals } from "@/lib/past-schedule-dismissals";
 import { CAMPAIGN_CHANNEL, isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
 import { usePeople, type PeopleApi } from "@/lib/people";
 import { useStatuses } from "@/lib/statuses";
@@ -4595,7 +4596,29 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
   const supportsVendorDelivery = targetVendor?.delivery === true;
   const supportsPickup = !isFoodBrandTarget && targetVendor?.pickup === true;
-  useEffect(() => { if (product) queueMicrotask(() => { const v = state.vendors.find((item) => item.id === product.vendorId); const canToday = Boolean(foodDrop ? v?.openToday : isProductOrderableToday({ vendor: v, product, deliverySlots: state.deliverySlots || [] }).eligible); const minAllowed = canToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, foodDrop, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors, state.deliverySlots]); if (!product) return null;
+  const lastInitKeyRef = useRef("");
+  const initKey = product ? `${product.id}|${foodDrop?.id || ""}|${preset?.startDate || ""}|${preset?.recurrence || ""}|${initialStartDate || ""}` : "";
+  useEffect(() => {
+    if (!product) {
+      lastInitKeyRef.current = "";
+      return;
+    }
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+    queueMicrotask(() => {
+      const v = state.vendors.find((item) => item.id === product.vendorId);
+      const canToday = Boolean(foodDrop ? v?.openToday : isProductOrderableToday({ vendor: v, product, deliverySlots: state.deliverySlots || [] }).eligible);
+      const minAllowed = canToday ? todayISO() : tomorrow();
+      setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep);
+      setRecurrence(preset?.recurrence ?? "Once");
+      setDays(preset ? [...preset.weekdays] : []);
+      setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed);
+      setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : "");
+      setDeliveryInstructions("");
+      setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery");
+    });
+  }, [initKey, product, foodDrop, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors, state.deliverySlots]);
+  if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
   const shopOpenToday = Boolean(vendor?.openToday);
@@ -5534,19 +5557,16 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   const [adminReopeningSchedule, setAdminReopeningSchedule] = useState<Schedule | null>(null);
   const [adminReason, setAdminReason] = useState("");
 
-  async function handleCancelSchedule(schedule: Schedule) {
-      try {
-      setState((s) => ({
-        ...s,
-        schedules: s.schedules.map((x) => x.id === schedule.id ? { ...x, status: "Cancelled" } : x),
-        orders: s.orders.map((o) => o.scheduleId === schedule.id && o.date < todayISO() && !["Completed", "Delivered"].includes(o.status) ? { ...o, status: "Cancelled" } : o),
-        notifications: [notice(session.email, "customer", "Schedule cancelled", `Expired schedule #${schedule.id.slice(0, 8)} has been cancelled.`), ...s.notifications],
-  }));
-      toast.success("Expired schedule cancelled");
-        } catch (err) {
-      toast.error(errorMessage(err, "Failed to cancel schedule"));
-}
-}
+  const dismissals = usePastScheduleDismissals(session.userId || session.email);
+
+  async function removePastSchedule(schedule: Schedule) {
+    try {
+      await dismissals.remove(schedule.id);
+      toast.success("Past schedule removed successfully");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not remove this past schedule."));
+    }
+  }
 
   async function cancelScheduledDelivery(order: Order) {
       try {
@@ -5710,7 +5730,8 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
         return isExpiredSchedule || status === "Cancelled" || status === "Completed";
       };
       const liveSchedules = items.filter((s) => !isSchedulePast(s));
-      const pastSchedules = items.filter((s) => isSchedulePast(s));
+      // Apply removals after combining stored and order-derived schedules, only to Past.
+      const pastSchedules = items.filter((s) => isSchedulePast(s) && dismissals.ids && !dismissals.ids.has(s.id));
       const visibleSchedules = scheduleTab === "live" ? liveSchedules : pastSchedules;
       return (
         <div className="space-y-4 ms-sched">
@@ -5732,10 +5753,13 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
               onClick={() => setScheduleTab("past")}
               className={`rounded-xl px-4 py-2 text-sm font-bold transition ${scheduleTab === "past" ? "bg-[var(--s-202923,#174C3C)] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
             >
-              Past schedules · {pastSchedules.length}
+              Past schedules · {dismissals.ids ? pastSchedules.length : "..."}
             </button>
           </div></div>
-          {visibleSchedules.length ? <div className="grid gap-4">{visibleSchedules.map((schedule) => {
+          {scheduleTab === "past" && dismissals.ids === undefined ? <p role="status">Loading past schedules...</p>
+            : scheduleTab === "past" && dismissals.ids === null ? (
+              <div role="alert">Could not load past schedules. <Button variant="outline" onClick={dismissals.reload}>Try again</Button></div>
+            ) : visibleSchedules.length ? <div className="grid gap-4">{visibleSchedules.map((schedule) => {
       const product = schedule.productId ? state.products.find((x) => x.id === schedule.productId) : undefined;
       const scheduleOrders = groupedOrders.get(schedule.id) || [];
       const status = schedule.status || "Active";
@@ -5771,17 +5795,18 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
             <Status className={isExpiredSchedule && status !== "Cancelled" ? "border-red-200 bg-red-50 text-red-700 font-bold" : ""}>
               {isExpiredSchedule && status !== "Cancelled" ? "Expired" : status}
             </Status>
-            {isExpiredSchedule && status !== "Cancelled" && (
-        <button
-          type="button"
-                onClick={() => void handleCancelSchedule(schedule)}
+            {scheduleTab === "past" && (
+              <button
+                type="button"
+                disabled={Boolean(dismissals.removing)}
+                onClick={() => void removePastSchedule(schedule)}
                 className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
-                title="Cancel expired schedule"
-                aria-label="Cancel expired schedule"
-        >
+                title="Remove past schedule"
+                aria-label="Remove past schedule"
+              >
                 <X className="size-3.5" />
-                </button>
-        )}
+              </button>
+            )}
       </div>
       </div>
 
@@ -5894,38 +5919,75 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
       </DialogContent>
     </Dialog>
 
-    <RescheduleDialog schedule={rescheduling} close={() => setRescheduling(null)} session={session} setState={setState} />
+    <RescheduleDialog schedule={rescheduling} close={() => setRescheduling(null)} session={session} state={state} setState={setState} />
   </div>;
 }
-function RescheduleDialog({ schedule, close, session, setState }: { schedule: Schedule | null; close: () => void; session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+function RescheduleDialog({ schedule, close, session, state, setState }: { schedule: Schedule | null; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [startDate, setStartDate] = useState(todayISO());
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
   const [days, setDays] = useState<string[]>([]);
   const [slot, setSlot] = useState("06:00–07:00 AM");
+  const [saving, setSaving] = useState(false);
+  const vendorActiveSlots = schedule ? (state.deliverySlots || []).filter((s) => String(s.vendorId).toLowerCase() === String(schedule.vendorId).toLowerCase() && s.isActive) : [];
+  const rescheduleSlotOptions: string[] = vendorActiveSlots.length > 0
+    ? vendorActiveSlots.map((s) => formatSlotLabel(s))
+    : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
+  const effectiveSlot = (slot && rescheduleSlotOptions.includes(slot)) ? slot : (rescheduleSlotOptions[0] || "06:00–07:00 AM");
   useEffect(() => { if (schedule) queueMicrotask(() => { setStartDate(schedule.startDate < tomorrow() ? tomorrow() : schedule.startDate); setRecurrence(schedule.recurrence); setDays(schedule.weekdays); setSlot(schedule.timeSlot); }); }, [schedule]);
   if (!schedule) return null;
   const preview = occurrenceDatesInRange({ ...schedule, startDate, recurrence, weekdays: days }, Array.from({ length: 30 }, (_, index) => addDaysISO(todayISO(), index + 1)));
-  function save() {
-    if (!schedule) return;
+  async function save() {
+    if (!schedule || saving) return;
     if (!startDate || startDate < tomorrow()) return toast.error("Choose tomorrow or a later date");
     if (startDate > latestOrderDate()) return toast.error(`The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today`);
     if (recurrence === "Custom" && !days.length) return toast.error("Choose at least one delivery day");
-      setState((s) => ({
-        ...s,
-      schedules: s.schedules.map((x) => x.id === schedule.id ? { ...x, startDate, recurrence, weekdays: days, timeSlot: slot, nextDeliveryAt: startDate } : x),
-      notifications: [notice(session.email, "customer", "Schedule rescheduled", `${schedule.id} now starts ${startDate}${recurrence === "Custom" ? ` on ${days.join(", ")}` : ""}.`), ...s.notifications],
-      audit: [audit(session, "Rescheduled product schedule", `${schedule.id} → ${startDate} · ${recurrence}`), ...s.audit],
-  }));
-    toast.success("Schedule updated"); close();
-}
+    setSaving(true);
+    try {
+      if (isLiveSupabaseMode()) {
+        const res = await rescheduleLiveSchedule({
+          scheduleId: schedule.id,
+          startDate,
+          recurrence,
+          weekdays: days,
+          slot: effectiveSlot,
+        });
+        if (res.snapshot) {
+          setState((s) => mergeLiveCommerce(s, res.snapshot as LiveCommerceStateSnapshot, session));
+        }
+      } else {
+        const nextDates = recurrence === "Once" ? [startDate] : preview;
+        const today = todayISO();
+        let idx = 0;
+        setState((s) => ({
+          ...s,
+          schedules: s.schedules.map((x) => x.id === schedule.id ? { ...x, startDate, recurrence, weekdays: days, timeSlot: effectiveSlot, nextDeliveryAt: nextDates[0] || startDate } : x),
+          orders: s.orders.map((ord) => {
+            if (ord.scheduleId !== schedule.id) return ord;
+            if (ord.status === "Completed" || ord.status === "Delivered" || ord.status === "Cancelled" || ord.date < today) return ord;
+            const targetDate = recurrence === "Once" ? startDate : (nextDates[idx] || nextDates[nextDates.length - 1] || startDate);
+            idx += 1;
+            return { ...ord, date: targetDate, slot: effectiveSlot };
+          }),
+          notifications: [notice(session.email, "customer", "Schedule rescheduled", `${schedule.id} now starts ${startDate}${recurrence === "Custom" ? ` on ${days.join(", ")}` : ""}.`), ...s.notifications],
+          audit: [audit(session, "Rescheduled product schedule", `${schedule.id} → ${startDate} · ${recurrence}`), ...s.audit],
+        }));
+      }
+      toast.success("Schedule updated");
+      close();
+    } catch (error) {
+      toast.error(errorMessage(error, "Schedule could not be rescheduled"));
+    } finally {
+      setSaving(false);
+    }
+  }
   return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="gd max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-xl"><DialogHeader><DialogTitle className="text-lg font-black">Reschedule delivery</DialogTitle><DialogDescription>Pick the new date, repeat pattern and delivery days. The preview below shows every date this will actually fall on.</DialogDescription></DialogHeader>
     <div className="space-y-5">
       <Field label="New start date"><input type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => setStartDate(e.target.value)} className={inputClass} /></Field>
       <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]" : ""}`}>{item}</button>)}</div></div>
       {recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-202923,#174C3C)] text-white" : ""}`}>{day}</button>)}</div></div>}
-      <Field label="Preferred time"><Select value={slot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
+      <Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{rescheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
       <div className="rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4 text-sm"><b>{preview.length} deliver{preview.length === 1 ? "y" : "ies"} in the next 30 days</b>{preview.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{preview.slice(0, 12).map((date) => <span key={date} className="rounded-full border border-[var(--s-202923,#174C3C)]/25 bg-white/90 px-2.5 py-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)] shadow-sm">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{preview.length > 12 && <span className="text-xs text-stone-500">+{preview.length - 12} more</span>}</div>}{!preview.length && <p className="mt-1 text-xs text-amber-700">No dates match this combination yet — choose different days or a start date.</p>}</div>
-      <Button onClick={save} className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><Check />Save new schedule</Button>
+      <Button onClick={() => void save()} disabled={saving} className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><Check />{saving ? "Saving…" : "Save new schedule"}</Button>
       </div>
   </DialogContent></Dialog>;
 }
@@ -9885,8 +9947,12 @@ function OrderRescheduleDialog({ order, close, state, setState }: { order: Order
     if (!date || date < tomorrow()) return toast.error("Choose tomorrow or a later date");
     if (date > maxDate) return toast.error("Orders can only be rescheduled within the next 15 days");
       try {
-      if (isLiveSupabaseMode()) await rescheduleLiveOrder(order.id, date, effectiveSlot);
-      setState((s) => ({ ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, date, slot: effectiveSlot } : x) }));
+      const res = isLiveSupabaseMode() ? await rescheduleLiveOrder(order.id, date, effectiveSlot) : null;
+      if (res?.snapshot) {
+        setState((s) => mergeLiveCommerce(s, res.snapshot as LiveCommerceStateSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" }));
+      } else {
+        setState((s) => ({ ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, date, slot: effectiveSlot } : x) }));
+      }
       toast.success(`Order moved to ${date}`);
     close();
     } catch (error) {

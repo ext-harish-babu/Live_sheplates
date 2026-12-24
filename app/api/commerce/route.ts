@@ -2349,15 +2349,169 @@ export async function POST(request: Request) {
     if (action === "reschedule_order") {
       if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
       const orderId = String(body.orderId || "");
-      const { data: order } = await admin.from("orders").select("id,customer_id,vendor_id,order_number").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
+      const { data: order } = await admin.from("orders").select("id,schedule_id,customer_id,vendor_id,order_number").eq("id", orderId).eq("customer_id", profile.id).maybeSingle();
       if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
       const newDate = String(body.date || "");
+      const newSlot = String(body.slot || "");
       if (!isFutureDate(newDate) || !withinOrderWindow(newDate)) return NextResponse.json({ error: `Choose a date from tomorrow up to ${ORDER_WINDOW_DAYS} days ahead.` }, { status: 400 });
-      const updated = await admin.from("orders").update({ scheduled_date: String(body.date || ""), scheduled_slot: String(body.slot || ""), updated_at: new Date().toISOString() }).eq("id", orderId);
+      const nowIso = new Date().toISOString();
+      const updated = await admin.from("orders").update({ scheduled_date: newDate, scheduled_slot: newSlot, updated_at: nowIso }).eq("id", orderId);
       if (updated.error) throw updated.error;
+
+      try {
+        await admin.from("order_sla_alerts").update({ status: "superseded", updated_at: nowIso }).eq("order_id", orderId).eq("status", "open");
+      } catch { /* ignore if sla table not migrated */ }
+
+      if (order.schedule_id) {
+        const { data: schedOrders } = await admin
+          .from("orders")
+          .select("scheduled_date,status")
+          .eq("schedule_id", order.schedule_id)
+          .order("scheduled_date", { ascending: true });
+        const today = todayInIndia();
+        const nextUpcoming = (schedOrders || []).find(
+          (row) => !["cancelled", "completed", "order_completed", "delivered"].includes(String(row.status || "")) && String(row.scheduled_date || "") >= today,
+        );
+        const { data: schedRow } = await admin.from("product_schedules").select("recurrence").eq("id", order.schedule_id).maybeSingle();
+        await admin.from("product_schedules").update({
+          ...(schedRow?.recurrence === "once" ? { start_date: newDate } : {}),
+          scheduled_slot: newSlot,
+          next_delivery_at: nextUpcoming?.scheduled_date ? String(nextUpcoming.scheduled_date) : newDate,
+          updated_at: nowIso,
+        }).eq("id", order.schedule_id);
+      }
+
       const { data: vendor } = await admin.from("vendors").select("owner_id").eq("id", order.vendor_id).maybeSingle();
-      if (vendor?.owner_id) await admin.from("notifications").insert({ recipient_id: vendor.owner_id, kind: "order", title: "Customer rescheduled order", body: `${order.order_number} moved to ${String(body.date || "")} · ${String(body.slot || "")}.`, entity_type: "order", entity_id: orderId });
-      return NextResponse.json({ ok: true });
+      if (vendor?.owner_id) await admin.from("notifications").insert({ recipient_id: vendor.owner_id, kind: "order", title: "Customer rescheduled order", body: `${order.order_number} moved to ${newDate} · ${newSlot}.`, entity_type: "order", entity_id: orderId });
+      return NextResponse.json({ ok: true, snapshot: await commerceSnapshot(ctx) });
+    }
+
+    if (action === "reschedule_schedule") {
+      if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      const scheduleId = String(body.scheduleId || "").trim();
+      if (!scheduleId) return NextResponse.json({ error: "Schedule ID required." }, { status: 400 });
+      const startDate = String(body.startDate || "").trim();
+      if (!isFutureDate(startDate) || !withinOrderWindow(startDate)) {
+        return NextResponse.json({ error: `Choose a date from tomorrow up to ${ORDER_WINDOW_DAYS} days ahead.` }, { status: 400 });
+      }
+      const requestedRecurrence = recurrence(String(body.recurrence || "once"));
+      const weekdayNumbers: number[] = Array.isArray(body.weekdays)
+        ? body.weekdays.map((d) => weekdayMap[String(d)]).filter((n) => Number.isInteger(n))
+        : [];
+      if (requestedRecurrence === "custom" && !weekdayNumbers.length) {
+        return NextResponse.json({ error: "Choose at least one delivery day." }, { status: 400 });
+      }
+
+      const { data: schedule, error: schedErr } = await admin
+        .from("product_schedules")
+        .select("id,customer_id,vendor_id,start_date,end_date,recurrence,weekdays,scheduled_slot,fulfilment_mode,status,whatsapp_reminder_enabled")
+        .eq("id", scheduleId)
+        .eq("customer_id", profile.id)
+        .maybeSingle();
+      if (schedErr) throw schedErr;
+      if (!schedule) return NextResponse.json({ error: "Schedule not found." }, { status: 404 });
+      if (["closed", "cancelled"].includes(String(schedule.status || "").toLowerCase())) {
+        return NextResponse.json({ error: "Closed or cancelled schedules cannot be rescheduled." }, { status: 409 });
+      }
+      if (schedule.fulfilment_mode === "third_party_delivery" && requestedRecurrence !== "once") {
+        return NextResponse.json({ error: "Third-party delivery is available for one-time plans only." }, { status: 400 });
+      }
+
+      const newSlot = String(body.slot || schedule.scheduled_slot || "06:00–07:00 AM").trim();
+      let newDates = scheduleDates({
+        start_date: startDate,
+        end_date: schedule.end_date ? String(schedule.end_date) : null,
+        recurrence: requestedRecurrence,
+        weekdays: weekdayNumbers,
+      });
+      if (!newDates.length) {
+        return NextResponse.json({ error: "This schedule has no delivery dates. Adjust the start date or repeat pattern." }, { status: 400 });
+      }
+
+      const nowIso = new Date().toISOString();
+      const today = todayInIndia();
+
+      const { data: existingOrders, error: ordersErr } = await admin
+        .from("orders")
+        .select("id,order_number,scheduled_date,scheduled_slot,status")
+        .eq("schedule_id", scheduleId)
+        .eq("customer_id", profile.id)
+        .order("scheduled_date", { ascending: true })
+        .order("created_at", { ascending: true });
+      if (ordersErr) throw ordersErr;
+
+      const reschedulableOrders = (existingOrders || []).filter((ord) => {
+        const st = String(ord.status || "").toLowerCase();
+        if (["completed", "order_completed", "delivered", "cancelled"].includes(st)) return false;
+        return String(ord.scheduled_date || "") >= today || (existingOrders || []).length === 1;
+      });
+
+      if (reschedulableOrders.length > newDates.length && requestedRecurrence !== "once") {
+        newDates = scheduleDates({
+          start_date: startDate,
+          end_date: addDays(startDate, Math.min(365, reschedulableOrders.length * 7)),
+          recurrence: requestedRecurrence,
+          weekdays: weekdayNumbers,
+        });
+      }
+
+      for (let i = 0; i < reschedulableOrders.length; i += 1) {
+        const ord = reschedulableOrders[i];
+        const targetDate = requestedRecurrence === "once"
+          ? startDate
+          : (newDates[i] || newDates[newDates.length - 1] || startDate);
+        const ordUpdate = await admin
+          .from("orders")
+          .update({ scheduled_date: targetDate, scheduled_slot: newSlot, updated_at: nowIso })
+          .eq("id", ord.id);
+        if (ordUpdate.error) throw ordUpdate.error;
+      }
+
+      const nextDeliveryDate = reschedulableOrders.length > 0
+        ? (requestedRecurrence === "once" ? startDate : (newDates[0] || startDate))
+        : (newDates[0] || startDate);
+
+      const schedUpdate = await admin
+        .from("product_schedules")
+        .update({
+          start_date: startDate,
+          recurrence: requestedRecurrence,
+          weekdays: weekdayNumbers,
+          scheduled_slot: newSlot,
+          next_delivery_at: nextDeliveryDate,
+          updated_at: nowIso,
+        })
+        .eq("id", scheduleId);
+      if (schedUpdate.error) throw schedUpdate.error;
+
+      const rescheduledIds = reschedulableOrders.map((o) => String(o.id));
+      if (rescheduledIds.length > 0) {
+        try {
+          await admin.from("order_sla_alerts").update({ status: "superseded", updated_at: nowIso }).in("order_id", rescheduledIds).eq("status", "open");
+        } catch { /* ignore if sla table not migrated */ }
+        try {
+          await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", profile.id).eq("template_key", "delivery_reminder").eq("status", "queued");
+        } catch { /* ignore if outbox not migrated */ }
+      }
+
+      const { data: vendor } = await admin.from("vendors").select("owner_id").eq("id", schedule.vendor_id).maybeSingle();
+      if (vendor?.owner_id) {
+        await admin.from("notifications").insert({
+          recipient_id: vendor.owner_id,
+          kind: "order",
+          title: "Customer rescheduled schedule",
+          body: `Schedule updated to start ${nextDeliveryDate} (${requestedRecurrence}) · ${newSlot}.`,
+          entity_type: "schedule",
+          entity_id: scheduleId,
+        });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        scheduleId,
+        nextDeliveryDate,
+        snapshot: await commerceSnapshot(ctx),
+      });
     }
 
     if (action === "pause_schedule") {
