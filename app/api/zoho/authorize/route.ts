@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSuperAdmin } from "@/lib/admin-auth";
-import { getZohoConfig, ZOHO_READ_ONLY_SCOPE } from "@/lib/zoho-config";
+import { getZohoConfig, ZOHO_INVOICE_SYNC_SCOPES, ZOHO_READ_ONLY_SCOPE } from "@/lib/zoho-config";
 import {
   buildOAuthStateCookieHeader,
   buildZohoAuthorizationUrl,
@@ -14,12 +14,16 @@ export const dynamic = "force-dynamic";
 /**
  * POST /api/zoho/authorize
  * Super Admin only: starts Zoho Books OAuth 2.0 authorization code flow with
- * read-only scope (`ZohoBooks.settings.READ`), offline access, consent prompt,
- * PKCE (S256), and a signed expiring single-use state cookie.
+ * either `read_only` (`ZohoBooks.settings.READ`) or `invoice_sync` (Phase 3 contacts + invoices scopes),
+ * offline access, consent prompt, PKCE (S256), and a signed expiring single-use state cookie.
  */
 export async function POST(request: Request) {
   const auth = await requireSuperAdmin(request);
   if ("error" in auth) return auth.error;
+
+  const body = (await request.json().catch(() => ({}))) as { scopeMode?: string };
+  const requestedScope =
+    body.scopeMode === "invoice_sync" ? ZOHO_INVOICE_SYNC_SCOPES.join(",") : ZOHO_READ_ONLY_SCOPE;
 
   const reqUrl = new URL(request.url);
   const config = getZohoConfig({
@@ -41,7 +45,7 @@ export async function POST(request: Request) {
     const oauthState = createZohoOAuthState({
       userId: auth.userId,
       redirectUri: config.redirectUri,
-      scope: ZOHO_READ_ONLY_SCOPE,
+      scope: requestedScope,
       clientSecret: config.clientSecret,
     });
 
@@ -49,14 +53,15 @@ export async function POST(request: Request) {
       config,
       state: oauthState.state,
       codeChallenge: oauthState.codeChallenge,
-      scope: ZOHO_READ_ONLY_SCOPE,
+      scope: requestedScope,
       redirectUri: config.redirectUri,
     });
 
     const response = NextResponse.json({
       ok: true,
       authorizationUrl,
-      scope: ZOHO_READ_ONLY_SCOPE,
+      scope: requestedScope,
+      scopeMode: body.scopeMode === "invoice_sync" ? "invoice_sync" : "read_only",
       redirectUri: config.redirectUri,
     });
     response.headers.append(

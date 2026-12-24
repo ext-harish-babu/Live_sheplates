@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { getZohoConfig, sanitizeZohoError, ZOHO_READ_ONLY_SCOPE } from "../lib/zoho-config.ts";
+import { getZohoConfig, sanitizeZohoError, ZOHO_INVOICE_SYNC_SCOPES, ZOHO_READ_ONLY_SCOPE } from "../lib/zoho-config.ts";
 import {
   buildZohoAuthorizationUrl,
   createZohoOAuthState,
@@ -95,11 +95,14 @@ if (!baseConfig.configured) {
 const localCallbackPort = Number(process.env.ZOHO_LOCAL_OAUTH_PORT || 3000);
 const localRedirectUri = `http://localhost:${localCallbackPort}/api/zoho/callback`;
 const oauthConfig = { ...baseConfig, redirectUri: localRedirectUri };
+const requestedScope = args.has("--invoice-sync")
+  ? ZOHO_INVOICE_SYNC_SCOPES.join(",")
+  : ZOHO_READ_ONLY_SCOPE;
 
 const oauthState = createZohoOAuthState({
   userId: "local-developer",
   redirectUri: localRedirectUri,
-  scope: ZOHO_READ_ONLY_SCOPE,
+  scope: requestedScope,
   clientSecret: oauthConfig.clientSecret,
 });
 
@@ -107,7 +110,7 @@ const authUrl = buildZohoAuthorizationUrl({
   config: oauthConfig,
   state: oauthState.state,
   codeChallenge: oauthState.codeChallenge,
-  scope: ZOHO_READ_ONLY_SCOPE,
+  scope: requestedScope,
   redirectUri: localRedirectUri,
 });
 

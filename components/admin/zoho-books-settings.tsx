@@ -12,6 +12,14 @@ import {
   ShieldCheck,
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken } from "@/lib/supabase";
 
@@ -22,6 +30,9 @@ type ZohoSyncMetricsPayload = {
   awaitingApprovalCount?: number;
   syncedCount: number;
   failedCount: number;
+  liveSyncedCount?: number;
+  mockSyncedCount?: number;
+  liveFailedCount?: number;
 };
 
 type ZohoOutboxRecordView = {
@@ -29,12 +40,17 @@ type ZohoOutboxRecordView = {
   sourceTable: string;
   sourceRecordId: string;
   transactionType: string;
+  vendorName?: string | null;
+  invoiceTypeLabel?: string | null;
   sheplatesInvoiceNumber: string | null;
   sheplatesInvoiceKind: string | null;
   razorpayPaymentId: string | null;
   sheplatesEntityType: string;
   zohoContactId: string | null;
   zohoInvoiceId: string | null;
+  zohoInvoiceNumber?: string | null;
+  zohoInvoiceStatus?: string | null;
+  zohoInvoiceUrl?: string | null;
   zohoPaymentId: string | null;
   grossAmountInr: number;
   platformRevenueInr: number;
@@ -46,9 +62,81 @@ type ZohoOutboxRecordView = {
   syncMode: string;
   retryCount: number;
   lastError: string | null;
+  lastSyncError?: string | null;
   lastErrorCode: string | null;
   syncedAt: string | null;
   createdAt: string;
+};
+
+type ZohoEligibleLiveInvoiceView = {
+  sourceTable: "vendor_subscription_payments" | "p0_vendor_payments";
+  sourceRecordId: string;
+  vendorId: string;
+  vendorName: string;
+  legalBusinessName: string;
+  invoiceTypeLabel: string;
+  sheplatesInvoiceNumber: string;
+  planCode: string;
+  billingCycle: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  sacCode: string;
+  baseAmountInr: number;
+  gstPercent: number;
+  gstAmountInr: number;
+  totalAmountInr: number;
+  razorpayPaymentId: string;
+  paidAt: string | null;
+  liveOutboxId: string | null;
+  liveStatus: "not_synced" | "processing" | "synced" | "failed";
+  zohoInvoiceId: string | null;
+  zohoInvoiceNumber: string | null;
+  zohoInvoiceStatus: string | null;
+  zohoInvoiceUrl: string | null;
+  zohoContactId: string | null;
+  liveSyncedAt: string | null;
+  liveError: string | null;
+  mockStatus: string | null;
+  mockZohoInvoiceId: string | null;
+};
+
+type ZohoLiveInvoicePreviewView = {
+  eligible: true;
+  alreadyLiveSynced: boolean;
+  connectedOrganization: { organizationId: string; name: string; currencyCode: string; timeZone: string } | null;
+  organizationId: string;
+  organizationCheckError: string | null;
+  sourceTable: "vendor_subscription_payments" | "p0_vendor_payments";
+  sourceRecordId: string;
+  vendorId: string;
+  vendorName: string;
+  legalBusinessName: string;
+  businessEmail: string | null;
+  contactPhone: string | null;
+  billingAddress: string | null;
+  gstRegistered: boolean;
+  gstin: string | null;
+  placeOfSupplyCode: string;
+  invoiceType: string;
+  sheplatesInvoiceNumber: string;
+  invoiceDate: string;
+  planName: string;
+  billingCycle: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  description: string;
+  sacCode: string;
+  baseAmountInr: number;
+  gstPercent: number;
+  gstAmountInr: number;
+  totalAmountInr: number;
+  razorpayPaymentReference: string;
+  targetZohoInvoiceStatus: "draft";
+  sendEmailToVendor: false;
+  createPaymentRecord: false;
+  previouslyMockSynced: boolean;
+  existingLiveOutboxId: string | null;
+  existingZohoInvoiceNumber: string | null;
 };
 
 type ZohoMappingCatalogView = {
@@ -66,6 +154,7 @@ type ZohoSyncPayload = {
   ok: boolean;
   syncMetrics?: ZohoSyncMetricsPayload;
   records?: ZohoOutboxRecordView[];
+  eligibleInvoices?: ZohoEligibleLiveInvoiceView[];
   mappingCatalog?: ZohoMappingCatalogView[];
 };
 
@@ -138,6 +227,7 @@ function formatInr(val: number): string {
 export function ZohoBooksSettingsSection() {
   const [status, setStatus] = useState<ZohoStatusPayload | null>(null);
   const [syncRecords, setSyncRecords] = useState<ZohoOutboxRecordView[]>([]);
+  const [eligibleInvoices, setEligibleInvoices] = useState<ZohoEligibleLiveInvoiceView[]>([]);
   const [mappingCatalog, setMappingCatalog] = useState<ZohoMappingCatalogView[]>([]);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
@@ -145,6 +235,11 @@ export function ZohoBooksSettingsSection() {
   const [refreshingToken, setRefreshingToken] = useState(false);
   const [runningMockBatch, setRunningMockBatch] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [loadingPreviewKey, setLoadingPreviewKey] = useState<string | null>(null);
+  const [previewData, setPreviewData] = useState<ZohoLiveInvoicePreviewView | null>(null);
+  const [previewConfirmMode, setPreviewConfirmMode] = useState(false);
+  const [syncingLiveKey, setSyncingLiveKey] = useState<string | null>(null);
+  const [needsInvoiceReauthNotice, setNeedsInvoiceReauthNotice] = useState(false);
   const [showMappings, setShowMappings] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [runtimeOnlyNotice, setRuntimeOnlyNotice] = useState(false);
@@ -158,6 +253,7 @@ export function ZohoBooksSettingsSection() {
       if (!res.ok) return;
       const json = (await res.json().catch(() => ({}))) as ZohoSyncPayload;
       if (Array.isArray(json.records)) setSyncRecords(json.records);
+      if (Array.isArray(json.eligibleInvoices)) setEligibleInvoices(json.eligibleInvoices);
       if (Array.isArray(json.mappingCatalog)) setMappingCatalog(json.mappingCatalog);
       if (json.syncMetrics) {
         setStatus((prev) => (prev ? { ...prev, syncMetrics: json.syncMetrics || prev.syncMetrics } : prev));
@@ -238,7 +334,7 @@ export function ZohoBooksSettingsSection() {
     void fetchStatus(false);
   }, [fetchStatus]);
 
-  async function handleConnectOAuth() {
+  async function handleConnectOAuth(scopeMode: "read_only" | "invoice_sync" = "read_only") {
     setAuthorizing(true);
     try {
       const token = await getAccessToken();
@@ -247,7 +343,9 @@ export function ZohoBooksSettingsSection() {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
         },
+        body: JSON.stringify({ scopeMode }),
       });
       const json = (await res.json().catch(() => ({}))) as {
         authorizationUrl?: string;
@@ -345,6 +443,7 @@ export function ZohoBooksSettingsSection() {
         error?: string;
       };
       if (Array.isArray(json.records)) setSyncRecords(json.records);
+      if (Array.isArray(json.eligibleInvoices)) setEligibleInvoices(json.eligibleInvoices);
       if (json.syncMetrics) {
         setStatus((prev) => (prev ? { ...prev, syncMetrics: json.syncMetrics || prev.syncMetrics } : prev));
       }
@@ -356,6 +455,98 @@ export function ZohoBooksSettingsSection() {
       toast.error(errorMessage(err, "Could not retry outbox record."));
     } finally {
       setRetryingId(null);
+    }
+  }
+
+  async function handlePreviewLiveInvoice(item: ZohoEligibleLiveInvoiceView, confirmSync: boolean) {
+    const key = `${item.sourceTable}:${item.sourceRecordId}`;
+    setLoadingPreviewKey(key);
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error("Sign in as Super Admin first.");
+      const res = await fetch("/api/zoho/sync", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "preview_live_invoice",
+          sourceTable: item.sourceTable,
+          sourceRecordId: item.sourceRecordId,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        preview?: ZohoLiveInvoicePreviewView;
+        error?: string;
+      };
+      if (!res.ok || !json.preview) {
+        throw new Error(json.error || "Could not load invoice preview.");
+      }
+      setPreviewData(json.preview);
+      setPreviewConfirmMode(confirmSync);
+    } catch (err) {
+      toast.error(errorMessage(err, "Failed to preview invoice data."));
+    } finally {
+      setLoadingPreviewKey(null);
+    }
+  }
+
+  async function handleConfirmSyncLiveInvoice() {
+    if (!previewData) return;
+    const key = `${previewData.sourceTable}:${previewData.sourceRecordId}`;
+    setSyncingLiveKey(key);
+    setNeedsInvoiceReauthNotice(false);
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error("Sign in as Super Admin first.");
+      const res = await fetch("/api/zoho/sync", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "sync_live_invoice",
+          sourceTable: previewData.sourceTable,
+          sourceRecordId: previewData.sourceRecordId,
+          confirmed: true,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as ZohoSyncPayload & {
+        ok?: boolean;
+        needsReauthorize?: boolean;
+        result?: {
+          status: string;
+          zohoInvoiceNumber?: string;
+          zohoInvoiceId?: string;
+          error?: string;
+        };
+        error?: string;
+      };
+      if (Array.isArray(json.records)) setSyncRecords(json.records);
+      if (Array.isArray(json.eligibleInvoices)) setEligibleInvoices(json.eligibleInvoices);
+      if (json.syncMetrics) {
+        setStatus((prev) => (prev ? { ...prev, syncMetrics: json.syncMetrics || prev.syncMetrics } : prev));
+      }
+      if (json.needsReauthorize) {
+        setNeedsInvoiceReauthNotice(true);
+      }
+      if (!res.ok || !json.ok) {
+        throw new Error(json.result?.error || json.error || "Live Zoho invoice sync failed.");
+      }
+      setPreviewData(null);
+      setPreviewConfirmMode(false);
+      toast.success(
+        json.result?.status === "already_synced"
+          ? `Already synced in Zoho Books (${json.result.zohoInvoiceNumber || json.result.zohoInvoiceId}).`
+          : `Draft invoice created in Zoho Books: ${json.result?.zohoInvoiceNumber || json.result?.zohoInvoiceId}`,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not sync invoice to Zoho Books."));
+    } finally {
+      setSyncingLiveKey(null);
     }
   }
 
@@ -412,9 +603,20 @@ export function ZohoBooksSettingsSection() {
           )}
           <Button
             type="button"
+            variant="outline"
             size="sm"
             disabled={authorizing || !status?.configured}
-            onClick={() => void handleConnectOAuth()}
+            onClick={() => void handleConnectOAuth("invoice_sync")}
+            className="rounded-full"
+          >
+            <ShieldCheck className="size-3.5" />
+            Authorize Invoice &amp; Contact Scopes
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={authorizing || !status?.configured}
+            onClick={() => void handleConnectOAuth("read_only")}
             className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] text-white hover:bg-[var(--s-a8301a,#174C3C)]"
           >
             <KeyRound className="size-3.5" />
@@ -562,6 +764,189 @@ export function ZohoBooksSettingsSection() {
                 {status.syncMetrics?.failedCount ?? 0}
               </div>
             </div>
+          </div>
+
+          {/* Phase 3 Controlled Single-Invoice Live Synchronization */}
+          <div className="rounded-2xl bg-white p-4 border border-[var(--s-e4dac6,#E8EDE8)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-bold text-[var(--s-1e1f1a,#202923)]">
+                    Phase 3 · Controlled Single-Invoice Zoho Sync (Draft Invoices Only)
+                  </h4>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      status.syncEnabled && status.syncMode === "live"
+                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        : "bg-amber-50 text-amber-800 border border-amber-200"
+                    }`}
+                  >
+                    {status.syncEnabled && status.syncMode === "live"
+                      ? "Live Single-Invoice Mode Armed"
+                      : "Mock Mode Only (Set ZOHO_SYNC_ENABLED=true & ZOHO_SYNC_MODE=live to enable)"}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--s-565b50,#69756E)] mt-0.5">
+                  Includes only verified Vendor Subscription &amp; Taster (P0) invoices. Customer orders, payments, refunds &amp; batch live sync remain disabled. Previously mocked items require explicit live approval.
+                </p>
+              </div>
+              <div className="text-xs text-[var(--s-565b50,#69756E)] font-semibold">
+                Live Synced: <span className="text-emerald-700 font-bold">{status.syncMetrics?.liveSyncedCount ?? 0}</span>
+                {" · "}
+                Live Failed: <span className="text-[#b42332] font-bold">{status.syncMetrics?.liveFailedCount ?? 0}</span>
+              </div>
+            </div>
+
+            {needsInvoiceReauthNotice && (
+              <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  OAuth token lacks Zoho Books Contacts/Invoices permissions. Reconnect with <b>Authorize Invoice &amp; Contact Scopes</b> before syncing an approved invoice.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleConnectOAuth("invoice_sync")}
+                  className="h-7 rounded-full text-xs bg-[var(--s-cc3a1e,#174C3C)] text-white"
+                >
+                  Authorize Invoice Scopes Now
+                </Button>
+              </div>
+            )}
+
+            {eligibleInvoices.length === 0 ? (
+              <div className="rounded-xl bg-[#faf7ee] px-3.5 py-2.5 text-xs text-[var(--s-565b50,#69756E)]">
+                No paid vendor subscription or Taster (P0) invoices found yet. Completed vendor subscription or Taster payments will appear here for individual review.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--s-e4dac6,#E8EDE8)] text-[10px] font-black uppercase tracking-wider text-[var(--s-565b50,#69756E)]">
+                      <th className="py-2 pr-3">Vendor &amp; Invoice Type</th>
+                      <th className="py-2 pr-3">Sheplates Invoice #</th>
+                      <th className="py-2 pr-3">Zoho Invoice #</th>
+                      <th className="py-2 pr-3">Amount (Base + GST)</th>
+                      <th className="py-2 pr-3">Mode</th>
+                      <th className="py-2 pr-3">Status &amp; Synced Date</th>
+                      <th className="py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--s-e4dac6,#E8EDE8)]">
+                    {eligibleInvoices.map((inv) => {
+                      const itemKey = `${inv.sourceTable}:${inv.sourceRecordId}`;
+                      const isLiveSynced = inv.liveStatus === "synced" && Boolean(inv.zohoInvoiceId);
+                      return (
+                        <tr key={itemKey} className="align-top">
+                          <td className="py-2.5 pr-3">
+                            <div className="font-semibold text-[var(--s-1e1f1a,#202923)]">
+                              {inv.vendorName}
+                            </div>
+                            <div className="text-[11px] text-[var(--s-565b50,#69756E)]">
+                              {inv.invoiceTypeLabel}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px]">
+                            <div>{inv.sheplatesInvoiceNumber}</div>
+                            <div className="text-[10px] text-[var(--s-565b50,#69756E)]">SAC {inv.sacCode}</div>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px]">
+                            <div>{inv.zohoInvoiceNumber || "—"}</div>
+                            {inv.zohoInvoiceStatus && (
+                              <span className="inline-block rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-stone-700">
+                                {inv.zohoInvoiceStatus}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-bold">{formatInr(inv.totalAmountInr)}</div>
+                            <div className="text-[10px] text-[var(--s-565b50,#69756E)]">
+                              {formatInr(inv.baseAmountInr)} + {formatInr(inv.gstAmountInr)} GST
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {isLiveSynced ? (
+                              <span className="inline-block rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold">
+                                Live
+                              </span>
+                            ) : inv.mockStatus === "synced" ? (
+                              <span className="inline-block rounded-full bg-stone-100 text-stone-700 border border-stone-200 px-2 py-0.5 text-[10px] font-bold">
+                                Mock only
+                              </span>
+                            ) : (
+                              <span className="inline-block rounded-full bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[10px] font-bold">
+                                Not Live Synced
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${statusBadgeCls(inv.liveStatus)}`}>
+                              {inv.liveStatus.replace(/_/g, " ")}
+                            </span>
+                            {inv.liveSyncedAt && (
+                              <div className="mt-1 text-[10px] text-[var(--s-565b50,#69756E)]">
+                                {new Date(inv.liveSyncedAt).toLocaleString("en-IN")}
+                              </div>
+                            )}
+                            {inv.liveError && (
+                              <div className="mt-1 max-w-[220px] text-[10px] text-rose-700" title={inv.liveError}>
+                                {inv.liveError}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={loadingPreviewKey === itemKey}
+                                onClick={() => void handlePreviewLiveInvoice(inv, false)}
+                                className="h-7 rounded-full px-2.5 text-[11px]"
+                              >
+                                {loadingPreviewKey === itemKey ? "Loading…" : "Preview Invoice Data"}
+                              </Button>
+                              {!isLiveSynced && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={loadingPreviewKey === itemKey || syncingLiveKey === itemKey}
+                                  onClick={() => void handlePreviewLiveInvoice(inv, true)}
+                                  className="h-7 rounded-full px-2.5 text-[11px] bg-[var(--s-cc3a1e,#174C3C)] text-white"
+                                >
+                                  Sync Invoice to Zoho
+                                </Button>
+                              )}
+                              {isLiveSynced && inv.zohoInvoiceUrl && (
+                                <a
+                                  href={inv.zohoInvoiceUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex h-7 items-center rounded-full border border-[var(--s-e4dac6,#E8EDE8)] px-2.5 text-[11px] font-semibold text-[var(--s-1e1f1a,#202923)] hover:bg-stone-50"
+                                >
+                                  View Zoho Invoice ↗
+                                </a>
+                              )}
+                              {inv.liveStatus === "failed" && inv.liveOutboxId && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={retryingId === inv.liveOutboxId}
+                                  onClick={() => void handleRetryRecord(inv.liveOutboxId!)}
+                                  className="h-7 rounded-full px-2.5 text-[11px]"
+                                >
+                                  {retryingId === inv.liveOutboxId ? "Retrying…" : "Retry Failed Sync"}
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Phase 2 Billing Sync Controls, Outbox Queue & Mapping Catalog */}
@@ -716,6 +1101,131 @@ export function ZohoBooksSettingsSection() {
           </div>
         </>
       )}
+      <Dialog
+        open={Boolean(previewData)}
+        onOpenChange={(open) => {
+          if (!open && !syncingLiveKey) {
+            setPreviewData(null);
+            setPreviewConfirmMode(false);
+          }
+        }}
+      >
+        <DialogContent className="max-w-xl rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>
+              {previewConfirmMode ? "Confirm Live Zoho Draft Invoice Sync" : "Zoho Invoice Data Preview"}
+            </DialogTitle>
+            <DialogDescription>
+              Review Sheplates invoice data carefully. Sync creates a <b>Draft</b> invoice in Zoho Books without emailing the vendor or creating a payment record.
+            </DialogDescription>
+          </DialogHeader>
+
+          {previewData && (
+            <div className="space-y-3 text-xs">
+              {previewData.organizationCheckError && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-amber-900">
+                  Org check notice: {previewData.organizationCheckError}
+                </div>
+              )}
+              {previewData.previouslyMockSynced && !previewData.alreadyLiveSynced && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 p-2.5 text-sky-900">
+                  This invoice was synced in <b>Mock</b> mode previously. It has <b>not</b> been sent to live Zoho Books yet.
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2.5 rounded-2xl bg-[#faf7ee] p-3.5">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Connected Organization</div>
+                  <div className="font-semibold">
+                    {previewData.connectedOrganization?.name || `Org #${previewData.organizationId || "—"}`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Vendor &amp; Legal Name</div>
+                  <div className="font-semibold">{previewData.vendorName}</div>
+                  <div className="text-[11px] text-[var(--s-565b50,#69756E)]">{previewData.legalBusinessName}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Invoice Type</div>
+                  <div className="font-semibold">{previewData.invoiceType}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Sheplates Invoice #</div>
+                  <div className="font-mono font-semibold">{previewData.sheplatesInvoiceNumber}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">GSTIN &amp; Place of Supply</div>
+                  <div className="font-mono">
+                    {previewData.gstin || (previewData.gstRegistered ? "Registered" : "Unregistered")} · {previewData.placeOfSupplyCode}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">SAC Code &amp; Date</div>
+                  <div className="font-mono">SAC {previewData.sacCode} · {previewData.invoiceDate}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Email / Phone</div>
+                  <div>{previewData.businessEmail || "—"} · {previewData.contactPhone || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Billing Address</div>
+                  <div className="truncate" title={previewData.billingAddress || ""}>
+                    {previewData.billingAddress || "—"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-[var(--s-e4dac6,#E8EDE8)] p-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Base Amount</div>
+                  <div className="text-sm font-bold">{formatInr(previewData.baseAmountInr)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">
+                    GST ({previewData.gstPercent}%)
+                  </div>
+                  <div className="text-sm font-bold">{formatInr(previewData.gstAmountInr)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-[var(--s-565b50,#69756E)]">Total Payable</div>
+                  <div className="text-sm font-black text-emerald-700">{formatInr(previewData.totalAmountInr)}</div>
+                </div>
+              </div>
+
+              <div className="text-[11px] text-[var(--s-565b50,#69756E)]">
+                Razorpay Ref: <span className="font-mono">{previewData.razorpayPaymentReference}</span>
+                {" · "}Target Zoho Status: <b>Draft</b>
+                {" · "}Auto-Email Vendor: <b>No</b>
+                {" · "}Create Payment Record: <b>No</b>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={Boolean(syncingLiveKey)}
+              onClick={() => {
+                setPreviewData(null);
+                setPreviewConfirmMode(false);
+              }}
+              className="rounded-full"
+            >
+              Close
+            </Button>
+            {previewData && !previewData.alreadyLiveSynced && (
+              <Button
+                type="button"
+                disabled={Boolean(syncingLiveKey)}
+                onClick={() => void handleConfirmSyncLiveInvoice()}
+                className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] text-white"
+              >
+                {syncingLiveKey ? "Syncing Draft Invoice…" : "Approve & Sync Draft Invoice to Zoho"}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

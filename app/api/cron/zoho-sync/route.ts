@@ -35,7 +35,20 @@ export async function POST(request: Request) {
       {
         ok: true,
         skipped: true,
-        reason: "ZOHO_SYNC_ENABLED is false; Phase 2 live accounting sync remains disabled until approval.",
+        reason: "ZOHO_SYNC_ENABLED is false; accounting sync remains disabled until approval.",
+        syncMode: config.syncMode,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (config.syncMode === "live" && !config.autoLiveBatchEnabled) {
+    return NextResponse.json(
+      {
+        ok: true,
+        skipped: true,
+        reason:
+          "Phase 3 keeps automatic batch/scheduled live Zoho sync disabled (ZOHO_AUTO_LIVE_BATCH_SYNC=false). Use Super Admin single-invoice approval.",
         syncMode: config.syncMode,
       },
       { headers: { "Cache-Control": "no-store" } },

@@ -152,3 +152,86 @@ export async function verifyZohoOrganizationConnection(options?: {
     checkedAt: new Date(nowMs).toISOString(),
   };
 }
+
+/**
+ * Verifies BOTH that the configured organization matches AND that the OAuth token
+ * has Contact + Invoice permissions required for Phase 3 Draft invoice sync.
+ */
+export async function verifyZohoInvoicePermissions(options?: {
+  env?: ZohoEnvMap;
+  config?: ZohoConfig;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+}): Promise<{
+  connected: true;
+  organization: ZohoOrganizationInfo;
+  checkedAt: string;
+}> {
+  const config =
+    options?.config ??
+    getZohoConfig({
+      env: options?.env,
+      runtimeRefreshToken: getRuntimeZohoRefreshToken(),
+    });
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const orgRes = await verifyZohoOrganizationConnection({
+    config,
+    env: options?.env,
+    fetchImpl: fetchFn,
+    nowMs: options?.nowMs,
+  });
+
+  const tokenInfo = await getZohoAccessToken({
+    config,
+    env: options?.env,
+    fetchImpl: fetchFn,
+    nowMs: options?.nowMs,
+  });
+
+  // 1. Check granted scope string when Zoho returned explicit scopes
+  const scopeText = String(tokenInfo.scope || "");
+  if (scopeText) {
+    const hasContacts = /ZohoBooks\.contacts\.(ALL|READ|CREATE)/i.test(scopeText);
+    const hasInvoices = /ZohoBooks\.invoices\.(ALL|READ|CREATE)/i.test(scopeText);
+    if (!hasContacts || !hasInvoices) {
+      throw new ZohoOAuthError(
+        "INSUFFICIENT_SCOPE",
+        "Current Zoho OAuth token only has read-only settings scope. Click 'Authorize Invoice & Contact Scopes' to reconnect with Contacts and Invoices permissions.",
+        403,
+      );
+    }
+  }
+
+  // 2. Verify live endpoints respond for contacts and invoices (fail closed on 401/403/code 57)
+  for (const probePath of ["/contacts", "/invoices"]) {
+    const probeUrl = `${config.apiBaseUrl}${probePath}?organization_id=${encodeURIComponent(config.organizationId)}&per_page=1`;
+    let resp: Response;
+    try {
+      resp = await fetchFn(probeUrl, {
+        method: "GET",
+        headers: { Authorization: `Zoho-oauthtoken ${tokenInfo.accessToken}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (err) {
+      throw new ZohoOAuthError(
+        "NETWORK_ERROR",
+        sanitizeZohoError(err, [config.clientSecret, config.refreshToken, tokenInfo.accessToken]),
+        502,
+      );
+    }
+    const payload = (await resp.json().catch(() => ({}))) as { code?: number; message?: string };
+    if (resp.status === 401 || resp.status === 403 || payload.code === 57) {
+      throw new ZohoOAuthError(
+        "INSUFFICIENT_SCOPE",
+        "Zoho Books rejected Contact/Invoice API access due to missing OAuth permissions. Reauthorize with Invoice & Contact scopes.",
+        403,
+      );
+    }
+  }
+
+  return {
+    connected: true,
+    organization: orgRes.organization,
+    checkedAt: orgRes.checkedAt,
+  };
+}

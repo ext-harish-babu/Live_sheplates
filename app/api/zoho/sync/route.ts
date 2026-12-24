@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { requireSuperAdmin } from "@/lib/admin-auth";
 import { getZohoConfig, sanitizeZohoError, toSafeZohoConfigSummary } from "@/lib/zoho-config";
-import { getRuntimeZohoRefreshToken } from "@/lib/zoho-oauth";
+import { getRuntimeZohoRefreshToken, ZohoOAuthError } from "@/lib/zoho-oauth";
 import { ZOHO_ACCOUNTING_MAPPING_CATALOG } from "@/lib/zoho-billing-mapper";
 import {
   createMockZohoWriteTransport,
   getZohoSyncDashboardData,
+  listPhase3EligibleInvoices,
+  previewPhase3InvoiceForLiveSync,
   processZohoSyncOutbox,
   retryZohoOutboxRecord,
+  syncSingleApprovedInvoiceToZohoLive,
   ZohoSyncTransportError,
 } from "@/lib/zoho-books-sync";
 
@@ -31,7 +34,10 @@ export async function GET(request: Request) {
     runtimeRefreshToken: getRuntimeZohoRefreshToken(),
     requestOrigin: reqUrl.origin,
   });
-  const dashboard = await getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit });
+  const [dashboard, eligibleInvoices] = await Promise.all([
+    getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit }),
+    listPhase3EligibleInvoices(auth.admin, { limit }).catch(() => []),
+  ]);
 
   return NextResponse.json(
     {
@@ -39,6 +45,7 @@ export async function GET(request: Request) {
       config: toSafeZohoConfigSummary(config),
       syncMetrics: dashboard.metrics,
       records: dashboard.records,
+      eligibleInvoices,
       mappingCatalog: ZOHO_ACCOUNTING_MAPPING_CATALOG,
     },
     { headers: { "Cache-Control": "no-store" } },
@@ -59,12 +66,95 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;
     recordId?: string;
+    sourceTable?: string;
+    sourceRecordId?: string;
+    confirmed?: boolean;
     limit?: number;
   };
   const action = String(body.action || "");
   const config = getZohoConfig({
     runtimeRefreshToken: getRuntimeZohoRefreshToken(),
   });
+
+  if (action === "preview_live_invoice") {
+    const sourceTable = String(body.sourceTable || "").trim();
+    const sourceRecordId = String(body.sourceRecordId || "").trim();
+    if (!sourceTable || !sourceRecordId) {
+      return NextResponse.json({ error: "sourceTable and sourceRecordId are required." }, { status: 400 });
+    }
+    try {
+      const preview = await previewPhase3InvoiceForLiveSync(auth.admin, {
+        sourceTable,
+        sourceRecordId,
+        config,
+      });
+      return NextResponse.json({ ok: true, action, preview }, { headers: { "Cache-Control": "no-store" } });
+    } catch (err) {
+      const status = err instanceof ZohoSyncTransportError ? err.status : 500;
+      const code = err instanceof ZohoSyncTransportError ? err.code : "ZOHO_PREVIEW_ERROR";
+      return NextResponse.json(
+        {
+          ok: false,
+          code,
+          error: sanitizeZohoError(err, [config.clientSecret, config.refreshToken]),
+        },
+        { status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
+  if (action === "sync_live_invoice") {
+    const sourceTable = String(body.sourceTable || "").trim();
+    const sourceRecordId = String(body.sourceRecordId || "").trim();
+    if (!sourceTable || !sourceRecordId) {
+      return NextResponse.json({ error: "sourceTable and sourceRecordId are required." }, { status: 400 });
+    }
+    try {
+      const result = await syncSingleApprovedInvoiceToZohoLive(auth.admin, {
+        sourceTable,
+        sourceRecordId,
+        actorUserId: auth.userId,
+        confirmed: body.confirmed === true,
+        config,
+      });
+      const [dashboard, eligibleInvoices] = await Promise.all([
+        getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit: 30 }),
+        listPhase3EligibleInvoices(auth.admin, { limit: 30 }).catch(() => []),
+      ]);
+      return NextResponse.json(
+        {
+          ok: result.status !== "failed",
+          action,
+          result,
+          syncMetrics: dashboard.metrics,
+          records: dashboard.records,
+          eligibleInvoices,
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    } catch (err) {
+      const status =
+        err instanceof ZohoOAuthError || err instanceof ZohoSyncTransportError ? err.status : 500;
+      const code =
+        err instanceof ZohoOAuthError || err instanceof ZohoSyncTransportError ? err.code : "ZOHO_LIVE_SYNC_ERROR";
+      const [dashboard, eligibleInvoices] = await Promise.all([
+        getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit: 30 }),
+        listPhase3EligibleInvoices(auth.admin, { limit: 30 }).catch(() => []),
+      ]);
+      return NextResponse.json(
+        {
+          ok: false,
+          code,
+          needsReauthorize: code === "INSUFFICIENT_SCOPE" || code === "TOKEN_REVOKED",
+          error: sanitizeZohoError(err, [config.clientSecret, config.refreshToken]),
+          syncMetrics: dashboard.metrics,
+          records: dashboard.records,
+          eligibleInvoices,
+        },
+        { status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
 
   if (action === "process_mock") {
     try {
@@ -84,9 +174,12 @@ export async function POST(request: Request) {
         })
         .then(() => null, () => null);
 
-      const dashboard = await getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit: 30 });
+      const [dashboard, eligibleInvoices] = await Promise.all([
+        getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit: 30 }),
+        listPhase3EligibleInvoices(auth.admin, { limit: 30 }).catch(() => []),
+      ]);
       return NextResponse.json(
-        { ok: true, action, result, syncMetrics: dashboard.metrics, records: dashboard.records },
+        { ok: true, action, result, syncMetrics: dashboard.metrics, records: dashboard.records, eligibleInvoices },
         { headers: { "Cache-Control": "no-store" } },
       );
     } catch (err) {
@@ -108,18 +201,31 @@ export async function POST(request: Request) {
 
     try {
       const result = await retryZohoOutboxRecord(auth.admin, recordId, auth.userId, { config });
-      const dashboard = await getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit: 30 });
+      const [dashboard, eligibleInvoices] = await Promise.all([
+        getZohoSyncDashboardData(auth.admin, { includeRecords: true, limit: 30 }),
+        listPhase3EligibleInvoices(auth.admin, { limit: 30 }).catch(() => []),
+      ]);
       return NextResponse.json(
-        { ok: result.status !== "failed", action, result, syncMetrics: dashboard.metrics, records: dashboard.records },
+        {
+          ok: result.status !== "failed",
+          action,
+          result,
+          syncMetrics: dashboard.metrics,
+          records: dashboard.records,
+          eligibleInvoices,
+        },
         { headers: { "Cache-Control": "no-store" } },
       );
     } catch (err) {
-      const status = err instanceof ZohoSyncTransportError ? err.status : 500;
-      const code = err instanceof ZohoSyncTransportError ? err.code : "ZOHO_RETRY_ERROR";
+      const status =
+        err instanceof ZohoOAuthError || err instanceof ZohoSyncTransportError ? err.status : 500;
+      const code =
+        err instanceof ZohoOAuthError || err instanceof ZohoSyncTransportError ? err.code : "ZOHO_RETRY_ERROR";
       return NextResponse.json(
         {
           ok: false,
           code,
+          needsReauthorize: code === "INSUFFICIENT_SCOPE" || code === "TOKEN_REVOKED",
           error: sanitizeZohoError(err, [config.clientSecret, config.refreshToken]),
         },
         { status, headers: { "Cache-Control": "no-store" } },

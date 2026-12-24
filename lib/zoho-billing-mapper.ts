@@ -53,6 +53,8 @@ export type ZohoMappedContact = {
   contactEmail?: string;
   contactPhone?: string;
   companyName?: string;
+  legalName?: string;
+  billingAddress?: string;
   gstTreatment: "business_gst" | "business_none" | "consumer";
   gstin?: string;
   placeOfSupplyStateCode?: string;
@@ -205,10 +207,88 @@ export function cleanGstin(raw?: string | null): string | undefined {
   return GSTIN_REGEX.test(clean) ? clean : undefined;
 }
 
+const GST_PREFIX_TO_ZOHO_STATE: Record<string, string> = {
+  "01": "JK",
+  "02": "HP",
+  "03": "PB",
+  "04": "CH",
+  "05": "UK",
+  "06": "HR",
+  "07": "DL",
+  "08": "RJ",
+  "09": "UP",
+  "10": "BR",
+  "11": "SK",
+  "12": "AR",
+  "13": "NL",
+  "14": "MN",
+  "15": "MZ",
+  "16": "TR",
+  "17": "ML",
+  "18": "AS",
+  "19": "WB",
+  "20": "JH",
+  "21": "OR",
+  "22": "CT",
+  "23": "MP",
+  "24": "GJ",
+  "26": "DN",
+  "27": "MH",
+  "28": "AP",
+  "29": "KA",
+  "30": "GA",
+  "31": "LD",
+  "32": "KL",
+  "33": "TN",
+  "34": "PY",
+  "35": "AN",
+  "36": "TS",
+  "37": "AP",
+  "38": "LA",
+};
+
+export function resolveZohoPlaceOfSupply(gstin?: string | null, fallbackStateCode = "TN"): string {
+  const validGstin = cleanGstin(gstin);
+  if (validGstin) {
+    const mapped = GST_PREFIX_TO_ZOHO_STATE[validGstin.slice(0, 2)];
+    if (mapped) return mapped;
+  }
+  return fallbackStateCode;
+}
+
+export function isPhase3LiveInvoiceEligible(sourceTable: string, transactionType: string): boolean {
+  return (
+    (sourceTable === "vendor_subscription_payments" && transactionType === "vendor_subscription") ||
+    (sourceTable === "p0_vendor_payments" && transactionType === "p0_activation")
+  );
+}
+
+export function formatSubscriptionInvoiceTypeLabel(changeType?: string | null): string {
+  const c = String(changeType || "onboarding").toLowerCase();
+  if (c === "renewal") return "Subscription Renewal Invoice";
+  if (c === "upgrade") return "Subscription Upgrade Invoice";
+  if (c === "downgrade") return "Subscription Downgrade Invoice";
+  if (c === "cycle_change") return "Billing Cycle Change Invoice";
+  return "Vendor Onboarding Subscription Invoice";
+}
+
+export function validateZohoInvoiceAmountMatch(
+  expectedTotalInr: number,
+  zohoTotalInr: number,
+  toleranceInr = 0.05,
+): { matched: boolean; differenceInr: number } {
+  const diff = roundCurrency(Math.abs(Number(zohoTotalInr || 0) - Number(expectedTotalInr || 0)));
+  return { matched: diff <= toleranceInr, differenceInr: diff };
+}
+
 export type VendorSubscriptionBillingInput = {
   paymentId: string;
   vendorId: string;
   vendorName: string;
+  legalBusinessName?: string | null;
+  tradeName?: string | null;
+  billingAddress?: string | null;
+  gstRegistered?: boolean | null;
   vendorEmail?: string | null;
   vendorPhone?: string | null;
   vendorGstin?: string | null;
@@ -252,7 +332,13 @@ export function mapVendorSubscriptionBillingToZoho(
   const startLabel = input.periodStart ? formatIstIsoDate(input.periodStart) : "TBD";
   const endLabel = input.periodEnd ? formatIstIsoDate(input.periodEnd) : "TBD";
   const changeLabel = String(input.changeType || "onboarding").replace(/_/g, " ");
+  const invoiceTypeLabel = formatSubscriptionInvoiceTypeLabel(input.changeType);
   const sacCode = "998314";
+  const tradeOrDisplayName = (input.tradeName || input.vendorName || "").trim() || `Vendor ${input.vendorId.slice(0, 8)}`;
+  const legalName = (input.legalBusinessName || tradeOrDisplayName).trim();
+  const billingAddress = (input.billingAddress || "").trim() || undefined;
+  const isGstRegistered = Boolean(gstin || input.gstRegistered);
+  const placeOfSupplyCode = resolveZohoPlaceOfSupply(gstin, "TN");
 
   return {
     idempotencyKey: `vendor_subscription:${input.paymentId}`,
@@ -268,13 +354,15 @@ export function mapVendorSubscriptionBillingToZoho(
     contact: {
       entityType: "vendor",
       entityId: input.vendorId,
-      contactName: input.vendorName || `Vendor ${input.vendorId.slice(0, 8)}`,
+      contactName: tradeOrDisplayName,
       contactEmail: input.vendorEmail?.trim() || undefined,
       contactPhone: input.vendorPhone?.trim() || undefined,
-      companyName: input.vendorName || undefined,
+      companyName: legalName,
+      legalName,
+      billingAddress,
       gstTreatment: gstin ? "business_gst" : "business_none",
       gstin,
-      placeOfSupplyStateCode: gstin ? gstin.slice(0, 2) : "33",
+      placeOfSupplyStateCode: placeOfSupplyCode,
     },
     currency: "INR",
     grossAmountInr: totalInr,
@@ -288,7 +376,7 @@ export function mapVendorSubscriptionBillingToZoho(
     lineItems: [
       {
         name: `Sheplates ${planName} Plan (${cycleMeta.label})`,
-        description: `Plan: ${planName} | Billing Cycle: ${cycleMeta.label} (${cycleMeta.durationLabel}) | Change: ${changeLabel} | Period: ${startLabel} to ${endLabel}`,
+        description: `${invoiceTypeLabel} · Plan: ${planName} | Billing Cycle: ${cycleMeta.label} (${cycleMeta.durationLabel}) | Change: ${changeLabel} | Period: ${startLabel} to ${endLabel}`,
         hsn_or_sac: sacCode,
         quantity: 1,
         rate: baseInr,
@@ -298,21 +386,32 @@ export function mapVendorSubscriptionBillingToZoho(
       },
     ],
     notes: [
-      `Sheplates Subscription Invoice Ref: ${invoiceRef}`,
-      `Razorpay Payment ID: ${input.razorpayPaymentId}`,
+      `Sheplates Invoice Number: ${invoiceRef}`,
+      `Razorpay Payment Reference: ${input.razorpayPaymentId}`,
       `Plan: ${planName} (${cycleMeta.label}) · Period: ${startLabel} to ${endLabel}`,
       ...(Math.abs(roundingDiffInr) > 0 ? [`Rounding adjustment note: ₹${roundingDiffInr.toFixed(2)}`] : []),
     ],
     approvalRequired: false,
     sendInvoiceEmail: false,
     metadata: {
+      vendorName: tradeOrDisplayName,
+      legalBusinessName: legalName,
+      billingAddress: billingAddress || null,
+      gstRegistered: isGstRegistered,
+      gstin: gstin || null,
+      placeOfSupplyCode,
+      invoiceTypeLabel,
       planCode,
       planName,
       billingCycle: cycle,
       periodStart: input.periodStart || null,
       periodEnd: input.periodEnd || null,
       changeType: input.changeType || "onboarding",
+      sacCode,
+      baseAmountInr: baseInr,
       gstPercent: gstPct,
+      gstAmountInr: gstInr,
+      totalAmountInr: totalInr,
       roundingDiffInr,
     },
   };
@@ -322,6 +421,11 @@ export type P0ActivationBillingInput = {
   paymentId: string;
   vendorId: string;
   vendorName: string;
+  legalBusinessName?: string | null;
+  tradeName?: string | null;
+  billingAddress?: string | null;
+  gstRegistered?: boolean | null;
+  vendorGstin?: string | null;
   businessEmail?: string | null;
   contactPhone?: string | null;
   planCode?: string | null;
@@ -344,6 +448,12 @@ export function mapP0ActivationBillingToZoho(input: P0ActivationBillingInput): Z
   const totalInr = roundCurrency(Math.max(0, Number(input.totalAmountInr || baseInr + gstInr)));
   const gstPct = roundCurrency(Number.isFinite(Number(input.gstPercent)) ? Number(input.gstPercent) : 18);
   const sacCode = "998314";
+  const gstin = cleanGstin(input.vendorGstin);
+  const tradeOrDisplayName = (input.tradeName || input.vendorName || "").trim() || `Taster Vendor ${input.vendorId.slice(0, 8)}`;
+  const legalName = (input.legalBusinessName || tradeOrDisplayName).trim();
+  const billingAddress = (input.billingAddress || "").trim() || undefined;
+  const isGstRegistered = Boolean(gstin || input.gstRegistered);
+  const placeOfSupplyCode = resolveZohoPlaceOfSupply(gstin, "TN");
 
   return {
     idempotencyKey: `p0_activation:${input.paymentId}`,
@@ -359,12 +469,15 @@ export function mapP0ActivationBillingToZoho(input: P0ActivationBillingInput): Z
     contact: {
       entityType: "vendor",
       entityId: input.vendorId,
-      contactName: input.vendorName || `Taster Vendor ${input.vendorId.slice(0, 8)}`,
+      contactName: tradeOrDisplayName,
       contactEmail: input.businessEmail?.trim() || undefined,
       contactPhone: input.contactPhone?.trim() || undefined,
-      companyName: input.vendorName || undefined,
-      gstTreatment: "business_none",
-      placeOfSupplyStateCode: "33",
+      companyName: legalName,
+      legalName,
+      billingAddress,
+      gstTreatment: gstin ? "business_gst" : "business_none",
+      gstin,
+      placeOfSupplyStateCode: placeOfSupplyCode,
     },
     currency: "INR",
     grossAmountInr: totalInr,
@@ -388,16 +501,28 @@ export function mapP0ActivationBillingToZoho(input: P0ActivationBillingInput): Z
       },
     ],
     notes: [
-      `Sheplates Taster Payment Ref: ${input.paymentReference}`,
-      `Razorpay Payment ID: ${input.razorpayPaymentId}`,
+      `Sheplates Invoice Reference: ${input.paymentReference}`,
+      `Razorpay Payment Reference: ${input.razorpayPaymentId}`,
     ],
     approvalRequired: false,
     sendInvoiceEmail: false,
     metadata: {
+      vendorName: tradeOrDisplayName,
+      legalBusinessName: legalName,
+      billingAddress: billingAddress || null,
+      gstRegistered: isGstRegistered,
+      gstin: gstin || null,
+      placeOfSupplyCode,
+      invoiceTypeLabel: "Taster (P0) Activation Fee Invoice",
       planCode,
       planName,
+      billingCycle: "one_time",
       vendorKind: "p0_connect",
+      sacCode,
+      baseAmountInr: baseInr,
       gstPercent: gstPct,
+      gstAmountInr: gstInr,
+      totalAmountInr: totalInr,
     },
   };
 }

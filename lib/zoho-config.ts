@@ -5,6 +5,14 @@
 
 export const ZOHO_READ_ONLY_SCOPE = "ZohoBooks.settings.READ";
 
+export const ZOHO_INVOICE_SYNC_SCOPES = [
+  "ZohoBooks.settings.READ",
+  "ZohoBooks.contacts.READ",
+  "ZohoBooks.contacts.CREATE",
+  "ZohoBooks.invoices.READ",
+  "ZohoBooks.invoices.CREATE",
+] as const;
+
 export const ZOHO_BILLING_SCOPES = [
   "ZohoBooks.settings.READ",
   "ZohoBooks.contacts.READ",
@@ -37,6 +45,7 @@ export type ZohoConfig = {
   syncCustomerOrders: boolean;
   syncRefundsAndPayouts: boolean;
   sendEmailInvoices: boolean;
+  autoLiveBatchEnabled: boolean;
   hasClientCredentials: boolean;
   hasOrganizationId: boolean;
   hasRefreshToken: boolean;
@@ -61,7 +70,9 @@ export type SafeZohoConfigSummary = {
   syncCustomerOrders: boolean;
   syncRefundsAndPayouts: boolean;
   sendEmailInvoices: boolean;
+  autoLiveBatchEnabled: boolean;
   readOnlyScope: string;
+  invoiceSyncScopes: readonly string[];
   futureBillingScopes: readonly string[];
   missingFields: string[];
 };
@@ -144,6 +155,8 @@ export function getZohoConfig(options?: {
   const syncCustomerOrders = String(env.ZOHO_SYNC_CUSTOMER_ORDERS || "").trim().toLowerCase() === "true";
   const syncRefundsAndPayouts = String(env.ZOHO_SYNC_REFUNDS_AND_PAYOUTS || "").trim().toLowerCase() === "true";
   const sendEmailInvoices = String(env.ZOHO_SEND_EMAIL_INVOICES || "").trim().toLowerCase() === "true";
+  // Phase 3 guardrail: automatic batch live sync stays explicitly disabled by default
+  const autoLiveBatchEnabled = String(env.ZOHO_AUTO_LIVE_BATCH_SYNC || "").trim().toLowerCase() === "true";
 
   const missingFields: string[] = [];
   if (!clientId) missingFields.push("ZOHO_CLIENT_ID");
@@ -170,6 +183,7 @@ export function getZohoConfig(options?: {
     syncCustomerOrders,
     syncRefundsAndPayouts,
     sendEmailInvoices,
+    autoLiveBatchEnabled,
     hasClientCredentials,
     hasOrganizationId,
     hasRefreshToken,
@@ -196,7 +210,9 @@ export function toSafeZohoConfigSummary(config: ZohoConfig): SafeZohoConfigSumma
     syncCustomerOrders: config.syncCustomerOrders,
     syncRefundsAndPayouts: config.syncRefundsAndPayouts,
     sendEmailInvoices: config.sendEmailInvoices,
+    autoLiveBatchEnabled: config.autoLiveBatchEnabled,
     readOnlyScope: ZOHO_READ_ONLY_SCOPE,
+    invoiceSyncScopes: ZOHO_INVOICE_SYNC_SCOPES,
     futureBillingScopes: ZOHO_BILLING_SCOPES,
     missingFields: config.missingFields,
   };

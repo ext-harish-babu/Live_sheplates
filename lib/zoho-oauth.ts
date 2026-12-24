@@ -544,15 +544,17 @@ export function getZohoTokenCacheSummary(config: Pick<ZohoConfig, "accountsUrl" 
   hasCachedAccessToken: boolean;
   expiresAt: string | null;
   obtainedAt: string | null;
+  grantedScope: string | null;
 } {
   const cached = tokenCache.get(cacheKeyFor(config));
   if (!cached) {
-    return { hasCachedAccessToken: false, expiresAt: null, obtainedAt: null };
+    return { hasCachedAccessToken: false, expiresAt: null, obtainedAt: null, grantedScope: null };
   }
   return {
     hasCachedAccessToken: cached.expiresAtMs > Date.now(),
     expiresAt: new Date(cached.expiresAtMs).toISOString(),
     obtainedAt: cached.obtainedAtIso,
+    grantedScope: cached.scope || null,
   };
 }
 
