@@ -14,6 +14,7 @@ import {
   validateFoodDropPurchaseBeforePayment,
 } from "@/lib/food-drop-server";
 import { assertVendorSubscriptionAllowsCustomerOrders } from "@/lib/vendor-subscription-guard";
+import { enqueueVerifiedOrderBillingSync } from "@/lib/zoho-books-sync";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -711,6 +712,8 @@ export async function POST(request: Request) {
       await admin.from("communication_outbox").update({
         status: "cancelled",
       }).eq("recipient_id", profile.id).eq("template_key", "payment_reminder").contains("payload", { orderId: order.id }).eq("status", "queued");
+
+      await enqueueVerifiedOrderBillingSync(admin, String(order.id), razorpayPaymentId);
 
       return NextResponse.json({
         ok: true,

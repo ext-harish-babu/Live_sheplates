@@ -52,6 +52,22 @@ export default defineConfig(async () => {
   const { cloudflare } = await import("@cloudflare/vite-plugin");
 
   return {
+    resolve: {
+      dedupe: ["react", "react-dom"],
+    },
+    optimizeDeps: {
+      include: [
+        "react",
+        "react-dom",
+        "react/jsx-runtime",
+        "react/jsx-dev-runtime",
+        "react-leaflet",
+        "leaflet",
+        "maplibre-gl",
+        "pdfjs-dist",
+        "xlsx",
+      ],
+    },
     server: {
       host: "0.0.0.0",
       allowedHosts: ["terminal.local"],

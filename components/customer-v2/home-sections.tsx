@@ -65,7 +65,7 @@ export function ProductTile({ tile, variant }: { tile: TileData; variant: "pick"
 }
 
 /** She Agent · for you: five picks on a white band. */
-export function AgentPicks({ tiles, intro, onAsk, onHide }: { tiles: TileData[]; intro: string; onAsk: () => void; onHide: () => void }) {
+export function AgentPicks({ tiles, intro, onAsk }: { tiles: TileData[]; intro: string; onAsk: () => void }) {
   if (!tiles.length) return null;
   return <section className="sh hm-picks" aria-label="She Agent picks"><div className="hm-in">
     <div className="hm-picks-head">
@@ -76,7 +76,6 @@ export function AgentPicks({ tiles, intro, onAsk, onHide }: { tiles: TileData[];
       </div>
       <div className="hm-picks-act">
         <button type="button" className="hm-agent" onClick={onAsk}><DesignIcon name="sheagent" className="hm-ico" />Ask to She Agent</button>
-        <button type="button" className="hm-hide" onClick={onHide}>Hide</button>
       </div>
     </div>
     <div className="hm-pt-grid">{tiles.map((tile) => <ProductTile key={tile.id} tile={tile} variant="pick" />)}</div>

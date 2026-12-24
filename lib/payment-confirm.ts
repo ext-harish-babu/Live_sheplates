@@ -3,6 +3,7 @@ import { enqueueEmail } from "@/lib/email/outbox";
 import { insertOrderWithBilling, priceExistingSchedule } from "@/lib/schedule-billing";
 import { generateOrderVerificationCode, hashOrderVerificationCode, encryptOrderVerificationCode, orderCodeSecret } from "@/lib/order-verification";
 import { finalizeFoodDropOrderPayment } from "@/lib/food-drop-server";
+import { enqueueVerifiedOrderBillingSync } from "@/lib/zoho-books-sync";
 
 /**
  * Records a paid order and leaves vendor acceptance pending, starts its schedule (creating the remaining delivery orders),
@@ -123,6 +124,7 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
   await admin.from("notifications").insert({ recipient_id: payment.customer_id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is paid and waiting for vendor acceptance.`, entity_type: "order", entity_id: orderId });
   await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", payment.customer_id).eq("template_key", "payment_reminder").contains("payload", { orderId }).eq("status", "queued");
   await sendOrderEmails(admin, { order, orderId, customerId: payment.customer_id, ownerId: owner, vendorName: vendorRow?.name });
+  await enqueueVerifiedOrderBillingSync(admin, orderId, input.razorpayPaymentId);
   return { ok: true, alreadyPaid: false, orderId };
 }
 

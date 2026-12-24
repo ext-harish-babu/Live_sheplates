@@ -239,10 +239,9 @@ html.theme-customer .hm-picks-head { display: flex; align-items: flex-end; justi
 html.theme-customer .hm-eyebrow { margin-bottom: 12px; font: 500 16px/20px var(--font-app); color: var(--foreground); }
 html.theme-customer .hm-picks-title { max-width: 1100px; }
 html.theme-customer .hm-sub { margin-top: 8px; font: 400 14px/20px var(--font-sub); color: #69756E; }
-html.theme-customer .hm-picks-act { display: flex; align-items: center; gap: 14px; flex: none; }
+html.theme-customer .hm-picks-act { display: flex; align-items: center; justify-content: flex-end; flex: none; }
 html.theme-customer .hm-agent { display: inline-flex; align-items: center; gap: 8px; height: 37px; padding: 0 22px; border: 0; border-radius: 19px; background: #2F8F5B; color: #fff; font: 500 13px var(--font-sub); cursor: pointer; }
 html.theme-customer .hm-agent .hm-ico { color: #fff; }
-html.theme-customer .hm-hide { border: 0; background: transparent; color: #828181; font: 500 13px var(--font-sub); cursor: pointer; }
 html.theme-customer .hm-pt-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 250px)); justify-content: space-between; row-gap: 32px; }
 html.theme-customer .hm-pt-grid .hm-pt { width: 100%; }
 

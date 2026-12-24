@@ -11,6 +11,7 @@ import {
   normalizeBillingCycle,
   normalizePlanCode,
 } from "./plans.ts";
+import { enqueueVerifiedSubscriptionBillingSync } from "./zoho-books-sync.ts";
 
 export function verifyRazorpayCheckoutSignature(
   razorpayOrderId: string,
@@ -635,6 +636,18 @@ export async function confirmVendorSubscriptionPayment(
       },
     }).catch(() => null);
   }
+
+  await enqueueVerifiedSubscriptionBillingSync(
+    admin,
+    (updated.data as Record<string, unknown>) || {
+      ...paymentRow,
+      status: "paid",
+      period_start: periodStartIso,
+      period_end: nextExpiryIso,
+      razorpay_payment_id: input.razorpayPaymentId,
+      paid_at: paidAt,
+    },
+  );
 
   return {
     ok: true,
