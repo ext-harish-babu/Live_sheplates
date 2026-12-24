@@ -27,7 +27,7 @@ test("the Stories monitor migration is staff-only and leaves the new tables clos
   assert.match(sql, /insert into public\.notifications[\s\S]*Your status was removed/, "the author is told why");
 });
 
-test("the monitor page, the report button and the menus are wired", async () => {
+test("the monitor page and menus are wired, and story report UI is removed", async () => {
   const page = await read("components/staff/stories-monitor.tsx");
   const lib = await read("lib/stories-monitor.ts");
   const app = await read("components/sheplates-v3.tsx");
@@ -38,7 +38,7 @@ test("the monitor page, the report button and the menus are wired", async () => 
   assert.match(page, /Vendor Food Shorts/);
   assert.match(app, /"Reports", "Stories monitor", "Ticket centre"\]/);
   assert.equal((app.match(/<StoriesMonitor \/>/g) || []).length, 2, "both Operations and Super Admin open it");
-  assert.match(viewer, /Report this status/);
+  assert.doesNotMatch(viewer, /Report this status/);
 });
 
 test("Food Shorts monitor cards wrap content and keep moderation controls in one mobile row", async () => {
