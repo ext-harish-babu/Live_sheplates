@@ -2699,7 +2699,7 @@ const METRIC_TONES = {
   amber: { bg: "bg-gradient-to-br from-[var(--s-fcf1c8,#EAEAEA)] to-[var(--s-f9f4ea,#EAEAEA)]", fg: "text-[#a67c00]" },
   violet: { bg: "bg-gradient-to-br from-[var(--s-fcf1c8,#EAEAEA)] to-[var(--s-f3ebda,#EAEAEA)]", fg: "text-[var(--s-1e1f1a,#202923)]" },
 } as const;
-function Metric({ label, value, icon: Icon, note }: { label: string; value: string; icon: typeof Store; note?: string; tone?: keyof typeof METRIC_TONES }) { const up = !!note && /^\+/.test(note); return <div className="surface-card sp-metric-card rounded-3xl p-5"><div className="flex items-start justify-between gap-3"><div className="text-[13px] font-medium text-[var(--s-565b50,#69756E)]">{label}</div><div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]"><Icon className="size-5" /></div></div><div className="mt-2 text-[28px] font-bold leading-none tracking-[-.01em] tabular-nums">{value}</div>{note && <div className={`mt-3 text-xs font-semibold ${up ? "text-[var(--s-21683b,#174C3C)]" : "text-[var(--s-565b50,#69756E)]"}`}>{note}</div>}</div>; }
+function Metric({ label, value, icon: Icon, note }: { label: string; value: string; icon: React.ComponentType<{ className?: string }>; note?: string; tone?: keyof typeof METRIC_TONES }) { const up = !!note && /^\+/.test(note); return <div className="surface-card sp-metric-card rounded-3xl p-5"><div className="flex items-start justify-between gap-3"><div className="text-[13px] font-medium text-[var(--s-565b50,#69756E)]">{label}</div><div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]"><Icon className="size-5" /></div></div><div className="mt-2 text-[28px] font-bold leading-none tracking-[-.01em] tabular-nums">{value}</div>{note && <div className={`mt-3 text-xs font-semibold ${up ? "text-[var(--s-21683b,#174C3C)]" : "text-[var(--s-565b50,#69756E)]"}`}>{note}</div>}</div>; }
 function Status({ children, className = "" }: { children: React.ReactNode; className?: string }) { return <span className={`sp-status inline-flex rounded-full border border-stone-200/80 bg-stone-50/90 px-3 py-1 text-[11px] font-black ${className}`}>{children}</span>; }
 export const STANDARD_DIETS = [
   "No preference",
@@ -6632,13 +6632,14 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     if (selected) {
       setTitle(`${selected.name} — Special Discount`);
       setDropPrice(Math.max(1, Math.round(finalPrice(selected, state) * 0.8)));
-      if (!imageUrl && selected.imageUrl) setImageUrl(selected.imageUrl);
+      setImageUrl(selected.imageUrl || "");
       const check = validateFoodDropUnits(quantityInput, selected.stock ?? 0, selected.name);
       setStockError(check.error || "");
     } else {
-    setStockError("");
-}
-}
+      setImageUrl("");
+      setStockError("");
+    }
+  }
 
   function handleQuantityChange(value: string) {
     setQuantityInput(value);
@@ -6803,7 +6804,7 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
               </div>
               <div className="flex flex-1 flex-wrap items-center gap-2">
                 <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border bg-white px-3 text-xs font-black text-[var(--s-1e1f1a,#202923)]">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleImageSelect(e.target.files?.[0]); e.target.value = ""; }} />
                   <ImageUp className="size-3.5" />Upload image
                 </label>
                 {imageUrl && (
@@ -7005,7 +7006,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
               </div>
               <div className="flex flex-1 flex-wrap items-center gap-2">
                 <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border bg-white px-3 text-xs font-black text-[var(--s-1e1f1a,#202923)]">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleImageSelect(e.target.files?.[0]); e.target.value = ""; }} />
                   <ImageUp className="size-3.5" />Upload image
                 </label>
                 {imageUrl && (
@@ -9599,7 +9600,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const customerSchedules = scope === "customer" ? state.schedules.filter((item) => item.customerEmail === session.email && (item.status || "Active") === "Active").length : 0;
   const customerOpenRequirements = scope === "customer" ? state.requirements.filter((item) => item.customerEmail === session.email && item.status !== "Awarded").length : 0;
 
-  return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid ord-stats grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={Package} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={CalendarDays} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={ListChecks} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={CreditCard} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
+  return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid ord-stats grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={designIcon("paid-orders")} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={designIcon("active-scehedules")} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={designIcon("open-requirements")} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={designIcon("order-value")} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
     {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white text-[var(--s-33362f,#202923)]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
     {scope === "customer" && (() => {
       const live = orders.find((o) => o.status === "Out for delivery");
