@@ -47,6 +47,7 @@ import {
 } from "@/lib/payment-link-expiry";
 import { staffGuard } from "@/lib/staff-guard";
 import { canRoleInspectAgreement, sanitizeDocumentRowForRole } from "@/lib/document-privacy";
+import { loadActiveP0UpgradeContextForUser } from "@/lib/p0-upgrade-onboarding";
 import { getTransport } from "@/lib/email/transport";
 import { enqueueEmail } from "@/lib/email/outbox";
 import { validateStorageDocumentWithAi } from "@/lib/document-validation-server";
@@ -341,6 +342,11 @@ export async function GET(request: Request) {
     await applyDueScheduledPlanChanges(ctx.admin, { vendorId: targetVendorId }).catch(() => null);
   }
 
+  const explicitP0InviteId = searchParams.get("p0InvitationId") || undefined;
+  const p0UpgradeContext = !targetVendorId && ctx.profile.role === "vendor"
+    ? await loadActiveP0UpgradeContextForUser(ctx.admin, ctx.user.id, ctx.user.email || null, explicitP0InviteId).catch(() => null)
+    : null;
+
   const gstPercent = getGstRatePercent();
   const [livePlanRows, draftRes, agreementsRes, paymentsRes, planChangesRes, vendorRes, complianceProfileRes, docsRes, sigsRes, manualUploadsRes] = await Promise.all([
     loadLivePlanPriceRows(ctx.admin),
@@ -383,10 +389,10 @@ export async function GET(request: Request) {
       ? (async () => {
           const full = await ctx.admin
             .from("vendors")
-            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,billing_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,vendor_plans(code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,gst_percent)")
+            .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,billing_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,upgraded_from_p0_vendor_id,p0_upgrade_invitation_id,plan_id,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,subscription_reminder_sent_for_expiry,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,vendor_plans(code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,gst_percent)")
             .eq("id", targetVendorId)
             .maybeSingle();
-          if (!full.error || !/subscription_|billing_cycle|period_|scheduled_|quarterly_price|half_yearly_price|yearly_price/i.test(full.error.message || "")) return full;
+          if (!full.error || !/subscription_|billing_cycle|period_|scheduled_|quarterly_price|half_yearly_price|yearly_price|upgraded_from_p0_vendor_id|p0_upgrade_invitation_id/i.test(full.error.message || "")) return full;
           return ctx.admin
             .from("vendors")
             .select("id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,category,verification_status,operational_status,onboarding_status,marketplace_visible,store_open_today,terms_accepted,gst_registered,admin_review_required,admin_review_status,activated_at,activated_by,plan_id,vendor_plans(code,name)")
@@ -581,9 +587,10 @@ export async function GET(request: Request) {
       onboarding_status: "email_verified",
       current_step: 1,
       details_json: { ownerName: ctx.profile.full_name, email: ctx.user.email || "" },
-      selected_plan_code: null,
+      selected_plan_code: p0UpgradeContext?.targetPlanCode || null,
       billing_cycle: "monthly",
     },
+    p0UpgradeContext,
     vendor: vendorData,
     complianceProfile: complianceProfileRes.data || null,
     documents: docsWithMask,

@@ -6,6 +6,7 @@ import {
   createP0RazorpayPaymentLink,
   reconcilePendingP0Links,
   sendP0PaymentLinkViaSupabaseAuth,
+  sendP0UpgradeEmailViaSupabaseAuth,
 } from "@/lib/p0-payment-server";
 import { computePaymentLinkExpiry, formatPaymentLinkExpiryIst } from "@/lib/payment-link-expiry";
 import { enqueueEmail } from "@/lib/email/outbox";
@@ -185,6 +186,12 @@ async function registerExistingAccountClaim(
     throw new Error("This existing account cannot be linked automatically. Use the separately authorized ownership-claim process.");
   }
 
+  const { data: vendorMeta } = await ctx.admin
+    .from("vendors")
+    .select("name")
+    .eq("id", vendorId)
+    .maybeSingle();
+
   const { data: invitationId, error: startError } = await ctx.admin.rpc("p0_start_upgrade_invitation", {
     p_actor: ctx.userId,
     p_vendor: vendorId,
@@ -192,6 +199,7 @@ async function registerExistingAccountClaim(
     p_email: email,
   });
   if (startError) throw startError;
+
   const { error: markError } = await ctx.admin.rpc("p0_mark_upgrade_invitation", {
     p_actor: ctx.userId,
     p_invitation: invitationId,
@@ -200,11 +208,40 @@ async function registerExistingAccountClaim(
   });
   if (markError) throw markError;
 
+  // Keep user_metadata linked so signing in directly on `/` also routes into upgrade onboarding.
+  await ctx.admin.auth.admin.updateUserById(existingUser.id, {
+    user_metadata: {
+      ...(existingUser.user_metadata || {}),
+      p0_upgrade_invitation_id: invitationId,
+    },
+  }).catch(() => undefined);
+
+  const claimUrl = inviteUrl(request, invitationId);
+  const planName = planCode.charAt(0).toUpperCase() + planCode.slice(1);
+  const emailDispatch = await sendP0UpgradeEmailViaSupabaseAuth({
+    email,
+    redirectUrl: claimUrl,
+  });
+  await enqueueEmail(ctx.admin, {
+    to: email,
+    template: "p0_upgrade_invite",
+    dedupeKey: `p0_upgrade_invite:${invitationId}:${Date.now()}`,
+    data: {
+      vendorName: vendorMeta?.name || "Partner",
+      planName,
+      inviteUrl: claimUrl,
+    },
+  }).catch(() => null);
+
   return NextResponse.json({
     invitationId,
-    claimUrl: inviteUrl(request, invitationId),
+    claimUrl,
     status: "claim_pending",
-    message: "No account changes were made. The account owner must sign in and confirm this claim.",
+    emailSent: emailDispatch.sent,
+    emailMessage: emailDispatch.message,
+    message: emailDispatch.sent
+      ? `Upgrade onboarding email sent to ${email}. The vendor must sign in with that account (not Admin) and complete onboarding.`
+      : `Could not send email automatically (${emailDispatch.message}). Share the upgrade link below with ${email}.`,
   });
 }
 
@@ -277,12 +314,22 @@ export async function GET(request: Request) {
       });
     }
 
-    const selectCols = "id,vendor_kind,p0_contact_name,p0_contact_phone,p0_business_email,p0_fssai_required,p0_cancelled_at,name,category,description,locality,address,latitude,longitude,service_radius_km,verification_status,operational_status,marketplace_visible,connect_enabled,p0_payment_status,p0_payment_plan_code,p0_payment_link_id,p0_payment_link_url,p0_payment_reference,p0_payment_id,p0_payment_amount_inr,p0_payment_sent_at,p0_paid_at,p0_payment_failure_reason,p0_activated_at,whatsapp_number,logo_url,banner_url,business_image_url,product_image_url,created_at";
-    const { data: initialVendors, error: vendorsError } = await ctx.admin
+    const baseSelectCols = "id,vendor_kind,p0_contact_name,p0_contact_phone,p0_business_email,p0_fssai_required,p0_cancelled_at,name,category,description,locality,address,latitude,longitude,service_radius_km,verification_status,operational_status,marketplace_visible,connect_enabled,p0_payment_status,p0_payment_plan_code,p0_payment_link_id,p0_payment_link_url,p0_payment_reference,p0_payment_id,p0_payment_amount_inr,p0_payment_sent_at,p0_paid_at,p0_payment_failure_reason,p0_activated_at,whatsapp_number,logo_url,banner_url,business_image_url,product_image_url,created_at";
+    const selectCols = `${baseSelectCols},p0_upgraded_to_vendor_id`;
+    let { data: initialVendors, error: vendorsError } = await ctx.admin
       .from("vendors")
       .select(selectCols)
       .eq("vendor_kind", "p0_connect")
       .order("created_at", { ascending: false });
+    if (vendorsError && /p0_upgraded_to_vendor_id/i.test(vendorsError.message || "")) {
+      const fb = await ctx.admin
+        .from("vendors")
+        .select(baseSelectCols)
+        .eq("vendor_kind", "p0_connect")
+        .order("created_at", { ascending: false });
+      initialVendors = (fb.data || []).map((row) => ({ ...row, p0_upgraded_to_vendor_id: null }));
+      vendorsError = fb.error;
+    }
     if (vendorsError) throw vendorsError;
     let vendors = initialVendors;
 
@@ -326,7 +373,23 @@ export async function GET(request: Request) {
     const [docsResult, { data: invitations, error: invitationsError }, { data: p0Payments }] = await Promise.all([
       loadAllVendorDocs(),
       ids.length
-        ? ctx.admin.from("p0_upgrade_invitations").select("id,vendor_id,invited_email,status,expires_at,created_at,plan_id").in("vendor_id", ids).order("created_at", { ascending: false })
+        ? ctx.admin
+            .from("p0_upgrade_invitations")
+            .select("id,vendor_id,invited_email,status,expires_at,created_at,plan_id,target_vendor_id")
+            .in("vendor_id", ids)
+            .order("created_at", { ascending: false })
+            .then(async (res) => {
+              if (!res.error || !/target_vendor_id/i.test(res.error.message || "")) return res;
+              const fb = await ctx.admin
+                .from("p0_upgrade_invitations")
+                .select("id,vendor_id,invited_email,status,expires_at,created_at,plan_id")
+                .in("vendor_id", ids)
+                .order("created_at", { ascending: false });
+              return {
+                data: (fb.data || []).map((row) => ({ ...row, target_vendor_id: null })),
+                error: fb.error,
+              };
+            })
         : Promise.resolve({ data: [], error: null }),
       ids.length
         ? ctx.admin.from("p0_vendor_payments").select("vendor_id,payment_reference,status,expires_at,created_at").in("vendor_id", ids).order("created_at", { ascending: false })
@@ -984,17 +1047,40 @@ export async function POST(request: Request) {
         .from("p0_upgrade_invitations")
         .select("id,status,invited_email,provider_user_id,expires_at")
         .eq("vendor_id", vendorId)
-        .in("status", ["pending", "sent", "claim_pending", "delivery_failed"])
+        .in("status", ["pending", "sent", "claim_pending", "delivery_failed", "onboarding_in_progress", "onboarding_submitted"])
         .gt("expires_at", new Date().toISOString())
         .maybeSingle();
       if (pending.error) throw pending.error;
-      if (pending.data && (pending.data.invited_email !== email || pending.data.status === "claim_pending")) {
-        if (pending.data.invited_email === email && pending.data.status === "claim_pending") {
+      if (pending.data?.status === "onboarding_submitted") {
+        return NextResponse.json(
+          { error: "Full upgrade onboarding has already been submitted and is awaiting Operations verification." },
+          { status: 409 },
+        );
+      }
+      if (pending.data && (pending.data.invited_email !== email || pending.data.status === "claim_pending" || pending.data.status === "onboarding_in_progress")) {
+        if (pending.data.invited_email === email && (pending.data.status === "claim_pending" || pending.data.status === "onboarding_in_progress")) {
+          const claimUrl = inviteUrl(request, pending.data.id);
+          const { data: vendorMeta } = await ctx.admin.from("vendors").select("name").eq("id", vendorId).maybeSingle();
+          const emailDispatch = await sendP0UpgradeEmailViaSupabaseAuth({ email, redirectUrl: claimUrl });
+          await enqueueEmail(ctx.admin, {
+            to: email,
+            template: "p0_upgrade_invite",
+            dedupeKey: `p0_upgrade_invite:${pending.data.id}:${Date.now()}`,
+            data: {
+              vendorName: vendorMeta?.name || "Partner",
+              planName: planCode.charAt(0).toUpperCase() + planCode.slice(1),
+              inviteUrl: claimUrl,
+            },
+          }).catch(() => null);
           return NextResponse.json({
             invitationId: pending.data.id,
-            claimUrl: inviteUrl(request, pending.data.id),
-            status: "claim_pending",
-            message: "The account owner must sign in and confirm this claim.",
+            claimUrl,
+            status: pending.data.status,
+            emailSent: emailDispatch.sent,
+            emailMessage: emailDispatch.message,
+            message: emailDispatch.sent
+              ? `Upgrade onboarding email re-sent to ${email}.`
+              : `Could not resend email automatically (${emailDispatch.message}). Share the upgrade link below with ${email}.`,
           });
         }
         return NextResponse.json({ error: "A different upgrade invitation is already pending for this vendor." }, { status: 409 });
@@ -1017,12 +1103,16 @@ export async function POST(request: Request) {
           if (existingProfile?.role !== "vendor" || existingProfile.vendor_id) {
             return NextResponse.json({ error: "This account can no longer accept this invitation." }, { status: 409 });
           }
+          const claimUrl = inviteUrl(request, pending.data.id);
           const { error: resendError } = await ctx.caller.auth.resend({
             type: "signup",
             email,
-            options: { emailRedirectTo: inviteUrl(request, pending.data.id) },
+            options: { emailRedirectTo: claimUrl },
           });
-          if (resendError) throw resendError;
+          if (resendError) {
+            const fallbackDispatch = await sendP0UpgradeEmailViaSupabaseAuth({ email, redirectUrl: claimUrl });
+            if (!fallbackDispatch.sent) throw resendError;
+          }
           const { error: markError } = await ctx.admin.rpc("p0_mark_upgrade_invitation", {
             p_actor: ctx.userId,
             p_invitation: pending.data.id,
@@ -1030,7 +1120,7 @@ export async function POST(request: Request) {
             p_provider_user_id: existingUser.id,
           });
           if (markError) throw markError;
-          return NextResponse.json({ invitationId: pending.data.id, status: "sent", retried: true });
+          return NextResponse.json({ invitationId: pending.data.id, claimUrl, status: "sent", emailSent: true, retried: true });
         }
         return registerExistingAccountClaim(ctx, vendorId, planCode, email, existingUser, request);
       }
@@ -1043,35 +1133,53 @@ export async function POST(request: Request) {
       });
       if (startError) throw startError;
 
-        const { data: inviteData, error: inviteError } = await ctx.admin.auth.admin.inviteUserByEmail(email, {
-          redirectTo: inviteUrl(request, invitationId),
-          data: { full_name: "", role: "vendor", p0_upgrade_invitation_id: invitationId },
+      const upgradeLink = inviteUrl(request, invitationId);
+      const { data: inviteData, error: inviteError } = await ctx.admin.auth.admin.inviteUserByEmail(email, {
+        redirectTo: upgradeLink,
+        data: { full_name: "", role: "vendor", p0_upgrade_invitation_id: invitationId },
+      });
+      if (inviteError) {
+        console.error("[P0 Upgrade] Supabase invitation failed:", {
+          message: inviteError.message,
+          status: inviteError.status,
+          code: inviteError.code,
         });
-        if (inviteError) {
-  console.error("[P0 Upgrade] Supabase invitation failed:", {
-    message: inviteError.message,
-    status: inviteError.status,
-    code: inviteError.code,
-  });
-}
-        if (inviteError || !inviteData.user) {
-          const { error: markError } = await ctx.admin.rpc("p0_mark_upgrade_invitation", {
-            p_actor: ctx.userId,
-            p_invitation: invitationId,
-            p_delivery_status: "delivery_failed",
-          });
-          if (markError) throw markError;
-          throw inviteError || new Error("Supabase Auth did not return an invited account.");
-        }
-
+      }
+      if (inviteError || !inviteData.user) {
         const { error: markError } = await ctx.admin.rpc("p0_mark_upgrade_invitation", {
           p_actor: ctx.userId,
           p_invitation: invitationId,
-          p_delivery_status: "sent",
-          p_provider_user_id: inviteData.user.id,
+          p_delivery_status: "delivery_failed",
         });
         if (markError) throw markError;
-        return NextResponse.json({ invitationId, status: "sent", expiresInDays: 7 });
+        throw inviteError || new Error("Supabase Auth did not return an invited account.");
+      }
+
+      const { error: markError } = await ctx.admin.rpc("p0_mark_upgrade_invitation", {
+        p_actor: ctx.userId,
+        p_invitation: invitationId,
+        p_delivery_status: "sent",
+        p_provider_user_id: inviteData.user.id,
+      });
+      if (markError) throw markError;
+      const { data: vendorMeta } = await ctx.admin.from("vendors").select("name").eq("id", vendorId).maybeSingle();
+      await enqueueEmail(ctx.admin, {
+        to: email,
+        template: "p0_upgrade_invite",
+        dedupeKey: `p0_upgrade_invite:${invitationId}`,
+        data: {
+          vendorName: vendorMeta?.name || "Partner",
+          planName: planCode.charAt(0).toUpperCase() + planCode.slice(1),
+          inviteUrl: upgradeLink,
+        },
+      }).catch(() => null);
+      return NextResponse.json({
+        invitationId,
+        claimUrl: upgradeLink,
+        status: "sent",
+        emailSent: true,
+        expiresInDays: 7,
+      });
       }
 
       return NextResponse.json({ error: "Unsupported P0 action." }, { status: 400 });

@@ -672,46 +672,48 @@ export function requiredComplianceProblems(
   files: Partial<Record<OptionalComplianceKey, { name: string; size: number; type: string } | null | undefined>>,
   fields: ComplianceFields,
   context?: ComplianceRequirementContext,
+  reusedKeys?: Partial<Record<OptionalComplianceKey, boolean>>,
 ): RequiredComplianceProblem[] {
   const out: RequiredComplianceProblem[] = [];
   const add = (key: OptionalComplianceKey, message: string, inputId: string) => out.push({ key, message, inputId });
   const requiredKeys = getRequiredComplianceKeys(context);
+  const hasDoc = (k: OptionalComplianceKey) => Boolean(files[k] || reusedKeys?.[k]);
 
   if (requiredKeys.includes("pan")) {
     if (!fields.panNumber.trim()) add("pan", "Enter your PAN number.", "pan-number-input");
-    if (!files.pan) add("pan", "Attach your PAN card (PDF).", "pan-file-input");
+    if (!hasDoc("pan")) add("pan", "Attach your PAN card (PDF).", "pan-file-input");
   }
   if (requiredKeys.includes("government_id")) {
     if (!fields.govIdNumber.trim()) add("government_id", "Enter the number on the representative's Government ID proof.", "govid-number-input");
-    if (!files.government_id) add("government_id", "Attach the representative's Government ID proof (PDF).", "govid-file-input");
+    if (!hasDoc("government_id")) add("government_id", "Attach the representative's Government ID proof (PDF).", "govid-file-input");
   }
   if (requiredKeys.includes("address_proof")) {
-    if (!files.address_proof) add("address_proof", "Attach your Operating Address proof (PDF).", "addressproof-file-input");
+    if (!hasDoc("address_proof")) add("address_proof", "Attach your Operating Address proof (PDF).", "addressproof-file-input");
   }
   if (requiredKeys.includes("premises_supporting_proof")) {
-    if (!files.premises_supporting_proof) add("premises_supporting_proof", "Attach supporting premises proof / consent (PDF).", "premises-supporting-file-input");
+    if (!hasDoc("premises_supporting_proof")) add("premises_supporting_proof", "Attach supporting premises proof / consent (PDF).", "premises-supporting-file-input");
   }
   if (requiredKeys.includes("bank_details")) {
     if (!fields.bankName.trim()) add("bank_details", "Enter your bank name.", "bank-name-input");
     if (!fields.bankAccountNumber.trim()) add("bank_details", "Enter your bank account number.", "bank-account-input");
     if (!fields.bankIfsc.trim()) add("bank_details", "Enter your bank IFSC code.", "bank-ifsc-input");
-    if (!files.bank_details) add("bank_details", "Attach your bank proof, a cancelled cheque or passbook (PDF).", "bank-file-input");
+    if (!hasDoc("bank_details")) add("bank_details", "Attach your bank proof, a cancelled cheque or passbook (PDF).", "bank-file-input");
   }
   if (requiredKeys.includes("entity_proof")) {
     if (!(fields.entityProofRef || "").trim()) add("entity_proof", `Enter the registration number for ${fields.entityProofType || "business proof"}.`, "entity-proof-ref-input");
-    if (!files.entity_proof) add("entity_proof", `Attach ${fields.entityProofType || "business entity proof"} (PDF).`, "entity-proof-file-input");
+    if (!hasDoc("entity_proof")) add("entity_proof", `Attach ${fields.entityProofType || "business entity proof"} (PDF).`, "entity-proof-file-input");
   }
   if (requiredKeys.includes("entity_incorporation")) {
     if (!(fields.incorporationNumber || "").trim()) add("entity_incorporation", "Enter your CIN / Certificate of Incorporation number.", "entity-incorp-number-input");
-    if (!files.entity_incorporation) add("entity_incorporation", "Attach Certificate of Incorporation (PDF).", "entity-incorp-file-input");
+    if (!hasDoc("entity_incorporation")) add("entity_incorporation", "Attach Certificate of Incorporation (PDF).", "entity-incorp-file-input");
   }
-  if (requiredKeys.includes("entity_moa") && !files.entity_moa) {
+  if (requiredKeys.includes("entity_moa") && !hasDoc("entity_moa")) {
     add("entity_moa", "Attach Memorandum of Association (MOA) (PDF).", "entity-moa-file-input");
   }
-  if (requiredKeys.includes("entity_aoa") && !files.entity_aoa) {
+  if (requiredKeys.includes("entity_aoa") && !hasDoc("entity_aoa")) {
     add("entity_aoa", "Attach Articles of Association (AOA) (PDF).", "entity-aoa-file-input");
   }
-  if (requiredKeys.includes("rep_authorisation") && !files.rep_authorisation) {
+  if (requiredKeys.includes("rep_authorisation") && !hasDoc("rep_authorisation")) {
     add("rep_authorisation", "Attach Authorised Representative authority letter / resolution (PDF).", "rep-auth-file-input");
   }
   return out;

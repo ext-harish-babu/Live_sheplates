@@ -33,6 +33,7 @@ import {
   DocumentValidationBadge,
   type DocumentValidationEntry,
 } from "@/components/document-validation-badge";
+import type { P0UpgradeReusableDoc } from "@/lib/p0-upgrade-onboarding";
 
 const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)] focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/10";
 
@@ -132,9 +133,10 @@ type UploadProps = {
   previewTitle: string;
   validation?: DocumentValidationEntry | null;
   onValidateFile?: (file: File | null) => Promise<DocumentValidationResult | null>;
+  reusedDoc?: P0UpgradeReusableDoc | null;
 };
 
-function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, previewTitle, validation, onValidateFile }: UploadProps) {
+function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, previewTitle, validation, onValidateFile, reusedDoc }: UploadProps) {
   async function choose(next: File | null) {
     if (!next) return;
     const problem = await validatePdfDocument(next, label);
@@ -165,6 +167,21 @@ function PdfUpload({ inputId, label, file, setFile, uploadLabel, onPreview, prev
       </div>
     </div>
     <DocumentValidationBadge entry={validation} />
+  </div>;
+  if (reusedDoc && !isInvalid && !isValidating) return <div className="space-y-1.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-black text-emerald-800">VERIFIED</span>
+        <span className="truncate text-xs font-bold text-emerald-950">{reusedDoc.fileName}</span>
+        <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-800">From Taster profile</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <label htmlFor={`${inputId}-reused-replace`} className="cursor-pointer rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100">
+          Replace PDF
+          <input id={`${inputId}-reused-replace`} type="file" accept=".pdf,application/pdf" className="sr-only" onChange={(event) => { void choose(event.target.files?.[0] || null); event.target.value = ""; }} />
+        </label>
+      </div>
+    </div>
   </div>;
   return <div className="space-y-1.5">
     <label htmlFor={inputId} className={`grid min-h-20 cursor-pointer place-items-center rounded-xl border border-dashed p-3 text-center transition ${isInvalid ? "border-rose-300 bg-rose-50/40 hover:border-rose-400" : isValidating ? "border-sky-300 bg-sky-50/40" : "border-stone-300 bg-white hover:border-[var(--s-202923,#174C3C)]"}`}>
@@ -209,6 +226,7 @@ export type ComplianceStepProps = {
   docProblem?: { key: OptionalComplianceKey; message: string } | null;
   validationStates?: Record<string, DocumentValidationEntry>;
   onValidationChange?: (key: string, entry: DocumentValidationEntry | null) => void;
+  reusedDocuments?: Partial<Record<"food_certificate" | OptionalComplianceKey, P0UpgradeReusableDoc>>;
     };
 
 export function ComplianceStep(p: ComplianceStepProps) {
@@ -320,13 +338,13 @@ export function ComplianceStep(p: ComplianceStepProps) {
   useEffect(() => () => { if (preview?.url.startsWith("blob:")) URL.revokeObjectURL(preview.url); }, [preview]);
   const openPreview = (file: File, title: string) => setPreview({ title, fileName: file.name, url: URL.createObjectURL(file) });
   const requiredDocs = docSpecs.filter((doc) => isRequiredCompliance(doc.key, complianceContext));
-  const uploaded = requiredDocs.filter((doc) => p.files[doc.key]).length;
+  const uploaded = requiredDocs.filter((doc) => Boolean(p.files[doc.key] || p.reusedDocuments?.[doc.key])).length;
 
   const select = (id: string, value: string, options: readonly string[], onChange: (value: string) => void) => <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className={fieldInput}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select>;
   const text = (id: string, value: string, onChange: (value: string) => void, placeholder: string, extra?: { maxLength?: number; inputMode?: "numeric" | "text"; ref?: React.Ref<HTMLInputElement> }) => <input id={id} ref={extra?.ref} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={extra?.maxLength} inputMode={extra?.inputMode} className={fieldInput} />;
 
   const getDocProblems = (key: OptionalComplianceKey) =>
-    getComplianceDocProblems(key, p.fields, Boolean(p.files[key]), complianceContext);
+    getComplianceDocProblems(key, p.fields, Boolean(p.files[key] || p.reusedDocuments?.[key]), complianceContext);
 
   const docProblems = getDocProblems(activeDocKey);
   const err = (message?: string | null) => message ? <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{message}</p> : null;
@@ -654,6 +672,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
             previewTitle="Food Safety Certificate (FSSAI)"
             validation={validationStates.food_certificate}
             onValidateFile={(nextFile) => runAiValidation("food_certificate", nextFile, "Food Safety Certificate (FSSAI)")}
+            reusedDoc={p.reusedDocuments?.food_certificate}
           />
           {err(p.certificateError)}
         </div>
@@ -738,6 +757,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   previewTitle="GST Certificate"
                   validation={validationStates.business_details}
                   onValidateFile={(nextFile) => runAiValidation("business_details", nextFile, "GST Certificate")}
+                  reusedDoc={p.reusedDocuments?.business_details}
                 />
               </div>
             </div>
@@ -828,7 +848,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 className="h-11 w-full rounded-xl border border-stone-300 bg-white px-3.5 pr-8 text-sm font-bold text-[var(--s-1e1f1a,#202923)] outline-none transition focus:border-[var(--s-202923,#174C3C)] focus:ring-2 focus:ring-[var(--s-cc3a1e,#174C3C)]/10"
               >
                 {docSpecs.map((doc) => {
-                  const hasFile = Boolean(p.files[doc.key]);
+                  const hasFile = Boolean(p.files[doc.key] || p.reusedDocuments?.[doc.key]);
                   const hasDocError = getDocProblems(doc.key).length > 0;
                   return (
                     <option key={doc.key} value={doc.key}>
@@ -843,7 +863,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
           <div className="flex flex-wrap items-center gap-1.5">
                 {docSpecs.map((doc) => {
               const isSelected = activeDocKey === doc.key;
-                  const hasFile = Boolean(p.files[doc.key]);
+                  const hasFile = Boolean(p.files[doc.key] || p.reusedDocuments?.[doc.key]);
                   const hasDocError = getDocProblems(doc.key).length > 0;
                   return (
                 <button
@@ -889,9 +909,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
                     <div className="min-w-0">
         <div className="flex items-center gap-2">
                         <h4 className="text-base font-black text-[var(--s-1e1f1a,#202923)]">{doc.title}</h4>
-                        {p.files[doc.key] && (
+                        {(p.files[doc.key] || p.reusedDocuments?.[doc.key]) && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            <Check className="size-3" /> Attached
+                            <Check className="size-3" /> {p.files[doc.key] ? "Attached" : "Verified (Taster)"}
           </span>
                         )}
         </div>
@@ -918,6 +938,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                     previewTitle={doc.title}
                     validation={validationStates[doc.key]}
                     onValidateFile={(nextFile) => runAiValidation(doc.key, nextFile, doc.title)}
+                    reusedDoc={p.reusedDocuments?.[doc.key]}
                   />
         </div>
 

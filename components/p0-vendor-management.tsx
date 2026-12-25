@@ -121,6 +121,7 @@ type P0Vendor = {
   p0_business_email?: string | null;
   p0_fssai_required: boolean;
   p0_cancelled_at: string | null;
+  p0_upgraded_to_vendor_id?: string | null;
   verification_status: string;
   operational_status: string;
   marketplace_visible: boolean;
@@ -232,6 +233,7 @@ type UpgradeInvitation = {
   invited_email: string;
   status: string;
   expires_at: string;
+  target_vendor_id?: string | null;
 };
 
 type OperationsUser = { id: string; full_name: string; permissions: Permissions };
@@ -356,7 +358,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [docValidations, setDocValidations] = useState<Record<string, DocumentValidationEntry>>({});
   const [permissionDrafts, setPermissionDrafts] = useState<Record<string, Permissions>>({});
   const [claimLink, setClaimLink] = useState("");
-  const [p0Tab, setP0Tab] = useState<"All" | "Pending approval" | "Verified · Payment" | "Live" | "Cancelled">("All");
+  const [p0Tab, setP0Tab] = useState<"All" | "Pending approval" | "Verified · Payment" | "Live" | "Upgraded" | "Cancelled">("All");
 
   const reload = useCallback(async () => {
     setError("");
@@ -895,16 +897,20 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setNotice("");
     setClaimLink("");
     try {
-      const result = await p0Request<{ status: string; invitationId: string; claimUrl?: string; message?: string }>("upgrade", {
+      const result = await p0Request<{ status: string; invitationId: string; claimUrl?: string; emailSent?: boolean; emailMessage?: string; message?: string }>("upgrade", {
         vendorId: vendor.id,
         email: details.email,
         planCode: details.planCode,
       });
-      if (result.status === "claim_pending" && result.claimUrl) {
+      if (result.claimUrl) {
         setClaimLink(result.claimUrl);
-        setNotice(result.message || "The existing account must sign in and confirm ownership.");
+      }
+      if (result.status === "claim_pending" && result.claimUrl) {
+        setNotice(result.message || "Upgrade onboarding email sent. The vendor must sign in with that account (not Admin) and complete onboarding.");
       } else {
-        setNotice("Invitation sent. The upgrade remains pending until account ownership is verified.");
+        setNotice(result.message || (result.emailSent === false
+          ? `Invitation created, but email delivery failed (${result.emailMessage || "unknown error"}). Share the link below.`
+          : "Invitation sent. The vendor must sign in with the invited email and complete full Vendor Onboarding."));
       }
       await reload();
     } catch (caught) {
@@ -997,16 +1003,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
   const hasPermission = (permission: Permission) => isAdmin || permissions[permission];
 
-  const livePlanless = vendors.filter((v) => v.verification_status === "verified" && v.operational_status === "active" && !v.p0_cancelled_at);
-  const awaitingPaymentOrActivation = vendors.filter((v) => v.verification_status === "verified" && v.operational_status !== "active" && !v.p0_cancelled_at);
-  const waiting = vendors.filter((v) => ["submitted", "under_review", "changes_required"].includes(v.verification_status) && !v.p0_cancelled_at);
-  const cancelledList = vendors.filter((v) => Boolean(v.p0_cancelled_at));
-  const pendingInvites = invitations.filter((i) => i.status === "pending");
+  const livePlanless = vendors.filter((v) => v.verification_status === "verified" && v.operational_status === "active" && !v.p0_cancelled_at && !v.p0_upgraded_to_vendor_id);
+  const awaitingPaymentOrActivation = vendors.filter((v) => v.verification_status === "verified" && v.operational_status !== "active" && !v.p0_cancelled_at && !v.p0_upgraded_to_vendor_id);
+  const waiting = vendors.filter((v) => ["submitted", "under_review", "changes_required"].includes(v.verification_status) && !v.p0_cancelled_at && !v.p0_upgraded_to_vendor_id);
+  const upgradedList = vendors.filter((v) => Boolean(v.p0_upgraded_to_vendor_id));
+  const cancelledList = vendors.filter((v) => Boolean(v.p0_cancelled_at) && !v.p0_upgraded_to_vendor_id);
+  const pendingInvites = invitations.filter((i) => ["pending", "sent", "claim_pending", "onboarding_in_progress", "onboarding_submitted"].includes(i.status));
   const tabs = [
     ["All", vendors],
     ["Pending approval", waiting],
     ["Verified · Payment", awaitingPaymentOrActivation],
     ["Live", livePlanless],
+    ["Upgraded", upgradedList],
     ["Cancelled", cancelledList],
   ] as const;
   const shownVendors = (tabs.find(([name]) => name === p0Tab) || tabs[0])[1];
@@ -1072,7 +1080,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
               return !doc || doc.documentStatus === "rejected";
             });
             const cancelled = Boolean(vendor.p0_cancelled_at);
-            const approvalPending = ["submitted", "under_review", "changes_required"].includes(vendor.verification_status);
+            const isUpgradedToSubscription = Boolean(vendor.p0_upgraded_to_vendor_id);
+            const approvalPending = !isUpgradedToSubscription && ["submitted", "under_review", "changes_required"].includes(vendor.verification_status);
             const upgradeValue = upgrade[vendor.id] || { email: "", planCode: "crave" };
             const certificateValue = certificateInputs[vendor.id] || { number: "", expiry: "", file: null };
             const paymentStatus: P0PaymentStatus = vendor.p0_payment_status || "awaiting_payment";
@@ -1130,8 +1139,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : vendor.verification_status === "verified" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[#FFF4CF] text-[#795900]"}`}>{cancelled ? "Cancelled" : `${vendor.verification_status} · ${vendor.operational_status}`}</span>
-                  {!cancelled && (
+                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : isUpgradedToSubscription ? "bg-indigo-100 text-indigo-800" : vendor.verification_status === "verified" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[#FFF4CF] text-[#795900]"}`}>{cancelled ? "Cancelled" : isUpgradedToSubscription ? "Upgraded · Subscription Active" : `${vendor.verification_status} · ${vendor.operational_status}`}</span>
+                  {!cancelled && !isUpgradedToSubscription && (
                     <span className={`rounded-full px-3 py-1 text-xs font-semibold ${paymentBadge.className}`}>
                       {paymentBadge.label}
                     </span>
@@ -1141,7 +1150,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
               {vendor.p0_fssai_required && <p className={`mt-3 text-xs font-semibold ${certificateValid ? "text-[var(--s-21683b,#174C3C)]" : "text-[#795900]"}`}>
                 FSSAI {certificateValid ? `on file · expires ${fssaiDoc?.expiryDate}` : "required · certificate not current"}
               </p>}
-              {invitation && <p className="mt-2 text-xs text-stone-600">Upgrade invite: {invitation.invited_email} · {invitation.status} · expires {new Date(invitation.expires_at).toLocaleDateString()}</p>}
+              {invitation && <p className="mt-2 text-xs text-stone-600">Upgrade invite: {invitation.invited_email} · {invitation.status === "onboarding_in_progress" ? "Vendor completing full onboarding" : invitation.status === "onboarding_submitted" ? "Full onboarding submitted – awaiting Operations verification & activation" : invitation.status === "completed" ? "Upgraded to subscription plan" : invitation.status} · expires {new Date(invitation.expires_at).toLocaleDateString()}</p>}
 
               <div className="mt-4 space-y-2.5 rounded-2xl border border-stone-200 bg-[#FBF7EE] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1281,7 +1290,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 <DocumentValidationBadge entry={certCardValidations[vendor.id]} compact />
               </div>}
 
-              {!cancelled && vendor.verification_status === "verified" && vendor.operational_status !== "active" && (
+              {!cancelled && !isUpgradedToSubscription && vendor.verification_status === "verified" && vendor.operational_status !== "active" && (
                 <div className="mt-4 space-y-2.5 rounded-2xl border border-stone-200 bg-[var(--s-fbf7ed,#EAEAEA)] p-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-bold text-[var(--s-1e1f1a,#202923)]">
@@ -1420,7 +1429,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                 </p>
               )}
 
-              {!cancelled && vendor.operational_status === "active" && hasPermission("can_upgrade") && <div className="mt-4 grid gap-2 border-t border-stone-100 pt-4 sm:grid-cols-[1fr_180px_auto]">
+              {!cancelled && !isUpgradedToSubscription && vendor.operational_status === "active" && hasPermission("can_upgrade") && <div className="mt-4 grid gap-2 border-t border-stone-100 pt-4 sm:grid-cols-[1fr_180px_auto]">
                 <input type="email" placeholder="Vendor account email" value={upgradeValue.email} onChange={(event) => setUpgrade((current) => ({ ...current, [vendor.id]: { ...upgradeValue, email: event.target.value } }))} className="rounded-lg border border-stone-200 px-3 py-2 text-sm" />
                 <select aria-label="Subscription plan" value={upgradeValue.planCode} onChange={(event) => setUpgrade((current) => ({ ...current, [vendor.id]: { ...upgradeValue, planCode: event.target.value } }))} className="rounded-lg border border-stone-200 px-3 py-2 text-sm">
                   <option value="taster">Taster · ₹499</option><option value="crave">Crave · ₹699</option><option value="thrive">Thrive · ₹799</option><option value="crown">Crown · ₹999</option>

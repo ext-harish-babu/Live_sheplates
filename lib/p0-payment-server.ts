@@ -175,6 +175,41 @@ export async function sendP0PaymentLinkViaSupabaseAuth(
   }
 }
 
+/**
+ * Sends a P0 Taster -> Subscription upgrade onboarding email to an existing auth user
+ * via Supabase Auth (same built-in mailer used by Forgot Password and P0 Payment Links)
+ * so delivery works even when AWS SES is unavailable.
+ */
+export async function sendP0UpgradeEmailViaSupabaseAuth(
+  input: {
+    email: string;
+    redirectUrl: string;
+  },
+): Promise<{ sent: boolean; message: string }> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) {
+    return { sent: false, message: "Supabase Auth environment keys are not configured." };
+  }
+
+  try {
+    const authClient = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error } = await authClient.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo: input.redirectUrl,
+    });
+    if (error) {
+      return { sent: false, message: error.message };
+    }
+    return { sent: true, message: `Upgrade email dispatched via Supabase Auth to ${normalizedEmail}.` };
+  } catch (caught) {
+    const msg = caught instanceof Error ? caught.message : "Could not trigger Supabase Auth upgrade email.";
+    return { sent: false, message: msg };
+  }
+}
+
 export async function confirmP0VendorPayment(
   admin: SupabaseClient,
   input: {

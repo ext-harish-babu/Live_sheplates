@@ -53,6 +53,7 @@ export type LiveVendorRow = {
   id: string; owner_id: string | null; vendor_kind?: "subscription" | "p0_connect"; name: string; category: string; locality: string; address: string | null;
   legal_business_name?: string | null; trade_name?: string | null; vendor_type?: string | null; business_entity?: string | null;
   onboarding_status?: string | null; gst_registered?: boolean; admin_review_required?: boolean; admin_review_status?: string | null;
+  upgraded_from_p0_vendor_id?: string | null; p0_upgraded_to_vendor_id?: string | null;
   activated_at?: string | null;
   subscription_started_at?: string | null;
   subscription_expires_at?: string | null;
@@ -941,12 +942,13 @@ export async function loadConnectVendorsNearby(
 export async function loadLiveVendorWorkspace(vendorId: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const fullVendorSelect = "id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)";
+  const fullVendorSelect = "id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)";
   let vendorResult: { data: unknown; error: { message?: string; code?: string } | null } = await supabase.from("vendors").select(fullVendorSelect).eq("id", vendorId).single();
-  if (vendorResult.error && /subscription_|billing_cycle|period_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr/i.test(vendorResult.error.message || "")) {
+  if (vendorResult.error && /subscription_|billing_cycle|period_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr|upgraded_from_p0_vendor_id|p0_upgraded_to_vendor_id/i.test(vendorResult.error.message || "")) {
     const legacyVendorSelect = fullVendorSelect
       .replace("billing_status,", "")
       .replace("subscription_date_verification_status,", "")
+      .replace("upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,", "")
       .replace("subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,", "")
       .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
     vendorResult = await supabase.from("vendors").select(legacyVendorSelect).eq("id", vendorId).single();
@@ -1038,12 +1040,13 @@ export async function loadLiveOperationsWorkspace() {
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const [vendorRes, productsResult, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
     (async () => {
-      const opsFullSelect = "id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference";
+      const opsFullSelect = "id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference";
       const full = await supabase.from("vendors").select(opsFullSelect).order("created_at", { ascending: false });
-      if (!full.error || !/billing_cycle|period_|subscription_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr/i.test(full.error.message || "")) return full;
+      if (!full.error || !/billing_cycle|period_|subscription_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr|upgraded_from_p0_vendor_id|p0_upgraded_to_vendor_id/i.test(full.error.message || "")) return full;
       const opsLegacySelect = opsFullSelect
         .replace("billing_status,", "")
         .replace("subscription_date_verification_status,", "")
+        .replace("upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,", "")
         .replace("subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,", "")
         .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
       return supabase.from("vendors").select(opsLegacySelect).order("created_at", { ascending: false });
@@ -2035,7 +2038,9 @@ async function submitLiveVendorApplicationOnce(input: {
   addressFssaiConfirmed?: boolean;
   fssaiLicenceType?: string; fssaiBusinessName?: string; fssaiPremisesAddress?: string; fssaiFoodActivity?: string;
   repKycType?: string; selectedPlanCode?: string; billingCycle?: string; requiredKeys?: string[];
-  fssaiNumber: string; expiryDate: string; certificate: File; address?: string;
+  fssaiNumber: string; expiryDate: string; certificate?: File | null; address?: string;
+  p0UpgradeInvitationId?: string;
+  reusedDocuments?: Array<{ documentType: string; sourceDocumentId: string; documentNumber?: string | null; expiryDate?: string | null; metadata?: Record<string, unknown> }>;
   latitude?: number; longitude?: number; radiusKm?: number; delivery?: boolean; pickup?: boolean;
   fixedDeliveryCharge?: number; serviceArea?: string;
   operatingHours?: Record<string, unknown>;
@@ -2046,8 +2051,13 @@ async function submitLiveVendorApplicationOnce(input: {
   /** Compliance documents (PAN, ID, address, bank, entity docs). Their numbers stay with the document, never on public vendor row. */
   additionalDocuments?: OnboardingComplianceDocument[];
 }) {
-  if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf) only.`);
-  if (input.certificate.size <= 0) throw new Error(`The certificate "${input.certificate.name}" is empty (0 bytes). Please upload a valid certificate in PDF format.`);
+  const reusedSet = new Set((input.reusedDocuments ?? []).map((doc) => doc.documentType));
+  if (input.certificate) {
+    if (!isPdfUpload(input.certificate)) throw new Error(`The certificate "${input.certificate.name}" must be in PDF format (.pdf) only.`);
+    if (input.certificate.size <= 0) throw new Error(`The certificate "${input.certificate.name}" is empty (0 bytes). Please upload a valid certificate in PDF format.`);
+  } else if (!reusedSet.has("food_certificate")) {
+    throw new Error("Food Safety Certificate (FSSAI) PDF is required before the application can be submitted.");
+  }
   for (const doc of input.additionalDocuments ?? []) {
     if (!isPdfUpload(doc.file)) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) must be in PDF format (.pdf) only.`);
     if (doc.file.size <= 0) throw new Error(`Document "${doc.file.name}" (${doc.documentType}) is empty (0 bytes). Please upload a valid document in PDF format.`);
@@ -2055,7 +2065,7 @@ async function submitLiveVendorApplicationOnce(input: {
   const attached = new Set((input.additionalDocuments ?? []).map((doc) => doc.documentType));
   const keysToRequire = input.requiredKeys?.length ? input.requiredKeys : REQUIRED_COMPLIANCE_KEYS;
   for (const required of keysToRequire) {
-    if (!attached.has(required as OnboardingComplianceDocument["documentType"])) {
+    if (!attached.has(required as OnboardingComplianceDocument["documentType"]) && !reusedSet.has(required)) {
       throw new Error(`${documentTitle(required)} is required before the application can be submitted.`);
     }
   }
@@ -2081,7 +2091,9 @@ async function submitLiveVendorApplicationOnce(input: {
   let objectPath = "";
   const extraPaths: string[] = [];
   try {
-    objectPath = await store(input.certificate);
+    if (input.certificate) {
+      objectPath = await store(input.certificate);
+    }
     for (const doc of input.additionalDocuments ?? []) extraPaths.push(await store(doc.file));
   } catch (error) { await discard(); throw error; }
 
@@ -2105,6 +2117,8 @@ async function submitLiveVendorApplicationOnce(input: {
         body: JSON.stringify({
           action: "submit_onboarding",
           userId: input.userId,
+          p0UpgradeInvitationId: input.p0UpgradeInvitationId,
+          reusedDocuments: input.reusedDocuments,
           businessName: input.businessName,
           legalBusinessName: input.legalBusinessName,
           tradeName: input.tradeName,
@@ -2191,7 +2205,7 @@ async function submitLiveVendorApplicationOnce(input: {
   }
 
   const rows = [
-    { vendor_id: vendor.data.id, document_type: "food_certificate", document_number: input.fssaiNumber, storage_path: objectPath, file_name: input.certificate.name, file_size: input.certificate.size, mime_type: "application/pdf", expiry_date: input.expiryDate, verification_status: "submitted", metadata: {} },
+    ...(input.certificate ? [{ vendor_id: vendor.data.id, document_type: "food_certificate", document_number: input.fssaiNumber, storage_path: objectPath, file_name: input.certificate.name, file_size: input.certificate.size, mime_type: "application/pdf", expiry_date: input.expiryDate, verification_status: "submitted", metadata: {} }] : []),
     ...(input.additionalDocuments ?? []).map((doc, index) => ({
       vendor_id: vendor.data.id, document_type: doc.documentType, document_number: doc.documentNumber || null, storage_path: extraPaths[index],
       file_name: doc.file.name, file_size: doc.file.size, mime_type: "application/pdf", expiry_date: doc.expiryDate || null, verification_status: "submitted", metadata: doc.metadata || {},

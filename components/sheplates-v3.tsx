@@ -82,6 +82,12 @@ import {
 } from "@/lib/billing";
 import { P0VendorManagement } from "@/components/p0-vendor-management";
 import { P0UpgradeAcceptance } from "@/components/p0-upgrade-acceptance";
+import {
+  buildReusedDocumentsPayload,
+  reusableDocsToMap,
+  type P0UpgradeOnboardingContext,
+  type P0UpgradeReusableDoc,
+} from "@/lib/p0-upgrade-onboarding";
 import { OrderSlaDashboard } from "@/components/admin/order-sla-dashboard";
 import { deriveSlotPeriodName, isSlotPeriodMismatched } from "@/lib/order-sla.mjs";
 
@@ -349,6 +355,7 @@ export type Vendor = {
   verification: Verification; operational: "Inactive" | "Active" | "Paused"; plan: "Taster" | "Crave" | "Thrive" | "Crown";
   logoUrl?: string; bannerUrl?: string; outlets?: VendorOutlet[];
   vendorKind?: "subscription" | "p0_connect";
+  upgradedFromP0VendorId?: string;
   /** Commercial terms set by Operations (never by the vendor). */
   gstMode?: "none" | "vendor" | "platform";
   deliveryFeeOverride?: number;
@@ -1066,6 +1073,7 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     openToday: row.store_open_today, verification: verificationFromLive(row.verification_status),
     operational: operationalFromLive(row.operational_status), plan: planFromCode(planCodeFromEmbed(row.vendor_plans)),
     vendorKind: row.vendor_kind || "subscription",
+    upgradedFromP0VendorId: row.upgraded_from_p0_vendor_id || undefined,
     fixedDeliveryCharge: (row as { fixed_delivery_charge?: number | null }).fixed_delivery_charge != null ? Number((row as { fixed_delivery_charge?: number | null }).fixed_delivery_charge) : undefined,
     serviceArea: (row as { service_area?: string | null }).service_area || undefined,
     logoUrl: row.logo_url || undefined,
@@ -2363,10 +2371,10 @@ export function SheplatesV3() {
   if (isLiveSupabaseMode() && (liveSync === "loading" || liveSync === "idle") && needsRemoteIdentity) return <div className="sp-v7 grid min-h-screen place-items-center bg-[var(--s-f3ebda,#EAEAEA)] p-5"><div className="text-center" role="status" data-testid="profile-loading"><RefreshCcw className="mx-auto size-8 animate-spin text-[var(--s-a33f27,#174C3C)]" /><div className="mt-4 font-black">Loading your Sheplates profile…</div></div></div>;
   if (isLiveSupabaseMode() && liveSync === "error" && needsRemoteIdentity) return <div className="sp-v7 grid min-h-screen place-items-center bg-[var(--s-f3ebda,#EAEAEA)] p-5"><div className="surface-card max-w-lg rounded-[28px] p-6 text-center"><AlertTriangle className="mx-auto text-amber-600" /><h1 className="mt-4 text-xl font-black">Account sync is unavailable</h1><p className="mt-2 text-sm text-stone-500">{liveSyncError}</p><div className="mt-5 flex justify-center gap-2"><Button onClick={() => setSyncVersion((value) => value + 1)} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><RefreshCcw />Try again</Button><Button variant="outline" onClick={() => void signOut()} className="rounded-xl">Sign out</Button></div></div></div>;
   if (role === "customer" && !customer?.onboardingComplete) return <><Toaster position="top-center" richColors /><CustomerOnboarding session={session} existingCustomer={customer} onSave={(profile) => setState((s) => ({ ...s, customers: [...s.customers.filter((x) => x.email !== profile.email), profile], audit: [audit(session, "Completed customer food profile", profile.diet), ...s.audit] }))} onLogout={signOut} onSwitchToVendor={() => setSession((s) => s ? { ...s, role: "vendor", isNewVendor: true } : s)} /></>;
-  if (role === "vendor" && !vendor && session.p0UpgradeInvitationId) {
+  if (role === "vendor" && !vendor && session.p0UpgradeInvitationId && !session.p0UpgradeOnboardingStarted) {
     return <P0UpgradeAcceptance invitationId={session.p0UpgradeInvitationId} />;
-}
-  if (role === "vendor" && !vendor) return <><Toaster position="top-center" richColors /><VendorOnboarding session={session} setState={setState} onLogout={signOut} onSubmitted={(vendorId) => setSession((current) => (current ? { ...current, vendorId } : current))} /></>;
+  }
+  if (role === "vendor" && !vendor) return <><Toaster position="top-center" richColors /><VendorOnboarding session={session} p0UpgradeInvitationId={session.p0UpgradeInvitationId} setState={setState} onLogout={signOut} onSubmitted={(vendorId) => setSession((current) => (current ? { ...current, vendorId, p0UpgradeInvitationId: undefined, p0UpgradeOnboardingStarted: undefined } : current))} /></>;
 
   const unread = state.notifications.filter((item) => notificationBelongsToSession(item, session) && !item.read).length;
   const hasPin = Boolean(customer && Number.isFinite(customer.latitude) && Number.isFinite(customer.longitude));
@@ -2998,12 +3006,14 @@ function ChoiceGroup({ label, options, value, setValue, includeNone = false }: {
 function Review({ label, value }: { label: string; value: string }) { return <div className="sp-review flex min-w-0 justify-between gap-4 border-b border-stone-200/70 pb-3 last:border-0 last:pb-0"><span className="shrink-0 text-stone-500">{label}</span><b className="min-w-0 wrap-break-word text-right">{value}</b></div>; }
 function OrderDetail({ label, value }: { label: string; value: React.ReactNode }) { return <div className="flex h-full min-h-20 min-w-0 flex-col items-start gap-2 rounded-2xl border border-stone-100 bg-stone-50/80 px-3.5 py-3"><span className="text-[11px] font-black uppercase tracking-wide text-stone-500">{label}</span><b className="min-w-0 w-full wrap-break-word text-left text-sm leading-5 text-stone-800">{value}</b></div>; }
 
-function VendorOnboarding({ session, setState, onLogout, operationsCreated = false, close, onSubmitted }: { session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void; onSubmitted?: (vendorId: string) => void }) {
+function VendorOnboarding({ session, p0UpgradeInvitationId, setState, onLogout, operationsCreated = false, close, onSubmitted }: { session: DemoSession; p0UpgradeInvitationId?: string; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void; onSubmitted?: (vendorId: string) => void }) {
   const [step, setStep] = useState(1), [locatingTarget, setLocatingTarget] = useState<"registered" | "operating" | null>(null), [mapBusyTarget, setMapBusyTarget] = useState<"registered" | "operating" | null>(null), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
   const [termsOk, setTermsOk] = useState(false), [termsViewOpen, setTermsViewOpen] = useState(false); // Terms & Conditions must be accepted before the application can be submitted
   const [phase, setPhase] = useState<"details" | "plan_and_pay">("details");
   const [savedDraftPlan, setSavedDraftPlan] = useState<"taster" | "crave" | "thrive" | "crown" | null>(null);
   const [savedDraftCycle, setSavedDraftCycle] = useState<BillingCycle>("monthly");
+  const [p0UpgradeContext, setP0UpgradeContext] = useState<P0UpgradeOnboardingContext | null>(null);
+  const [reusedTasterDocs, setReusedTasterDocs] = useState<Partial<Record<"food_certificate" | OptionalComplianceKey, P0UpgradeReusableDoc>>>({});
   const [docFields, setDocFields] = useState<ComplianceFields>(EMPTY_COMPLIANCE_FIELDS);
   const [docFiles, setDocFiles] = useState<Partial<Record<OptionalComplianceKey, File | null>>>({});
   const firstVendorAccount = demoAccounts.find((account) => account.role === "vendor")!;
@@ -3062,8 +3072,16 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     gstRegistered,
     premisesOwnership: form.premisesOwnership,
     repDesignation: form.ownerRole,
-    useGstCertForSoleProp: form.businessEntity === "Sole Proprietorship" && gstRegistered && docFields.entityProofType === "GST Registration Certificate" && Boolean(docFiles.business_details),
+    useGstCertForSoleProp: form.businessEntity === "Sole Proprietorship" && gstRegistered && docFields.entityProofType === "GST Registration Certificate" && Boolean(docFiles.business_details || reusedTasterDocs.business_details),
   };
+
+  const effectiveReusedDocs: Partial<Record<"food_certificate" | OptionalComplianceKey, P0UpgradeReusableDoc>> = {};
+  for (const [k, v] of Object.entries(reusedTasterDocs)) {
+    if (!v) continue;
+    if (k === "food_certificate" && file) continue;
+    if (k !== "food_certificate" && docFiles[k as OptionalComplianceKey]) continue;
+    effectiveReusedDocs[k as "food_certificate" | OptionalComplianceKey] = v;
+  }
 
   async function submit(selectedPlanCode?: "taster" | "crave" | "thrive" | "crown", selectedBillingCycle?: BillingCycle) {
     let vendorId = id("VEN");
@@ -3076,9 +3094,19 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const category = form.category === "Other" && otherCategory.trim() ? otherCategory.trim() : vendorTypeToMarketplaceCategory(form.vendorType);
       const extraDocKeys: OptionalComplianceKey[] = [...activeDocSpecs.map((doc) => doc.key), ...(gstRegistered && docFiles.business_details ? (["business_details"] as OptionalComplianceKey[]) : [])];
       const extraDocuments = extraDocKeys.filter((key) => docFiles[key]).map((key) => ({ documentType: key, file: docFiles[key]!, ...documentEntry(key, docFields, complianceContext) }));
+      const reusedDocumentsPayload = buildReusedDocumentsPayload({
+        effectiveReusedDocs,
+        hasUploadedCert: Boolean(certFile),
+        uploadedDocFiles: docFiles,
+        fssaiNumber: form.fssai,
+        expiryDate: form.expiry,
+        gstRegistered,
+        activeDocKeys: activeDocSpecs.map((d) => d.key),
+        getEntry: (key) => documentEntry(key, docFields, complianceContext),
+      });
       const isFoodBrand = isCityWideBrandsVendor(form.vendorType);
       const effectivePickup = isFoodBrand ? false : pickup;
-      const resolvedPlanCode = isFoodBrand ? "crown" : (selectedPlanCode || savedDraftPlan || "crave");
+      const resolvedPlanCode = isFoodBrand ? "crown" : (selectedPlanCode || savedDraftPlan || p0UpgradeContext?.targetPlanCode || "crave");
       const resolvedBillingCycle: BillingCycle = selectedBillingCycle || savedDraftCycle || "monthly";
       const requiredKeys = activeDocSpecs.filter((s) => s.required !== false).map((s) => s.key);
       const isCityWide = isFoodBrand;
@@ -3087,17 +3115,28 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       const serviceArea = isCityWide ? "chennai" : undefined;
       if (!operationsCreated && session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) {
         vendorId = await submitLiveVendorApplication({
-          userId: session.userId, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, billingCycle: resolvedBillingCycle, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup: effectivePickup, fixedDeliveryCharge, serviceArea, additionalDocuments: extraDocuments,
+          userId: session.userId, p0UpgradeInvitationId: p0UpgradeContext?.invitationId || p0UpgradeInvitationId, reusedDocuments: reusedDocumentsPayload, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(), tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity, category, locality: form.address, address: form.address, registeredAddress: form.registeredAddress.trim(), principalAddress: form.address.trim(), sameAsRegisteredAddress: form.sameAsRegisteredAddress, premisesOwnership: form.premisesOwnership, premisesOwnerName: docFields.premisesOwnerName, premisesOwnerRelation: docFields.premisesOwnerRelation, ownerName: form.ownerName.trim(), ownerRole: form.ownerRole || "Proprietor", ownerEmail: form.ownerEmail.trim(), phone: form.phone.trim(), phoneVerified, repMobile: form.repContactSameAsBusiness ? undefined : form.repMobile.trim(), repEmail: form.repContactSameAsBusiness ? undefined : form.repEmail.trim(), whatsappNumber: (form.whatsappSameAsPhone ? form.phone : form.whatsappNumber).trim(), whatsappSameAsPhone: form.whatsappSameAsPhone, gstRegistered, gstin: gstRegistered ? docFields.businessRegNumber.trim().toUpperCase() : undefined, gstSupplyType, gstEnrolmentEligible: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible, gstEnrolmentNumber: !gstRegistered && gstSupplyType !== "restaurant_services" && gstEnrolmentEligible ? gstEnrolmentNumber.trim() : undefined, gstUnregisteredDeclaration: !gstRegistered && gstUnregisteredDeclaration, addressFssaiConfirmed, fssaiNumber: form.fssai, expiryDate: form.expiry, fssaiLicenceType: form.fssaiLicenceType, fssaiBusinessName: form.fssaiBusinessName.trim(), fssaiPremisesAddress: form.fssaiPremisesAddress.trim(), fssaiFoodActivity: form.fssaiFoodActivity.trim(), repKycType: docFields.govIdType, selectedPlanCode: resolvedPlanCode, billingCycle: resolvedBillingCycle, requiredKeys, certificate: certFile, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup: effectivePickup, fixedDeliveryCharge, serviceArea, additionalDocuments: extraDocuments,
         });
       }
       let createdForOwner = "";
-      if (operationsCreated && isLiveSupabaseMode()) {
+      if (operationsCreated && isLiveSupabaseMode() && certFile) {
         const made = await createVendorAsOperations({ businessName: form.businessName.trim(), ownerName: form.ownerName.trim(), ownerEmail: form.ownerEmail.trim(), phone: form.phone, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup: effectivePickup, fssaiNumber: form.fssai, expiryDate: form.expiry, certificate: certFile, documents: extraDocuments, termsConfirmed: true });
         vendorId = made.vendorId; createdForOwner = made.email;
       }
+      const effectiveCertName = certFile?.name || effectiveReusedDocs.food_certificate?.fileName || "fssai-certificate.pdf";
       const documents: VendorComplianceDocument[] = [
-        { documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: form.fssai, fileName: certFile.name, fileSize: certFile.size, expiryDate: form.expiry, verificationStatus: "submitted", documentStatus: "uploaded" },
+        { documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: form.fssai, fileName: effectiveCertName, fileSize: certFile?.size, expiryDate: form.expiry, verificationStatus: !certFile && effectiveReusedDocs.food_certificate ? "verified" : "submitted", documentStatus: !certFile && effectiveReusedDocs.food_certificate ? "verified" : "uploaded" },
         ...extraDocuments.map((doc) => ({ documentType: doc.documentType, title: doc.title, documentNumber: doc.documentNumber, fileName: doc.file.name, fileSize: doc.file.size, metadata: doc.metadata, verificationStatus: "submitted", documentStatus: "uploaded" as const })),
+        ...reusedDocumentsPayload
+          .filter((r) => r.documentType !== "food_certificate")
+          .map((r) => ({
+            documentType: r.documentType as VendorComplianceDocument["documentType"],
+            title: r.documentType.replace(/_/g, " "),
+            documentNumber: r.documentNumber || undefined,
+            fileName: effectiveReusedDocs[r.documentType as OptionalComplianceKey]?.fileName || "verified-document.pdf",
+            verificationStatus: "verified",
+            documentStatus: "verified" as const,
+          })),
       ];
       const resolvedPlanName = resolvedPlanCode === "taster" ? "Taster" : resolvedPlanCode === "thrive" ? "Thrive" : resolvedPlanCode === "crown" ? "Crown" : "Crave";
       const adminReviewReq = requiresAdminSpecialReview(form.vendorType, form.premisesOwnership);
@@ -3105,11 +3144,12 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         id: vendorId, ownerEmail: form.ownerEmail, ownerName: form.ownerName, ownerRole: form.ownerRole || "Proprietor",
         phone: form.phone, bio: form.bio, businessName: form.businessName.trim(), legalBusinessName: form.legalBusinessName.trim(),
         tradeName: form.businessName.trim(), vendorType: form.vendorType, businessEntity: form.businessEntity,
+        upgradedFromP0VendorId: p0UpgradeContext?.p0VendorId,
         gstRegistered, onboardingStatus: "submitted_for_verification", billingCycle: resolvedBillingCycle,
         adminReviewRequired: adminReviewReq, adminReviewStatus: adminReviewReq ? "pending" : "not_required",
         category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius,
         fixedDeliveryCharge, serviceArea,
-        delivery, pickup: effectivePickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry,
+        delivery, pickup: effectivePickup, openToday: false, fssaiNumber: form.fssai, certificateName: effectiveCertName, expiryDate: form.expiry,
         verification: "Submitted", operational: "Inactive", plan: resolvedPlanName, documents,
       };
       setState((s) => ({
@@ -3222,12 +3262,16 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     getAccessToken()
       .then(async (token) => {
         if (!token || !alive) return;
-        const res = await fetch("/api/vendor/onboarding-flow", {
+        const flowUrl = p0UpgradeInvitationId
+          ? `/api/vendor/onboarding-flow?p0InvitationId=${encodeURIComponent(p0UpgradeInvitationId)}`
+          : "/api/vendor/onboarding-flow";
+        const res = await fetch(flowUrl, {
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
         });
         if (!res.ok || !alive) return;
         const json = (await res.json().catch(() => ({}))) as {
+          p0UpgradeContext?: P0UpgradeOnboardingContext | null;
           draft?: {
             current_step?: number;
             onboarding_status?: string;
@@ -3238,7 +3282,47 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           };
           vendor?: Record<string, unknown> | null;
         };
-        if (!alive || !json.draft || json.vendor) return;
+        if (!alive || json.vendor) return;
+        if (json.p0UpgradeContext) {
+          const ctx = json.p0UpgradeContext;
+          setP0UpgradeContext(ctx);
+          const reusedMap = reusableDocsToMap(ctx.reusableDocs);
+          setReusedTasterDocs(reusedMap);
+          setSavedDraftPlan((prev) => prev || ctx.targetPlanCode);
+          setGstSupplyType(defaultSupplyTypeForVendorType(ctx.prefill.vendorType));
+          setForm((prev) => ({
+            ...prev,
+            businessName: prev.businessName || ctx.prefill.businessName,
+            legalBusinessName: prev.legalBusinessName || ctx.prefill.businessName,
+            vendorType: prev.businessName ? prev.vendorType : ctx.prefill.vendorType,
+            businessEntity: prev.businessName
+              ? prev.businessEntity
+              : allowedBusinessEntitiesForVendorType(ctx.prefill.vendorType)[0],
+            category: prev.businessName ? prev.category : ctx.prefill.category,
+            ownerName: prev.ownerName || ctx.prefill.ownerName,
+            ownerEmail: prev.ownerEmail || ctx.prefill.ownerEmail,
+            phone: prev.phone || ctx.prefill.phone,
+            whatsappNumber: prev.whatsappNumber || ctx.prefill.whatsappNumber,
+            whatsappSameAsPhone: prev.phone ? prev.whatsappSameAsPhone : ctx.prefill.whatsappSameAsPhone,
+            registeredAddress: prev.registeredAddress || ctx.prefill.registeredAddress,
+            address: prev.address || ctx.prefill.address,
+            lat: prev.lat ?? ctx.prefill.latitude,
+            lng: prev.lng ?? ctx.prefill.longitude,
+            radius: prev.businessName ? prev.radius : ctx.prefill.radiusKm,
+            bio: prev.bio || ctx.prefill.bio,
+            fssai: prev.fssai || reusedMap.food_certificate?.documentNumber || "",
+            expiry: prev.expiry || reusedMap.food_certificate?.expiryDate || "",
+          }));
+          setDocFields((prev) => ({
+            ...prev,
+            panNumber: prev.panNumber || reusedMap.pan?.documentNumber || "",
+            govIdType: (reusedMap.government_id?.metadata?.idType as string | undefined) || prev.govIdType,
+            govIdNumber: prev.govIdNumber || reusedMap.government_id?.documentNumber || "",
+            addressProofType: (reusedMap.address_proof?.metadata?.proofType as string | undefined) || prev.addressProofType,
+            addressProofRef: prev.addressProofRef || reusedMap.address_proof?.documentNumber || "",
+          }));
+        }
+        if (!json.draft) return;
         const d = (json.draft.details_json || {}) as Record<string, unknown>;
         const serverUpdatedAt = json.draft.updated_at || "";
         const localIsNewer = Boolean(
@@ -3321,12 +3405,12 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    operationsCreated, vendorDraftKey, step, phase, form, otherCategory,
+    operationsCreated, vendorDraftKey, p0UpgradeInvitationId, step, phase, form, otherCategory,
     gstRegistered, gstSupplyType, gstUnregisteredDeclaration, gstEnrolmentEligible, gstEnrolmentNumber,
     addressFssaiConfirmed, phoneVerified, termsOk, savedDraftPlan, savedDraftCycle, docFields, file, docFiles,
   ]);
 
-  function validateBeforeSubmit(): { certFile: File; lat: number; lng: number; delivery: boolean; pickup: boolean } | null {
+  function validateBeforeSubmit(): { certFile: File | null; lat: number; lng: number; delivery: boolean; pickup: boolean } | null {
     if (!termsOk) { setStep(4); toast.error("Accept the Vendor Partnership Agreement to submit for verification."); return null; }
     const focus = (ref?: { current: HTMLElement | null } | null, id?: string) => setTimeout(() => (ref?.current || (id ? document.getElementById(id) : null))?.focus(), 50);
     if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your Trade / Display name."); focus(businessNameRef, "vendor-business-name-input"); toast.error("Please enter your Trade / Display name in Step 1."); return null; }
@@ -3357,11 +3441,13 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     const fssaiErr = fssaiFieldProblem(form.fssai, true);
     if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); focus(fssaiRef, "fssai-number-input"); toast.error(fssaiErr); return null; }
     if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); focus(expiryRef, "fssai-expiry-input"); toast.error("Please choose the FSSAI certificate expiry date in Step 4."); return null; }
-    const certFile = file || Object.values(docFiles).find((f): f is File => Boolean(f));
-    if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); focus(null, "fssai-file-input"); toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); return null; }
-    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
-    if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); focus(null, "fssai-file-input"); toast.error(certificateProblem); return null; }
-    if (gstRegistered && (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase()) || !docFiles.business_details)) { setStep(4); toast.error("Enter a valid 15-character GSTIN and upload your GST Certificate PDF."); return null; }
+    const certFile = file || (effectiveReusedDocs.food_certificate ? null : Object.values(docFiles).find((f): f is File => Boolean(f)) || null);
+    if (!certFile && !effectiveReusedDocs.food_certificate) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); focus(null, "fssai-file-input"); toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); return null; }
+    if (certFile) {
+      const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
+      if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); focus(null, "fssai-file-input"); toast.error(certificateProblem); return null; }
+    }
+    if (gstRegistered && (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase()) || (!docFiles.business_details && !effectiveReusedDocs.business_details))) { setStep(4); toast.error("Enter a valid 15-character GSTIN and upload your GST Certificate PDF."); return null; }
     if (gstRegistered) {
       const gstPan = validateGstPanConsistency({ gstRegistered: true, gstin: docFields.businessRegNumber, panNumber: docFields.panNumber, legalBusinessName: form.legalBusinessName, businessEntity: form.businessEntity });
       if (gstPan.errors.length) { setStep(4); toast.error(gstPan.errors[0]); return null; }
@@ -3370,7 +3456,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     if (!operationsCreated && !addressFssaiConfirmed) { setStep(4); setOpenDoc({ key: "address_proof", at: Date.now() }); toast.error("Confirm that your Operating Address Proof matches your Principal Operating Address and FSSAI/GST records."); return null; }
     const activeDocSpecs = getComplianceDocSpecs(complianceContext);
     {
-      const missing = requiredComplianceProblems(docFiles, docFields, complianceContext)[0];
+      const reusedKeys = Object.fromEntries(
+        activeDocSpecs.map((s) => [s.key, Boolean(effectiveReusedDocs[s.key])]),
+      ) as Partial<Record<OptionalComplianceKey, boolean>>;
+      const missing = requiredComplianceProblems(docFiles, docFields, complianceContext, reusedKeys)[0];
       if (missing) { setStep(4); setDocProblem({ key: missing.key, message: missing.message }); setOpenDoc({ key: missing.key, at: Date.now() }); focus(null, missing.inputId); toast.error(missing.message); return null; }
       setDocProblem(null);
       for (const doc of activeDocSpecs) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); toast.error(bad); return null; } }
@@ -3623,13 +3712,15 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     const fssaiErr = fssaiFieldProblem(form.fssai, true);
     if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); return toast.error(fssaiErr); }
     if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); return toast.error("Please choose the FSSAI certificate expiry date in Step 4."); }
-    const certFile = file || Object.values(docFiles).find((f): f is File => Boolean(f));
-    if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
-    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
-    if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); return toast.error(certificateProblem); }
+    const certFile = file || (effectiveReusedDocs.food_certificate ? null : Object.values(docFiles).find((f): f is File => Boolean(f)) || null);
+    if (!certFile && !effectiveReusedDocs.food_certificate) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
+    if (certFile) {
+      const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
+      if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); return toast.error(certificateProblem); }
+    }
     if (gstRegistered) {
       if (!GSTIN_PATTERN.test(docFields.businessRegNumber.trim().toUpperCase())) { setStep(4); return toast.error("Enter a valid 15-character GSTIN."); }
-      if (!docFiles.business_details) { setStep(4); return toast.error("Upload your GST Registration Certificate (PDF)."); }
+      if (!docFiles.business_details && !effectiveReusedDocs.business_details) { setStep(4); return toast.error("Upload your GST Registration Certificate (PDF)."); }
       const gstPan = validateGstPanConsistency({ gstRegistered: true, gstin: docFields.businessRegNumber, panNumber: docFields.panNumber, legalBusinessName: form.legalBusinessName, businessEntity: form.businessEntity });
       if (gstPan.errors.length) { setStep(4); return toast.error(gstPan.errors[0]); }
     } else if (!gstUnregisteredDeclaration) {
@@ -3641,7 +3732,10 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     }
     const activeDocSpecs = getComplianceDocSpecs(complianceContext);
     {
-      const missing = requiredComplianceProblems(docFiles, docFields, complianceContext)[0];
+      const reusedKeys = Object.fromEntries(
+        activeDocSpecs.map((s) => [s.key, Boolean(effectiveReusedDocs[s.key])]),
+      ) as Partial<Record<OptionalComplianceKey, boolean>>;
+      const missing = requiredComplianceProblems(docFiles, docFields, complianceContext, reusedKeys)[0];
       if (missing) { setStep(4); setDocProblem({ key: missing.key, message: missing.message }); setOpenDoc({ key: missing.key, at: Date.now() }); return toast.error(missing.message); }
       setDocProblem(null);
       for (const doc of activeDocSpecs) { const f = docFiles[doc.key]; if (!f) continue; const bad = pdfProblem(f, doc.title); if (bad) { setStep(4); setDocProblem({ key: doc.key, message: bad }); setOpenDoc({ key: doc.key, at: Date.now() }); return toast.error(bad); } }
@@ -3807,7 +3901,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       setSavingAddress(false);
     }
   }
-  return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[var(--s-f3ebda,#EAEAEA)] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}{(operationsCreated || phase === "details") && <div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Certificates & compliance documents"][step - 1]}</h1></div>
+  return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[var(--s-f3ebda,#EAEAEA)] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}{!operationsCreated && p0UpgradeContext && <div className="mx-auto mt-6 max-w-6xl rounded-3xl border border-emerald-200 bg-emerald-50/90 p-4 text-xs text-emerald-950 shadow-sm"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-emerald-700 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">Taster → Subscription Upgrade ({p0UpgradeContext.targetPlanName})</span><span className="font-semibold text-emerald-900">Your Taster listing stays live until final activation</span></div><p className="mt-2 leading-relaxed">Complete all remaining business details, GST/FSSAI compliance, mandatory documents (PAN, entity docs, bank &amp; address proofs), and the Vendor Partnership Agreement. Previously verified Taster documents ({p0UpgradeContext.reusableDocs.length}) are pre-filled and may be kept or replaced.</p></div>}{(operationsCreated || phase === "details") && <div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Certificates & compliance documents"][step - 1]}</h1></div>
   {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2">
     <Field label="Legal Business Name *">
       <input id="vendor-legal-name-input" maxLength={LIMITS.name} value={form.legalBusinessName} onChange={(e) => set("legalBusinessName", e.target.value)} className={inputClass} placeholder="Registered name of person or entity" />
@@ -3947,7 +4041,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     </Field>
     <Button type="button" onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
 {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body={isCityWideBrandsVendor(form.vendorType) ? "Not available for Food Brands (delivery only)" : "Customer collects from your store"} checked={isCityWideBrandsVendor(form.vendorType) ? false : form.pickup} disabled={isCityWideBrandsVendor(form.vendorType)} setChecked={(v) => set("pickup", v)} /></div>}
-  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
+  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} reusedDocuments={effectiveReusedDocs} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   {step === 4 && Object.keys(previouslyAttachedFiles).length > 0 && (!file || Object.keys(docFiles).length === 0) && (
     <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
       <b>Draft restored:</b> Browsers cannot auto-reload local PDF files after a page refresh. Please re-attach your previously selected PDF(s) before final submission: <span className="font-mono">{Object.values(previouslyAttachedFiles).join(", ")}</span>.
@@ -3993,7 +4087,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
             certificateName: file?.name || "",
             bio: form.bio,
           }}
-          initialPlanCode={isCityWideBrandsVendor(form.vendorType) ? "crown" : savedDraftPlan}
+          initialPlanCode={isCityWideBrandsVendor(form.vendorType) ? "crown" : (savedDraftPlan || p0UpgradeContext?.targetPlanCode || null)}
           initialBillingCycle={savedDraftCycle}
           documentsReady={true}
           onBackToDetails={() => {
@@ -8135,6 +8229,7 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
                   : stage === "Payment Link Sent" || stage === "Verified – Awaiting Payment"
                     ? "Your documents are verified. Open Verification to complete your subscription payment before activation."
                     : "You can prepare your store profile and save unpublished product drafts in Catalog while verification and activation are pending."}
+                {vendor.upgradedFromP0VendorId ? " Your existing Taster listing remains live on the marketplace until this upgrade is activated." : ""}
               </p>
             </div>
             {onNavigate && (
@@ -16021,13 +16116,18 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     </div>
     {opsViewMode === "migration" ? <OperationsSubscriptionMigration session={session} state={state} setState={setState} /> : opsViewMode === "subscriptions" ? <AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} readOnlyPlanEdit /> : vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
       <div className="space-y-3"><div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Onboarding status">{stageTabs.map((name) => { const count = name === "All" ? vendors.length : vendors.filter((vendor) => vendorStageOf(vendor) === name).length; return <button key={name} type="button" role="tab" aria-selected={stageFilter === name} onClick={() => { setStageFilter(name); setPickedId(""); }} className={`h-9 rounded-full px-3 text-xs font-semibold ${stageFilter === name ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white text-[var(--s-33362f,#202923)]"}`}>{name} · {count}</button>; })}</div>
-          {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[var(--s-cc3a1e,#174C3C)]" : "ring-1 ring-[var(--s-e4dac6,#E8EDE8)]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[var(--s-fcf1c8,#EAEAEA)] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[var(--s-a33f27,#174C3C)]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : stageLabel === "Correction Required" ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[var(--s-edf3fd,#EAEAEA)] text-[#285fba]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[var(--s-565b50,#69756E)]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[var(--s-565b50,#69756E)]">No vendors in this status.</p>}</div>
+          {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[var(--s-cc3a1e,#174C3C)]" : "ring-1 ring-[var(--s-e4dac6,#E8EDE8)]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[var(--s-fcf1c8,#EAEAEA)] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[var(--s-a33f27,#174C3C)]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.upgradedFromP0VendorId && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">Taster upgrade</span>}{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : stageLabel === "Correction Required" ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[var(--s-edf3fd,#EAEAEA)] text-[#285fba]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[var(--s-565b50,#69756E)]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[var(--s-565b50,#69756E)]">No vendors in this status.</p>}</div>
       {picked && (() => {
         const fssaiDoc = picked.documents?.find((d) => d.documentType === "food_certificate" || (d.documentType as string) === "fssai");
         const effectiveFssaiNumber = (fssaiDoc?.documentNumber && !/^(verified|submitted)$/i.test(fssaiDoc.documentNumber)) ? fssaiDoc.documentNumber : picked.fssaiNumber;
         const effectiveExpiryDate = (fssaiDoc?.expiryDate && fssaiDoc.expiryDate !== "—") ? fssaiDoc.expiryDate : picked.expiryDate;
         const effectiveFileName = fssaiDoc?.fileName || (picked.certificateName && !picked.certificateName.includes("/") ? picked.certificateName : undefined) || "Food Certificate PDF";
         return <section className="surface-card h-fit space-y-4 rounded-3xl p-5"><div className="flex flex-wrap items-start justify-between gap-2"><div className="flex items-center gap-3"><div className="size-12 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[var(--s-fcf1c8,#EAEAEA)] grid place-items-center">{picked.logoUrl ? <img src={picked.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-lg text-[var(--s-a33f27,#174C3C)]">{picked.businessName[0] || "V"}</span>}</div><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-xl font-semibold">{picked.businessName}</h3>{onOpenVendorProfile && <Button type="button" size="sm" variant="outline" onClick={() => onOpenVendorProfile(picked.id)} className="h-8 rounded-xl text-xs font-bold text-[var(--s-a33f27,#174C3C)]"><Eye className="size-3.5 mr-1 text-[var(--s-a33f27,#174C3C)]" />Preview Store</Button>}<Button type="button" size="sm" variant="outline" onClick={() => setEditingProfileVendor(picked)} className="h-8 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1 text-[var(--s-a33f27,#174C3C)]" />Edit Profile &amp; Branding</Button></div><p className="text-xs text-[var(--s-565b50,#69756E)]">{picked.ownerRole || "Proprietor"}: <span className="font-semibold text-stone-800">{picked.ownerName}</span> · {picked.ownerEmail}{picked.phone ? ` · 📞 ${picked.phone}` : ""} · {picked.plan} plan</p>{picked.bio && <p className="mt-1 text-xs text-stone-600 italic">“{picked.bio}”</p>}</div></div><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold">{picked.verification}</span></div>
+            {picked.upgradedFromP0VendorId && (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950">
+                <b>Taster Connect → Subscription Upgrade:</b> Previously verified Taster documents are carried forward automatically. Verify all remaining onboarding compliance documents, send the subscription payment link, and activate once paid. The prior Taster listing remains live until you click Activate Vendor.
+              </div>
+            )}
             {picked.pendingCategory && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
                 <div>

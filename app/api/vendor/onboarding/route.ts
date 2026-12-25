@@ -22,6 +22,7 @@ import {
   isCityWideBrandsVendor,
   validateFixedDeliveryCharge,
 } from "@/lib/city-wide-brands";
+import { loadActiveP0UpgradeContextForUser } from "@/lib/p0-upgrade-onboarding";
 
 export const CURRENT_VENDOR_TERMS_VERSION = "1.0";
 export const VENDOR_TERMS_DOCUMENT_REF = "/docs/sheplates-vendor-terms-v1.0.pdf";
@@ -210,10 +211,71 @@ export async function POST(request: Request) {
       if (repEmailErr) return NextResponse.json({ error: repEmailErr }, { status: 400 });
     }
 
-    // Optional list of additional compliance documents
+    // Optional list of additional compliance documents & verified Taster reusable docs
     const rawDocuments = Array.isArray(body.documents) ? (body.documents as Array<Record<string, unknown>>) : [];
+    const rawReusedDocs = Array.isArray(body.reusedDocuments)
+      ? (body.reusedDocuments as Array<Record<string, unknown>>)
+      : [];
+    const explicitP0InviteId = body.p0UpgradeInvitationId ? String(body.p0UpgradeInvitationId).trim() : undefined;
+    const targetUserId = profile.role === "vendor" ? authData.user.id : String(body.userId || authData.user.id);
+    const p0UpgradeContext = profile.role === "vendor"
+      ? await loadActiveP0UpgradeContextForUser(c.admin, targetUserId, authData.user.email || null, explicitP0InviteId).catch(() => null)
+      : null;
+
+    const uploadedDocTypeSet = new Set(
+      rawDocuments
+        .filter((d) => String(d.storagePath || "") && String(d.storagePath || "") !== "pending-upload")
+        .map((d) => String(d.documentType || "")),
+    );
+    if (certificateStoragePath && certificateStoragePath !== "pending-upload") {
+      uploadedDocTypeSet.add("food_certificate");
+    }
+
+    const verifiedReusedDocsByType = new Map<string, { sourceDoc: Record<string, unknown>; clientMeta: Record<string, unknown>; clientNumber?: string | null; clientExpiry?: string | null }>();
+    if (rawReusedDocs.length > 0) {
+      if (!p0UpgradeContext) {
+        return NextResponse.json({ error: "No active Taster upgrade invitation found to reuse verified documents." }, { status: 400 });
+      }
+      const sourceIds = rawReusedDocs.map((r) => String(r.sourceDocumentId || "").trim()).filter(Boolean);
+      const { data: p0SourceDocs, error: p0SourceErr } = sourceIds.length
+        ? await c.admin
+            .from("vendor_documents")
+            .select("id,vendor_id,document_type,document_number,storage_path,file_name,file_size,mime_type,expiry_date,document_status,verification_status,reviewed_by,reviewed_at,metadata")
+            .eq("vendor_id", p0UpgradeContext.p0VendorId)
+            .in("id", sourceIds)
+        : { data: [], error: null };
+      if (p0SourceErr) throw p0SourceErr;
+      const byId = new Map((p0SourceDocs || []).map((row) => [String(row.id), row as unknown as Record<string, unknown>]));
+      const todayIso = serverTimestamp.slice(0, 10);
+
+      for (const item of rawReusedDocs) {
+        const dt = String(item.documentType || "").trim();
+        const sid = String(item.sourceDocumentId || "").trim();
+        if (!dt || !sid || uploadedDocTypeSet.has(dt)) continue;
+        const src = byId.get(sid);
+        if (!src || String(src.document_type) !== dt || !src.storage_path || String(src.storage_path) === "pending-upload") {
+          return NextResponse.json({ error: `Reused document (${dt}) could not be verified against your Taster profile.` }, { status: 400 });
+        }
+        const st = String(src.document_status || "");
+        const vs = String(src.verification_status || "");
+        if (st !== "verified" && !(st === "" && vs === "verified")) {
+          return NextResponse.json({ error: `Document (${dt}) is not verified on your Taster profile and must be uploaded fresh.` }, { status: 400 });
+        }
+        if (dt === "food_certificate" && (!src.expiry_date || String(src.expiry_date) < todayIso)) {
+          return NextResponse.json({ error: "Your previously verified FSSAI certificate has expired. Upload a current PDF." }, { status: 400 });
+        }
+        verifiedReusedDocsByType.set(dt, {
+          sourceDoc: src,
+          clientMeta: (item.metadata as Record<string, unknown>) || {},
+          clientNumber: item.documentNumber != null ? String(item.documentNumber) : null,
+          clientExpiry: item.expiryDate != null ? String(item.expiryDate) : null,
+        });
+      }
+    }
+
     const supplierPanDoc = rawDocuments.find((d) => String(d.documentType) === "pan");
-    const supplierPanVal = supplierPanDoc?.documentNumber ? String(supplierPanDoc.documentNumber).trim().toUpperCase() : "";
+    const reusedPan = verifiedReusedDocsByType.get("pan")?.sourceDoc;
+    const supplierPanVal = String(supplierPanDoc?.documentNumber || reusedPan?.document_number || "").trim().toUpperCase();
 
     if (gstRegistered && body.vendorType) {
       const consistency = validateGstPanConsistency({
@@ -226,7 +288,7 @@ export async function POST(request: Request) {
       if (consistency.errors.length) {
         return NextResponse.json({ error: consistency.errors[0] }, { status: 400 });
       }
-      const hasGstCert = rawDocuments.some((d) => String(d.documentType) === "business_details");
+      const hasGstCert = rawDocuments.some((d) => String(d.documentType) === "business_details") || verifiedReusedDocsByType.has("business_details");
       if (!hasGstCert) {
         return NextResponse.json({ error: "GST Registration Certificate PDF is mandatory for GST-registered vendors." }, { status: 400 });
       }
@@ -271,9 +333,9 @@ export async function POST(request: Request) {
       }
     }
 
-    if (body.vendorType && rawDocuments.length > 0 && premisesOwnership === "Rented / Leased") {
-      const hasRentAgreement = rawDocuments.some((d) => String(d.documentType) === "address_proof");
-      const hasSupportingProof = rawDocuments.some((d) => String(d.documentType) === "premises_supporting_proof");
+    if (body.vendorType && (rawDocuments.length > 0 || verifiedReusedDocsByType.size > 0) && premisesOwnership === "Rented / Leased") {
+      const hasRentAgreement = rawDocuments.some((d) => String(d.documentType) === "address_proof") || verifiedReusedDocsByType.has("address_proof");
+      const hasSupportingProof = rawDocuments.some((d) => String(d.documentType) === "premises_supporting_proof") || verifiedReusedDocsByType.has("premises_supporting_proof");
       if (!hasRentAgreement) {
         return NextResponse.json({ error: "Rent / Lease Agreement PDF is mandatory for rented or leased premises." }, { status: 400 });
       }
@@ -282,12 +344,13 @@ export async function POST(request: Request) {
       }
     }
 
+    if (!certificateStoragePath && !verifiedReusedDocsByType.has("food_certificate")) {
+      return NextResponse.json({ error: "Food Safety Certificate (FSSAI) PDF is required." }, { status: 400 });
+    }
+
     if (!businessName || !category || !address || !fssaiNumber || !expiryDate) {
       return NextResponse.json({ error: "All business and certification fields are required." }, { status: 400 });
     }
-
-    // Determine target owner user ID: vendor self-onboarding or staff assigning
-    const targetUserId = profile.role === "vendor" ? authData.user.id : String(body.userId || authData.user.id);
 
     // A stored file must live in the owner's own folder, so an application can never point at somebody else's upload.
     for (const doc of rawDocuments) {
@@ -381,6 +444,10 @@ export async function POST(request: Request) {
     }
 
     // 2. Insert vendor record with verified terms acceptance & server-generated timestamp
+    const resolvedLogoUrl = body.logoUrl ? String(body.logoUrl) : body.logo_url ? String(body.logo_url) : (p0UpgradeContext?.prefill.logoUrl || null);
+    const resolvedBannerUrl = body.bannerUrl ? String(body.bannerUrl) : body.banner_url ? String(body.banner_url) : (p0UpgradeContext?.prefill.bannerUrl || null);
+    const resolvedBusinessImageUrl = p0UpgradeContext?.prefill.businessImageUrl || null;
+    const resolvedProductImageUrl = p0UpgradeContext?.prefill.productImageUrl || null;
     const baseVendorPayload: Record<string, unknown> = {
       owner_id: targetUserId,
       name: tradeName || businessName,
@@ -401,8 +468,10 @@ export async function POST(request: Request) {
       terms_accepted_at: serverTimestamp,
       terms_document_reference: termsDocRef,
       ...(planId ? { plan_id: planId } : {}),
-      ...(body.logoUrl ? { logo_url: String(body.logoUrl) } : body.logo_url ? { logo_url: String(body.logo_url) } : {}),
-      ...(body.bannerUrl ? { banner_url: String(body.bannerUrl) } : body.banner_url ? { banner_url: String(body.banner_url) } : {}),
+      ...(resolvedLogoUrl ? { logo_url: resolvedLogoUrl } : {}),
+      ...(resolvedBannerUrl ? { banner_url: resolvedBannerUrl } : {}),
+      ...(resolvedBusinessImageUrl ? { business_image_url: resolvedBusinessImageUrl } : {}),
+      ...(resolvedProductImageUrl ? { product_image_url: resolvedProductImageUrl } : {}),
       ...(body.bio ? { description: String(body.bio) } : body.description ? { description: String(body.description) } : {}),
       ...(body.operatingHours ? { operating_hours: body.operatingHours } : {}),
     };
@@ -418,13 +487,22 @@ export async function POST(request: Request) {
       admin_review_status: adminReviewNeeded ? "pending" : "not_required",
       onboarding_status: "submitted_for_verification",
       billing_cycle: billingCycle,
+      ...(p0UpgradeContext ? {
+        upgraded_from_p0_vendor_id: p0UpgradeContext.p0VendorId,
+        p0_upgrade_invitation_id: p0UpgradeContext.invitationId,
+      } : {}),
       ...(fixedDeliveryCharge !== null ? { fixed_delivery_charge: fixedDeliveryCharge } : {}),
       ...(serviceArea ? { service_area: serviceArea } : {}),
     };
 
     let vendorInsert = await c.admin.from("vendors").insert(enhancedVendorPayload).select("id").single();
-    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review|fixed_delivery_charge|service_area|billing_cycle/i.test(vendorInsert.error.message || "")) {
-      vendorInsert = await c.admin.from("vendors").insert(baseVendorPayload).select("id").single();
+    if (vendorInsert.error && /legal_business_name|trade_name|vendor_type|business_entity|gst_registered|admin_review|fixed_delivery_charge|service_area|billing_cycle|upgraded_from_p0_vendor_id|p0_upgrade_invitation_id|business_image_url|product_image_url/i.test(vendorInsert.error.message || "")) {
+      const strippedBase = { ...baseVendorPayload };
+      if (/business_image_url|product_image_url/i.test(vendorInsert.error.message || "")) {
+        delete strippedBase.business_image_url;
+        delete strippedBase.product_image_url;
+      }
+      vendorInsert = await c.admin.from("vendors").insert(strippedBase).select("id").single();
     }
 
     if (vendorInsert.error || !vendorInsert.data) {
@@ -527,36 +605,102 @@ export async function POST(request: Request) {
 
     // Insert FSSAI document if not already inserted from documents array
     if (!fssaiInserted && fssaiNumber) {
+      const reusedFssai = verifiedReusedDocsByType.get("food_certificate")?.sourceDoc;
+      const effectiveCertPath = certificateStoragePath || String(reusedFssai?.storage_path || "pending-upload");
+      const isReusedCert = !certificateStoragePath && Boolean(reusedFssai?.storage_path);
       const fssaiPayload: Record<string, unknown> = {
         vendor_id: vendorId,
         document_type: "food_certificate",
         document_number: fssaiNumber,
-        storage_path: certificateStoragePath || "pending-upload",
-        file_name: certificateStoragePath.split("/").pop() || "fssai-certificate.pdf",
+        storage_path: effectiveCertPath,
+        file_name: certificateStoragePath ? (certificateStoragePath.split("/").pop() || "fssai-certificate.pdf") : (reusedFssai?.file_name || "fssai-certificate.pdf"),
+        file_size: reusedFssai?.file_size ?? null,
         mime_type: "application/pdf",
         expiry_date: expiryDate,
-        verification_status: "submitted",
-        document_status: "uploaded",
+        verification_status: isReusedCert ? "verified" : "submitted",
+        document_status: isReusedCert ? "verified" : "uploaded",
+        ...(isReusedCert ? {
+          review_remark: "Carried forward from verified Taster profile",
+          reviewed_by: reusedFssai?.reviewed_by || null,
+          reviewed_at: reusedFssai?.reviewed_at || serverTimestamp,
+        } : {}),
         metadata: {
           licenceType: body.fssaiLicenceType ? String(body.fssaiLicenceType).trim() : null,
           businessName: body.fssaiBusinessName ? String(body.fssaiBusinessName).trim() : null,
           premisesAddress: body.fssaiPremisesAddress ? String(body.fssaiPremisesAddress).trim() : null,
           foodActivity: body.fssaiFoodActivity ? String(body.fssaiFoodActivity).trim() : null,
+          ...(isReusedCert && p0UpgradeContext ? {
+            reused_from_p0_document_id: reusedFssai?.id,
+            reused_from_p0_vendor_id: p0UpgradeContext.p0VendorId,
+          } : {}),
           ...(validationByKey.get(certificateStoragePath) ? { ai_validation: validationByKey.get(certificateStoragePath) } : {}),
         },
       };
       const ins = await c.admin.from("vendor_documents").insert(fssaiPayload);
-      if (ins.error && /document_status/i.test(ins.error.message || "")) {
+      if (ins.error && /document_status|review_remark|reviewed_by|reviewed_at/i.test(ins.error.message || "")) {
         delete fssaiPayload.document_status;
+        delete fssaiPayload.review_remark;
+        delete fssaiPayload.reviewed_by;
+        delete fssaiPayload.reviewed_at;
         await c.admin.from("vendor_documents").insert(fssaiPayload);
       }
     }
 
-    // 4. Link profile, draft & agreement records to the newly created vendor
+    // 3b. Carry forward remaining verified Taster documents that were not re-uploaded fresh
+    for (const [docType, reused] of verifiedReusedDocsByType.entries()) {
+      if (docType === "food_certificate" || uploadedDocTypeSet.has(docType)) continue;
+      const src = reused.sourceDoc;
+      const mergedMeta: Record<string, unknown> = {
+        ...((src.metadata as Record<string, unknown>) || {}),
+        ...(reused.clientMeta || {}),
+        reused_from_p0_document_id: src.id,
+        reused_from_p0_vendor_id: p0UpgradeContext?.p0VendorId,
+      };
+      const isAadhaarDoc = mergedMeta.idType === "Aadhaar Card" || mergedMeta.proofType === "Aadhaar Card" || mergedMeta.maskedAadhaar === true;
+      const rawNum = reused.clientNumber != null && reused.clientNumber.trim() ? reused.clientNumber.trim() : (src.document_number ? String(src.document_number) : null);
+      const safeDocNum = rawNum && isAadhaarDoc ? maskAadhaarForStorage(rawNum) : rawNum;
+      const reusedPayload: Record<string, unknown> = {
+        vendor_id: vendorId,
+        document_type: docType,
+        document_number: safeDocNum,
+        storage_path: String(src.storage_path),
+        file_name: src.file_name ? String(src.file_name) : null,
+        file_size: typeof src.file_size === "number" ? src.file_size : null,
+        mime_type: String(src.mime_type || "application/pdf"),
+        expiry_date: reused.clientExpiry || (src.expiry_date ? String(src.expiry_date) : null),
+        verification_status: "verified",
+        document_status: "verified",
+        review_remark: "Carried forward from verified Taster profile",
+        reviewed_by: src.reviewed_by || null,
+        reviewed_at: src.reviewed_at || serverTimestamp,
+        metadata: isAadhaarDoc ? { ...mergedMeta, maskedAadhaar: true } : mergedMeta,
+      };
+      const ins = await c.admin.from("vendor_documents").insert(reusedPayload);
+      if (ins.error && /document_status|review_remark|reviewed_by|reviewed_at/i.test(ins.error.message || "")) {
+        delete reusedPayload.document_status;
+        delete reusedPayload.review_remark;
+        delete reusedPayload.reviewed_by;
+        delete reusedPayload.reviewed_at;
+        await c.admin.from("vendor_documents").insert(reusedPayload);
+      }
+    }
+
+    // 4. Link profile, draft, upgrade invitation & agreement records to the newly created subscription vendor
     await Promise.all([
       c.admin.from("profiles").update({ vendor_id: vendorId }).eq("id", targetUserId),
       c.admin.from("vendor_onboarding_drafts").update({ vendor_id: vendorId, onboarding_status: "submitted_for_verification", updated_at: serverTimestamp }).eq("user_id", targetUserId).then(() => null, () => null),
       c.admin.from("vendor_agreement_records").update({ vendor_id: vendorId }).eq("user_id", targetUserId).is("vendor_id", null).then(() => null, () => null),
+      ...(p0UpgradeContext ? [
+        c.admin
+          .from("p0_upgrade_invitations")
+          .update({
+            status: "onboarding_submitted",
+            target_vendor_id: vendorId,
+            updated_at: serverTimestamp,
+          })
+          .eq("id", p0UpgradeContext.invitationId)
+          .then(() => null, () => null),
+      ] : []),
     ]);
 
     // 5. Explicitly log terms acceptance in history table + notify Operations
@@ -575,8 +719,14 @@ export async function POST(request: Request) {
         opsStaff.map((staff) => ({
           recipient_id: staff.id,
           kind: "vendor_onboarding",
-          title: adminReviewNeeded ? "New vendor onboarding (Admin review required)" : "New vendor application submitted",
-          body: `${tradeName || businessName}${vendorType ? ` (${vendorType}${businessEntity ? ` · ${businessEntity}` : ""})` : ""} submitted onboarding documents for verification.`,
+          title: p0UpgradeContext
+            ? "Taster upgrade onboarding submitted"
+            : adminReviewNeeded
+              ? "New vendor onboarding (Admin review required)"
+              : "New vendor application submitted",
+          body: p0UpgradeContext
+            ? `${tradeName || businessName} (${p0UpgradeContext.targetPlanName} upgrade) submitted full onboarding compliance documents for verification. Existing Taster listing stays live until activation.`
+            : `${tradeName || businessName}${vendorType ? ` (${vendorType}${businessEntity ? ` · ${businessEntity}` : ""})` : ""} submitted onboarding documents for verification.`,
           entity_type: "vendor",
           entity_id: vendorId,
         }))
