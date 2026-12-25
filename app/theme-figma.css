@@ -1089,7 +1089,7 @@ html.theme-customer .hm-sub {
 html.theme-customer .hm-picks-act {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: flex-end;
   flex: none;
 }
 
@@ -1109,14 +1109,6 @@ html.theme-customer .hm-agent {
 
 html.theme-customer .hm-agent .hm-ico {
   color: #fff;
-}
-
-html.theme-customer .hm-hide {
-  border: 0;
-  background: transparent;
-  color: #828181;
-  font: 500 13px var(--font-sub);
-  cursor: pointer;
 }
 
 html.theme-customer .hm-pt-grid {

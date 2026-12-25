@@ -21,7 +21,7 @@ const money = (v: number) => {
   }).format(safe);
 };
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const chip = (status: string) => status === "awarded" || status === "selected" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : status === "quotes_received" || status === "submitted" ? "border-sky-200 bg-sky-50 text-sky-800" : status === "not_selected" || status === "closed" ? "border-stone-200 bg-stone-50 text-stone-500" : "border-amber-200 bg-amber-50 text-amber-800";
+const chip = (status: string) => status === "awarded" || status === "selected" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : status === "quotes_received" || status === "submitted" ? "border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]" : status === "not_selected" || status === "closed" ? "border-stone-200 bg-stone-50 text-stone-500" : "border-amber-200 bg-amber-50 text-amber-800";
 const Chip = ({ status, label }: { status: string; label?: string }) => <span className={`inline-flex shrink-0 rounded-full border px-3 py-1 text-[11px] font-black ${chip(status)}`}>{label || rfqStatusLabel(status)}</span>;
 
 function useLoader<T>(load: () => Promise<T>, pollMs = 15_000) {
@@ -199,7 +199,7 @@ function formatResponseTime(minutes: number | null): string {
 
 function participationChipClass(status: string): string {
   if (status.startsWith("Accepted")) return "border-emerald-200 bg-emerald-50 text-emerald-700";
-  if (status.startsWith("Quoted")) return "border-sky-200 bg-sky-50 text-sky-800";
+  if (status.startsWith("Quoted")) return "border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]";
   if (status.startsWith("Not accepted") || status === "Declined") return "border-rose-200 bg-rose-50 text-rose-700";
   return "border-amber-200 bg-amber-50 text-amber-800";
 }

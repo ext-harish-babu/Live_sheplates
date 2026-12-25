@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { calculatePlanBilling } from "./vendor-onboarding-config.ts";
 import { normalizeIndianMobile } from "./vendor-compliance.ts";
 import { isPaymentLinkExpired } from "./payment-link-expiry.ts";
+import { enqueueVerifiedP0BillingSync } from "./zoho-books-sync.ts";
 
 export type P0PaymentStatus = "awaiting_payment" | "payment_link_sent" | "paid" | "failed";
 
@@ -297,6 +298,16 @@ export async function confirmP0VendorPayment(
       },
     })
     .then(() => null, () => null);
+
+  await enqueueVerifiedP0BillingSync(
+    admin,
+    (updated.data as Record<string, unknown>) || {
+      ...row,
+      status: "paid",
+      razorpay_payment_id: input.razorpayPaymentId,
+      paid_at: paidAt,
+    },
+  );
 
   return { ok: true, alreadyPaid: false, vendorId };
 }
