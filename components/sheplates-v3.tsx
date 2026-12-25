@@ -81,6 +81,14 @@ import {
   type SubscriptionChangeKind,
 } from "@/lib/billing";
 import { P0VendorManagement } from "@/components/p0-vendor-management";
+import { StoreHoldPanel } from "@/components/staff/store-hold-panel";
+import {
+  STORE_HOLD_CUSTOMER_ERROR,
+  STORE_HOLD_STATUS_LABEL,
+  STORE_HOLD_VENDOR_ERROR,
+  formatStoreHoldReason,
+  type StoreHoldChecklist,
+} from "@/lib/store-hold";
 import { P0UpgradeAcceptance } from "@/components/p0-upgrade-acceptance";
 import {
   buildReusedDocumentsPayload,
@@ -345,6 +353,7 @@ export type Vendor = {
   onboardingStatus?: string; gstRegistered?: boolean; adminReviewRequired?: boolean; adminReviewStatus?: string; activatedAt?: string;
   billingCycle?: BillingCycle; periodStart?: string; periodEnd?: string; subscriptionAmountInr?: number; billingStatus?: string; subscriptionDateVerificationStatus?: string;
   subscriptionStatus?: string; gracePeriodEnd?: string; subscriptionHiddenAt?: string; lastReminderSentAt?: string; lastReminderDays?: number; adminSuspended?: boolean; baseAmountInr?: number; gstAmountInr?: number; marketplaceVisible?: boolean;
+  storeOnHold?: boolean; storeHoldReason?: string; storeHoldRemarks?: string; storeHoldAt?: string; storeHoldByName?: string; storeHoldChecklist?: StoreHoldChecklist; storeHoldReleasedAt?: string; storeHoldReleasedByName?: string; storeHoldReleaseRemarks?: string;
   subscriptionStartedAt?: string; subscriptionExpiresAt?: string; subscriptionRenewedAt?: string;
   pendingCategory?: string;
   ownerRole?: string;
@@ -1051,6 +1060,15 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     lastReminderSentAt: row.last_reminder_sent_at || undefined,
     lastReminderDays: row.last_reminder_days != null ? Number(row.last_reminder_days) : undefined,
     adminSuspended: row.admin_suspended === true,
+    storeOnHold: row.store_on_hold === true,
+    storeHoldReason: row.store_hold_reason || undefined,
+    storeHoldRemarks: row.store_hold_remarks || undefined,
+    storeHoldAt: row.store_hold_at || undefined,
+    storeHoldByName: row.store_hold_by_name || undefined,
+    storeHoldChecklist: (row.store_hold_checklist as StoreHoldChecklist | null) || undefined,
+    storeHoldReleasedAt: row.store_hold_released_at || undefined,
+    storeHoldReleasedByName: row.store_hold_released_by_name || undefined,
+    storeHoldReleaseRemarks: row.store_hold_release_remarks || undefined,
     marketplaceVisible: row.marketplace_visible,
     subscriptionDateVerificationStatus: row.subscription_date_verification_status || undefined,
     subscriptionStartedAt: row.subscription_started_at || undefined,
@@ -4559,7 +4577,7 @@ function Marketplace({
       billingStatus: vendor.billingStatus,
       subscriptionDateVerificationStatus: vendor.subscriptionDateVerificationStatus,
     }).blocked : false;
-    return product.active && product.stock > 0 && vendor?.verification === "Verified" && vendor.operational === "Active" && vendor.marketplaceVisible !== false && !subBlocked && vendor.openToday && locationEligible && !obviousAllergyConflict;
+    return product.active && product.stock > 0 && vendor?.verification === "Verified" && vendor.operational === "Active" && vendor.marketplaceVisible !== false && !vendor.storeOnHold && !subBlocked && vendor.openToday && locationEligible && !obviousAllergyConflict;
   }) : [], [locationConfirmed, state.products, state.vendors, profile.latitude, profile.longitude, profile.allergies]);
 
   const serviceableSignature = serviceable.map((product) => `${product.id}:${product.stock}:${finalPrice(product, state)}`).sort().join("|");
@@ -5156,6 +5174,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     : null;
 
   async function save() {
+    if (vendor?.storeOnHold) return toast.error(STORE_HOLD_CUSTOMER_ERROR);
     if (!startDate || startDate < todayISO()) return toast.error("Choose today or a future date");
     if (startDate === todayISO() && !shopOpenToday) return toast.error(SHOP_CLOSED_SAME_DAY_ERROR);
     if (startDate === todayISO() && !foodDrop && !productTodayCheck.eligible) return toast.error(productTodayCheck.message || PRODUCT_NOT_AVAILABLE_TODAY_ERROR);
@@ -5376,6 +5395,10 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     }
   }, [canPlaceSameDayCartOrder, deliveryDate]);
   useEffect(() => {
+    if (cartVendor?.storeOnHold) {
+      toast.error(STORE_HOLD_CUSTOMER_ERROR);
+      return;
+    }
     if (isFoodBrandCart && checkoutMode === "Self pickup") {
       setCheckoutMode("Vendor delivery");
     }
@@ -5533,6 +5556,10 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           return;
         }
       }
+    }
+    if (cartVendor?.storeOnHold) {
+      toast.error(STORE_HOLD_CUSTOMER_ERROR);
+      return;
     }
     if (isFoodBrandCart && checkoutMode === "Self pickup") {
       toast.error("Self pickup is not available for Food Brand vendors.");
@@ -8049,7 +8076,20 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
       </div>
       </div>
         )}
-    <Heading eyebrow="VENDOR WORKSPACE" title={`${greeting}, ${session.name.split(" ")[0]}`} body={`${vendor.businessName} · ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}`} action={<div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-eaf5ec,#EAEAEA)] text-[#b42332]"}`}>{vendor.openToday ? "Open today" : "Closed today"}</span><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-eaf5ec,#EAEAEA)] text-[#795900]"}`}>{vendor.verification}</span></div>} />
+    <Heading eyebrow="VENDOR WORKSPACE" title={`${greeting}, ${session.name.split(" ")[0]}`} body={`${vendor.businessName} · ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}`} action={<div className="flex flex-wrap items-center gap-2">{vendor.storeOnHold ? <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 text-xs font-bold text-rose-800">{STORE_HOLD_STATUS_LABEL}</span> : <span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-eaf5ec,#EAEAEA)] text-[#b42332]"}`}>{vendor.openToday ? "Open today" : "Closed today"}</span>}<span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-eaf5ec,#EAEAEA)] text-[#795900]"}`}>{vendor.verification}</span></div>} />
+    {vendor.storeOnHold && (
+      <div role="alert" data-testid="vendor-store-hold-banner" className="rounded-3xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-950 space-y-1">
+        <div className="flex flex-wrap items-center gap-2 font-black text-rose-800">
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>{STORE_HOLD_STATUS_LABEL}</span>
+        </div>
+        <p className="text-xs leading-relaxed">
+          Your store is temporarily paused for <b>{formatStoreHoldReason(vendor.storeHoldReason)}</b>.
+          {vendor.storeHoldRemarks ? <> Remarks: &ldquo;{vendor.storeHoldRemarks}&rdquo;.</> : null}{" "}
+          New customer orders are paused and your store cannot be reopened until Operations or Admin releases the hold. Existing orders, payments, and subscriptions remain preserved.
+        </p>
+      </div>
+    )}
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Metric label="Orders today" value={String(ordersToday.length)} icon={ReceiptText} note={`${orders.filter((x) => !["Completed", "Cancelled"].includes(x.status)).length} upcoming in total`} />
       <Metric label="Sales today" value={money(ordersToday.reduce((sum, x) => sum + x.total, 0))} icon={IndianRupee} />
@@ -12289,7 +12329,7 @@ function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; sta
   const [radius, setRadius] = useState(vendor.radiusKm), [address, setAddress] = useState(vendor.address), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({ lat: vendor.latitude, lng: vendor.longitude }), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
   const vendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
   const isFoodBrandStore = isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType);
-  async function update(patch: Partial<Vendor>, message: string) { if (isFoodBrandStore && patch.pickup === true) return toast.error("Self pickup is disabled for Food Brand vendors."); if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: isFoodBrandStore ? false : patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch, ...(isFoodBrandStore ? { pickup: false } : {}) } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
+  async function update(patch: Partial<Vendor>, message: string) { if (isFoodBrandStore && patch.pickup === true) return toast.error("Self pickup is disabled for Food Brand vendors."); if (patch.openToday === true && vendor.storeOnHold) return toast.error(STORE_HOLD_VENDOR_ERROR); if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: isFoodBrandStore ? false : patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch, ...(isFoodBrandStore ? { pickup: false } : {}) } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
   function detectStore() {
     if (!navigator.geolocation) return toast.error("Location detection is not supported in this browser.");
     if (!window.isSecureContext) return toast.error("Location requires HTTPS or localhost. Open the app on a secure page and try again.");
@@ -12338,7 +12378,15 @@ function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; sta
         <Button onClick={saveStorePin} className="w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Check />Save store pin & radius</Button>
       </div>
       <div className="surface-card min-w-0 space-y-4 rounded-3xl p-5 sm:p-6">
-          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
+          {vendor.storeOnHold && (
+            <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-950 space-y-1">
+              <div className="font-black text-rose-800">{STORE_HOLD_STATUS_LABEL}</div>
+              <p><b>Reason:</b> {formatStoreHoldReason(vendor.storeHoldReason)}</p>
+              {vendor.storeHoldRemarks && <p><b>Remarks:</b> {vendor.storeHoldRemarks}</p>}
+              <p className="text-[11px] text-rose-800/80">Your store cannot be reopened until Operations or Admin releases this hold. Existing orders, payments, and subscriptions are preserved.</p>
+            </div>
+          )}
+          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.storeOnHold ? STORE_HOLD_STATUS_LABEL : vendor.openToday ? "Open today" : "Closed today"} body={vendor.storeOnHold ? "Temporarily disabled by Sheplates. Cannot be reopened until released by Operations or Admin." : vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.storeOnHold ? false : vendor.openToday} disabled={!vendorActivated || Boolean(vendor.storeOnHold)} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
       <div className="grid grid-cols-2 gap-3">
           <ToggleCard icon={Truck} title="Delivery" body="Your own team" checked={vendor.delivery} setChecked={(v) => update({ delivery: v }, "Delivery mode updated")} />
           <ToggleCard icon={ShoppingBag} title="Pickup" body={isFoodBrandStore ? "Disabled for Food Brands" : "At your store"} checked={isFoodBrandStore ? false : vendor.pickup} disabled={isFoodBrandStore} setChecked={(v) => update({ pickup: v }, "Pickup mode updated")} />
@@ -15071,11 +15119,15 @@ function OperationsArea({ active, session, state, setState, navigate, openAgent,
 function OperationsStoreRadius({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const list = state.vendors.filter((vendor) => vendor.vendorKind !== "p0_connect");
   const [pickId, setPickId] = useState("");
-  const [onlyOpen, setOnlyOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"all" | "open" | "hold">("all");
   const [searchInput, setSearchInput] = useState("");
     const [searchQuery, setSearchQuery] = useState("");
     const q = searchQuery.trim().toLowerCase();
-    const baseList = onlyOpen ? list.filter((vendor) => vendor.openToday) : list;
+    const baseList = statusFilter === "open"
+      ? list.filter((vendor) => vendor.openToday && !vendor.storeOnHold)
+      : statusFilter === "hold"
+        ? list.filter((vendor) => Boolean(vendor.storeOnHold))
+        : list;
   const shown = q
       ? baseList.filter((vendor) =>
           vendor.businessName.toLowerCase().includes(q) ||
@@ -15086,7 +15138,7 @@ function OperationsStoreRadius({ session, state, setState }: { session: DemoSess
       : baseList;
     const picked = shown.find((vendor) => vendor.id === pickId) || shown[0];
   return <div className="space-y-5">
-    <Heading eyebrow="VENDOR COVERAGE" title="Store and radius" body="See every vendor's store pin and fix a wrong pin or radius on their behalf. Every change is written to the audit log with your name." />
+    <Heading eyebrow="VENDOR COVERAGE" title="Store and radius" body="Manage vendor store pins, service radius, Store Hold / Release controls, and pre-release Vendor Readiness Checklists. Every change is audited with your name." />
     {list.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
       <div className="space-y-3"><form onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput); setPickId(""); }} className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -15111,8 +15163,8 @@ function OperationsStoreRadius({ session, state, setState }: { session: DemoSess
             </div>
             <Button type="submit" className="h-11 shrink-0 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Search className="size-4" />Search</Button>
           </form>
-          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setOnlyOpen(false)} className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyOpen ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white"}`}>All vendors · {list.length}</button><button type="button" onClick={() => setOnlyOpen(true)} className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyOpen ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white"}`}>Open today · {list.filter((vendor) => vendor.openToday).length}</button></div>
-        {shown.length ? shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`block w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[var(--s-cc3a1e,#174C3C)]" : "ring-1 ring-[var(--s-e4dac6,#E8EDE8)]"}`}><div className="flex items-start justify-between gap-2"><b>{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-f3ebda,#EAEAEA)] text-[var(--s-565b50,#69756E)]"}`}>{vendor.openToday ? "Open today" : "Closed"}</span></div><div className="mt-1 text-xs text-[var(--s-565b50,#69756E)]">{vendor.address || "Address not provided"} · {vendor.radiusKm} km</div></button>) : <p className="rounded-3xl bg-white p-4 text-sm text-[var(--s-565b50,#69756E)]">No vendors match &ldquo;{searchQuery}&rdquo;.</p>}</div>
+          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setStatusFilter("all")} className={`h-10 rounded-full px-4 text-sm font-semibold ${statusFilter === "all" ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white"}`}>All vendors · {list.length}</button><button type="button" onClick={() => setStatusFilter("open")} className={`h-10 rounded-full px-4 text-sm font-semibold ${statusFilter === "open" ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white"}`}>Open today · {list.filter((vendor) => vendor.openToday && !vendor.storeOnHold).length}</button><button type="button" onClick={() => setStatusFilter("hold")} className={`h-10 rounded-full px-4 text-sm font-semibold ${statusFilter === "hold" ? "bg-[#b42332] text-white" : "bg-white text-[#b42332]"}`}>On hold · {list.filter((vendor) => Boolean(vendor.storeOnHold)).length}</button></div>
+        {shown.length ? shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`block w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[var(--s-cc3a1e,#174C3C)]" : "ring-1 ring-[var(--s-e4dac6,#E8EDE8)]"}`}><div className="flex items-start justify-between gap-2"><b className="min-w-0 truncate">{vendor.businessName}</b><span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${vendor.storeOnHold ? "bg-rose-100 text-rose-800" : vendor.openToday ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-f3ebda,#EAEAEA)] text-[var(--s-565b50,#69756E)]"}`}>{vendor.storeOnHold ? STORE_HOLD_STATUS_LABEL : vendor.openToday ? "Open today" : "Closed"}</span></div><div className="mt-1 text-xs text-[var(--s-565b50,#69756E)]">{vendor.address || "Address not provided"} · {vendor.radiusKm} km</div></button>) : <p className="rounded-3xl bg-white p-4 text-sm text-[var(--s-565b50,#69756E)]">No vendors match the selected filter.</p>}</div>
       {picked && <OperationsVendorRadius key={picked.id} vendor={picked} session={session} setState={setState} />}
     </div> : <Empty icon={Store} title="No vendors yet" body="Vendors appear here once they have a store pin." />}
   </div>;
@@ -15141,6 +15193,56 @@ function OperationsVendorRadius({ vendor, session, setState }: { vendor: Vendor;
       <Slider value={[radius]} min={1} max={30} step={1} onValueChange={(value) => setRadius(value[0])} />
     </Field>
     <Button onClick={() => void saveRadius()} disabled={radius === vendor.radiusKm} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Check />Save radius</Button>
+    <StoreHoldPanel
+      vendorId={vendor.id}
+      vendorName={vendor.businessName}
+      initialOnHold={vendor.storeOnHold}
+      initialReason={vendor.storeHoldReason}
+      initialRemarks={vendor.storeHoldRemarks}
+      initialHoldAt={vendor.storeHoldAt}
+      initialHoldByName={vendor.storeHoldByName}
+      initialChecklist={vendor.storeHoldChecklist}
+      initialReleasedAt={vendor.storeHoldReleasedAt}
+      initialReleasedByName={vendor.storeHoldReleasedByName}
+      initialReleaseRemarks={vendor.storeHoldReleaseRemarks}
+      canWrite={session.role === "admin" || session.role === "operations"}
+      actorName={session.name}
+      actorRole={session.role}
+      onUpdated={(payload, logSummary) => {
+        setState((current) => ({
+          ...current,
+          vendors: current.vendors.map((item) =>
+            item.id === vendor.id
+              ? {
+                  ...item,
+                  storeOnHold: payload.storeOnHold,
+                  storeHoldReason: payload.storeHoldReason ?? item.storeHoldReason,
+                  storeHoldRemarks: payload.storeHoldRemarks ?? item.storeHoldRemarks,
+                  storeHoldAt: payload.storeHoldAt ?? item.storeHoldAt,
+                  storeHoldByName: payload.storeHoldByName ?? item.storeHoldByName,
+                  storeHoldChecklist: payload.storeHoldChecklist,
+                  storeHoldReleasedAt: payload.storeHoldReleasedAt ?? item.storeHoldReleasedAt,
+                  storeHoldReleasedByName: payload.storeHoldReleasedByName ?? item.storeHoldReleasedByName,
+                  storeHoldReleaseRemarks: payload.storeHoldReleaseRemarks ?? item.storeHoldReleaseRemarks,
+                  ...(payload.openToday !== undefined ? { openToday: payload.openToday } : {}),
+                }
+              : item,
+          ),
+          notifications: payload.openToday === false || payload.storeOnHold !== vendor.storeOnHold
+            ? [
+                notice(
+                  vendor.ownerEmail,
+                  "vendor",
+                  payload.storeOnHold ? STORE_HOLD_STATUS_LABEL : "Store Hold released by Sheplates",
+                  logSummary,
+                ),
+                ...current.notifications,
+              ]
+            : current.notifications,
+          audit: [audit(session, logSummary, vendor.businessName), ...current.audit],
+        }));
+      }}
+    />
   </div>;
 }
 

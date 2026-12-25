@@ -71,6 +71,15 @@ export type LiveVendorRow = {
   last_reminder_sent_at?: string | null;
   last_reminder_days?: number | null;
   admin_suspended?: boolean | null;
+  store_on_hold?: boolean | null;
+  store_hold_reason?: string | null;
+  store_hold_remarks?: string | null;
+  store_hold_at?: string | null;
+  store_hold_by_name?: string | null;
+  store_hold_checklist?: Record<string, boolean> | null;
+  store_hold_released_at?: string | null;
+  store_hold_released_by_name?: string | null;
+  store_hold_release_remarks?: string | null;
   subscription_date_verification_status?: string | null;
   scheduled_plan_code?: string | null;
   scheduled_billing_cycle?: string | null;
@@ -942,12 +951,13 @@ export async function loadConnectVendorsNearby(
 export async function loadLiveVendorWorkspace(vendorId: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const fullVendorSelect = "id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)";
+  const fullVendorSelect = "id,owner_id,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,store_on_hold,store_hold_reason,store_hold_remarks,store_hold_at,store_hold_by_name,store_hold_checklist,store_hold_released_at,store_hold_released_by_name,store_hold_release_remarks,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name)";
   let vendorResult: { data: unknown; error: { message?: string; code?: string } | null } = await supabase.from("vendors").select(fullVendorSelect).eq("id", vendorId).single();
-  if (vendorResult.error && /subscription_|billing_cycle|period_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr|upgraded_from_p0_vendor_id|p0_upgraded_to_vendor_id/i.test(vendorResult.error.message || "")) {
+  if (vendorResult.error && /store_on_hold|store_hold_|subscription_|billing_cycle|period_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr|upgraded_from_p0_vendor_id|p0_upgraded_to_vendor_id/i.test(vendorResult.error.message || "")) {
     const legacyVendorSelect = fullVendorSelect
       .replace("billing_status,", "")
       .replace("subscription_date_verification_status,", "")
+      .replace("store_on_hold,store_hold_reason,store_hold_remarks,store_hold_at,store_hold_by_name,store_hold_checklist,store_hold_released_at,store_hold_released_by_name,store_hold_release_remarks,", "")
       .replace("upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,", "")
       .replace("subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,", "")
       .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
@@ -1040,12 +1050,13 @@ export async function loadLiveOperationsWorkspace() {
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
   const [vendorRes, productsResult, profiles, documents, homeConfig, campaigns, outlets] = await Promise.all([
     (async () => {
-      const opsFullSelect = "id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference";
+      const opsFullSelect = "id,owner_id,vendor_kind,name,legal_business_name,trade_name,vendor_type,business_entity,onboarding_status,billing_status,subscription_date_verification_status,subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,store_on_hold,store_hold_reason,store_hold_remarks,store_hold_at,store_hold_by_name,store_hold_checklist,store_hold_released_at,store_hold_released_by_name,store_hold_release_remarks,base_amount_inr,gst_amount_inr,gst_registered,admin_review_required,admin_review_status,upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,activated_at,billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,category,locality,address,latitude,longitude,service_radius_km,delivery_enabled,pickup_enabled,store_open_today,verification_status,operational_status,logo_url,banner_url,description,marketplace_visible,plan_id,terms_accepted,vendor_plans(code,name),terms_version,terms_accepted_at,terms_document_reference";
       const full = await supabase.from("vendors").select(opsFullSelect).order("created_at", { ascending: false });
-      if (!full.error || !/billing_cycle|period_|subscription_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr|upgraded_from_p0_vendor_id|p0_upgraded_to_vendor_id/i.test(full.error.message || "")) return full;
+      if (!full.error || !/store_on_hold|store_hold_|billing_cycle|period_|subscription_|billing_status|scheduled_|grace_period_end|last_reminder|admin_suspended|base_amount_inr|gst_amount_inr|upgraded_from_p0_vendor_id|p0_upgraded_to_vendor_id/i.test(full.error.message || "")) return full;
       const opsLegacySelect = opsFullSelect
         .replace("billing_status,", "")
         .replace("subscription_date_verification_status,", "")
+        .replace("store_on_hold,store_hold_reason,store_hold_remarks,store_hold_at,store_hold_by_name,store_hold_checklist,store_hold_released_at,store_hold_released_by_name,store_hold_release_remarks,", "")
         .replace("upgraded_from_p0_vendor_id,p0_upgraded_to_vendor_id,", "")
         .replace("subscription_status,grace_period_end,subscription_hidden_at,last_reminder_sent_at,last_reminder_days,admin_suspended,base_amount_inr,gst_amount_inr,", "")
         .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
@@ -1560,11 +1571,28 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status").eq("id", vendorId).maybeSingle();
+  const baseSelect = "vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status";
+  let vRes = await supabase.from("vendors").select(`${baseSelect},store_on_hold`).eq("id", vendorId).maybeSingle();
+  if (vRes.error && /store_on_hold/i.test(vRes.error.message || "")) {
+    vRes = await supabase.from("vendors").select(baseSelect).eq("id", vendorId).maybeSingle() as typeof vRes;
+  }
+  const v = vRes.data as {
+    vendor_kind?: string | null;
+    verification_status?: string | null;
+    operational_status?: string | null;
+    onboarding_status?: string | null;
+    category?: string | null;
+    vendor_type?: string | null;
+    subscription_status?: string | null;
+    store_on_hold?: boolean | null;
+  } | null;
   if (v && (isFoodBrandVendor(v.category) || isFoodBrandVendor(v.vendor_type)) && patch.pickup_enabled === true) {
     throw new Error("Self pickup is disabled for Food Brand vendors.");
   }
   if (patch.store_open_today === true || patch.operational_status === "active" || patch.marketplace_visible === true) {
+    if (v && v.store_on_hold === true) {
+      throw new Error("Your store is On Hold by Sheplates. Only authorized Operations or Super Admin staff can release the hold before you can reopen.");
+    }
     if (v && v.vendor_kind === "subscription" && (v.verification_status !== "verified" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
       throw new Error("Your store cannot be opened until verification, payment, and final Operations activation are complete.");
     }
