@@ -241,7 +241,7 @@ function PhoneMenu({ name, email, unread, cartCount, pastOrders, onClose, go, on
 export function CustomerBottomNav({ active, onNavigate, onAgent }: { active: string; onNavigate: (key: string) => void; onAgent: () => void }) {
   const current = tabOf(active);
   return <>
-    <button type="button" data-tour="agent-mobile" onClick={onAgent} aria-label="Open She Agent" className="k-fab"><Sparkles className="size-6" /></button>
+    <button type="button" data-tour="agent-mobile" onClick={onAgent} aria-label="Open She Agent" className="k-fab"><DesignIcon name="sheagent" className="size-6" /></button>
     <nav data-tour="nav-tabs-mobile" aria-label="Primary" className="sh k-pill">
       {CUSTOMER_PHONE_TABS.map(({ key, label, icon: Icon }) => <button key={key} type="button" aria-label={label} title={label} aria-current={current === key ? "page" : undefined} onClick={() => onNavigate(key)} className={current === key ? "it on" : "it"}><Icon className="k-ico" /></button>)}
     </nav>

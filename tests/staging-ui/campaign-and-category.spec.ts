@@ -31,9 +31,14 @@ async function asVendor() {
 test("a vendor's campaign requests are saved, and survive a reload", async () => {
   await asVendor();
   await go("Campaign request");
+  const unsupported = await api({ action: "submit_campaign_request", channel: "Push notification" });
+  expect(unsupported.status).toBe(400);
+  expect(unsupported.body).toMatchObject({ error: "Campaigns only support Homepage Banner." });
   for (const name of [declineName, approveName]) {
     await page.getByPlaceholder("e.g. Weekend Bakery Special").fill(name);
     await page.getByPlaceholder("e.g. 15% off on orders above ₹299").fill("ZZUI 10% off");
+    await page.getByLabel("Campaign Poster Image").setInputFiles("public/icon-192.png");
+    await expect(page.getByAltText("Campaign poster")).toBeVisible();
     await page.getByRole("button", { name: "Submit campaign request" }).click();
     await expect(page.locator("[data-sonner-toast]").getByText("Campaign request submitted to Admin").first()).toBeVisible({ timeout: 20_000 });
   }
@@ -54,11 +59,13 @@ test("the Super Admin sees them on another sign-in, declines one and approves th
   await declineCard.getByRole("button", { name: "Reject" }).click();
   await expect(declineCard).toContainText("Rejected", { timeout: 20_000 });
   const approveCard = page.locator("div.rounded-2xl", { hasText: approveName }).first();
+  await expect(approveCard.getByAltText("Campaign poster")).toBeVisible();
   await approveCard.getByRole("button", { name: "Create campaign" }).click();
   // the campaign form opens filled in from the request; it is closed without saving a campaign
   const form = page.getByRole("dialog");
   await expect(form).toBeVisible({ timeout: 20_000 });
-  await expect(form.locator("input").first()).toHaveValue(approveName);
+  await expect(form.getByLabel("Campaign name", { exact: true })).toHaveValue(approveName);
+  await expect(form.getByAltText("Campaign poster")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(approveCard).toContainText("Approved", { timeout: 20_000 });
   await page.reload(); await skipTour(page); await go("Homepage & campaigns");

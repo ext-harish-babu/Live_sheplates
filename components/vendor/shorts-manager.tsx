@@ -15,12 +15,12 @@ import { timeAgo } from "@/lib/social";
 
 type ManagerVendor = { id: string; businessName: string; radiusKm: number; latitude?: number; longitude?: number; verification: string; operational: string };
 
-export function VendorShortsManager({ vendor, products, shorts }: { vendor: ManagerVendor; products: { id: string; name: string }[]; shorts: ShortsApi }) {
+export function VendorShortsManager({ vendor, shorts }: { vendor: ManagerVendor; products?: { id: string; name: string }[]; shorts: ShortsApi }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [info, setInfo] = useState<VideoInspection | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
-  const [title, setTitle] = useState(""); const [caption, setCaption] = useState(""); const [productId, setProductId] = useState(""); const [shopLink, setShopLink] = useState("");
+  const [title, setTitle] = useState(""); const [caption, setCaption] = useState("");
   const [reachKm, setReachKm] = useState<number>(defaultReachKm(vendor.radiusKm));
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [checking, setChecking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(""); const [playing, setPlaying] = useState("");
@@ -43,12 +43,12 @@ export function VendorShortsManager({ vendor, products, shorts }: { vendor: Mana
     } catch (e) { setError(errorMessage(e, "That video could not be used")); }
     finally { setChecking(false); if (fileInput.current) fileInput.current.value = ""; }
   }
-  function reset() { setFile(null); setInfo(null); setPreviewUrl(""); setTitle(""); setCaption(""); setProductId(""); setShopLink(""); setError(""); }
+  function reset() { setFile(null); setInfo(null); setPreviewUrl(""); setTitle(""); setCaption(""); setError(""); }
   async function publish() {
     if (!file || !info) return;
     setBusy(true); setError("");
     try {
-      await shorts.publish({ title, caption, file, thumbDataUrl: info.thumbDataUrl, durationS: info.durationS, reachKm, productId: productId || null, shopLink });
+      await shorts.publish({ title, caption, file, thumbDataUrl: info.thumbDataUrl, durationS: info.durationS, reachKm, productId: null, shopLink: "" });
       toast.success(`Food Short published. Customers within ${reachKm} km can watch it`);
       reset();
     } catch (e) { setError(errorMessage(e, "The short could not be published")); }
@@ -78,13 +78,8 @@ export function VendorShortsManager({ vendor, products, shorts }: { vendor: Mana
         <div className="space-y-4">
           <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Title</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} placeholder="Fresh croissants out of the oven" aria-label="Short title" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]" /></label>
           <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Caption (optional)</span><textarea value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={300} rows={2} aria-label="Short caption" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]" /></label>
-          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Shop link (optional)</span><input type="url" value={shopLink} onChange={(e) => setShopLink(e.target.value)} maxLength={2048} placeholder="https://your-shop-or-product-link" aria-label="Shop link" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]" /><span className="mt-1 block text-xs text-stone-500">Customers can open this link while watching your short.</span></label>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Reach</span>
-              <select value={reachKm} onChange={(e) => setReachKm(Number(e.target.value))} aria-label="Reach distance" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]">{REACH_OPTIONS_KM.map((km) => <option key={km} value={km}>{km} km from my shop{km === defaultReachKm(vendor.radiusKm) ? " (my delivery radius)" : ""}</option>)}</select></label>
-            <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Product (optional)</span>
-              <select value={productId} onChange={(e) => setProductId(e.target.value)} aria-label="Tag product" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]"><option value="">No product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          </div>
+          <label className="block"><span className="mb-1.5 block text-xs font-black uppercase tracking-[.14em] text-stone-500">Reach</span>
+            <select value={reachKm} onChange={(e) => setReachKm(Number(e.target.value))} aria-label="Reach distance" className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--s-202923,#174C3C)]">{REACH_OPTIONS_KM.map((km) => <option key={km} value={km}>{km} km from my shop{km === defaultReachKm(vendor.radiusKm) ? " (my delivery radius)" : ""}</option>)}</select></label>
           <p className="flex items-center gap-1.5 text-xs font-bold text-stone-500"><MapPin className="size-3.5 text-[var(--s-a33f27,#174C3C)]" />Customers within {reachKm} km of your shop can see this short. Your delivery radius is {vendor.radiusKm} km.</p>
           {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
           <div className="flex flex-wrap gap-2"><Button onClick={() => void publish()} disabled={busy || !title.trim()} className="rounded-xl"><Clapperboard />{busy ? "Publishing…" : "Publish short"}</Button><Button variant="outline" onClick={reset} disabled={busy} className="rounded-xl">Choose another video</Button></div>

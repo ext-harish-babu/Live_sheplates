@@ -11,18 +11,21 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { toLiveCampaign, type CampaignRecord } from "@/lib/campaigns";
 import {
-  HEADLINE_MAX, PHASE_LABEL, SEGMENT_LABEL, SUBLINE_MAX, TARGET_LABEL, campaignPhase, clickRate, isoToLocalInput, localInputToIso, validateCampaignForm,
+  CAMPAIGN_CHANNEL, HEADLINE_MAX, PHASE_LABEL, SEGMENT_LABEL, SUBLINE_MAX, TARGET_LABEL, campaignPhase, clickRate, isoToLocalInput, localInputToIso, validateCampaignForm,
   type CampaignPhase, type CampaignSegment, type CampaignStatus, type CampaignTargetType,
 } from "@/lib/campaigns-rules";
 
+import { PosterField } from "@/components/campaign-poster";
+
 type Form = {
+  posterPath?: string;
   id: string; name: string; headline: string; subline: string; offer: string; emoji: string; ctaLabel: string; targetType: CampaignTargetType; targetValue: string;
-  segment: CampaignSegment; startsAt: string; endsAt: string; priority: string; channel: string; aiRationale: string; status: CampaignStatus; createdAt: string; isNew: boolean;
+  segment: CampaignSegment; startsAt: string; endsAt: string; priority: string; aiRationale: string; status: CampaignStatus; createdAt: string; isNew: boolean;
 };
-const blank = (): Form => ({ id: `CMP-${Date.now().toString(36).toUpperCase()}`, name: "", headline: "", subline: "", offer: "", emoji: "🎉", ctaLabel: "Shop now", targetType: "none", targetValue: "", segment: "everyone", startsAt: "", endsAt: "", priority: "0", channel: "In-app", aiRationale: "", status: "Draft", createdAt: new Date().toISOString(), isNew: true });
-const fromCampaign = (c: CampaignRecord): Form => ({ id: c.id, name: c.name, headline: c.headline || "", subline: c.subline || "", offer: c.offer || "", emoji: c.emoji || "🎉", ctaLabel: c.ctaLabel || "Shop now", targetType: c.targetType || "none", targetValue: c.targetValue || "", segment: c.segment || "everyone", startsAt: isoToLocalInput(c.startsAt), endsAt: isoToLocalInput(c.endsAt), priority: String(c.priority ?? 0), channel: c.channel || "In-app", aiRationale: c.aiRationale || "", status: c.status, createdAt: c.createdAt, isNew: false });
+const blank = (): Form => ({ id: `CMP-${Date.now().toString(36).toUpperCase()}`, name: "", headline: "", subline: "", offer: "", emoji: "🎉", ctaLabel: "Shop now", targetType: "none", targetValue: "", segment: "everyone", startsAt: "", endsAt: "", priority: "0", aiRationale: "", status: "Draft", createdAt: new Date().toISOString(), isNew: true });
+const fromCampaign = (c: CampaignRecord): Form => ({ posterPath: c.posterPath, id: c.id, name: c.name, headline: c.headline || "", subline: c.subline || "", offer: c.offer || "", emoji: c.emoji || "🎉", ctaLabel: c.ctaLabel || "Shop now", targetType: c.targetType || "none", targetValue: c.targetValue || "", segment: c.segment || "everyone", startsAt: isoToLocalInput(c.startsAt), endsAt: isoToLocalInput(c.endsAt), priority: String(c.priority ?? 0), aiRationale: c.aiRationale || "", status: c.status, createdAt: c.createdAt, isNew: false });
 const toCampaign = (f: Form, status: CampaignStatus): CampaignRecord => ({
-  id: f.id, name: f.name.trim(), audience: SEGMENT_LABEL[f.segment], offer: f.offer.trim() || f.subline.trim() || "Special offer", channel: f.channel, status, aiRationale: f.aiRationale, createdAt: f.createdAt,
+  posterPath: f.posterPath, id: f.id, name: f.name.trim(), audience: SEGMENT_LABEL[f.segment], offer: f.offer.trim() || f.subline.trim() || "Special offer", channel: CAMPAIGN_CHANNEL, status, aiRationale: f.aiRationale, createdAt: f.createdAt,
   headline: f.headline.trim(), subline: f.subline.trim(), emoji: f.emoji.trim() || "🎉", ctaLabel: f.ctaLabel.trim() || "Shop now", targetType: f.targetType, targetValue: f.targetType === "none" ? "" : f.targetValue,
   segment: f.segment, startsAt: localInputToIso(f.startsAt) || undefined, endsAt: localInputToIso(f.endsAt) || undefined, priority: Number(f.priority) || 0,
 });
@@ -37,6 +40,7 @@ export function CampaignManager({ campaigns, categories, vendors, products, crea
   onSave: (campaign: CampaignRecord) => Promise<void>; onStatus: (campaign: CampaignRecord, status: CampaignStatus) => Promise<void>; onDelete: (campaign: CampaignRecord) => Promise<void>;
 }) {
   const [form, setForm] = useState<Form | null>(null);
+  const [readingPoster, setReadingPoster] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<{ id: string; kind: "live" | "delete" } | null>(null);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => (f ? { ...f, [key]: value } : f));
@@ -45,7 +49,7 @@ export function CampaignManager({ campaigns, categories, vendors, products, crea
   useEffect(() => {
     if (!createOpen) return;
     const base = blank();
-    if (prefill) Object.assign(base, { name: prefill.name || "", headline: prefill.headline || prefill.name || "", subline: prefill.subline || prefill.offer || "", offer: prefill.offer || "", channel: prefill.channel || "In-app", aiRationale: prefill.aiRationale || "" });
+    if (prefill) Object.assign(base, { posterPath: prefill.posterPath, targetType: prefill.targetType || "none", targetValue: prefill.targetValue || "", name: prefill.name || "", headline: prefill.headline || prefill.name || "", subline: prefill.subline || prefill.offer || "", offer: prefill.offer || "", aiRationale: prefill.aiRationale || "" });
     queueMicrotask(() => setForm(base));
     onCreateOpenChange(false); onPrefillUsed();
   }, [createOpen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -58,6 +62,7 @@ export function CampaignManager({ campaigns, categories, vendors, products, crea
     const status: CampaignStatus = goLive ? "Active" : form.status === "Active" ? "Active" : form.status;
     const problem = validateCampaignForm({ name: form.name, headline: form.headline, subline: form.subline, targetType: form.targetType, targetValue: form.targetValue, startsAt: form.startsAt, endsAt: form.endsAt, status });
     if (problem) return toast.error(problem);
+    if (!form.posterPath) return toast.error("Upload a campaign poster image.");
     setSaving(true);
     try { await onSave(toCampaign(form, status)); toast.success(goLive ? "Campaign is live for matching customers" : "Campaign saved"); setForm(null); }
     catch (error) { toast.error(errorMessage(error, "The campaign could not be saved")); }
@@ -89,9 +94,15 @@ export function CampaignManager({ campaigns, categories, vendors, products, crea
       <DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-2xl">
         <DialogHeader><DialogTitle className="text-xl font-black">{form?.isNew ? "New live campaign" : "Edit campaign"}</DialogTitle><DialogDescription>This is what customers see on their Marketplace home while the campaign is live. Nothing reaches customers until you go live.</DialogDescription></DialogHeader>
         {form && <div className="space-y-4">
-          <div aria-label="Preview of the customer banner"><p className="mb-2 text-xs font-black uppercase tracking-[.14em] text-stone-500">Customer preview</p>
-            <CampaignBanner campaigns={preview} onView={() => undefined} onCta={() => undefined} fallback={<div className="grid h-28 place-items-center rounded-[22px] border border-dashed border-stone-300 text-sm text-stone-400">Write a headline to see the banner</div>} /></div>
+          <PosterField key={form.id} onReading={setReadingPoster} value={form.posterPath} disabled={saving} onChange={(value) => set("posterPath", value)} />
+          {!form.posterPath && <div aria-label="Preview of the customer banner"><p className="mb-2 text-xs font-black uppercase tracking-[.14em] text-stone-500">Customer preview</p>
+            <CampaignBanner campaigns={preview} onView={() => undefined} onCta={() => undefined} fallback={<div className="grid h-28 place-items-center rounded-[22px] border border-dashed border-stone-300 text-sm text-stone-400">Write a headline to see the banner</div>} /></div>}
           <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Preferred Channel
+              <select disabled className={`${inputClass} mt-1.5 normal-case tracking-normal`} aria-label="Preferred Channel">
+                <option>{CAMPAIGN_CHANNEL}</option>
+              </select>
+            </label>
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Campaign name (internal)<input value={form.name} onChange={(e) => set("name", e.target.value)} className={`${inputClass} mt-1.5 normal-case tracking-normal`} placeholder="Weekend breakfast push" aria-label="Campaign name" /></label>
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Headline <span className="font-normal normal-case text-stone-400">({form.headline.length}/{HEADLINE_MAX})</span><input value={form.headline} maxLength={HEADLINE_MAX + 10} onChange={(e) => set("headline", e.target.value)} className={`${inputClass} mt-1.5 normal-case tracking-normal`} placeholder="Fresh breakfasts from kitchens near you" aria-label="Headline" /></label>
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Line under the headline <span className="font-normal normal-case text-stone-400">({form.subline.length}/{SUBLINE_MAX})</span><input value={form.subline} maxLength={SUBLINE_MAX + 10} onChange={(e) => set("subline", e.target.value)} className={`${inputClass} mt-1.5 normal-case tracking-normal`} placeholder="Ordered before 8 am, delivered by 9" aria-label="Line under the headline" /></label>
@@ -110,8 +121,8 @@ export function CampaignManager({ campaigns, categories, vendors, products, crea
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500">Ends (optional)<input type="datetime-local" value={form.endsAt} onChange={(e) => set("endsAt", e.target.value)} className={`${inputClass} mt-1.5`} aria-label="Ends" /></label>
           </div>
           {form.aiRationale && <p className="rounded-xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-xs leading-5 text-stone-600"><b>Why AI suggested it:</b> {form.aiRationale}</p>}
-          <div className="flex flex-wrap gap-2 pt-1"><Button onClick={() => void save(false)} disabled={saving} variant="outline" className="h-11 rounded-xl"><Check />Save {form.status === "Active" ? "changes" : "draft"}</Button>
-            {form.status !== "Active" && <Button onClick={() => void save(true)} disabled={saving} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Play />Save and go live</Button>}</div>
+          <div className="flex flex-wrap gap-2 pt-1"><Button onClick={() => void save(false)} disabled={saving || readingPoster} variant="outline" className="h-11 rounded-xl"><Check />Save {form.status === "Active" ? "changes" : "draft"}</Button>
+            {form.status !== "Active" && <Button onClick={() => void save(true)} disabled={saving || readingPoster} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Play />Save and go live</Button>}</div>
         </div>}
       </DialogContent>
     </Dialog>

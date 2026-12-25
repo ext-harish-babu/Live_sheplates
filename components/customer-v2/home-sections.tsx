@@ -1,10 +1,11 @@
 "use client";
 // Home page sections from the design (web app "Sheplates Home"): She Agent picks, category rows, Grocery & Kitchen tiles and Popular Today.
 // They only draw things. Data, wishlist, scheduling and navigation all stay in the page that renders them.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Heart, MapPin, Play } from "@/components/icons";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, Heart, MapPin, Play } from "@/components/icons";
 import type { MapVendor } from "@/components/nearby-vendors-map";
 import type { FoodShort } from "@/lib/food-shorts";
+import { usePoster } from "@/components/campaign-poster";
 import type { LiveCampaign } from "@/lib/campaigns";
 import type { V3State, Vendor } from "@/components/sheplates-v3";
 import { DesignIcon } from "./design-icon";
@@ -118,17 +119,58 @@ export function PopularToday({ tiles, onSeeAll }: { tiles: TileData[]; onSeeAll:
   </div></section>;
 }
 
-/** Offers band: the live campaigns after the hero. Nothing is invented, so the band is hidden when there are none. */
+/** Repeat all live offers below Popular Categories, including the featured campaign. */
+function PromoCard({ campaign: c, index, onCta }: { campaign: LiveCampaign; index: number; onCta: (campaign: LiveCampaign) => void }) {
+  const poster = usePoster(c.posterPath);
+  return <button type="button" onClick={() => onCta(c)}
+    className={poster ? "hm-promo-card hm-promo-poster" : `hm-promo-card tone${index % 4}`}>
+    {poster && (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={poster} alt="" />
+    )}
+    {c.offer && <span className="hm-promo-offer">{c.offer}</span>}
+    <b>{c.headline}</b>
+    {c.subline && <i>{c.subline}</i>}
+    <span className="hm-promo-cta">{c.ctaLabel}</span>
+  </button>;
+}
+
 export function PromoBand({ campaigns, onCta }: { campaigns: LiveCampaign[]; onCta: (campaign: LiveCampaign) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const track = row.current;
+    if (!track) return;
+    const resize = new ResizeObserver(() => setOverflow(track.scrollWidth > track.clientWidth + 1));
+    resize.observe(track);
+    if (track.firstElementChild) resize.observe(track.firstElementChild);
+    return () => resize.disconnect();
+  }, [campaigns.length]);
+
+  function advance(direction: number) {
+    const track = row.current;
+    if (!track || track.children.length < 2) return;
+    const [first, second] = track.querySelectorAll("button");
+    const step = second.offsetLeft - first.offsetLeft;
+    const end = track.scrollWidth - track.clientWidth;
+    const left = direction > 0 && track.scrollLeft >= end - 1 ? 0
+      : direction < 0 && track.scrollLeft <= 1 ? end
+      : track.scrollLeft + direction * step;
+    track.scrollTo({ left });
+  }
+
   if (!campaigns.length) return null;
-  return <section className="sh hm-promo" aria-label="Offers"><div className="hm-in"><div className="hm-promo-row hide-scrollbar">
-    {campaigns.map((c, i) => <button key={c.id} type="button" onClick={() => onCta(c)} className={`hm-promo-card tone${i % 4}`}>
-      {c.offer && <span className="hm-promo-offer">{c.offer}</span>}
-      <b>{c.headline}</b>
-      {c.subline && <i>{c.subline}</i>}
-      <span className="hm-promo-cta">{c.ctaLabel}</span>
-    </button>)}
-  </div></div></section>;
+  return <section className="sh hm-promo" aria-label="Offers" aria-roledescription="carousel">
+    <div className="hm-in">
+      <div ref={row} className="hm-promo-row hide-scrollbar">
+        {campaigns.map((c, i) => <PromoCard key={c.id} campaign={c} index={i} onCta={onCta} />)}
+      </div>
+      {overflow && <div className="hm-promo-controls">
+        <button type="button" aria-label="Previous offer" onClick={() => advance(-1)}><ChevronLeft className="size-5" /></button>
+        <button type="button" aria-label="Next offer" onClick={() => advance(1)}><ChevronRight className="size-5" /></button>
+      </div>}
+    </div>
+  </section>;
 }
 
 /** Trending Stories: the nearby Food Shorts as big video cards. Playing and liking use the same player and like store as the Stories page. */

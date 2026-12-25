@@ -111,11 +111,11 @@ export function VendorMiniCard({ state, vendor, profile, onOpen }: { state: V3St
   </article>;
 }
 
-export function VendorRow({ title, vendors, state, profile, onOpen, onSeeAll }: { title: string; vendors: Vendor[]; state: V3State; profile: Coords; onOpen: (id: string) => void; onSeeAll?: () => void }) {
+export function VendorRow({ title, alignActions, vendors, state, profile, onOpen, onSeeAll }: { title: string; alignActions?: boolean; vendors: Vendor[]; state: V3State; profile: Coords; onOpen: (id: string) => void; onSeeAll?: () => void }) {
   if (!vendors.length) return null;
   return <section className="sh hm-row"><div className="hm-in">
     <div className="hm-title-row"><h2 className="hm-title">{title}</h2>{onSeeAll && <button type="button" className="hm-see" onClick={onSeeAll}>See all</button>}</div>
-    <div className="hm-nb-row hide-scrollbar">{vendors.map((vendor) => <VendorMiniCard key={vendor.id} state={state} vendor={vendor} profile={profile} onOpen={onOpen} />)}</div>
+    <div className="hm-nb-row hide-scrollbar" data-align-actions={alignActions}>{vendors.map((vendor) => <VendorMiniCard key={vendor.id} state={state} vendor={vendor} profile={profile} onOpen={onOpen} />)}</div>
   </div></section>;
 }
 

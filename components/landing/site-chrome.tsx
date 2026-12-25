@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 /* Header and footer shared by the public pages: home, about, blog and contact. */
+import Link from "next/link";
 import { toast } from "sonner";
 
 export const ART = "/design/landing";
@@ -31,11 +32,11 @@ export function SiteHeader({ active, onLogin = signInCustomer, onVendor = signIn
     <header className="lp-head">
       {active === "home"
         ? <button type="button" className="lp-logo" aria-label="Sheplates home" onClick={toTop}><img src="/design/logo-sheplates.svg" alt="Sheplates" /></button>
-        : <a className="lp-logo" href="/" aria-label="Sheplates home"><img src="/design/logo-sheplates.svg" alt="Sheplates" /></a>}
+        : <Link className="lp-logo" href="/" aria-label="Sheplates home"><img src="/design/logo-sheplates.svg" alt="Sheplates" /></Link>}
       <nav className="lp-nav" aria-label="Site">
         {active === "home"
           ? <button type="button" className="on" data-t="nav1" onClick={toTop}>HOME</button>
-          : <a data-t="nav1" href="/">HOME</a>}
+          : <Link data-t="nav1" href="/">HOME</Link>}
         <a data-t="nav2" className={on("about")} href="/about">ABOUT US</a>
         <a data-t="nav3" className={on("blog")} href="/blog">BLOG</a>
         <a data-t="nav4" className={on("contact")} href="/contact">CONTACT</a>
@@ -52,15 +53,15 @@ export function SiteFooter({ active, onLogin = signInCustomer, onVendor = signIn
       <img className="lp-foot-logo" src="/design/logo-sheplates.svg" alt="Sheplates" />
       <div className="lp-foot-col c1">
         <h4 data-t="fh1">Explore</h4>
-        {active === "home" ? <button type="button" data-t="f11" onClick={toTop}>Home</button> : <a data-t="f11" href="/">Home</a>}
+        {active === "home" ? <button type="button" data-t="f11" onClick={toTop}>Home</button> : <Link data-t="f11" href="/">Home</Link>}
         <button type="button" data-t="f12" onClick={onLogin}>Marketplace</button>
-        <a data-t="f13" href="/#categories">Categories</a>
-        <a data-t="f14" href="/#how">How It Works</a>
+        <Link data-t="f13" href="/#categories">Categories</Link>
+        <Link data-t="f14" href="/#how">How It Works</Link>
       </div>
       <div className="lp-foot-col c2">
         <h4 data-t="fh2">For Businesses</h4>
         <button type="button" data-t="f21" onClick={onVendor}>Become a Vendor</button>
-        <a data-t="f22" href="/#vendors">Vendor Benefits</a>
+        <Link data-t="f22" href="/#vendors">Vendor Benefits</Link>
       </div>
       <div className="lp-foot-col c3">
         <h4 data-t="fh3">Company</h4>

@@ -33,6 +33,8 @@ test("1. the Super Admin creates a campaign and sets it live", async ({ browser 
   const page = await adminPage(browser);
   await page.getByRole("button", { name: "New live campaign" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Campaign Poster Image").setInputFiles("public/icon-192.png");
+  await expect(dialog.getByAltText("Campaign poster")).toBeVisible();
   await dialog.getByLabel("Campaign name", { exact: true }).fill(NAME);
   await dialog.getByLabel("Headline", { exact: true }).fill(HEADLINE);
   await dialog.getByLabel("Line under the headline", { exact: true }).fill("Set live from the browser");
@@ -44,8 +46,8 @@ test("1. the Super Admin creates a campaign and sets it live", async ({ browser 
   const row = page.getByTestId("campaign-row").filter({ hasText: NAME });
   await expect(row.getByTestId("campaign-phase")).toHaveText("Live now");
 
-  const saved = (await admin().from("marketing_campaigns").select("status,headline,target_type,target_value,segment").eq("name", NAME).single()).data!;
-  expect(saved).toMatchObject({ status: "active", headline: HEADLINE, target_type: "category", target_value: "Home Bakery", segment: "everyone" });
+  const saved = (await admin().from("marketing_campaigns").select("status,headline,target_type,target_value,segment,channel").eq("name", NAME).single()).data!;
+  expect(saved).toMatchObject({ channel: "Homepage Banner", status: "active", headline: HEADLINE, target_type: "category", target_value: "Home Bakery", segment: "everyone" });
   await page.context().close();
 });
 
@@ -54,10 +56,11 @@ test("2. the customer sees the live campaign, it counts the view, and the button
   const banner = page.getByTestId("campaign-banner");
   await expect(banner).toBeVisible({ timeout: 20_000 });
   // other live campaigns may exist: rotate to ours through the dots if needed
-  const ours = banner.locator(`[data-campaign-id]`).filter({ hasText: HEADLINE });
-  if (!(await ours.count())) { const dots = banner.getByRole("tab"); for (let i = 0; i < (await dots.count()); i++) { await dots.nth(i).click(); if (await ours.count()) break; } }
+  const tab = banner.getByRole("tab");
+  if (await tab.count()) await banner.getByRole("tab", { name: new RegExp(HEADLINE) }).click();
   await expect(banner.getByTestId("campaign-headline")).toHaveText(HEADLINE);
-  await expect(banner.getByText("Set live from the browser")).toBeVisible();
+  await expect(banner.locator("img")).toHaveCount(0);
+  await expect(page.locator(".hm-promo-card").filter({ hasText: HEADLINE }).locator("img")).toBeVisible();
 
   await expect.poll(async () => (await admin().from("marketing_campaigns").select("view_count").eq("name", NAME).single()).data?.view_count, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
   await banner.getByTestId("campaign-cta").click();

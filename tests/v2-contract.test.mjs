@@ -147,7 +147,7 @@ test("ships real maps, clear units, and vendor marketplace readiness gates", asy
   assert.match(ui, /250 ml pouch\/bottle/);
   assert.match(ui, /Use my actual GPS location/);
   assert.match(ui, /distanceKm/);
-  assert.match(ui, /distance <= vendor\.radiusKm/);
+  assert.match(ui, /distance !== null && distance <= \(vendor\?\.radiusKm \?\? 0\)/);
   assert.match(ui, /migrateLegacyProduct/);
   assert.match(ui, /vendorPrice:\s*Math\.round\(product\.vendorPrice \* step/);
   assert.match(ui, /Customer marketplace readiness/);

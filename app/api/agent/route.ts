@@ -1,3 +1,4 @@
+import { CAMPAIGN_CHANNEL } from "@/lib/campaigns-rules";
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
@@ -1936,7 +1937,7 @@ export async function POST(request: Request) {
     };
     required = ["decision", "confidence", "summary", "recommendedAction"];
     if (campaignStrategy) {
-      properties.campaigns = { type: "array", maxItems: 3, items: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, audience: { type: "string" }, offer: { type: "string" }, rationale: { type: "string" }, channel: { type: "string" } }, required: ["name", "audience", "offer", "rationale", "channel"] } };
+      properties.campaigns = { type: "array", maxItems: 3, items: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, audience: { type: "string" }, offer: { type: "string" }, rationale: { type: "string" }, channel: { type: "string", enum: [CAMPAIGN_CHANNEL] } }, required: ["name", "audience", "offer", "rationale", "channel"] } };
       required.push("campaigns");
     }
     if (nutrition) {

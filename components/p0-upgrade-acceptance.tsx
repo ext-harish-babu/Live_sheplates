@@ -43,7 +43,7 @@ export function P0UpgradeAcceptance({ invitationId: initialInvitationId }: { inv
     if (signInError || !data.session) return setError("That email and password did not match. Check them and try again.");
     setReady(true); setSignedInAs(data.session.user.email || ""); setPassword("");
   }
-  async function useAnotherAccount() {
+  async function switchAccount() {
     await getSupabaseBrowserClient()?.auth.signOut();
     setReady(false); setSignedInAs(""); setError(""); setMessage("");
   }
@@ -99,7 +99,7 @@ export function P0UpgradeAcceptance({ invitationId: initialInvitationId }: { inv
       <p className="mt-3 text-sm leading-6 text-stone-600">
         This confirmation upgrades the existing P0 vendor record to the selected subscription plan. It does not create another vendor.
       </p>
-      {ready && signedInAs && <p className="mt-5 text-sm text-stone-700">Signed in as <b>{signedInAs}</b>. This must be the account the invitation was sent to. <button type="button" onClick={() => void useAnotherAccount()} className="font-black text-[var(--s-a33f27,#174C3C)] underline">Use another account</button></p>}
+      {ready && signedInAs && <p className="mt-5 text-sm text-stone-700">Signed in as <b>{signedInAs}</b>. This must be the account the invitation was sent to. <button type="button" onClick={() => void switchAccount()} className="font-black text-[var(--s-a33f27,#174C3C)] underline">Use another account</button></p>}
       {!ready && <form onSubmit={(event) => void signIn(event)} className="mt-5 grid gap-3" aria-label="Sign in to accept the invitation">
         <p className="text-sm text-stone-700">Sign in with the vendor account this invitation was sent to. You will return to this page.</p>
         <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Vendor account email" className="h-11 rounded-xl border border-stone-300 px-3 text-sm" />

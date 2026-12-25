@@ -121,7 +121,7 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveCustomerOnboardingDraft, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
@@ -177,7 +177,7 @@ import {
   type TrailEvent, type AuditCategory, type AuditChangeField,
 } from "@/lib/audit-trail";
 import { CategoryGrid, CategoryTiles, FoodDropsTab, MapsTab, SchedulesTab, VendorMiniCard, VendorRow } from "@/components/customer-v2/discover";
-import { DesignIcon } from "@/components/customer-v2/design-icon";
+import { DesignIcon, designIcon } from "@/components/customer-v2/design-icon";
 import { AgentPicks, GroceryTiles, HomeMap, PopularToday, ProductRow, ProductTile, PromoBand, TrendingStories, type TileData } from "@/components/customer-v2/home-sections";
 import { MarketBanner, ResultsToggle, SubCategoryChips, VendorResultList, type VendorResult } from "@/components/customer-v2/market-vendors";
 import { matchesSub, realVendorRating, subCategoriesOf } from "@/lib/market-vendors";
@@ -215,8 +215,11 @@ import {
   requestLiveTicketChat, enableLiveTicketChat, sendLiveTicketChatMessage, markLiveTicketChatRead, subscribeLiveTicketChat,
   type CommunicationMethod, type TicketChatMessage,
 } from "@/lib/tickets";
+import { PosterField, PosterPreview } from "@/components/campaign-poster";
+import { uploadCampaignPoster } from "@/lib/supabase";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
-import { isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
+import { usePastScheduleDismissals } from "@/lib/past-schedule-dismissals";
+import { CAMPAIGN_CHANNEL, isoToLocalInput, localInputToIso } from "@/lib/campaigns-rules";
 import { usePeople, type PeopleApi } from "@/lib/people";
 import { useStatuses } from "@/lib/statuses";
 import { useFoodShorts, type FoodShort, type ShortsApi } from "@/lib/food-shorts";
@@ -428,7 +431,7 @@ type Notification = { id: string; recipient: string; recipientRole: Role; title:
 type Cancellation = { id: string; orderId: string; customerEmail: string; reason: string; aiDecision: string; confidence: number; status: "Awaiting operations" | "Approved" | "Rejected" | "Refunded"; kind?: "cancellation" | "quality_complaint"; recommendedRefundAmount?: number; attachmentName?: string };
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
-type CampaignRequest = { id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
+type CampaignRequest = { posterPath?: string; id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
 type Ticket = {
   id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string;
   priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved";
@@ -2222,6 +2225,7 @@ export function SheplatesV3() {
           merchandising: workspace.merchandising || current.merchandising,
           merchandisingError: workspace.merchandisingError || null,
           campaigns: (workspace.campaigns || []).map((row: Record<string, unknown>) => ({
+            posterPath: String(row.poster_path || ""),
             id: String(row.id), name: String(row.name), audience: String(row.audience), offer: String(row.offer), channel: String(row.channel), status: row.status === "active" ? "Active" : row.status === "paused" ? "Paused" : "Draft", aiRationale: String(row.ai_rationale || ""), createdAt: String(row.created_at),
             headline: (row.headline as string | null) || undefined, subline: (row.subline as string | null) || undefined, emoji: (row.emoji as string | null) || undefined, ctaLabel: (row.cta_label as string | null) || undefined,
             targetType: (row.target_type as Campaign["targetType"]) || undefined, targetValue: (row.target_value as string | null) || undefined, segment: (row.segment as Campaign["segment"]) || undefined,
@@ -2577,7 +2581,7 @@ export function SheplatesV3() {
     })} onPreorderDrop={preorderDrop} shorts={vendorProfileId ? shorts.forVendor(vendorProfileId, 30) : []} onOpenShorts={openShorts} />
 
     {!(role === "customer" && active === "She Agent") && <button data-tour="agent-desktop" onClick={() => setAgentOpen(true)} className={`${role === "customer" ? "sp-desktop-agent-launcher" : "sp-staff-agent-launcher"} sp-agent-launcher group fixed bottom-5 right-4 z-30 grid size-16 place-items-center rounded-full border border-white/70 bg-white/92 p-2 shadow-[0_22px_70px_rgba(25, 19, 21,.24)] backdrop-blur-xl transition hover:shadow-[0_28px_90px_rgba(25, 19, 21,.30)] sm:right-6`} aria-label="Open She Agent">
-      <span className="sp-agent-orb relative grid size-12 place-items-center rounded-full text-white"><Activity className="size-5" /></span>
+      <span className="sp-agent-orb relative grid size-12 place-items-center rounded-full text-white"><DesignIcon name="sheagent" className="size-6" /></span>
     </button>}
     <NotificationDrawerV4 open={notificationsOpen} setOpen={setNotificationsOpen} session={session} state={state} setState={setState} people={people} onNavigate={setActive} />
     <SheAgent open={agentOpen} setOpen={setAgentOpen} session={session} state={state} setState={setState} navigate={setActive} onPlan={(product, preset) => { setPlanPreset(preset); setPlanProduct(product); }} />
@@ -2710,7 +2714,7 @@ const METRIC_TONES = {
   amber: { bg: "bg-gradient-to-br from-[var(--s-fcf1c8,#EAEAEA)] to-[var(--s-f9f4ea,#EAEAEA)]", fg: "text-[#a67c00]" },
   violet: { bg: "bg-gradient-to-br from-[var(--s-fcf1c8,#EAEAEA)] to-[var(--s-f3ebda,#EAEAEA)]", fg: "text-[var(--s-1e1f1a,#202923)]" },
 } as const;
-function Metric({ label, value, icon: Icon, note }: { label: string; value: string; icon: typeof Store; note?: string; tone?: keyof typeof METRIC_TONES }) { const up = !!note && /^\+/.test(note); return <div className="surface-card sp-metric-card rounded-3xl p-5"><div className="flex items-start justify-between gap-3"><div className="text-[13px] font-medium text-[var(--s-565b50,#69756E)]">{label}</div><div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]"><Icon className="size-5" /></div></div><div className="mt-2 text-[28px] font-bold leading-none tracking-[-.01em] tabular-nums">{value}</div>{note && <div className={`mt-3 text-xs font-semibold ${up ? "text-[var(--s-21683b,#174C3C)]" : "text-[var(--s-565b50,#69756E)]"}`}>{note}</div>}</div>; }
+function Metric({ label, value, icon: Icon, note }: { label: string; value: string; icon: React.ComponentType<{ className?: string }>; note?: string; tone?: keyof typeof METRIC_TONES }) { const up = !!note && /^\+/.test(note); return <div className="surface-card sp-metric-card rounded-3xl p-5"><div className="flex items-start justify-between gap-3"><div className="text-[13px] font-medium text-[var(--s-565b50,#69756E)]">{label}</div><div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]"><Icon className="size-5" /></div></div><div className="mt-2 text-[28px] font-bold leading-none tracking-[-.01em] tabular-nums">{value}</div>{note && <div className={`mt-3 text-xs font-semibold ${up ? "text-[var(--s-21683b,#174C3C)]" : "text-[var(--s-565b50,#69756E)]"}`}>{note}</div>}</div>; }
 function Status({ children, className = "" }: { children: React.ReactNode; className?: string }) { return <span className={`sp-status inline-flex rounded-full border border-stone-200/80 bg-stone-50/90 px-3 py-1 text-[11px] font-black ${className}`}>{children}</span>; }
 export const STANDARD_DIETS = [
   "No preference",
@@ -2970,7 +2974,7 @@ function CustomerOnboarding({ session, existingCustomer, onSave, onLogout, onSwi
       toast.success("Your food profile and exact service pin are ready");
     } catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); }
 }
-return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><div className="flex items-center gap-4"><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[var(--s-cc3a1e,#174C3C)]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions hidden={Number.isFinite(coords.lat)} query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={() => void saveOnboardingAddress()} disabled={mapBusy} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Check />Save address</Button></div>{address.trim().length >= 3 && !Number.isFinite(coords.lat) && <p role="status" data-testid="address-not-saved" className="rounded-2xl bg-[#FFF4CF] p-3 text-sm font-semibold text-[#795900]">Your address is typed but not saved yet. Choose one of the suggestions, or tap "Find typed address", then check the pin on the map.</p>}<MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input ref={householdRef} id="customer-household-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field></div>}
+return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><div className="flex items-center gap-4"><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[var(--s-cc3a1e,#174C3C)]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions hidden={Number.isFinite(coords.lat)} query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={() => void saveOnboardingAddress()} disabled={mapBusy} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Check />Save address</Button></div>{address.trim().length >= 3 && !Number.isFinite(coords.lat) && <p role="status" data-testid="address-not-saved" className="rounded-2xl bg-[#FFF4CF] p-3 text-sm font-semibold text-[#795900]">Your address is typed but not saved yet. Choose one of the suggestions, or tap &quot;Find typed address&quot;, then check the pin on the map.</p>}<MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input ref={householdRef} id="customer-household-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field></div>}
   {step === 2 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Food preferences</h2><Field label="Diet"><Select value={diet} onValueChange={setDiet}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STANDARD_DIETS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><ChoiceGroup label="Allergies" options={STANDARD_ALLERGIES as unknown as string[]} value={allergies} setValue={setAllergies} includeNone /><ChoiceGroup label="Health goals" options={STANDARD_GOALS as unknown as string[]} value={goals} setValue={setGoals} includeNone /><Field label="Household size"><input ref={householdStep2Ref} id="customer-household-step2-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field><Field label="Dislikes or instructions"><input value={dislikes} onChange={(e) => setDislikes(e.target.value)} className={inputClass} placeholder="Example: no coriander, mild spice" /></Field></div>}
   {step === 3 && <div className="mt-5"><h2 className="text-lg font-black">Review your food profile</h2><div className="mt-5 space-y-3 rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-5 text-sm"><Review label="Address" value={address} /><Review label="Household" value={`${household} people`} /><Review label="Diet" value={diet} /><Review label="Allergies" value={allergies.join(", ") || "None selected"} /><Review label="Goals" value={goals.join(", ") || "None selected"} /></div><div className="mt-4 space-y-3 rounded-2xl border border-stone-200 bg-white p-4"><div><h3 className="text-sm font-black">Customer account privacy</h3><p className="mt-1 text-xs leading-5 text-stone-500">Choose whether other customers can follow you directly or need your approval first.</p></div><div className="grid gap-2 sm:grid-cols-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left ${!privateAccount ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)]" : "border-stone-200"}`}><b className="block text-sm">Public</b><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left ${privateAccount ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)]" : "border-stone-200"}`}><b className="block text-sm">Private</b><span className="mt-1 block text-xs text-stone-500">Approve follow requests before they follow you.</span></button></div></div><div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900"><b>Important:</b> calorie and nutrition values are estimates, not medical advice. Verify labels and allergens with the vendor.</div></div>}
   {step === 3 && <div className="mt-4 rounded-2xl border border-stone-200 bg-white p-4" data-testid="customer-terms">
@@ -4199,6 +4203,7 @@ function Marketplace({
   const initialDeliveryDate = savedFilters?.deliveryDate && savedFilters.deliveryDate >= tomorrow() ? savedFilters.deliveryDate : tomorrow();
   const initialPeriodDays = savedFilters?.periodDays ?? 1;
 
+  const [minPrice, setMinPrice] = useState<number>(0);
   const [maxPrice, setMaxPrice] = useState(initialMaxPrice);
   const [maxCalories, setMaxCalories] = useState(initialMaxCalories);
   const [minProtein, setMinProtein] = useState(initialMinProtein);
@@ -4208,6 +4213,7 @@ function Marketplace({
   const [periodDays, setPeriodDays] = useState(initialPeriodDays);
 
   const [draftCategory, setDraftCategory] = useState(category);
+  const [draftMinPrice, setDraftMinPrice] = useState<number>(0);
   const [draftMaxPrice, setDraftMaxPrice] = useState(initialMaxPrice);
   const [draftMaxCalories, setDraftMaxCalories] = useState(initialMaxCalories);
   const [draftMinProtein, setDraftMinProtein] = useState(initialMinProtein);
@@ -4235,6 +4241,7 @@ function Marketplace({
 }
     setDateFilterError("");
     setCategory(draftCategory);
+    setMinPrice(draftMinPrice);
     setMaxPrice(draftMaxPrice);
     setMaxCalories(draftMaxCalories);
     setMinProtein(draftMinProtein);
@@ -4271,6 +4278,7 @@ function Marketplace({
       // ignore storage errors
     }
     setDraftCategory("All");
+    setDraftMinPrice(0);
     setDraftMaxPrice(0);
     setDraftMaxCalories(0);
     setDraftMinProtein(0);
@@ -4278,6 +4286,7 @@ function Marketplace({
     setDraftSortBy("Recommended");
     setDraftDeliveryDate(defDate);
     setDraftPeriodDays(1);
+    setMinPrice(0);
     setMaxPrice(0);
     setMaxCalories(0);
     setMinProtein(0);
@@ -4295,6 +4304,7 @@ function Marketplace({
 
   const hasPendingFilterChanges =
     draftCategory !== category ||
+    draftMinPrice !== minPrice ||
     draftMaxPrice !== maxPrice ||
     draftMaxCalories !== maxCalories ||
     draftMinProtein !== minProtein ||
@@ -4568,6 +4578,7 @@ function Marketplace({
       && (!wantPickup || vendor.pickup)
       && (!(minRating > 0) || (vendorStars !== null && vendorStars.average >= minRating))
       && (!normQuery || text.includes(normQuery))
+      && (!(minPrice > 0) || finalPrice(product, state) >= minPrice)
       && (!(maxPrice > 0) || finalPrice(product, state) <= maxPrice)
       && (!(maxCalories > 0) || product.calories <= maxCalories)
       && (!(minProtein > 0) || product.protein >= minProtein)
@@ -4736,39 +4747,108 @@ function Marketplace({
         </div></FilterGroup>
           <FilterGroup title="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></FilterGroup>
         <FilterGroup title="Customer Review"><FilterChoices name="Customer review" value={minRating} onChange={(r) => setMinRating(r)} options={[{ value: 0, label: "Any rating" }, ...[3.5, 4, 4.5].map((stars) => ({ value: stars, label: <>{stars} <b className="fg-star">★</b> &amp; above</> }))]} /></FilterGroup>
-        <FilterGroup title="Planning from">
-            <input
-              type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={draftDeliveryDate}
-              onChange={(e) => {
-                const nextDate = e.target.value;
-                setDraftDeliveryDate(nextDate);
-                const err = validatePlanningDate(nextDate);
-                setDateFilterError(err);
-                if (err) toast.error(err);
-          }}
-              aria-invalid={Boolean(dateFilterError)}
-              className={`${inputClass}${dateFilterError ? " border-red-500 focus-visible:ring-red-500/30" : ""}`}
-        />
+        <FilterGroup title="Planning">
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-stone-700">From</div>
+                <input
+                  type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={draftDeliveryDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDraftDeliveryDate(nextDate);
+                    const err = validatePlanningDate(nextDate);
+                    setDateFilterError(err);
+                    if (err) toast.error(err);
+                  }}
+                  aria-invalid={Boolean(dateFilterError)}
+                  className={`${inputClass} w-full${dateFilterError ? " border-red-500 focus-visible:ring-red-500/30" : ""}`}
+                />
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-stone-700">Period</div>
+                <Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}>
+                  <SelectTrigger className="h-9 w-full rounded-md"><SelectValue placeholder="Select Days" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">This date</SelectItem>
+                    <SelectItem value="7">Next 7 days</SelectItem>
+                    <SelectItem value="14">Next 14 days</SelectItem>
+                    <SelectItem value="30">Next 30 days</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
             {dateFilterError && (
-              <p className="mt-1 text-xs font-bold text-red-600" role="alert">{dateFilterError}</p>
-        )}
-    </FilterGroup>
-          <FilterGroup title="Planning period"><Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">This date</SelectItem><SelectItem value="7">Next 7 days</SelectItem><SelectItem value="14">Next 14 days</SelectItem><SelectItem value="30">Next 30 days</SelectItem></SelectContent></Select></FilterGroup>
-        <FilterGroup title="Max budget"><input type="number" inputMode="numeric" min="0" 
-max="10000" step="1" value={draftMaxPrice
-|| ""} onChange={(e) => 
-setDraftMaxPrice(clampFilter(e.target.value, 10000))}
-placeholder="Any ₹ (up to 10,000)" className={inputClass} /></FilterGroup>
-          {hasCalorieData && <FilterGroup title="Max calories / pack"><input type="number" inputMode="numeric" min="0" 
-max="3000" step="1" value={draftMaxCalories
-|| ""} onChange={(e) => 
-setDraftMaxCalories(clampFilter(e.target.value, 3000))}
-placeholder="Any kcal (up to 3,000)" className={inputClass} /></FilterGroup>}
-          {hasProteinData && <FilterGroup title="Min protein"><input type="number" inputMode="numeric" min="0" 
-max="150" step="1" value={draftMinProtein
-|| ""} onChange={(e) => 
-setDraftMinProtein(clampFilter(e.target.value, 150))}
-placeholder="Any grams (up to 150)" className={inputClass} /></FilterGroup>}
+              <p className="text-xs font-bold text-red-600" role="alert">{dateFilterError}</p>
+            )}
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-stone-700">Budget</div>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                <Select
+                  value={String(draftMinPrice)}
+                  onValueChange={(value) => {
+                    const nextMin = Number(value);
+                    setDraftMinPrice(nextMin);
+                    if (draftMaxPrice > 0 && nextMin > draftMaxPrice) setDraftMaxPrice(0);
+                  }}
+                >
+                  <SelectTrigger className="h-9 w-full rounded-md"><SelectValue placeholder="Min" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">Min</SelectItem>
+                    {[50, 100, 150, 300, 500, 1000, 2000].map((v) => (
+                      <SelectItem key={v} value={String(v)}>₹ {v}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="text-xs text-stone-500">to</span>
+                <Select
+                  value={String(draftMaxPrice)}
+                  onValueChange={(value) => {
+                    const nextMax = Number(value);
+                    setDraftMaxPrice(nextMax);
+                    if (nextMax > 0 && draftMinPrice > nextMax) setDraftMinPrice(0);
+                  }}
+                >
+                  <SelectTrigger className="h-9 w-full rounded-md"><SelectValue placeholder="₹ 10000 +" /></SelectTrigger>
+                  <SelectContent>
+                    {[100, 150, 300, 500, 1000, 2000, 5000].map((v) => (
+                      <SelectItem key={v} value={String(v)}>₹ {v}</SelectItem>
+                    ))}
+                    <SelectItem value="0">₹ 10000 +</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            {(hasCalorieData || hasProteinData) && (
+              <div className="grid grid-cols-2 gap-3">
+                {hasCalorieData && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-stone-700">Max calories</div>
+                    <input
+                      type="number" inputMode="numeric" min="0" max="3000" step="1"
+                      value={draftMaxCalories || ""}
+                      onChange={(e) => setDraftMaxCalories(clampFilter(e.target.value, 3000))}
+                      placeholder="Any kcal (up to 3,000)"
+                      className={`${inputClass} w-full`}
+                    />
+                  </div>
+                )}
+                {hasProteinData && (
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-stone-700">Min protein</div>
+                    <input
+                      type="number" inputMode="numeric" min="0" max="350" step="1"
+                      value={draftMinProtein || ""}
+                      onChange={(e) => setDraftMinProtein(clampFilter(e.target.value, 350))}
+                      placeholder="Min gm (up to 350)"
+                      className={`${inputClass} w-full`}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </FilterGroup>
           {dietaryOptions.length > 0 && <FilterGroup title="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></FilterGroup>}
         <FilterGroup title="Category">
             <Select value={draftCategory} onValueChange={handleDraftCategoryChange}>
@@ -4838,10 +4918,10 @@ variant="outline" className="rounded-xl">Clear marketplace filters</Button> : un
     </div></div>
     </> : <div className="hm">
     <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<HomeHeroDefault onCta={() => navigate("Search")} />} />
-    <VendorRow title="Nearby Business" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
+    <VendorRow title="Nearby Business" alignActions vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
     <VendorRow title="Food Brands" vendors={popularVendors.filter((v) => isCityWideBrandsVendor(v.category) || isCityWideBrandsVendor(v.vendorType))} state={state} profile={profile} onOpen={openVendor} />
     <CategoryTiles selected={category} onSelect={(key) => { setCategory(key); setSubPick({ category: key, sub: "All" }); if (key !== "All") navigate("Search"); }} />
-    <PromoBand campaigns={campaigns.slice(1)} onCta={runCampaign} />
+    <PromoBand campaigns={campaigns} onCta={runCampaign} />
     <TrendingStories shorts={shorts.nearby(shortsRadius)} liked={shorts.liked} onLike={(id) => void shorts.toggleLike(id).catch(() => toast.error("Could not save your like. Try again."))} onOpen={openShorts} onSeeAll={onSeeAllShorts} />
     <HomeMap state={state} profile={profile} vendors={popularVendors} onOpenVendor={openVendor} onOpenMap={() => navigate("Maps")} />
     {state.merchandising.recommendationPopupEnabled && aiPicks.length > 0 && <AgentPicks tiles={aiPicks.slice(0, 5).map(tileOf)} intro="These are grounded in currently serviceable products. She Agent can refine by budget, calories, protein, diet, schedule or anything you ask naturally." onAsk={openAgent} />}
@@ -4879,7 +4959,29 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
   const supportsVendorDelivery = targetVendor?.delivery === true;
   const supportsPickup = !isFoodBrandTarget && targetVendor?.pickup === true;
-  useEffect(() => { if (product) queueMicrotask(() => { const v = state.vendors.find((item) => item.id === product.vendorId); const canToday = Boolean(foodDrop ? v?.openToday : isProductOrderableToday({ vendor: v, product, deliverySlots: state.deliverySlots || [] }).eligible); const minAllowed = canToday ? todayISO() : tomorrow(); setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep); setRecurrence(preset?.recurrence ?? "Once"); setDays(preset ? [...preset.weekdays] : []); setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed); setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : ""); setDeliveryInstructions(""); setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery"); }); }, [product, foodDrop, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors, state.deliverySlots]); if (!product) return null;
+  const lastInitKeyRef = useRef("");
+  const initKey = product ? `${product.id}|${foodDrop?.id || ""}|${preset?.startDate || ""}|${preset?.recurrence || ""}|${initialStartDate || ""}` : "";
+  useEffect(() => {
+    if (!product) {
+      lastInitKeyRef.current = "";
+      return;
+    }
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+    queueMicrotask(() => {
+      const v = state.vendors.find((item) => item.id === product.vendorId);
+      const canToday = Boolean(foodDrop ? v?.openToday : isProductOrderableToday({ vendor: v, product, deliverySlots: state.deliverySlots || [] }).eligible);
+      const minAllowed = canToday ? todayISO() : tomorrow();
+      setQuantity(preset?.quantity && preset.quantity >= product.quantityStep ? preset.quantity : product.quantityStep);
+      setRecurrence(preset?.recurrence ?? "Once");
+      setDays(preset ? [...preset.weekdays] : []);
+      setStartDate(preset?.startDate && preset.startDate >= minAllowed ? preset.startDate : initialStartDate && initialStartDate >= minAllowed ? initialStartDate : minAllowed);
+      setEndDate(preset?.endDate && preset.endDate >= minAllowed ? preset.endDate : "");
+      setDeliveryInstructions("");
+      setMode(supportsVendorDelivery ? "Vendor delivery" : supportsPickup ? "Self pickup" : "Third-party delivery");
+    });
+  }, [initKey, product, foodDrop, preset, initialStartDate, supportsVendorDelivery, supportsPickup, state.vendors, state.deliverySlots]);
+  if (!product) return null;
   const scheduledProduct = product;
   const vendor = state.vendors.find((v) => v.id === scheduledProduct.vendorId)!;
   const shopOpenToday = Boolean(vendor?.openToday);
@@ -5158,22 +5260,19 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
   const firstProduct = state.products.find((p) => p.id === items[0]?.productId);
   const cartVendor = state.vendors.find((v) => v.id === firstProduct?.vendorId);
   const isFoodBrandCart = isCityWideBrandsVendor(cartVendor?.category) || isCityWideBrandsVendor(cartVendor?.vendorType);
-  const cartTodayCheck = useMemo(() => {
-    if (containsFoodDrop) {
-      return {
+  const cartTodayCheck = containsFoodDrop
+    ? {
         eligible: Boolean(cartVendor?.openToday),
         message: cartVendor?.openToday ? "" : SHOP_CLOSED_SAME_DAY_ERROR,
-      };
-    }
-    return isCartOrderableToday({
-      vendor: cartVendor,
-      items: items.map((item) => ({
-        product: state.products.find((p) => p.id === item.productId),
-        quantity: item.quantity,
-      })),
-      deliverySlots: state.deliverySlots || [],
-    });
-  }, [containsFoodDrop, cartVendor, items, state.products, state.deliverySlots]);
+      }
+    : isCartOrderableToday({
+        vendor: cartVendor,
+        items: items.map((item) => ({
+          product: state.products.find((p) => p.id === item.productId),
+          quantity: item.quantity,
+        })),
+        deliverySlots: state.deliverySlots || [],
+      });
   const canOrderToday = containsFoodDrop || Boolean(cartVendor?.openToday);
   const canPlaceSameDayCartOrder = containsFoodDrop ? true : (canOrderToday && cartTodayCheck.eligible);
   const minCartDeliveryDate = canPlaceSameDayCartOrder ? todayISO() : tomorrow();
@@ -5818,19 +5917,16 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   const [adminReopeningSchedule, setAdminReopeningSchedule] = useState<Schedule | null>(null);
   const [adminReason, setAdminReason] = useState("");
 
-  async function handleCancelSchedule(schedule: Schedule) {
-      try {
-      setState((s) => ({
-        ...s,
-        schedules: s.schedules.map((x) => x.id === schedule.id ? { ...x, status: "Cancelled" } : x),
-        orders: s.orders.map((o) => o.scheduleId === schedule.id && o.date < todayISO() && !["Completed", "Delivered"].includes(o.status) ? { ...o, status: "Cancelled" } : o),
-        notifications: [notice(session.email, "customer", "Schedule cancelled", `Expired schedule #${schedule.id.slice(0, 8)} has been cancelled.`), ...s.notifications],
-  }));
-      toast.success("Expired schedule cancelled");
-        } catch (err) {
-      toast.error(errorMessage(err, "Failed to cancel schedule"));
-}
-}
+  const dismissals = usePastScheduleDismissals(session.userId || session.email);
+
+  async function removePastSchedule(schedule: Schedule) {
+    try {
+      await dismissals.remove(schedule.id);
+      toast.success("Past schedule removed successfully");
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not remove this past schedule."));
+    }
+  }
 
   async function cancelScheduledDelivery(order: Order) {
       try {
@@ -5994,7 +6090,8 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
         return isExpiredSchedule || status === "Cancelled" || status === "Completed";
       };
       const liveSchedules = items.filter((s) => !isSchedulePast(s));
-      const pastSchedules = items.filter((s) => isSchedulePast(s));
+      // Apply removals after combining stored and order-derived schedules, only to Past.
+      const pastSchedules = items.filter((s) => isSchedulePast(s) && dismissals.ids && !dismissals.ids.has(s.id));
       const visibleSchedules = scheduleTab === "live" ? liveSchedules : pastSchedules;
       return (
         <div className="space-y-4 ms-sched">
@@ -6016,10 +6113,13 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
               onClick={() => setScheduleTab("past")}
               className={`rounded-xl px-4 py-2 text-sm font-bold transition ${scheduleTab === "past" ? "bg-[var(--s-202923,#174C3C)] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
             >
-              Past schedules · {pastSchedules.length}
+              Past schedules · {dismissals.ids ? pastSchedules.length : "..."}
             </button>
           </div></div>
-          {visibleSchedules.length ? <div className="grid gap-4">{visibleSchedules.map((schedule) => {
+          {scheduleTab === "past" && dismissals.ids === undefined ? <p role="status">Loading past schedules...</p>
+            : scheduleTab === "past" && dismissals.ids === null ? (
+              <div role="alert">Could not load past schedules. <Button variant="outline" onClick={dismissals.reload}>Try again</Button></div>
+            ) : visibleSchedules.length ? <div className="grid gap-4">{visibleSchedules.map((schedule) => {
       const product = schedule.productId ? state.products.find((x) => x.id === schedule.productId) : undefined;
       const scheduleOrders = groupedOrders.get(schedule.id) || [];
       const status = schedule.status || "Active";
@@ -6055,17 +6155,18 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
             <Status className={isExpiredSchedule && status !== "Cancelled" ? "border-red-200 bg-red-50 text-red-700 font-bold" : ""}>
               {isExpiredSchedule && status !== "Cancelled" ? "Expired" : status}
             </Status>
-            {isExpiredSchedule && status !== "Cancelled" && (
-        <button
-          type="button"
-                onClick={() => void handleCancelSchedule(schedule)}
+            {scheduleTab === "past" && (
+              <button
+                type="button"
+                disabled={Boolean(dismissals.removing)}
+                onClick={() => void removePastSchedule(schedule)}
                 className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
-                title="Cancel expired schedule"
-                aria-label="Cancel expired schedule"
-        >
+                title="Remove past schedule"
+                aria-label="Remove past schedule"
+              >
                 <X className="size-3.5" />
-                </button>
-        )}
+              </button>
+            )}
       </div>
       </div>
 
@@ -6178,38 +6279,75 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
       </DialogContent>
     </Dialog>
 
-    <RescheduleDialog schedule={rescheduling} close={() => setRescheduling(null)} session={session} setState={setState} />
+    <RescheduleDialog schedule={rescheduling} close={() => setRescheduling(null)} session={session} state={state} setState={setState} />
   </div>;
 }
-function RescheduleDialog({ schedule, close, session, setState }: { schedule: Schedule | null; close: () => void; session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+function RescheduleDialog({ schedule, close, session, state, setState }: { schedule: Schedule | null; close: () => void; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
   const [startDate, setStartDate] = useState(todayISO());
   const [recurrence, setRecurrence] = useState<Schedule["recurrence"]>("Once");
   const [days, setDays] = useState<string[]>([]);
   const [slot, setSlot] = useState("06:00–07:00 AM");
+  const [saving, setSaving] = useState(false);
+  const vendorActiveSlots = schedule ? (state.deliverySlots || []).filter((s) => String(s.vendorId).toLowerCase() === String(schedule.vendorId).toLowerCase() && s.isActive) : [];
+  const rescheduleSlotOptions: string[] = vendorActiveSlots.length > 0
+    ? vendorActiveSlots.map((s) => formatSlotLabel(s))
+    : ["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"];
+  const effectiveSlot = (slot && rescheduleSlotOptions.includes(slot)) ? slot : (rescheduleSlotOptions[0] || "06:00–07:00 AM");
   useEffect(() => { if (schedule) queueMicrotask(() => { setStartDate(schedule.startDate < tomorrow() ? tomorrow() : schedule.startDate); setRecurrence(schedule.recurrence); setDays(schedule.weekdays); setSlot(schedule.timeSlot); }); }, [schedule]);
   if (!schedule) return null;
   const preview = occurrenceDatesInRange({ ...schedule, startDate, recurrence, weekdays: days }, Array.from({ length: 30 }, (_, index) => addDaysISO(todayISO(), index + 1)));
-  function save() {
-    if (!schedule) return;
+  async function save() {
+    if (!schedule || saving) return;
     if (!startDate || startDate < tomorrow()) return toast.error("Choose tomorrow or a later date");
     if (startDate > latestOrderDate()) return toast.error(`The first delivery can be at most ${ORDER_WINDOW_DAYS} days from today`);
     if (recurrence === "Custom" && !days.length) return toast.error("Choose at least one delivery day");
-      setState((s) => ({
-        ...s,
-      schedules: s.schedules.map((x) => x.id === schedule.id ? { ...x, startDate, recurrence, weekdays: days, timeSlot: slot, nextDeliveryAt: startDate } : x),
-      notifications: [notice(session.email, "customer", "Schedule rescheduled", `${schedule.id} now starts ${startDate}${recurrence === "Custom" ? ` on ${days.join(", ")}` : ""}.`), ...s.notifications],
-      audit: [audit(session, "Rescheduled product schedule", `${schedule.id} → ${startDate} · ${recurrence}`), ...s.audit],
-  }));
-    toast.success("Schedule updated"); close();
-}
+    setSaving(true);
+    try {
+      if (isLiveSupabaseMode()) {
+        const res = await rescheduleLiveSchedule({
+          scheduleId: schedule.id,
+          startDate,
+          recurrence,
+          weekdays: days,
+          slot: effectiveSlot,
+        });
+        if (res.snapshot) {
+          setState((s) => mergeLiveCommerce(s, res.snapshot as LiveCommerceStateSnapshot, session));
+        }
+      } else {
+        const nextDates = recurrence === "Once" ? [startDate] : preview;
+        const today = todayISO();
+        let idx = 0;
+        setState((s) => ({
+          ...s,
+          schedules: s.schedules.map((x) => x.id === schedule.id ? { ...x, startDate, recurrence, weekdays: days, timeSlot: effectiveSlot, nextDeliveryAt: nextDates[0] || startDate } : x),
+          orders: s.orders.map((ord) => {
+            if (ord.scheduleId !== schedule.id) return ord;
+            if (ord.status === "Completed" || ord.status === "Delivered" || ord.status === "Cancelled" || ord.date < today) return ord;
+            const targetDate = recurrence === "Once" ? startDate : (nextDates[idx] || nextDates[nextDates.length - 1] || startDate);
+            idx += 1;
+            return { ...ord, date: targetDate, slot: effectiveSlot };
+          }),
+          notifications: [notice(session.email, "customer", "Schedule rescheduled", `${schedule.id} now starts ${startDate}${recurrence === "Custom" ? ` on ${days.join(", ")}` : ""}.`), ...s.notifications],
+          audit: [audit(session, "Rescheduled product schedule", `${schedule.id} → ${startDate} · ${recurrence}`), ...s.audit],
+        }));
+      }
+      toast.success("Schedule updated");
+      close();
+    } catch (error) {
+      toast.error(errorMessage(error, "Schedule could not be rescheduled"));
+    } finally {
+      setSaving(false);
+    }
+  }
   return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="gd max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-xl"><DialogHeader><DialogTitle className="text-lg font-black">Reschedule delivery</DialogTitle><DialogDescription>Pick the new date, repeat pattern and delivery days. The preview below shows every date this will actually fall on.</DialogDescription></DialogHeader>
     <div className="space-y-5">
       <Field label="New start date"><input type="date" {...pickDateOnly} min={tomorrow()} max={latestOrderDate()} value={startDate} onChange={(e) => setStartDate(e.target.value)} className={inputClass} /></Field>
       <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Repeat</div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" onClick={() => setRecurrence(item)} className={`rounded-xl border p-3 text-sm font-black ${recurrence === item ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]" : ""}`}>{item}</button>)}</div></div>
       {recurrence === "Custom" && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Delivery days</div><div className="flex flex-wrap gap-2">{weekdays.map((day) => <button type="button" key={day} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])} className={`grid size-11 place-items-center rounded-full border text-xs font-black ${days.includes(day) ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-202923,#174C3C)] text-white" : ""}`}>{day}</button>)}</div></div>}
-      <Field label="Preferred time"><Select value={slot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{["06:00–07:00 AM", "07:00–08:00 AM", "08:00–09:00 AM", "12:00–01:00 PM", "05:00–06:00 PM", "07:00–08:00 PM"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
+      <Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{rescheduleSlotOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field>
       <div className="rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4 text-sm"><b>{preview.length} deliver{preview.length === 1 ? "y" : "ies"} in the next 30 days</b>{preview.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{preview.slice(0, 12).map((date) => <span key={date} className="rounded-full border border-[var(--s-202923,#174C3C)]/25 bg-white/90 px-2.5 py-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)] shadow-sm">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{preview.length > 12 && <span className="text-xs text-stone-500">+{preview.length - 12} more</span>}</div>}{!preview.length && <p className="mt-1 text-xs text-amber-700">No dates match this combination yet — choose different days or a start date.</p>}</div>
-      <Button onClick={save} className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><Check />Save new schedule</Button>
+      <Button onClick={() => void save()} disabled={saving} className="h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><Check />{saving ? "Saving…" : "Save new schedule"}</Button>
       </div>
   </DialogContent></Dialog>;
 }
@@ -6916,13 +7054,14 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
     if (selected) {
       setTitle(`${selected.name} — Special Discount`);
       setDropPrice(Math.max(1, Math.round(finalPrice(selected, state) * 0.8)));
-      if (!imageUrl && selected.imageUrl) setImageUrl(selected.imageUrl);
+      setImageUrl(selected.imageUrl || "");
       const check = validateFoodDropUnits(quantityInput, selected.stock ?? 0, selected.name);
       setStockError(check.error || "");
     } else {
-    setStockError("");
-}
-}
+      setImageUrl("");
+      setStockError("");
+    }
+  }
 
   function handleQuantityChange(value: string) {
     setQuantityInput(value);
@@ -7087,7 +7226,7 @@ const CreateFoodDropDialog = memo(function CreateFoodDropDialog({ open, close, v
               </div>
               <div className="flex flex-1 flex-wrap items-center gap-2">
                 <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border bg-white px-3 text-xs font-black text-[var(--s-1e1f1a,#202923)]">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleImageSelect(e.target.files?.[0]); e.target.value = ""; }} />
                   <ImageUp className="size-3.5" />Upload image
                 </label>
                 {imageUrl && (
@@ -7289,7 +7428,7 @@ const EditFoodDropDialog = memo(function EditFoodDropDialog({
               </div>
               <div className="flex flex-1 flex-wrap items-center gap-2">
                 <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border bg-white px-3 text-xs font-black text-[var(--s-1e1f1a,#202923)]">
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageSelect(e.target.files?.[0])} />
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { handleImageSelect(e.target.files?.[0]); e.target.value = ""; }} />
                   <ImageUp className="size-3.5" />Upload image
                 </label>
                 {imageUrl && (
@@ -8015,10 +8154,11 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
 
 
 function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: Vendor; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+  const [readingPoster, setReadingPoster] = useState(false);
+  const [poster, setPoster] = useState("");
   const [campaignName, setCampaignName] = useState("");
   const [offer, setOffer] = useState("");
   const [audience, setAudience] = useState("");
-  const [channel, setChannel] = useState("In-app + WhatsApp opt-in");
   const [notes, setNotes] = useState("");
 
   const myRequests = (state.campaignRequests || []).filter((r) => r.vendorId === vendor.id);
@@ -8026,25 +8166,28 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
   const [submitting, setSubmitting] = useState(false);
   async function submitRequest(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (readingPoster) return;
+    if (!poster) return toast.error("Upload a campaign poster image.");
     if (!campaignName.trim()) return toast.error("Enter a campaign name");
     if (!offer.trim()) return toast.error("Enter the offer or promotion details");
     setSubmitting(true);
     try {
       let req: CampaignRequest = {
         id: id("CREQ"),
+        posterPath: poster,
         vendorId: vendor.id,
         vendorName: vendor.businessName,
         vendorEmail: session.email,
         campaignName: campaignName.trim(),
         audience: audience.trim() || "All local customers",
         offer: offer.trim(),
-        channel,
+        channel: CAMPAIGN_CHANNEL,
         notes: notes.trim() || undefined,
         status: "Pending",
         createdAt: now(),
       };
       // saved on the server, which also tells the Super Admin
-      if (isLiveSupabaseMode()) req = await submitLiveCampaignRequest({ campaignName: req.campaignName, offer: req.offer, audience: req.audience, channel: req.channel, notes: req.notes });
+      if (isLiveSupabaseMode()) req = await submitLiveCampaignRequest({ poster, campaignName: req.campaignName, offer: req.offer, audience: req.audience, notes: req.notes });
       const saved = req;
       setState((current) => ({
         ...current,
@@ -8056,6 +8199,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
         audit: [audit(session, "Submitted campaign request", `${vendor.businessName} · ${saved.campaignName}`), ...current.audit],
       }));
       setCampaignName("");
+      setPoster("");
       setOffer("");
       setAudience("");
       setNotes("");
@@ -8080,6 +8224,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
             <Megaphone className="size-5 text-[var(--s-a33f27,#174C3C)]" />
             <h3 className="text-base font-black">Request a new campaign</h3>
           </div>
+          <PosterField value={poster} onReading={setReadingPoster} onChange={setPoster} disabled={submitting} />
           <Field label="Campaign name *">
             <input
               value={campaignName}
@@ -8104,15 +8249,10 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
               className={inputClass}
             />
           </Field>
-          <Field label="Preferred channel">
-            <Select value={channel} onValueChange={setChannel}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {["In-app + WhatsApp opt-in", "In-app", "Homepage banner", "Push notification"].map((c) => (
-                  <SelectItem key={c} value={c}>{c}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <Field label="Preferred Channel">
+            <select disabled aria-label="Preferred Channel" className={inputClass}>
+              <option>{CAMPAIGN_CHANNEL}</option>
+            </select>
           </Field>
           <Field label="Notes for Admin">
             <Textarea
@@ -8122,7 +8262,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
               className="min-h-24 rounded-xl"
             />
           </Field>
-          <Button type="submit" disabled={submitting} className="w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">
+          <Button type="submit" disabled={submitting || readingPoster} className="w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] hover:bg-[var(--s-a8301a,#174C3C)]">
             <Send className="size-4" />
             {submitting ? "Sending…" : "Submit campaign request"}
           </Button>
@@ -9882,7 +10022,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const customerSchedules = scope === "customer" ? state.schedules.filter((item) => item.customerEmail === session.email && (item.status || "Active") === "Active").length : 0;
   const customerOpenRequirements = scope === "customer" ? state.requirements.filter((item) => item.customerEmail === session.email && item.status !== "Awarded").length : 0;
 
-  return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid ord-stats grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={Package} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={CalendarDays} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={ListChecks} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={CreditCard} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
+  return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid ord-stats grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={designIcon("paid-orders")} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={designIcon("active-scehedules")} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={designIcon("open-requirements")} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={designIcon("order-value")} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
     {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white text-[var(--s-33362f,#202923)]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
     {scope === "customer" && (() => {
       const live = orders.find((o) => o.status === "Out for delivery");
@@ -10167,8 +10307,12 @@ function OrderRescheduleDialog({ order, close, state, setState }: { order: Order
     if (!date || date < tomorrow()) return toast.error("Choose tomorrow or a later date");
     if (date > maxDate) return toast.error("Orders can only be rescheduled within the next 15 days");
       try {
-      if (isLiveSupabaseMode()) await rescheduleLiveOrder(order.id, date, effectiveSlot);
-      setState((s) => ({ ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, date, slot: effectiveSlot } : x) }));
+      const res = isLiveSupabaseMode() ? await rescheduleLiveOrder(order.id, date, effectiveSlot) : null;
+      if (res?.snapshot) {
+        setState((s) => mergeLiveCommerce(s, res.snapshot as LiveCommerceStateSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" }));
+      } else {
+        setState((s) => ({ ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, date, slot: effectiveSlot } : x) }));
+      }
       toast.success(`Order moved to ${date}`);
     close();
     } catch (error) {
@@ -13604,7 +13748,7 @@ function Catalog({ vendor, state, setState, session }: { vendor: Vendor; state: 
 
   const unsetFoodType = items.filter((item) => !item.foodType).length;
   const readiness = [{ label: "Exact store pin", ready: Number.isFinite(vendor.latitude) && Number.isFinite(vendor.longitude) }, { label: "Operations verified & activated", ready: isVendorActivated }, { label: "Store open today", ready: vendor.openToday && isVendorActivated }, { label: "Active product with stock", ready: items.some((item) => item.active && item.stock > 0) }];
-  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div><VendorCatalogDeliveryFeeCard vendor={vendor} />{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[var(--s-202923,#174C3C)]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead>Available Today</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[var(--s-202923,#174C3C)]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[var(--s-a33f27,#174C3C)]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell><Switch aria-label={`${product.name} available today`} checked={isProductAvailableTodayFlag(product)} disabled={!isVendorActivated || !product.active || product.stock <= 0} onCheckedChange={(value) => void setAvailableToday(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers' baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
+  return <div className="space-y-6"><NutritionFill who="store" /><Heading eyebrow="PRODUCT CATALOG" title="Items, packs & nutrition" body="Add one item manually or upload a grocery/product list. AI can structure the catalogue and create optional product images; nothing is published until you approve it." action={<div className="flex flex-wrap gap-2"><Button onClick={() => setBulkOpen(true)} variant="outline" className="rounded-xl"><FileUp />Upload product list</Button><Button onClick={() => { const check = canAddProduct(vendor.plan, items.length); if (!check.allowed) { toast.error(check.reason); return; } setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Add product pack</Button></div>} />{unsetFoodType > 0 && <p role="status" className="rounded-2xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]">{unsetFoodType} product{unsetFoodType === 1 ? " has" : "s have"} no food type yet. Choose Vegetarian, Non-vegetarian or Contains egg in the Food type column so customers see the right mark.</p>}<div className="surface-card rounded-[22px] p-4"><div className="text-sm font-black">Customer marketplace readiness</div><div className="mt-3 flex flex-wrap gap-2">{readiness.map((item) => <span key={item.label} className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-black ${item.ready ? "bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-1e1f1a,#202923)]" : "bg-amber-50 text-amber-800"}`}>{item.ready ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}{item.label}</span>)}</div>{readiness.some((item) => !item.ready) && <p className="mt-3 text-xs text-stone-500">The product will not appear to customers until all three checks are green.</p>}</div><VendorCatalogDeliveryFeeCard vendor={vendor} />{selectedItems.length > 0 && <div role="toolbar" aria-label="Actions for the selected products" data-testid="catalog-bulk-bar" className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-white p-3 shadow-md"><b className="text-sm">{selectedItems.length} selected</b><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="rounded-xl">Make active</Button><Button type="button" size="sm" variant="outline" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="rounded-xl">Make inactive</Button><Button type="button" size="sm" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(true)} className="rounded-xl bg-red-600 text-white hover:bg-red-700"><Trash2 className="size-4" />Delete selected</Button><Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelected([])} className="ml-auto rounded-xl">Clear selection</Button></div>}{items.length ? <div className="surface-card overflow-hidden rounded-[28px]"><Table><TableHeader><TableRow><TableHead className="w-10"><input type="checkbox" aria-label="Select all products" checked={allSelected} onChange={() => setSelected(allSelected ? [] : items.map((item) => item.id))} className="size-4 accent-[var(--s-202923,#174C3C)]" /></TableHead><TableHead>Product</TableHead><TableHead>Selling pack</TableHead><TableHead>Pack stock</TableHead><TableHead>Price / pack</TableHead><TableHead>Nutrition / pack</TableHead><TableHead>Food type</TableHead><TableHead>Active</TableHead><TableHead>Available Today</TableHead><TableHead className="sticky right-0 z-10 bg-white">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((product) => <TableRow key={product.id} data-state={selected.includes(product.id) ? "selected" : undefined}><TableCell className="w-10"><input type="checkbox" aria-label={`Select ${product.name}`} checked={selected.includes(product.id)} onChange={() => toggleSelected(product.id)} className="size-4 accent-[var(--s-202923,#174C3C)]" /></TableCell><TableCell><div className="flex items-center gap-3"><span className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</span><div><b><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</b><div className="text-xs text-stone-500">{product.category}{(product.hsnCode || product.gstRate != null) ? ` · HSN ${product.hsnCode || "—"} (${product.gstRate ?? 0}% GST)` : ""}</div>{product.description?.trim() ? <div className="text-xs text-stone-500 line-clamp-1 italic max-w-xs">{product.description.trim()}</div> : null}</div></div></TableCell><TableCell><b>{product.baseUnit}</b></TableCell><TableCell>{product.stock} packs</TableCell><TableCell className="font-black">{money(product.vendorPrice)}{(state.markups[product.id] || 0) > 0 && <div className="mt-0.5 text-xs font-semibold text-stone-500">Customers pay {money(finalPrice(product, state))}</div>}</TableCell><TableCell>{product.nutritionStatus === "Pending review" || product.calories <= 0 ? <div><Status className="border-amber-200 bg-amber-50 text-amber-800">Pending review</Status><div className="mt-1 text-xs text-stone-500">Product can stay active while Operations reviews nutrition.</div></div> : <div><b>{product.calories} kcal</b><div className="text-xs text-stone-500">P {product.protein}g · C {product.carbs}g · F {product.fat}g</div><div className="mt-1 text-[10px] font-bold text-[var(--s-a33f27,#174C3C)]">{product.nutritionStatus || "Estimated"}</div></div>}</TableCell><TableCell><FoodTypeSelect product={product} setState={setState} /></TableCell><TableCell><Switch aria-label={`${product.name} active`} checked={product.active} disabled={!isVendorActivated || product.stock <= 0} onCheckedChange={(value) => void setActive(product, value)} /></TableCell><TableCell><Switch aria-label={`${product.name} available today`} checked={isProductAvailableTodayFlag(product)} disabled={!isVendorActivated || !product.active || product.stock <= 0} onCheckedChange={(value) => void setAvailableToday(product, value)} /></TableCell><TableCell className="sticky right-0 z-10 bg-white shadow-[-8px_0_8px_-8px_rgba(0,0,0,.15)]"><div className="flex items-center gap-1"><Button type="button" variant="ghost" size="icon" aria-label={`Edit ${product.name}`} title="Edit this product pack" onClick={() => setEditingProduct(product)} className="rounded-xl text-stone-600 hover:bg-stone-100"><Pencil className="size-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Delete ${product.name}`} title="Delete this product" onClick={() => setToDelete(product)} className="rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /></Button></div></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ShoppingBag} title="Your catalogue is empty" body="Add the first sellable product pack. Nothing is seeded in V3." action={<Button onClick={() => { setEditingProduct(null); setOpen(true); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Add first product pack</Button>} />}<Dialog open={bulkDeleteOpen} onOpenChange={(value) => !value && !bulkBusy && setBulkDeleteOpen(false)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete {selectedItems.length} product{selectedItems.length === 1 ? "" : "s"}?</DialogTitle><DialogDescription>They will be removed from your catalogue and from customers&apos; baskets. Past orders keep their own record of them. This cannot be undone.</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={bulkBusy} onClick={() => setBulkDeleteOpen(false)} className="rounded-xl">Keep them</Button><Button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{bulkBusy ? "Deleting…" : "Delete products"}</Button></div></DialogContent></Dialog><Dialog open={Boolean(toDelete)} onOpenChange={(value) => !value && !deleting && setToDelete(null)}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Delete this product?</DialogTitle><DialogDescription>{toDelete ? `${toDelete.name} (${toDelete.baseUnit}) will be removed from your catalogue and from customers' baskets. Past orders keep their own record of it. This cannot be undone.` : ""}</DialogDescription></DialogHeader><div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={deleting} onClick={() => setToDelete(null)} className="rounded-xl">Keep it</Button><Button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="rounded-xl bg-red-600 text-white hover:bg-red-700">{deleting ? "Deleting…" : "Delete product"}</Button></div></DialogContent></Dialog><ProductDialog open={open || Boolean(editingProduct)} close={() => { setOpen(false); setEditingProduct(null); }} vendor={vendor} setState={setState} session={session} editingProduct={editingProduct} /><BulkCatalogDialog open={bulkOpen} close={() => setBulkOpen(false)} vendor={vendor} state={state} setState={setState} session={session} /></div>;
 }
 
 
@@ -14741,9 +14885,9 @@ function Orders({ session, state, setState, scope, vendor }: { session: DemoSess
 function StaffModuleGate({ access, active, onGo, children }: { access: StaffAccess | null; active: string; onGo: (page: string) => void; children: React.ReactNode }) {
   if (!access || access.unscoped || active === "Notifications") return <>{children}</>;
   if (!access.active) return <div className="surface-card rounded-3xl p-8 text-center text-sm"><b>Your access has been switched off.</b><p className="mt-2 text-[var(--s-565b50,#69756E)]">Please contact the Super Admin.</p></div>;
-  const module = MODULE_OF_NAV[active];
-  const level = module ? accessOf({ role: "operations", team: access.team, active: access.active }, module) : "full";
-  if (level === "none") return <div className="surface-card rounded-3xl p-8 text-center"><ShieldCheck className="mx-auto size-8 text-[var(--s-a33f27,#174C3C)]" /><h2 className="mt-3 text-lg font-black">This area is not part of your team's access</h2><p className="mx-auto mt-2 max-w-md text-sm text-[var(--s-565b50,#69756E)]">Your role gives you the modules you need for your work. If you need this one, ask the Super Admin.</p><Button className="mt-4 rounded-full bg-[var(--s-cc3a1e,#174C3C)]" onClick={() => onGo("Command centre")}>Back to command centre</Button></div>;
+  const navModule = MODULE_OF_NAV[active];
+  const level = navModule ? accessOf({ role: "operations", team: access.team, active: access.active }, navModule) : "full";
+  if (level === "none") return <div className="surface-card rounded-3xl p-8 text-center"><ShieldCheck className="mx-auto size-8 text-[var(--s-a33f27,#174C3C)]" /><h2 className="mt-3 text-lg font-black">This area is not part of your team&apos;s access</h2><p className="mx-auto mt-2 max-w-md text-sm text-[var(--s-565b50,#69756E)]">Your role gives you the modules you need for your work. If you need this one, ask the Super Admin.</p><Button className="mt-4 rounded-full bg-[var(--s-cc3a1e,#174C3C)]" onClick={() => onGo("Command centre")}>Back to command centre</Button></div>;
   return <>{level === "read" && <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900"><b>View only.</b> Your team can look at this area but not change anything in it.</div>}{children}</>;
 }
 function OperationsArea({ active, session, state, setState, navigate, openAgent, onOpenVendorProfile, staffAccess }: { staffAccess?: StaffAccess | null; navigate: (page: string) => void; openAgent: () => void; active: string; session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onOpenVendorProfile?: (vendorId: string) => void }) {
@@ -16741,10 +16885,10 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
       const json = await response.json() as { result?: { campaigns?: Array<{ name: string; audience: string; offer: string; rationale: string; channel: string }> }; error?: string };
       if (!response.ok) throw new Error(json.error || "AI campaign analysis failed");
       const result = json.result?.campaigns || [];
-      if (result.length) setSuggestions(result);
+      if (result.length) setSuggestions(result.map((item) => ({ ...item, channel: CAMPAIGN_CHANNEL })));
       else {
         const topCategory = [...state.products].sort((a, b) => b.stock - a.stock)[0]?.category || "Groceries";
-        setSuggestions([{ name: `${topCategory} discovery`, audience: `Customers who have not purchased ${topCategory} recently`, offer: "Personalised discovery bundle or limited introductory offer", rationale: "Uses non-sensitive commerce behaviour only and gives customers a relevant reason to explore an available category.", channel: "In-app + WhatsApp opt-in" }]);
+        setSuggestions([{ name: `${topCategory} discovery`, audience: `Customers who have not purchased ${topCategory} recently`, offer: "Personalised discovery bundle or limited introductory offer", rationale: "Uses non-sensitive commerce behaviour only and gives customers a relevant reason to explore an available category.", channel: CAMPAIGN_CHANNEL }]);
 }
     } catch (error) { toast.error(errorMessage(error, "Campaign suggestions could not be generated")); }
     finally { setBusy(false); }
@@ -16754,14 +16898,15 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
     const known = state.campaigns.some((item) => item.id === campaign.id);
     let final = campaign;
       if (isLiveSupabaseMode()) {
-      const liveId = await saveLiveCampaign({ id: known ? campaign.id : undefined, name: campaign.name, audience: campaign.audience, offer: campaign.offer, channel: campaign.channel, status: campaign.status, aiRationale: campaign.aiRationale, headline: campaign.headline, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
-      final = { ...campaign, id: liveId };
+      const posterPath = campaign.posterPath?.startsWith("data:") ? await uploadCampaignPoster(campaign.posterPath) : campaign.posterPath;
+      const liveId = await saveLiveCampaign({ posterPath, id: known ? campaign.id : undefined, name: campaign.name, audience: campaign.audience, offer: campaign.offer, status: campaign.status, aiRationale: campaign.aiRationale, headline: campaign.headline, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
+      final = { ...campaign, posterPath, id: liveId };
 }
     setState((current) => ({ ...current, campaigns: known ? current.campaigns.map((item) => (item.id === campaign.id ? final : item)) : [final, ...current.campaigns], audit: [audit(session, known ? "Updated campaign" : "Created campaign", `${final.name} · ${final.status}`), ...current.audit] }));
 }
   async function setCampaignStatus(campaign: Campaign, status: Campaign["status"]) {
     const next = { ...campaign, status };
-    if (isLiveSupabaseMode()) await saveLiveCampaign({ id: campaign.id, name: campaign.name, audience: campaign.audience, offer: campaign.offer, channel: campaign.channel, status, aiRationale: campaign.aiRationale, headline: campaign.headline || campaign.name, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
+    if (isLiveSupabaseMode()) await saveLiveCampaign({ id: campaign.id, name: campaign.name, audience: campaign.audience, offer: campaign.offer, status, aiRationale: campaign.aiRationale, headline: campaign.headline || campaign.name, subline: campaign.subline, emoji: campaign.emoji, ctaLabel: campaign.ctaLabel, targetType: campaign.targetType, targetValue: campaign.targetValue, segment: campaign.segment, startsAt: campaign.startsAt, endsAt: campaign.endsAt, priority: campaign.priority });
     setState((current) => ({ ...current, campaigns: current.campaigns.map((item) => item.id === campaign.id ? next : item), audit: [audit(session, status === "Active" ? "Campaign went live" : `Campaign ${status.toLowerCase()}`, campaign.name), ...current.audit] }));
 }
   async function removeCampaign(campaign: Campaign) {
@@ -16786,10 +16931,10 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
       }));
       if (approved) {
         setPrefill({
+          posterPath: req.posterPath,
           name: req.campaignName,
           headline: req.campaignName,
           offer: req.offer,
-          channel: req.channel,
           targetType: "vendor",
           targetValue: req.vendorId,
           subline: req.notes || req.audience,
@@ -16809,7 +16954,7 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
     {state.merchandisingError && <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><AlertTriangle className="mt-0.5 size-5 shrink-0" /><div><b>Homepage merchandising is not connected to the database.</b><p className="mt-1 leading-5">Featuring a product will not save and featured products will not appear to customers until this is fixed. Ask an engineer to run <code className="rounded bg-red-100 px-1 py-0.5 font-mono text-xs">supabase/V4_6_AGENTIC_COMMERCE.sql</code> in the Supabase SQL Editor. Database says: “{state.merchandisingError}”.</p></div></div>}
     <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_.85fr]"><section id="featured-products" className="surface-card scroll-mt-24 rounded-[28px] p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-black">Featured products</h3><p className="mt-1 text-sm text-stone-500">Feature up to {state.merchandising.maxFeatured} active products. Featured products appear before algorithmic recommendations.</p></div><label className="flex items-center gap-2 rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] px-3 py-2 text-xs font-black text-[var(--s-a33f27,#174C3C)]"><Switch checked={state.merchandising.recommendationPopupEnabled} onCheckedChange={(value) => void saveHome({ ...state.merchandising, recommendationPopupEnabled: value })} />AI recommendation popup</label></div><div className="mt-4 flex flex-wrap items-center gap-2"><span className="rounded-full bg-[var(--s-cc3a1e,#174C3C)] px-4 py-2 text-sm font-semibold text-white">Featured · {featured.length} of {state.merchandising.maxFeatured}</span><button type="button" aria-pressed={onlyFeatured} onClick={() => setOnlyFeatured((v) => !v)} className={`rounded-full px-4 py-2 text-sm font-semibold transition ${onlyFeatured ? "bg-[var(--s-202923,#174C3C)] text-white shadow-sm" : "border border-[var(--s-202923,#174C3C)]/30 bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)] hover:bg-[var(--s-fdeba8,#EAEAEA)]"}`}>Featured products ({featured.length})</button><input value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="Search products" aria-label="Search products to feature" className="h-10 min-w-[12rem] flex-1 rounded-full bg-[var(--s-f3ebda,#EAEAEA)] px-4 text-sm outline-none" /><Select value={pickVendor} onValueChange={setPickVendor}><SelectTrigger aria-label="Filter by vendor" className="h-10 w-48 rounded-full bg-[var(--s-f3ebda,#EAEAEA)]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{state.vendors.filter((v) => eligibleProducts.some((p) => p.vendorId === v.id)).map((v) => <SelectItem key={v.id} value={v.id}>{v.businessName}</SelectItem>)}</SelectContent></Select></div><div className="mt-4 grid max-h-[560px] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">{pickable.map((product) => { const selected = featured.includes(product.id); const vendor = state.vendors.find((item) => item.id === product.vendorId); return <button key={product.id} data-testid="featured-toggle" onClick={() => toggleFeatured(product.id)} className={`rounded-[22px] border p-3 text-left transition ${selected ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-fcf1c8,#EAEAEA)] ring-2 ring-[var(--s-cc3a1e,#174C3C)]/10" : "bg-white hover:border-stone-300"}`}><div className="flex items-center gap-3"><div className="grid size-12 place-items-center overflow-hidden rounded-xl" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <ProductGlyph category={product.category} />}</div><div className="min-w-0 flex-1"><div className="line-clamp-2 font-black leading-tight">{product.name}</div><div className="truncate text-xs text-stone-500">{vendor?.businessName || "Vendor"} · {money(finalPrice(product, state))}</div></div><span className={`grid size-6 place-items-center rounded-full ${selected ? "bg-[var(--s-202923,#174C3C)] text-white" : "border"}`}>{selected ? <Check className="size-3" /> : <Plus className="size-3" />}</span></div></button>; })}</div>{onlyFeatured && !pickable.length && <div className="mt-4 rounded-2xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500"><p>{featured.length ? "No featured products match the current search or vendor filter." : "No products are featured yet."}</p><button type="button" onClick={() => setOnlyFeatured(false)} className="mt-2 font-bold text-[var(--s-a33f27,#174C3C)] underline">Show all products</button></div>}{!onlyFeatured && !eligibleProducts.length && <Empty icon={ShoppingBag} title="No active products" body="Verify vendors and publish products before choosing homepage features." />}</section>
       <section className="surface-dark rounded-[28px] p-6 text-white"><Megaphone className="text-[var(--s-fdeba8,#EAEAEA)]" /><h3 className="mt-4 text-xl font-black">AI campaign guardrails</h3><p className="mt-2 text-sm leading-6 text-white/60">Campaign suggestions use commerce behaviour such as category affinity, purchase recency, frequency and budget bands. Sheplates does not ask AI to infer sensitive personal traits. Every draft requires Super Admin approval before activation.</p><div className="mt-5 space-y-2 text-xs text-white/70"><div className="rounded-xl bg-white/8 p-3">✓ Behavioural segmentation only</div><div className="rounded-xl bg-white/8 p-3">✓ Offers remain editable</div><div className="rounded-xl bg-white/8 p-3">✓ No automatic send or payment action</div></div></section></div>
-    {suggestions.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[var(--s-a33f27,#174C3C)]">AI suggestions</p><h3 className="mt-1 text-lg font-black">Campaign drafts to consider</h3></div><button onClick={() => setSuggestions([])} className="text-xs font-black text-stone-500">Clear suggestions</button></div><div className="mt-4 grid gap-4 lg:grid-cols-3">{suggestions.map((suggestion, index) => <div key={`${suggestion.name}-${index}`} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-2"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><Status>AI proposed</Status></div><h4 className="mt-3 text-lg font-black">{suggestion.name}</h4><div className="mt-4 space-y-3 text-sm"><Review label="Audience" value={suggestion.audience} /><Review label="Offer" value={suggestion.offer} /><Review label="Channel" value={suggestion.channel} /></div><p className="mt-4 rounded-xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-xs leading-5 text-stone-600">{suggestion.rationale}</p><Button onClick={() => { setPrefill({ name: suggestion.name, offer: suggestion.offer, channel: suggestion.channel, aiRationale: suggestion.rationale }); setCreateOpen(true); }} className="mt-4 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Edit and use</Button></div>)}</div></section>}
+    {suggestions.length > 0 && <section><div className="flex items-end justify-between"><div><p className="text-xs font-black uppercase tracking-[.16em] text-[var(--s-a33f27,#174C3C)]">AI suggestions</p><h3 className="mt-1 text-lg font-black">Campaign drafts to consider</h3></div><button onClick={() => setSuggestions([])} className="text-xs font-black text-stone-500">Clear suggestions</button></div><div className="mt-4 grid gap-4 lg:grid-cols-3">{suggestions.map((suggestion, index) => <div key={`${suggestion.name}-${index}`} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-2"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><Status>AI proposed</Status></div><h4 className="mt-3 text-lg font-black">{suggestion.name}</h4><div className="mt-4 space-y-3 text-sm"><Review label="Audience" value={suggestion.audience} /><Review label="Offer" value={suggestion.offer} /><Review label="Channel" value={suggestion.channel} /></div><p className="mt-4 rounded-xl bg-[var(--s-f3ebda,#EAEAEA)] p-3 text-xs leading-5 text-stone-600">{suggestion.rationale}</p><Button onClick={() => { setPrefill({ name: suggestion.name, offer: suggestion.offer, aiRationale: suggestion.rationale }); setCreateOpen(true); }} className="mt-4 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Plus />Edit and use</Button></div>)}</div></section>}
       <section className="surface-card rounded-[28px] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -16829,6 +16974,7 @@ function HomepageCampaigns({ session, state, setState }: { session: DemoSession;
                 <div key={req.id} className="rounded-2xl border border-stone-200 bg-white p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <b className="text-base">{req.campaignName}</b>
+                    {req.posterPath && <PosterPreview path={req.posterPath} />}
                     <Status>{req.status}</Status>
                     <span className="ml-auto font-mono text-xs text-stone-400">{req.id.slice(0, 8)}</span>
                   </div>
@@ -17019,7 +17165,7 @@ function StaffAccessManager({ session }: { session: DemoSession }) {
     finally { setBusyId(""); }
 }
   return <section className="surface-card rounded-3xl p-5">
-    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-lg font-semibold">Team access</h3><p className="text-xs text-[var(--s-565b50,#69756E)]">Choose each person's team and level. Switching a person off blocks them straight away. Every change is recorded in the audit log with the old and new value.</p></div><Button variant="outline" size="sm" className="rounded-full" onClick={() => void refresh()}>Refresh</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-lg font-semibold">Team access</h3><p className="text-xs text-[var(--s-565b50,#69756E)]">Choose each person&apos;s team and level. Switching a person off blocks them straight away. Every change is recorded in the audit log with the old and new value.</p></div><Button variant="outline" size="sm" className="rounded-full" onClick={() => void refresh()}>Refresh</Button></div>
     {error && <p className="mt-3 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
     {!staff && !error && <p className="mt-3 text-sm text-[var(--s-565b50,#69756E)]">Loading…</p>}
     {staff && <div className="mt-3 space-y-2">{staff.map((m) => {

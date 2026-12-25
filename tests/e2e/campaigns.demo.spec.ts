@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import { buildDemoState, DEMO_CUSTOMER } from "./fixtures/demo-state";
 import { openStaffNavIfCollapsed } from "./helpers";
@@ -34,6 +35,8 @@ const inDays = (d: number, hour = 9) => { const t = new Date(Date.now() + d * 86
 async function createCampaign(page: Page, o: { name: string; headline: string; subline?: string; offer?: string; target?: [string, string]; segment?: string; starts?: string; ends?: string; priority?: string; goLive?: boolean }) {
   await page.getByRole("button", { name: "New live campaign" }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Campaign Poster Image").setInputFiles("public/icon-192.png");
+  await expect(dialog.getByAltText("Campaign poster")).toBeVisible();
   await dialog.getByLabel("Campaign name", { exact: true }).fill(o.name);
   await dialog.getByLabel("Headline", { exact: true }).fill(o.headline);
   if (o.subline) await dialog.getByLabel("Line under the headline", { exact: true }).fill(o.subline);
@@ -50,6 +53,84 @@ async function tap(locator: ReturnType<Page["locator"]>) { await locator.evaluat
 const rowOf = (page: Page, name: string) => page.getByTestId("campaign-row").filter({ hasText: name });
 
 test.describe("Live campaigns (demo data)", () => {
+  test("legacy card and poster work side by side at responsive widths", async ({ page }) => {
+    const posterPath = "data:image/png;base64," + readFileSync("public/icon-192.png").toString("base64");
+    await open(page, CUSTOMER, (state) => {
+      const campaign = { status: "Active", segment: "everyone", ctaLabel: "Shop now", targetType: "none" };
+      Object.assign(state, { campaigns: [
+        { ...campaign, id: "legacy", headline: "Original offer", priority: 5 },
+        { ...campaign, id: "poster", headline: "New offer", priority: 3, posterPath, offer: "10% off", subline: "A long description that wraps across several lines on narrower screens, without pushing the button out of alignment." },
+        { ...campaign, id: "second", headline: "Breakfast", priority: 2, posterPath },
+        { ...campaign, id: "third", headline: "Dinner", priority: 1, posterPath },
+      ] });
+    });
+    await expect(page.getByTestId("campaign-headline")).toHaveText("Original offer", { timeout: 20000 });
+    await page.getByRole("tab", { name: /New offer/ }).click();
+    const hero = page.getByTestId("campaign-banner");
+    await expect(hero).toHaveCSS("background-image", /banner2\.webp/);
+    await expect(hero.locator("img")).toHaveCount(0);
+    const cards = page.locator(".hm-promo-card");
+    await expect(cards.first()).toHaveClass(/tone0/);
+    await expect(cards.nth(1).locator("img")).toHaveCSS("object-fit", "contain");
+    for (const [width, visible] of [[1440, 3], [768, 2], [390, 1]]) {
+      await page.setViewportSize({ width, height: 900 });
+      const frames = await cards.evaluateAll(items => items.map(item => {
+        const box = item.getBoundingClientRect();
+        const image = item.querySelector("img")?.getBoundingClientRect();
+        return { height: box.height, right: box.right, left: box.left,
+          button: item.querySelector(".hm-promo-cta")!.getBoundingClientRect().top,
+          ratio: image && image.width / image.height };
+      }));
+      expect(frames.filter(f => f.left >= 0 && f.right <= width)).toHaveLength(visible);
+      for (const frame of frames) {
+        expect(frame.height).toBeCloseTo(frames[0].height, 0);
+        expect(frame.button).toBeCloseTo(frames[0].button, 0);
+        if (frame.ratio) expect(frame.ratio).toBeCloseTo(5 / 3, 2);
+      }
+    }
+    await page.getByRole("button", { name: "Next offer" }).click();
+    await expect(cards.nth(1)).toBeInViewport({ ratio: 0.9 });
+  });
+
+  test("vendor poster reaches review and only appears after approval and activation", async ({ page }) => {
+    await open(page, { email: "v-meena@sheplates.demo", name: "Meena", role: "vendor", toursCompleted: ["vendor_v1"] });
+    await openStaffNavIfCollapsed(page);
+    await page.getByRole("button", { name: "Campaign request", exact: true }).click();
+    await page.getByPlaceholder("e.g. Weekend Bakery Special").fill("Vendor special");
+    await page.getByPlaceholder(/15% off on orders/).fill("Weekend offer");
+    const channel = page.getByLabel("Preferred Channel", { exact: true });
+    await expect(channel).toBeDisabled();
+    await expect(channel.locator("option")).toHaveText(["Homepage Banner"]);
+    await expect(channel).toHaveValue("Homepage Banner");
+    const upload = page.getByLabel("Campaign Poster Image");
+    await upload.setInputFiles("public/icon-192.png");
+    const preview = page.getByAltText("Campaign poster");
+    await expect(preview).toBeVisible();
+    const original = await preview.getAttribute("src");
+    await upload.setInputFiles("public/icon-512.png");
+    await expect(preview).not.toHaveAttribute("src", original!);
+    const replacement = await preview.getAttribute("src");
+    await page.getByRole("button", { name: "Submit campaign request" }).click();
+    await expect(page.getByText("Vendor special").first()).toBeVisible();
+    await switchTo(page, CUSTOMER);
+    await expect(page.locator('section[aria-label="Welcome"]')).toBeVisible({ timeout: 20000 });
+    await switchTo(page, ADMIN);
+    await openCampaigns(page);
+    const request = page.locator("div.rounded-2xl", { hasText: "Vendor special" }).first();
+    await expect(request.getByAltText("Campaign poster")).toHaveAttribute("src", replacement!);
+    await request.getByRole("button", { name: "Create campaign" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByAltText("Campaign poster")).toHaveAttribute("src", replacement!);
+    await expect(dialog.getByLabel("Button goes to")).toHaveValue("vendor");
+    await expect(dialog.getByLabel("Preferred Channel")).toHaveValue("Homepage Banner");
+    await dialog.getByRole("button", { name: "Save and go live" }).click();
+    await expect(rowOf(page, "Vendor special")).toBeVisible();
+    await switchTo(page, CUSTOMER);
+    await expect(page.getByTestId("campaign-headline")).toHaveText("Vendor special", { timeout: 20000 });
+    await expect(page.locator(".hm-promo-card img")).toHaveAttribute("src", replacement!);
+    await expect(page.locator(".hm-promo-card")).toContainText("Weekend offer");
+  });
+
   test("the Super Admin sets a campaign live and the customer sees it with a working button", async ({ page }) => {
     await open(page, ADMIN);
     await openCampaigns(page);
@@ -65,9 +146,17 @@ test.describe("Live campaigns (demo data)", () => {
     const banner = page.getByTestId("campaign-banner");
     await expect(banner).toBeVisible({ timeout: 15_000 });
     await expect(banner.getByTestId("campaign-headline")).toHaveText("Fresh meat, cut to order");
-    await expect(banner.getByText("From butchers within 5 km")).toBeVisible();
-    await expect(banner.getByText("10% off above 500")).toBeVisible();
-    await expect(page.getByText("Today, 12 PM to 6 PM")).toHaveCount(0); // the standing promo steps aside
+    await expect(banner.locator("img")).toHaveCount(0);
+    await expect(banner).toHaveCSS("background-image", /banner1\.webp/);
+    await expect(banner).toContainText("10% off above 500");
+    await expect(banner).toContainText("From butchers within 5 km");
+    const card = page.locator(".hm-promo-card");
+    await expect(card).toHaveCount(1);
+    await expect(card.locator("img")).toBeVisible();
+    await expect(card).toContainText("Fresh meat, cut to order");
+    await expect(card).toContainText("From butchers within 5 km");
+    await expect(card).toContainText("10% off above 500");
+    await expect(page.locator('section[aria-label="Welcome"]')).toHaveCount(0); // the standing promo steps aside
 
     await banner.getByTestId("campaign-cta").click();
     const grid = page.locator('[data-tour="products"]');
@@ -77,7 +166,7 @@ test.describe("Live campaigns (demo data)", () => {
 
   test("no live campaign means the customer sees the standing promo; pausing takes a live one down", async ({ page }) => {
     await open(page, CUSTOMER);
-    await expect(page.getByText("Today, 12 PM to 6 PM")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('section[aria-label="Welcome"]')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("campaign-banner")).toHaveCount(0);
 
     await switchTo(page, ADMIN);
@@ -93,7 +182,7 @@ test.describe("Live campaigns (demo data)", () => {
     await expect(page.getByText(/Campaign paused/)).toBeVisible();
     await expect(rowOf(page, "Pause me").getByTestId("campaign-phase")).toHaveText("Paused");
     await switchTo(page, CUSTOMER);
-    await expect(page.getByText("Today, 12 PM to 6 PM")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('section[aria-label="Welcome"]')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("campaign-banner")).toHaveCount(0);
   });
 
@@ -104,7 +193,7 @@ test.describe("Live campaigns (demo data)", () => {
     const row = rowOf(page, "Still a draft");
     await expect(row.getByTestId("campaign-phase")).toHaveText("Draft");
     await switchTo(page, CUSTOMER);
-    await expect(page.getByText("Today, 12 PM to 6 PM")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('section[aria-label="Welcome"]')).toBeVisible({ timeout: 15_000 });
 
     await switchTo(page, ADMIN);
     await openCampaigns(page);
@@ -120,7 +209,7 @@ test.describe("Live campaigns (demo data)", () => {
     await createCampaign(page, { name: "Starts later", headline: "Coming soon", starts: inDays(2) });
     await expect(rowOf(page, "Starts later").getByTestId("campaign-phase")).toHaveText("Scheduled");
     await switchTo(page, CUSTOMER);
-    await expect(page.getByText("Today, 12 PM to 6 PM")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('section[aria-label="Welcome"]')).toBeVisible({ timeout: 15_000 });
 
     await switchTo(page, ADMIN);
     await openCampaigns(page);
@@ -174,6 +263,10 @@ test.describe("Live campaigns (demo data)", () => {
     await openCampaigns(page);
     await page.getByRole("button", { name: "New live campaign" }).click();
     const dialog = page.getByRole("dialog");
+    const channel = dialog.getByLabel("Preferred Channel");
+    await expect(channel).toBeDisabled();
+    await expect(channel.locator("option")).toHaveText(["Homepage Banner"]);
+    await expect(channel).toHaveValue("Homepage Banner");
     await expect(dialog.getByText("Write a headline to see the banner")).toBeVisible();
     await dialog.getByLabel("Campaign name", { exact: true }).fill("Preview check");
     await dialog.getByLabel("Headline", { exact: true }).fill("Live preview works");
@@ -182,6 +275,18 @@ test.describe("Live campaigns (demo data)", () => {
     await dialog.getByRole("button", { name: "Save draft" }).click();
     await expect(page.getByText("Choose the category the button opens")).toBeVisible();
     await dialog.getByLabel("Button goes to", { exact: true }).selectOption("none");
+    await dialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByText("Upload a campaign poster image.")).toBeVisible();
+    const field = dialog.getByLabel("Campaign Poster Image");
+    await field.setInputFiles({ name: "large.webp", mimeType: "image/webp", buffer: Buffer.alloc(2 * 1024 * 1024 + 1) });
+    await expect(dialog.getByRole("alert")).toContainText("2 MB");
+    await field.setInputFiles({ name: "fake.jpg", mimeType: "image/jpeg", buffer: Buffer.from("invalid") });
+    await expect(dialog.getByRole("alert")).toContainText("valid JPG");
+    await field.setInputFiles("public/icon-192.png");
+    await dialog.getByRole("button", { name: "Remove poster" }).click();
+    await expect(dialog.getByAltText("Campaign poster")).toHaveCount(0);
+    await field.setInputFiles("public/icon-512.png");
+    await expect(dialog.getByAltText("Campaign poster")).toBeVisible();
     await dialog.getByRole("button", { name: "Save draft" }).click();
     await expect(rowOf(page, "Preview check")).toBeVisible();
 

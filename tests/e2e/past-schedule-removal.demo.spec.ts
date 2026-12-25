@@ -1,0 +1,55 @@
+import { expect, test } from "@playwright/test";
+import { buildDemoState, DEMO_CUSTOMER } from "./fixtures/demo-state";
+
+test("past removals survive the last card, navigation and reload without cancelling deliveries", async ({ page }) => {
+  const state = buildDemoState();
+  const session = { ...DEMO_CUSTOMER, role: "customer", toursCompleted: ["customer_v1"] };
+  const [past, live] = state.schedules;
+  past.endDate = "2025-01-01";
+  Object.assign(state.orders[2], { scheduleId: past.id, status: "Confirmed" });
+  Object.assign(state.orders[3], { scheduleId: "order-only" });
+  Object.assign(state.orders[1], { scheduleId: live.id });
+  await page.addInitScript(([s, user]) => {
+    if (sessionStorage.getItem("seeded")) return;
+    localStorage.setItem("sheplates-v3-state", JSON.stringify(s));
+    localStorage.setItem("sheplates-v3-session", JSON.stringify(user));
+    sessionStorage.setItem("seeded", "1");
+  }, [state, session] as const);
+  await page.goto("/");
+  const schedules = page.getByRole("button", { name: "Schedules", exact: true }).first();
+  const history = page.getByRole("tab", { name: /Past schedules/ });
+  const current = page.getByRole("tab", { name: /Live schedules/ });
+  const remove = page.getByRole("button", { name: "Remove past schedule" });
+  const empty = page.getByText("No past schedules", { exact: true });
+  await schedules.click();
+  await expect(current).toContainText("1");
+  await expect(remove).toHaveCount(0);
+  await history.click();
+  await expect(remove).toHaveCount(2);
+  await remove.first().click();
+  await expect(page.getByText("Past schedule removed successfully").first()).toBeVisible();
+  await expect(history).toContainText("1");
+  await remove.click();
+  await expect(history).toContainText("0");
+  await expect(empty).toBeVisible();
+  await current.click();
+  await expect(current).toContainText("1");
+  await history.click();
+  await expect(empty).toBeVisible();
+  await page.reload();
+  await schedules.click();
+  await history.click();
+  await expect(empty).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("sheplates-v3-state")!));
+  expect(saved.orders.find((o: { id: string }) => o.id === state.orders[2].id)).toMatchObject({ status: "Confirmed", payment: "Paid" });
+  expect(saved.schedules.find((s: { id: string }) => s.id === past.id).status).toBe("Active");
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem("sheplates-v3-state")!);
+    data.orders.push({ ...data.orders[2], id: "new-order", scheduleId: "new-past", date: "2025-01-02" });
+    localStorage.setItem("sheplates-v3-state", JSON.stringify(data));
+  });
+  await page.reload();
+  await schedules.click();
+  await history.click();
+  await expect(remove).toHaveCount(1);
+});
