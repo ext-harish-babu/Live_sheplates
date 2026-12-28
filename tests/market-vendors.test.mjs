@@ -30,11 +30,11 @@ test("A vendor's rating counts only real reviews; sample reviews leave the store
   assert.equal(realVendorRating(state, "v3"), null);
 });
 
-test("Quotations sits right after Maps in the customer menu", () => {
+test("Map sits right after Marketplace in the customer menu", () => {
   const source = readFileSync(new URL("../components/customer-v2/shell.tsx", import.meta.url), "utf8");
   const menu = source.slice(source.indexOf("export const CUSTOMER_MENU"), source.indexOf("export const CUSTOMER_PHONE_TABS"));
   const keys = [...menu.matchAll(/key: "([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(keys, ["Marketplace", "Search", "Food Drops", "Stories", "Maps", "My quotations", "My schedule", "Orders"]);
+  assert.deepEqual(keys, ["Marketplace", "Search", "Maps", "Food Drops", "Stories", "My quotations", "My schedule", "Orders"]);
 });
 
 test("The Marketplace shows vendors first, with a Products view, and filters by radius, delivery, pickup and rating", () => {
