@@ -4,6 +4,7 @@ import {
   isVendorSubscriptionCustomerBlocked,
   type SubscriptionLifecycleConfig,
 } from "./plans.ts";
+import { STORE_HOLD_CUSTOMER_ERROR } from "./store-hold.ts";
 
 /**
  * Loads Founder-approved subscription lifecycle settings from `platform_settings` (`subscription_lifecycle`).
@@ -58,7 +59,7 @@ export async function assertVendorSubscriptionAllowsCustomerOrders(
   now: Date = new Date(),
 ): Promise<{
   allowed: boolean;
-  reason?: "grace_period" | "expired" | "inactive" | null;
+  reason?: "grace_period" | "expired" | "inactive" | "on_hold" | null;
   status?: number;
   error?: string;
 }> {
@@ -69,12 +70,12 @@ export async function assertVendorSubscriptionAllowsCustomerOrders(
   let vendorRes = await admin
     .from("vendors")
     .select(
-      "id,vendor_kind,verification_status,operational_status,onboarding_status,marketplace_visible,billing_status,period_end,subscription_expires_at,subscription_status,grace_period_end,subscription_date_verification_status,admin_suspended",
+      "id,vendor_kind,verification_status,operational_status,onboarding_status,marketplace_visible,billing_status,period_end,subscription_expires_at,subscription_status,grace_period_end,subscription_date_verification_status,admin_suspended,store_on_hold,store_hold_reason",
     )
     .eq("id", vendorId)
     .maybeSingle();
 
-  if (vendorRes.error && /subscription_|grace_period_end|admin_suspended|period_end|billing_status/i.test(vendorRes.error.message || "")) {
+  if (vendorRes.error && /store_on_hold|store_hold_reason|subscription_|grace_period_end|admin_suspended|period_end|billing_status/i.test(vendorRes.error.message || "")) {
     vendorRes = await admin
       .from("vendors")
       .select("id,vendor_kind,verification_status,operational_status,onboarding_status,marketplace_visible,subscription_expires_at")
@@ -85,6 +86,15 @@ export async function assertVendorSubscriptionAllowsCustomerOrders(
   const vendor = vendorRes.data as Record<string, unknown> | null;
   if (!vendor) {
     return { allowed: false, reason: "inactive", status: 404, error: "Store not found." };
+  }
+
+  if (vendor.store_on_hold === true) {
+    return {
+      allowed: false,
+      reason: "on_hold",
+      status: 409,
+      error: STORE_HOLD_CUSTOMER_ERROR,
+    };
   }
 
   if (vendor.admin_suspended === true || vendor.operational_status !== "active" || vendor.verification_status !== "verified") {
