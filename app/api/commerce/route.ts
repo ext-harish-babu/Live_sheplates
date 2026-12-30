@@ -450,6 +450,55 @@ export async function GET(request: Request) {
     }
   }
 
+  if (searchParams.get("action") === "product_media") {
+    try {
+      const rawIds = String(searchParams.get("ids") || "");
+      const ids = Array.from(
+        new Set(
+          rawIds
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => /^[0-9a-f-]{36}$/i.test(s)),
+        ),
+      ).slice(0, 200);
+      if (!ids.length) {
+        return NextResponse.json({ ok: true, items: [] });
+      }
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!url || !service) {
+        return NextResponse.json({ ok: true, items: [] });
+      }
+      const admin = createClient(url, service, { auth: { persistSession: false } });
+      const { data, error } = await admin
+        .from("vendor_menu_items")
+        .select("id, gallery_images, spin_video_url, active, vendor:vendors!inner(verification_status, marketplace_visible)")
+        .in("id", ids)
+        .eq("active", true);
+      if (error) {
+        if (/gallery_images|spin_video_url/i.test(error.message || "")) {
+          return NextResponse.json({ ok: true, items: [], migrationPending: true });
+        }
+        throw error;
+      }
+      const items = (data || [])
+        .filter((row: Record<string, unknown>) => {
+          const v = Array.isArray(row.vendor) ? row.vendor[0] : row.vendor;
+          const vr = v as Record<string, unknown> | null | undefined;
+          return vr && String(vr.verification_status || "") === "verified" && vr.marketplace_visible === true;
+        })
+        .map((row: Record<string, unknown>) => ({
+          id: String(row.id),
+          gallery_images: Array.isArray(row.gallery_images) ? row.gallery_images : [],
+          spin_video_url: (row.spin_video_url as string | null) ?? null,
+        }));
+      return NextResponse.json({ ok: true, items });
+    } catch (error) {
+      const { message } = errorDetails(error);
+      return NextResponse.json({ error: message || "Could not load product media." }, { status: 500 });
+    }
+  }
+
   const ctx = await identity(request);
   if (!ctx) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
   try {

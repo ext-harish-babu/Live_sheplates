@@ -135,7 +135,7 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveCustomerOnboardingDraft, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, uploadLiveProductMedia, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
@@ -159,6 +159,16 @@ import {
   PRODUCT_DESCRIPTION_MAX_LENGTH,
   sanitizeProductDescription,
 } from "@/lib/product-description";
+import {
+  MAX_GALLERY_IMAGES,
+  MAX_SPIN_VIDEO_DURATION_S,
+  hasExtendedProductMedia,
+  normalizeGalleryImages,
+  normalizeSpinVideoUrl,
+  validateGalleryImageFile,
+  validateProductSpinVideoFile,
+} from "@/lib/product-media";
+import { ProductMediaViewer, ProductSpinPreviewCard } from "@/components/product-media-viewer";
 import {
   clearLocalCustomerOnboardingDraft,
   clearLocalVendorOnboardingDraft,
@@ -264,6 +274,8 @@ export type Product = {
   protein: number; carbs: number; fat: number; fibre: number; dietaryTags: string[];
   description?: string;
   packAmount?: number; packMeasure?: string; liveDistanceKm?: number; imageUrl?: string; originalImageUrl?: string;
+  galleryImages?: string[];
+  spinVideoUrl?: string;
   nutritionStatus?: "Verified" | "Estimated" | "Pending review"; nutritionConfidence?: number; nutritionNote?: string;
   /** Chosen by the vendor; never guessed. No mark is shown while it is unset. */
   foodType?: FoodType;
@@ -1143,6 +1155,8 @@ function productFromLive(row: LiveMenuItemRow): Product {
     gstRate: row.gst_rate != null ? Number(row.gst_rate) : null,
     availableToday: Boolean(row.available_today),
     availableTodayDate: row.available_today_date || undefined,
+    galleryImages: normalizeGalleryImages(row.gallery_images),
+    spinVideoUrl: normalizeSpinVideoUrl(row.spin_video_url),
     cuisineTags: Array.isArray(row.cuisine_tags) ? row.cuisine_tags.filter(Boolean) : undefined,
     healthTags: Array.isArray(row.health_tags) ? row.health_tags.filter(Boolean) : undefined,
     healthTagsStatus: (row.health_tags_status as HealthTagVerificationStatus | undefined) || undefined,
@@ -1165,6 +1179,8 @@ function marketplaceProductFromLive(row: LiveMarketplaceRow): Product {
     skuId: row.sku_id || undefined,
     availableToday: Boolean(row.available_today),
     availableTodayDate: row.available_today_date || undefined,
+    galleryImages: normalizeGalleryImages(row.gallery_images),
+    spinVideoUrl: normalizeSpinVideoUrl(row.spin_video_url),
     skuGroupName: row.sku_group_name || undefined,
     packSize: row.pack_size || undefined,
     unitType: row.unit_type || undefined,
@@ -5066,6 +5082,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
   const [scheduleNewAddress, setScheduleNewAddress] = useState("");
   const [scheduleUseNew, setScheduleUseNew] = useState(false);
   const [showAllDates, setShowAllDates] = useState(false);
+  const [mediaViewerOpen, setMediaViewerOpen] = useState(false);
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
   const targetVendor = product ? state.vendors.find((item) => item.id === product.vendorId) : undefined;
   const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
@@ -5250,7 +5267,10 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[var(--s-fcf1c8,#EAEAEA)] p-6 text-[var(--s-1e1f1a,#202923)]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[var(--s-33362f,#202923)]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="sch-product"><div className="sch-product-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-10" />}</div><div className="min-w-0"><h3>{product.name}</h3><p>{vendor.businessName}</p><p>{product.baseUnit}</p><b>{money(finalPrice(product, state))}</b>{!foodDrop && productTodayCheck.showAvailableTodayTag ? <div className="mt-2"><span data-testid="available-today-tag" className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">Available Today</span></div> : !foodDrop && isProductAvailableTodayFlag(scheduledProduct) && productTodayCheck.reason === "lead_time" ? <div className="mt-2"><span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Available Today enabled · 6-hr cutoff passed</span></div> : null}{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}</div></div><div className="sch-section"><h3>Delivery schedule</h3><p>Set when and where you&apos;d like your order delivered.</p></div><div><div className="sch-label">Repeat</div><div className="sch-tabs">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" aria-pressed={recurrence === item} onClick={() => setRecurrence(item)}>{item}</button>)}</div></div><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "Starting delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday ? <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p> : !foodDrop && !productTodayCheck.eligible ? <p className="mt-1 text-xs font-medium text-amber-700">{isProductAvailableTodayFlag(scheduledProduct) ? productTodayCheck.message : "Same-day ordering is disabled for this product; choose tomorrow or a future date."}</p> : null}</Field><Field label="End delivery date (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div>{recurrence === "Custom" && <div><div className="sch-label">Delivery days</div><div className="sch-days">{weekdays.map((day) => <button type="button" key={day} aria-pressed={days.includes(day)} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])}>{day}</button>)}</div><p className="sch-hint">Your first delivery stays fixed. These days apply to repeat deliveries.</p></div>}<div className="sch-two"><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.filter(({ eligible }) => startDate !== todayISO() || eligible).map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && canOrderProductToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="sch-label">Number of packs per delivery</div><div className="sch-packs"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="One pack fewer">−</button><span>{quantity} × {product.baseUnit}</span><button type="button" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} aria-label="One pack more">+</button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[var(--s-a33f27,#174C3C)]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  const scheduleHasExtendedMedia = hasExtendedProductMedia(product);
+  const scheduleCanOpenGallery = Boolean(product.imageUrl || scheduleHasExtendedMedia);
+  const scheduleGalleryExtraCount = normalizeGalleryImages(product.galleryImages).filter((u) => u !== product.imageUrl).length;
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[var(--s-fcf1c8,#EAEAEA)] p-6 text-[var(--s-1e1f1a,#202923)]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[var(--s-33362f,#202923)]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="sch-product"><button type="button" disabled={!scheduleCanOpenGallery} onClick={() => setMediaViewerOpen(true)} aria-label={product.spinVideoUrl ? `Open 360 degree view for ${product.name}` : `Zoom photos for ${product.name}`} className={`sch-product-img relative overflow-hidden ${scheduleCanOpenGallery ? "cursor-pointer transition hover:opacity-95" : ""}`} style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-10" />}{product.spinVideoUrl ? <span data-testid="product-360-badge" className="absolute bottom-1.5 left-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-white">360°</span> : scheduleGalleryExtraCount > 0 ? <span data-testid="product-angles-badge" className="absolute bottom-1.5 left-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-white">+{scheduleGalleryExtraCount}</span> : null}</button><div className="min-w-0"><h3>{product.name}</h3><p>{vendor.businessName}</p><p>{product.baseUnit}</p><b>{money(finalPrice(product, state))}</b>{scheduleHasExtendedMedia && <div className="mt-1.5"><button type="button" onClick={() => setMediaViewerOpen(true)} className="inline-flex items-center gap-1 rounded-full border border-[#DDE4DD] bg-[#F6F8F6] px-2.5 py-0.5 text-[11px] font-semibold text-[#174C3C] transition hover:bg-[#E8EDE8]">{product.spinVideoUrl ? "View 360° spin & photos" : `View all ${scheduleGalleryExtraCount + (product.imageUrl ? 1 : 0)} angles`}</button></div>}{!foodDrop && productTodayCheck.showAvailableTodayTag ? <div className="mt-2"><span data-testid="available-today-tag" className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">Available Today</span></div> : !foodDrop && isProductAvailableTodayFlag(scheduledProduct) && productTodayCheck.reason === "lead_time" ? <div className="mt-2"><span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Available Today enabled · 6-hr cutoff passed</span></div> : null}{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}</div></div><ProductMediaViewer open={mediaViewerOpen} onClose={() => setMediaViewerOpen(false)} name={product.name} imageUrl={product.imageUrl} galleryImages={product.galleryImages} spinVideoUrl={product.spinVideoUrl} /><div className="sch-section"><h3>Delivery schedule</h3><p>Set when and where you&apos;d like your order delivered.</p></div><div><div className="sch-label">Repeat</div><div className="sch-tabs">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" aria-pressed={recurrence === item} onClick={() => setRecurrence(item)}>{item}</button>)}</div></div><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "Starting delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday ? <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p> : !foodDrop && !productTodayCheck.eligible ? <p className="mt-1 text-xs font-medium text-amber-700">{isProductAvailableTodayFlag(scheduledProduct) ? productTodayCheck.message : "Same-day ordering is disabled for this product; choose tomorrow or a future date."}</p> : null}</Field><Field label="End delivery date (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div>{recurrence === "Custom" && <div><div className="sch-label">Delivery days</div><div className="sch-days">{weekdays.map((day) => <button type="button" key={day} aria-pressed={days.includes(day)} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])}>{day}</button>)}</div><p className="sch-hint">Your first delivery stays fixed. These days apply to repeat deliveries.</p></div>}<div className="sch-two"><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.filter(({ eligible }) => startDate !== todayISO() || eligible).map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && canOrderProductToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="sch-label">Number of packs per delivery</div><div className="sch-packs"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="One pack fewer">−</button><span>{quantity} × {product.baseUnit}</span><button type="button" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} aria-label="One pack more">+</button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[var(--s-a33f27,#174C3C)]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -14144,6 +14164,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const [foodType, setFoodType] = useState<FoodType | "">("");
   const [imageUrl, setImageUrl] = useState("");
   const [originalImageUrl, setOriginalImageUrl] = useState("");
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [spinVideoUrl, setSpinVideoUrl] = useState("");
+  const [galleryBusy, setGalleryBusy] = useState(false);
+  const [spinBusy, setSpinBusy] = useState(false);
 
   const [foodNameError, setFoodNameError] = useState(false);
   const [foodNameValid, setFoodNameValid] = useState<boolean | null>(null);
@@ -14232,6 +14256,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setFoodType(editingProduct.foodType || "");
       setImageUrl(editingProduct.imageUrl || "");
       setOriginalImageUrl(editingProduct.originalImageUrl || editingProduct.imageUrl || "");
+      setGalleryImages(normalizeGalleryImages(editingProduct.galleryImages));
+      setSpinVideoUrl(normalizeSpinVideoUrl(editingProduct.spinVideoUrl) || "");
       setNutrition({
         calories: editingProduct.calories || 0,
         protein: editingProduct.protein || 0,
@@ -14270,6 +14296,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setFoodType("");
       setImageUrl("");
       setOriginalImageUrl("");
+      setGalleryImages([]);
+      setSpinVideoUrl("");
       setNutrition({ calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0 });
       setNutritionConfidence(undefined);
       setNutritionNote("");
@@ -14515,6 +14543,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             packAmount: packSpec.amount,
             packMeasure: packSpec.measure,
             imageUrl: publishedImage,
+            galleryImages: normalizeGalleryImages(galleryImages),
+            spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl) ?? null,
             foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode,
@@ -14541,6 +14571,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             description: cleanDesc || undefined,
             imageUrl: publishedImage,
           originalImageUrl: originalImageUrl || undefined,
+          galleryImages: normalizeGalleryImages(galleryImages),
+          spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl),
           hsnCode: gstValidation.hsnCode ?? undefined,
           gstRate: gstValidation.gstRate,
           nutritionStatus,
@@ -14567,7 +14599,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
         vendorId: vendor.id, name: name.trim(), category, unit: effectivePack, price, stock, active,
         availableToday: effectiveAvailableToday, availableTodayDate: availableTodayDate ?? null,
         calories: nutrition.calories, protein: nutrition.protein, carbs: nutrition.carbs, fat: nutrition.fat, fibre: nutrition.fibre,
-        dietaryTags: [], packAmount: packSpec.amount, packMeasure: packSpec.measure, imageUrl: publishedImage, foodType,
+        dietaryTags: [], packAmount: packSpec.amount, packMeasure: packSpec.measure, imageUrl: publishedImage, galleryImages: normalizeGalleryImages(galleryImages), spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl) ?? null, foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode,
             gstRate: gstValidation.gstRate,
@@ -14579,7 +14611,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       const product: Product = {
         id: productId, vendorId: vendor.id, name: name.trim(), category, emoji: unitsByCategory[category]?.[0]?.emoji || "📦", baseUnit: effectivePack,
         quantityStep: 1, vendorPrice: price, stock, active, availableToday: effectiveAvailableToday, availableTodayDate, ...nutrition, dietaryTags: [], packAmount: packSpec.amount,
-        packMeasure: packSpec.measure, imageUrl: publishedImage, originalImageUrl: originalImageUrl || undefined, foodType,
+        packMeasure: packSpec.measure, imageUrl: publishedImage, originalImageUrl: originalImageUrl || undefined, galleryImages: normalizeGalleryImages(galleryImages), spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl), foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode ?? undefined,
             gstRate: gstValidation.gstRate,
@@ -14865,7 +14897,133 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
         <div className="rounded-[22px] border border-stone-200/80 bg-[var(--s-f3ebda,#EAEAEA)] p-4"><div className="flex items-center justify-between gap-3"><div><div className="text-xs font-black uppercase tracking-[.12em] text-stone-500">Nutrition source · optional</div><p className="mt-1 text-xs leading-5 text-stone-500">For a better estimate, paste package-label values or recipe/ingredient details, or upload a nutrition-label photo. You can also publish without nutrition.</p></div><Sparkles className="size-5 shrink-0 text-[var(--s-a33f27,#174C3C)]" /></div><Textarea value={nutritionSource} onChange={(e) => setNutritionSource(e.target.value)} className="mt-3 min-h-20 rounded-xl bg-white" placeholder="Example: 250 g cooked rice, 120 g chicken, 15 g oil... or paste label text" /><label className="mt-3 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) { if (file.size === 0) { toast.error(`"${file.name}" is empty (0 bytes). Please upload a valid nutrition-label photo.`); e.target.value = ""; return; } readImage(file, setNutritionLabelImage); } }} /><ImageUp className="size-4" />{nutritionLabelImage ? "Nutrition label attached" : "Upload nutrition-label photo"}</label></div>
         <div className="grid gap-4 lg:grid-cols-2"><div className={`rounded-2xl p-4 ${nutritionStatus === "Pending review" ? "bg-amber-50/80" : "bg-[var(--s-f3ebda,#EAEAEA)]"}`}><div className={`text-xs font-black uppercase tracking-wider ${nutritionStatus === "Pending review" ? "text-amber-800" : "text-[var(--s-1e1f1a,#202923)]"}`}>Per selected pack: {packSize}</div><div className="mt-3 grid grid-cols-2 gap-2">{metrics.map(([key, label]) => <Field key={key} label={label}><input type="number" min="0" step="0.1" value={nutrition[key] || ""} placeholder="Optional" onChange={(e) => { setNutrition((x) => ({ ...x, [key]: Number(e.target.value || 0) })); setNutritionConfidence(undefined); setNutritionNote("Nutrition entered manually; Operations review may be required."); setConfirmed(false); }} className={inputClass} /></Field>)}</div></div><div className="surface-card rounded-[22px] p-4"><div className="flex items-center justify-between gap-2"><div className="text-xs font-black uppercase tracking-wider text-stone-500">Nutrition status</div><Status className={nutritionStatus === "Pending review" ? "border-amber-200 bg-amber-50 text-amber-800" : nutritionStatus === "Verified" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : ""}>{nutritionStatus}</Status></div>{nutritionConfidence !== undefined && <p className="mt-2 text-xs text-stone-500">Estimate confidence: {Math.round(nutritionConfidence)}%</p>}{nutritionNote && <p className="mt-2 text-sm leading-5 text-stone-600">{nutritionNote}</p>}{per100 ? <div className="mt-3 space-y-2 text-sm"><div className="text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Comparable basis</div><Review label={`Calories / 100 ${["ml", "litre", "L"].includes(packSpec.measure) ? "ml" : "g"}`} value={`${per100.calories} kcal`} /><Review label="Protein" value={`${per100.protein} g`} /><Review label="Carbs" value={`${per100.carbs} g`} /><Review label="Fat" value={`${per100.fat} g`} /></div> : <p className="mt-3 text-sm text-stone-500">Nutrition can be left blank. Customers will see “Nutrition pending” until it is reviewed.</p>}{nutritionConsistent && <label className="mt-5 flex items-start gap-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900"><Switch checked={confirmed} onCheckedChange={setConfirmed} /><span><b>I verified these values.</b><br />I checked the estimate against the package label or recipe.</span></label>}</div></div>
       </div>
-      <div className="surface-card-muted rounded-[28px] p-4"><div className="flex items-center justify-between"><div><div className="text-xs font-black uppercase tracking-[.14em] text-[var(--s-a33f27,#174C3C)]">Product media</div><h3 className="mt-1 font-black">Marketplace image</h3></div><ImageUp className="text-[var(--s-a33f27,#174C3C)]" /></div><div className="mt-4 grid aspect-square place-items-center overflow-hidden rounded-3xl shadow-inner" style={{ background: imageUrl ? undefined : categoryVisual(category).bg }}>{imageUrl ? <img src={imageUrl} alt="Product preview" className="h-full w-full object-cover" /> : <ProductGlyph category={category} iconClassName="size-12" />}</div><label className="mt-4 flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => chooseImage(e.target.files?.[0])} /><ImageUp className="size-4" />Upload real product photo</label><Button onClick={enhanceImage} disabled={!imageUrl || imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "AI enhance for marketplace"}</Button><Button onClick={() => void draftImage()} disabled={imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "Create a sample image with AI"}</Button>{originalImageUrl && imageUrl !== originalImageUrl && <button onClick={() => setImageUrl(originalImageUrl)} className="mt-2 w-full text-center text-xs font-black text-stone-500">Restore original image</button>}<p className="mt-3 text-[11px] leading-5 text-stone-500">Image enhancement preserves the real product and pack while improving presentation. Review the result before publishing. If you skip the photo, a sample image is drawn for you automatically; replace it any time with a real photo.</p></div>
+      <div className="surface-card-muted rounded-[28px] p-4"><div className="flex items-center justify-between"><div><div className="text-xs font-black uppercase tracking-[.14em] text-[var(--s-a33f27,#174C3C)]">Product media</div><h3 className="mt-1 font-black">Marketplace image</h3></div><ImageUp className="text-[var(--s-a33f27,#174C3C)]" /></div><div className="mt-4 grid aspect-square place-items-center overflow-hidden rounded-3xl shadow-inner" style={{ background: imageUrl ? undefined : categoryVisual(category).bg }}>{imageUrl ? <img src={imageUrl} alt="Product preview" className="h-full w-full object-cover" /> : <ProductGlyph category={category} iconClassName="size-12" />}</div><label className="mt-4 flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => chooseImage(e.target.files?.[0])} /><ImageUp className="size-4" />Upload real product photo</label><Button onClick={enhanceImage} disabled={!imageUrl || imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "AI enhance for marketplace"}</Button><Button onClick={() => void draftImage()} disabled={imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "Create a sample image with AI"}</Button>{originalImageUrl && imageUrl !== originalImageUrl && <button onClick={() => setImageUrl(originalImageUrl)} className="mt-2 w-full text-center text-xs font-black text-stone-500">Restore original image</button>}<p className="mt-3 text-[11px] leading-5 text-stone-500">Image enhancement preserves the real product and pack while improving presentation. Review the result before publishing. If you skip the photo, a sample image is drawn for you automatically; replace it any time with a real photo.</p>
+        <div className="mt-4 space-y-3 border-t border-stone-200/80 pt-4">
+          <div>
+            <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#174C3C]">Extra angles · optional</div>
+            <p className="mt-0.5 text-[11px] text-stone-500">Add up to {MAX_GALLERY_IMAGES} photos (top, side, close-up, back label).</p>
+            {galleryImages.length > 0 && (
+              <div className="mt-2 grid grid-cols-4 gap-1.5">
+                {galleryImages.map((url, idx) => (
+                  <div key={`${url}-${idx}`} className="relative aspect-square overflow-hidden rounded-xl border border-stone-200 bg-white">
+                    <img src={url} alt={`Angle ${idx + 1}`} className="h-full w-full object-cover" />
+                    <button
+                      type="button"
+                      aria-label={`Remove angle photo ${idx + 1}`}
+                      onClick={() => setGalleryImages((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute right-0.5 top-0.5 inline-flex size-5 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <label className={`mt-2 flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-xs font-black ${galleryBusy || galleryImages.length >= MAX_GALLERY_IMAGES ? "pointer-events-none opacity-60" : ""}`}>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                className="hidden"
+                disabled={galleryBusy || galleryImages.length >= MAX_GALLERY_IMAGES}
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files || []);
+                  e.target.value = "";
+                  if (!files.length) return;
+                  const remaining = Math.max(0, MAX_GALLERY_IMAGES - galleryImages.length);
+                  const chosen = files.slice(0, remaining);
+                  setGalleryBusy(true);
+                  try {
+                    const added: string[] = [];
+                    for (const file of chosen) {
+                      const check = validateGalleryImageFile(file);
+                      if (!check.ok) { toast.error(check.error); continue; }
+                      if (isLiveSupabaseMode()) {
+                        added.push(await uploadLiveProductMedia(vendor.id, file, "image"));
+                      } else {
+                        added.push(URL.createObjectURL(file));
+                      }
+                    }
+                    if (added.length) {
+                      setGalleryImages((prev) => normalizeGalleryImages([...prev, ...added]));
+                      toast.success(`Added ${added.length} angle photo${added.length === 1 ? "" : "s"}.`);
+                    }
+                  } catch (err) {
+                    toast.error(errorMessage(err, "Could not upload angle photos."));
+                  } finally {
+                    setGalleryBusy(false);
+                  }
+                }}
+              />
+              <ImageUp className="size-3.5" />
+              {galleryBusy ? "Uploading angles…" : galleryImages.length >= MAX_GALLERY_IMAGES ? `Maximum ${MAX_GALLERY_IMAGES} added` : `Add angle photos (${galleryImages.length}/${MAX_GALLERY_IMAGES})`}
+            </label>
+          </div>
+          <div>
+            <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#174C3C]">360° spin video · optional</div>
+            <p className="mt-0.5 text-[11px] text-stone-500">Short 5–{MAX_SPIN_VIDEO_DURATION_S}s MP4/WebM/MOV clip moving slowly around the item. Customers drag left/right to rotate.</p>
+            {spinVideoUrl && (
+              <div className="mt-2 space-y-1.5">
+                <ProductSpinPreviewCard src={spinVideoUrl} alt={name || "Product"} />
+                <button
+                  type="button"
+                  onClick={() => setSpinVideoUrl("")}
+                  className="w-full text-center text-xs font-bold text-red-600 hover:underline"
+                >
+                  Remove 360° spin video
+                </button>
+              </div>
+            )}
+            <label className={`mt-2 flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-xs font-black ${spinBusy ? "pointer-events-none opacity-60" : ""}`}>
+              <input
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                className="hidden"
+                disabled={spinBusy}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  const check = validateProductSpinVideoFile(file);
+                  if (!check.ok) { toast.error(check.error); return; }
+                  const probeUrl = URL.createObjectURL(file);
+                  try {
+                    const dur = await new Promise<number>((resolve) => {
+                      const v = document.createElement("video");
+                      v.preload = "metadata";
+                      v.muted = true;
+                      v.src = probeUrl;
+                      const t = window.setTimeout(() => resolve(0), 6000);
+                      v.onloadedmetadata = () => { window.clearTimeout(t); resolve(Number.isFinite(v.duration) ? v.duration : 0); };
+                      v.onerror = () => { window.clearTimeout(t); resolve(0); };
+                    });
+                    if (dur > MAX_SPIN_VIDEO_DURATION_S + 0.5) {
+                      toast.error(`Keep the 360° video under ${MAX_SPIN_VIDEO_DURATION_S} seconds for fast loading.`);
+                      return;
+                    }
+                  } finally {
+                    URL.revokeObjectURL(probeUrl);
+                  }
+                  setSpinBusy(true);
+                  try {
+                    const nextUrl = isLiveSupabaseMode()
+                      ? await uploadLiveProductMedia(vendor.id, file, "spin_video")
+                      : URL.createObjectURL(file);
+                    setSpinVideoUrl(nextUrl);
+                    toast.success("360° spin video uploaded.");
+                  } catch (err) {
+                    toast.error(errorMessage(err, "Could not upload 360° spin video."));
+                  } finally {
+                    setSpinBusy(false);
+                  }
+                }}
+              />
+              <Clapperboard className="size-3.5" />
+              {spinBusy ? "Uploading 360° video…" : spinVideoUrl ? "Replace 360° spin video" : "Upload 360° spin video"}
+            </label>
+          </div>
+        </div>
+      </div>
       </div>
     {nutritionPresent && !nutritionConsistent && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">The entered calories and macros do not align. This does not block publishing; the product will be marked “Nutrition pending” and Operations will be notified.</div>}
     {!nutritionPresent && <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"><b>Nutrition is optional.</b> Publish now if you do not have it. Operations will receive a review notification and the marketplace will show nutrition as pending.</div>}
