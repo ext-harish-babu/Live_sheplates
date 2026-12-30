@@ -31,17 +31,16 @@ body:has(> .lp), body:has(.lp:not(.lp-login)) { padding-bottom: 0 !important; }
 .lp .lp-arr { width: 25px; height: 14px; flex: none; }
 
 /* ---------- one-column layout (phones and small tablets) ---------- */
-.lp-head { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 8px; padding: 10px 16px; background: var(--lp-head); box-shadow: 0 2px 8px rgba(30, 31, 26, .14); }
-.lp-logo { margin-right: auto !important; }
-.lp-logo img { width: 104px; }
-.lp-nav { order: 3; width: 100%; display: flex; gap: 20px; font-size: 12px; font-weight: 700; }
+.lp-head { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px clamp(5px, 1.8vw, 8px); padding: 10px clamp(10px, 3.2vw, 16px); background: var(--lp-head); box-shadow: 0 2px 8px rgba(30, 31, 26, .14); }
+.lp-logo { flex: 0 0 auto; margin-right: auto !important; }
+.lp-logo img { width: clamp(78px, 24vw, 108px); }
+.lp-nav { order: 3; width: 100%; display: flex; gap: clamp(14px, 5vw, 20px); font-size: clamp(11px, 3vw, 12px); font-weight: 700; }
 .lp .lp-nav .on { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
 .lp .lp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px; border-radius: 999px; background: var(--lp-orange); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; transition: transform .15s, filter .15s; }
 .lp .lp-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
 .lp .lp-btn.dark { background: var(--lp-ink); }
 .lp .lp-btn.light { background: var(--lp-cream); color: var(--lp-ink); }
-.lp .lp-vendor-btn { min-height: 38px; padding: 0 12px; font-size: 11px; }
-.lp .lp-login-btn { min-height: 38px; padding: 0 12px; font-size: 11px; }
+.lp .lp-vendor-btn, .lp .lp-login-btn { flex: 0 0 auto; min-height: clamp(32px, 9vw, 38px); padding: 0 clamp(8px, 2.5vw, 13px); font-size: clamp(9.5px, 2.65vw, 11.5px); }
 .lp .lp-head .lp-arr { display: none; }
 .lp .lp-link { font-weight: 700; font-size: 13px; text-decoration: underline; text-underline-offset: 5px; }
 
