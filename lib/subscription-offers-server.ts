@@ -1,5 +1,5 @@
 import { getIstDateKeyFromValue } from "./plans.ts";
-﻿import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { benefits, offerEnd, offerError } from "./subscription-offers.ts";
 
 type Purchase = {
@@ -34,13 +34,29 @@ export async function checkOffer(db: SupabaseClient, code: string, purchase: Pur
   return { offer, firstPurchase, end };
 }
 
+function isMissingOfferSchemaError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "");
+  return (
+    code === "42703" ||
+    code === "42P01" ||
+    code === "PGRST204" ||
+    code === "PGRST205" ||
+    /offer_code|vendor_subscription_offers/i.test(msg)
+  );
+}
+
 // The draft precedes the vendor row. Revalidate against the actual vendor
 // when Operations issues a link, including links opened directly from email.
 export async function onboardingOffer(db: SupabaseClient, purchase: Purchase, now: Date) {
   const previous = await db.from("vendor_subscription_payments").select("offer_code")
     .eq("vendor_id", purchase.vendor_id).eq("user_id", purchase.user_id).eq("change_type", "onboarding")
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (previous.error) throw previous.error;
+  if (previous.error) {
+    if (isMissingOfferSchemaError(previous.error)) return null;
+    throw previous.error;
+  }
   let code = previous.data?.offer_code;
   if (!previous.data) {
     const draft = await db.from("vendor_onboarding_drafts").select("vendor_id,details_json")
@@ -50,8 +66,13 @@ export async function onboardingOffer(db: SupabaseClient, purchase: Purchase, no
       code = draft.data?.details_json?.subscriptionOffer;
   }
   if (!code) return null;
-  const result = await checkOffer(db, code, purchase, now);
-  return result.error ? null : code;
+  try {
+    const result = await checkOffer(db, code, purchase, now);
+    return result.error ? null : code;
+  } catch (err) {
+    if (isMissingOfferSchemaError(err as { code?: string; message?: string })) return null;
+    throw err;
+  }
 }
 
 export async function offerAction(db: SupabaseClient, userId: string, role: string, body: Record<string, unknown>) {
