@@ -97,6 +97,10 @@ export async function assertVendorSubscriptionAllowsCustomerOrders(
     };
   }
 
+  if (vendor.marketplace_visible === false && !["expired", "grace_period"].includes(String(vendor.subscription_status))) {
+    return { allowed: false, reason: "inactive", status: 409, error: "This store is on hold and cannot accept orders." };
+  }
+
   if (vendor.admin_suspended === true || vendor.operational_status !== "active" || vendor.verification_status !== "verified") {
     return {
       allowed: false,

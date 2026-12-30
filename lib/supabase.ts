@@ -1709,13 +1709,14 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const baseSelect = "vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status";
+  const baseSelect = "vendor_kind,marketplace_visible,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status";
   let vRes = await supabase.from("vendors").select(`${baseSelect},store_on_hold`).eq("id", vendorId).maybeSingle();
   if (vRes.error && /store_on_hold/i.test(vRes.error.message || "")) {
     vRes = await supabase.from("vendors").select(baseSelect).eq("id", vendorId).maybeSingle() as typeof vRes;
   }
   const v = vRes.data as {
     vendor_kind?: string | null;
+    marketplace_visible?: boolean | null;
     verification_status?: string | null;
     operational_status?: string | null;
     onboarding_status?: string | null;
@@ -1727,6 +1728,7 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
   if (v && (isFoodBrandVendor(v.category) || isFoodBrandVendor(v.vendor_type)) && patch.pickup_enabled === true) {
     throw new Error("Self pickup is disabled for Food Brand vendors.");
   }
+  if (patch.store_open_today && v?.marketplace_visible === false) throw new Error("Operations must release the store before opening.");
   if (patch.store_open_today === true || patch.operational_status === "active" || patch.marketplace_visible === true) {
     if (v && v.store_on_hold === true) {
       throw new Error("Your store is On Hold by Sheplates. Only authorized Operations or Super Admin staff can release the hold before you can reopen.");

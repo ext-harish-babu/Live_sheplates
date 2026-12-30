@@ -158,3 +158,8 @@ test("Invalid documents are rejected before storing and prompt the user to re-up
   assert.match(p0Ui, /if \(res\.status === "invalid_document"\) \{[\s\S]*?onAccepted\?\.\(null\);[\s\S]*?return;[\s\S]*?\}[\s\S]*?onAccepted\?\.\(file\)/);
   assert.match(p0Ui, /Rejected · Re-upload/);
 });
+
+test("Operating proof AI checks gas supply and rental agreements", () => {
+  assert.match(resolveDocumentValidationSpec("address_proof", "Gas Bill").expectedSignals, /gas supply address/i);
+  assert.equal(resolveDocumentValidationSpec("address_proof", "Rental Agreement").canonicalType, "rent_lease_agreement");
+});

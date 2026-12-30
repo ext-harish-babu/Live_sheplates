@@ -1,3 +1,4 @@
+import { offerAction, onboardingOffer } from "@/lib/subscription-offers-server";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -36,6 +37,7 @@ import {
 import {
   applyDueScheduledPlanChanges,
   confirmVendorSubscriptionPayment,
+  startExemptTasterMonth,
   nextMonthFirstIso,
   verifyRazorpayCheckoutSignature,
   verifyRazorpayPaymentLinkSignature,
@@ -178,6 +180,7 @@ async function reconcilePendingRazorpayLinks(
       const res = await confirmVendorSubscriptionPayment(admin, {
         paymentLinkId: linkId,
         razorpayOrderId: pl.order_id || undefined,
+        providerPaidAtSeconds: capturedPayment?.created_at,
         razorpayPaymentId: rzpPaymentId,
         amountPaise: paidPaise > 0 ? paidPaise : undefined,
         currency: pl.currency || "INR",
@@ -709,6 +712,31 @@ export async function POST(request: Request) {
   }
 
   const action = String(body.action || "");
+  if (action === "vendor_readiness") {
+    const operation = String(body.operation || "read");
+    const staff = ["admin", "operations"].includes(ctx.profile.role);
+    if (staff) {
+      const denied = await staffGuard(ctx.caller, { module: "vendor_onboarding", need: operation === "read" ? "read" : "write" });
+      if (denied) return denied;
+    } else if (ctx.profile.role !== "vendor" || operation !== "read" || ctx.profile.vendor_id !== body.vendorId) {
+      return NextResponse.json({ error: "Access denied." }, { status: 403 });
+    }
+    const { data, error } = await ctx.admin.rpc("vendor_readiness", {
+      vid: String(body.vendorId || ""), actor: ctx.user.id, operation,
+      selected: Array.isArray(body.checks) ? body.checks : [],
+      expected: typeof body.version === "string" ? body.version : null,
+    });
+    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    return NextResponse.json({ readiness: data });
+  }
+  if (["draft_offer", "manage_offers", "preview_offer", "bind_offer"].includes(action)) {
+    try {
+      const result = await offerAction(ctx.admin, ctx.user.id, ctx.profile.role, body);
+      return NextResponse.json(result, { status: "error" in result ? 400 : 200 });
+    } catch {
+      return NextResponse.json({ error: "Subscription offers are temporarily unavailable." }, { status: 503 });
+    }
+  }
   const nowIso = new Date().toISOString();
 
   const { data: existingDraft } = await ctx.admin
@@ -883,6 +911,16 @@ export async function POST(request: Request) {
     const customerPhone = normalizeIndianMobile(String(compProf?.contact_phone || ownerProfile?.phone || "")) || "";
     const customerName = String(compProf?.authorised_rep_name || ownerProfile?.full_name || vRec.name || "Sheplates Vendor");
 
+    const agreedEffectiveFrom =
+      typeof body.effectiveFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.effectiveFrom.trim())
+        ? body.effectiveFrom.trim()
+        : nowIso.slice(0, 10);
+
+    const offerCode = await onboardingOffer(ctx.admin, {
+      vendor_id: vendorId, user_id: String(vRec.owner_id || ctx.user.id),
+      billing_cycle: billingCycle, change_type: "onboarding", effective_from: agreedEffectiveFrom,
+    }, new Date(nowIso));
+
     const link = await createRazorpayPaymentLinkOnServer({
       amountPaise: priceBreakdown.totalPayablePaise,
       paymentReference,
@@ -910,11 +948,6 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle();
 
-    const agreedEffectiveFrom =
-      typeof body.effectiveFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.effectiveFrom.trim())
-        ? body.effectiveFrom.trim()
-        : nowIso.slice(0, 10);
-
     const { data: pmt, error: pmtErr } = await ctx.admin
       .from("vendor_subscription_payments")
       .insert({
@@ -923,6 +956,7 @@ export async function POST(request: Request) {
         plan_code: planCode,
         billing_cycle: billingCycle,
         change_type: "onboarding",
+        offer_code: offerCode,
         agreement_record_id: activeAg?.id || null,
         razorpay_order_id: link.id,
         payment_link_id: link.id,
@@ -1144,6 +1178,7 @@ export async function POST(request: Request) {
     if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
     const rpc = await ctx.caller.rpc("activate_verified_paid_vendor", { target_vendor: vendorId });
     if (rpc.error) return NextResponse.json({ error: rpc.error.message }, { status: 400 });
+    await startExemptTasterMonth(ctx.admin, vendorId);
     return NextResponse.json({ ok: true, onboardingStatus: "active" });
   }
 
@@ -1219,7 +1254,7 @@ export async function POST(request: Request) {
           user_id: ctx.user.id,
           onboarding_status: nextStatus,
           current_step: currentStep,
-          details_json: mergedDetails,
+          details_json: { ...mergedDetails, subscriptionOffer: existingDraft?.details_json?.subscriptionOffer ?? null },
           ...(isFoodBrand ? { selected_plan_code: "crown" } : {}),
           updated_at: nowIso,
         },
@@ -1269,6 +1304,7 @@ export async function POST(request: Request) {
       .from("vendor_onboarding_drafts")
       .update({
         selected_plan_code: planCode,
+        ...(existingDraft?.billing_cycle !== billingCycle ? { details_json: { ...existingDraft?.details_json, subscriptionOffer: null } } : {}),
         billing_cycle: billingCycle,
         onboarding_status: nextStatus,
         current_step: 5,
@@ -1689,6 +1725,10 @@ export async function POST(request: Request) {
     const paymentInsertPayload: Record<string, unknown> = {
       vendor_id: targetVendorId || null,
       user_id: ctx.user.id,
+      ...(changeType === "onboarding" ? { offer_code: await onboardingOffer(ctx.admin, {
+        vendor_id: targetVendorId, user_id: ctx.user.id, billing_cycle: billingCycle,
+        change_type: changeType, effective_from: effectiveFromDate,
+      }, new Date(nowIso)) } : {}),
       plan_code: planCode,
       billing_cycle: billingCycle,
       previous_plan_code: typeof body.previousPlanCode === "string" ? normalizePlanCode(body.previousPlanCode) : null,
@@ -1748,14 +1788,15 @@ export async function POST(request: Request) {
     if (secret && keyId && isSimulatedPayment) {
       return NextResponse.json({ error: "Simulated payments are disabled when Razorpay credentials are active." }, { status: 400 });
     }
+    let providerPaidAtSeconds: number | undefined;
     let verifiedAmountPaise: number | undefined;
     let verifiedCurrency: string | undefined = typeof body.currency === "string" && body.currency.trim() ? body.currency.trim() : undefined;
 
     if (secret && !isSimulatedPayment) {
       const linkRef = String(body.razorpay_payment_link_reference_id || body.payment_reference || "");
       const linkStatus = String(body.razorpay_payment_link_status || "paid");
-      const validOrderSig = Boolean(razorpayOrderId && razorpayPaymentId && razorpaySignature && verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret));
-      const validLinkSig = Boolean(paymentLinkId && linkRef && razorpayPaymentId && razorpaySignature && verifyRazorpayPaymentLinkSignature(paymentLinkId, linkRef, linkStatus, razorpayPaymentId, razorpaySignature, secret));
+      const validOrderSig = Boolean(!paymentLinkId && razorpayOrderId && razorpayPaymentId && razorpaySignature && verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, secret));
+      const validLinkSig = Boolean(linkStatus === "paid" && paymentLinkId && linkRef && razorpayPaymentId && razorpaySignature && verifyRazorpayPaymentLinkSignature(paymentLinkId, linkRef, linkStatus, razorpayPaymentId, razorpaySignature, secret));
 
       if (!validOrderSig && !validLinkSig) {
         if (paymentLinkId) {
@@ -1771,13 +1812,14 @@ export async function POST(request: Request) {
           const capturedPayment = Array.isArray(pl.payments)
             ? pl.payments.find((p) => p.status === "captured") || pl.payments[pl.payments.length - 1]
             : undefined;
-          razorpayPaymentId = String(razorpayPaymentId || capturedPayment?.payment_id || pl.id || paymentLinkId);
+          providerPaidAtSeconds = capturedPayment?.created_at;
+          razorpayPaymentId = String(capturedPayment?.payment_id || pl.id || paymentLinkId);
           verifiedAmountPaise = Number(pl.amount_paid || pl.amount || 0) || undefined;
           verifiedCurrency = pl.currency || verifiedCurrency || "INR";
         } else {
           return NextResponse.json({ error: "Payment signature verification failed." }, { status: 400 });
         }
-      } else if (razorpayOrderId) {
+      } else if (validOrderSig) {
         const orderInfo = await fetchRazorpayOrderOnServer(razorpayOrderId);
         if (orderInfo) {
           verifiedAmountPaise = Number(orderInfo.amount_paid || orderInfo.amount || 0) || verifiedAmountPaise;
@@ -1794,6 +1836,7 @@ export async function POST(request: Request) {
       razorpayOrderId: razorpayOrderId || undefined,
       paymentLinkId: paymentLinkId || undefined,
       razorpayPaymentId,
+      providerPaidAtSeconds,
       amountPaise: verifiedAmountPaise,
       currency: verifiedCurrency,
       expectedUserId: ctx.profile.role === "vendor" ? ctx.user.id : undefined,

@@ -122,7 +122,7 @@ export function resolveDocumentValidationSpec(
       canonicalType: "rent_lease_agreement",
       label: sub || "Rent / Lease Agreement",
       expectedSignals: "Executed Rent Agreement, Lease Agreement, or Premises Occupancy/Co-working Agreement between landlord/licensor and tenant/vendor specifying the premises address and signatures.",
-      acceptedExamples: ["Rent Agreement", "Commercial Lease Agreement", "Occupancy Agreement"],
+      acceptedExamples: ["Rent Agreement", "Rental Agreement", "Commercial Lease Agreement", "Occupancy Agreement"],
     };
   }
 
@@ -132,6 +132,14 @@ export function resolveDocumentValidationSpec(
     }
     if (/aadhaar/i.test(sub)) {
       return resolveDocumentValidationSpec("government_id", sub);
+    }
+    if (sub === "Gas Bill") {
+      return {
+        canonicalType: "address_proof",
+        label: "Address Proof (Gas Bill)",
+        expectedSignals: "Gas supplier bill showing the consumer or account number and the gas supply address.",
+        acceptedExamples: ["Gas Bill", "Piped Natural Gas Bill"],
+      };
     }
     return {
       canonicalType: "address_proof",

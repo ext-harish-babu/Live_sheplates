@@ -1,3 +1,4 @@
+import { checkOffer } from "./subscription-offers-server.ts";
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { enqueueEmail } from "./email/outbox.ts";
@@ -52,12 +53,39 @@ export function nextMonthFirstIso(): string {
   return `${year}-${String(month).padStart(2, "0")}-01`;
 }
 
+// Subscription Taster can be activated without a payment link. A paid period
+// (including a promotion) or any existing subscription must always win.
+export async function startExemptTasterMonth(admin: SupabaseClient, vendorId: string) {
+  const { data: vendor, error } = await admin.from("vendors")
+    .select("activated_at,billing_cycle,vendor_plans(code),period_start,period_end,subscription_started_at,subscription_expires_at,subscription_renewed_at")
+    .eq("id", vendorId).eq("vendor_kind", "subscription").maybeSingle();
+  if (error) throw error;
+  const plan = Array.isArray(vendor?.vendor_plans) ? vendor.vendor_plans[0] : vendor?.vendor_plans;
+  if (plan?.code !== "taster" || normalizeBillingCycle(vendor?.billing_cycle) !== "monthly" ||
+      !vendor?.activated_at || vendor.period_start || vendor.period_end || vendor.subscription_started_at ||
+      vendor.subscription_expires_at || vendor.subscription_renewed_at) return;
+  const history = await admin.from("vendor_subscription_payments").select("id")
+    .eq("vendor_id", vendorId).eq("status", "paid").limit(1);
+  if (history.error) throw history.error;
+  if (history.data.length) return;
+  const period = computeSubscriptionPeriod({ paidAt: vendor.activated_at, billingCycle: "monthly", firstMonthly: true });
+  const saved = await admin.from("vendors").update({
+    period_start: period.periodStart, subscription_started_at: period.periodStart,
+    period_end: period.periodEnd, subscription_expires_at: period.periodEnd,
+    subscription_status: "active", subscription_reminder_sent_for_expiry: null, last_reminder_days: null,
+  }).eq("id", vendorId).eq("activated_at", vendor.activated_at)
+    .is("period_start", null).is("period_end", null).is("subscription_started_at", null)
+    .is("subscription_expires_at", null).is("subscription_renewed_at", null);
+  if (saved.error) throw saved.error;
+}
+
 export async function confirmVendorSubscriptionPayment(
   admin: SupabaseClient,
   input: {
     razorpayOrderId?: string;
     paymentLinkId?: string;
     razorpayPaymentId: string;
+    providerPaidAtSeconds?: number;
     amountPaise?: number;
     currency?: string | null;
     expectedUserId?: string | null;
@@ -111,7 +139,12 @@ export async function confirmVendorSubscriptionPayment(
   if (paymentRow.status === "expired" || paymentRow.status === "cancelled" || paymentRow.status === "failed") {
     return { ok: false, reason: `payment_${paymentRow.status}` };
   }
-  if (paymentRow.expires_at && new Date(String(paymentRow.expires_at)).getTime() <= Date.now()) {
+  // Only signed events and server-fetched payment details supply this time.
+  // A delayed callback must not move the purchase into another IST date.
+  const receivedAt = Date.now();
+  const providerMs = Number(input.providerPaidAtSeconds) * 1000;
+  const purchasedAt = providerMs > 0 && providerMs <= receivedAt ? providerMs : receivedAt;
+  if (paymentRow.expires_at && new Date(String(paymentRow.expires_at)).getTime() <= purchasedAt) {
     await admin
       .from("vendor_subscription_payments")
       .update({ status: "expired", updated_at: new Date().toISOString() })
@@ -148,17 +181,53 @@ export async function confirmVendorSubscriptionPayment(
     return { ok: false, reason: "amount_mismatch" };
   }
 
-  const paidAt = new Date().toISOString();
-  const updated = await admin
+  const paidAt = new Date(purchasedAt).toISOString();
+  // Recheck the stored selection at settlement. A withdrawn promotion still
+  // entitles a paying vendor to the full standard subscription.
+  let offerCode = paymentRow.offer_code || null;
+  let confirmedOfferEnd: string | undefined;
+  if (offerCode) {
+    const eligibility = await checkOffer(admin, offerCode, paymentRow, new Date(paidAt));
+    if (eligibility.error) offerCode = null;
+    else confirmedOfferEnd = eligibility.end;
+  }
+  const billingCycle = normalizeBillingCycle(paymentRow.billing_cycle);
+  const changeType = String(paymentRow.change_type || "onboarding");
+  let firstMonthly = false;
+  if (!confirmedOfferEnd && paymentRow.vendor_id && changeType === "onboarding" && billingCycle === "monthly") {
+    const history = await admin.from("vendor_subscription_payments").select("id")
+      .eq("vendor_id", paymentRow.vendor_id).eq("status", "paid").limit(1);
+    if (history.error) throw history.error;
+    const vendor = await admin.from("vendors").select("activated_at,subscription_started_at,period_start,period_end,subscription_expires_at,subscription_renewed_at")
+      .eq("id", paymentRow.vendor_id).single();
+    if (vendor.error) throw vendor.error;
+    firstMonthly = !history.data.length && !vendor.data.activated_at && !vendor.data.period_start &&
+      !vendor.data.period_end && !vendor.data.subscription_expires_at &&
+      !vendor.data.subscription_started_at && !vendor.data.subscription_renewed_at;
+  }
+  const effective = String(paymentRow.effective_from || "").slice(0, 10);
+  const onboarding = changeType === "onboarding" ? computeSubscriptionPeriod({
+    billingCycle, firstMonthly,
+    paidAt: effective > paidAt.slice(0, 10) ? effective + "T00:00:00.000Z" : paidAt,
+  }) : null;
+  const claim = admin
     .from("vendor_subscription_payments")
     .update({
       status: "paid",
+      // Older installations have the paid history but no optional bonus marker.
+      ...(firstMonthly && "first_month_bonus" in paymentRow ? { first_month_bonus: true } : {}),
+      ...(onboarding ? { period_start: onboarding.periodStart, period_end: onboarding.periodEnd } : {}),
+      ...(confirmedOfferEnd ? { period_end: confirmedOfferEnd } : {}),
+      ...(paymentRow.offer_code ? { offer_code: offerCode } : {}),
       razorpay_payment_id: input.razorpayPaymentId,
       paid_at: paidAt,
       updated_at: paidAt,
     })
     .eq("id", paymentRow.id)
-    .in("status", ["created", "pending"])
+    .in("status", ["created", "pending"]);
+  const updated = await (paymentRow.offer_code
+    ? claim.eq("offer_code", paymentRow.offer_code)
+    : paymentRow.offer_code === null ? claim.is("offer_code", null) : claim)
     .select("*")
     .maybeSingle();
 
@@ -182,23 +251,15 @@ export async function confirmVendorSubscriptionPayment(
     .eq("code", planCode)
     .maybeSingle();
 
-  const billingCycle = normalizeBillingCycle(paymentRow.billing_cycle ? String(paymentRow.billing_cycle) : null);
   const cycleMeta = getBillingCycleMeta(billingCycle);
-  const changeType = String(paymentRow.change_type || "onboarding");
   const vendorId = paymentRow.vendor_id ? String(paymentRow.vendor_id) : "";
   const userId = String(paymentRow.user_id);
   let periodStartIso: string | null = null;
   let nextExpiryIso: string | null = null;
 
-  if (vendorId && changeType === "onboarding") {
-    const agreedEffectiveDate = typeof paymentRow.effective_from === "string" ? paymentRow.effective_from.slice(0, 10) : "";
-    const onboardingAnchor =
-      agreedEffectiveDate && agreedEffectiveDate > paidAt.slice(0, 10)
-        ? `${agreedEffectiveDate}T00:00:00.000Z`
-        : paidAt;
-    const period = computeSubscriptionPeriod({ billingCycle, paidAt: onboardingAnchor, isRenewal: false });
-    periodStartIso = period.periodStart;
-    nextExpiryIso = period.periodEnd;
+  if (vendorId && onboarding) {
+    periodStartIso = onboarding.periodStart;
+    nextExpiryIso = confirmedOfferEnd ?? onboarding.periodEnd;
     // Payment confirmation MUST NOT automatically activate the vendor or open the shop.
     const onboardingUpdateRes = await admin
       .from("vendors")
@@ -274,7 +335,7 @@ export async function confirmVendorSubscriptionPayment(
     if (hasActivePeriod && existingEndIso) {
       // Founder-approved rule: current subscription stays active until existing period ends; new change stays Scheduled.
       periodStartIso = new Date(existingEndMs).toISOString();
-      nextExpiryIso = addBillingCycleDuration(periodStartIso, billingCycle).toISOString();
+      nextExpiryIso = confirmedOfferEnd ?? addBillingCycleDuration(periodStartIso, billingCycle).toISOString();
       await admin
         .from("vendors")
         .update({
@@ -307,7 +368,7 @@ export async function confirmVendorSubscriptionPayment(
       // No active unexpired period: activate immediately
       const period = computeSubscriptionPeriod({ billingCycle, paidAt, isRenewal: false });
       periodStartIso = period.periodStart;
-      nextExpiryIso = period.periodEnd;
+      nextExpiryIso = confirmedOfferEnd ?? period.periodEnd;
       await admin
         .from("vendors")
         .update({
@@ -386,7 +447,7 @@ export async function confirmVendorSubscriptionPayment(
       existingPeriodEnd: cv.period_end || cv.subscription_expires_at,
     });
     periodStartIso = period.periodStart;
-    nextExpiryIso = period.periodEnd;
+    nextExpiryIso = confirmedOfferEnd ?? period.periodEnd;
 
     // Task H9 D5–D7: Restore shop visibility ONLY if previously hidden by grace/expiry
     // AND vendor still satisfies verification/activation AND is NOT suspended by Admin/Operations.
@@ -491,7 +552,7 @@ export async function confirmVendorSubscriptionPayment(
     } catch { /* non-blocking notification */ }
   }
 
-  if (periodStartIso || nextExpiryIso) {
+  if (!onboarding && (periodStartIso || nextExpiryIso)) {
     try {
       await admin
         .from("vendor_subscription_payments")

@@ -76,7 +76,7 @@ export type RazorpayPaymentLinkDetails = {
   order_id?: string;
   amount?: number;
   amount_paid?: number;
-  payments?: Array<{ payment_id?: string; status?: string; amount?: number }>;
+  payments?: Array<{ created_at?: number; payment_id?: string; status?: string; amount?: number }>;
 };
 
 export async function fetchRazorpayOrderOnServer(orderId: string): Promise<{
@@ -710,6 +710,7 @@ export async function reconcilePendingRenewalLinks(admin: SupabaseClient): Promi
       const res = await confirmVendorSubscriptionPayment(admin, {
         paymentLinkId: linkId,
         razorpayOrderId: pl.order_id || undefined,
+        providerPaidAtSeconds: captured?.created_at,
         razorpayPaymentId: String(captured?.payment_id || pl.id || linkId),
         amountPaise: Number(pl.amount_paid || pl.amount || row.amount_paise || 0) || undefined,
       });

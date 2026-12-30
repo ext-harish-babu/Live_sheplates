@@ -318,6 +318,10 @@ export async function POST(request: Request) {
       if (String(doc.documentType) === "address_proof") {
         const meta = (doc.metadata as Record<string, unknown>) || {};
         const proofType = typeof meta.proofType === "string" ? meta.proofType : EMPTY_COMPLIANCE_FIELDS.addressProofType;
+        if ((proofType === "Gas Bill" && premisesOwnership !== "Owned") ||
+            (proofType === "Rental Agreement" && premisesOwnership !== "Rented / Leased")) {
+          return NextResponse.json({ error: "Select an address proof matching your premises ownership." }, { status: 400 });
+        }
         if (shouldShowAddressProofRef(premisesOwnership || undefined, proofType)) {
           const docNum = doc.documentNumber ? String(doc.documentNumber) : "";
           const addrProblems = getComplianceDocProblems(

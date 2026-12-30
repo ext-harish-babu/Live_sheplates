@@ -329,18 +329,43 @@ test("Rented / Leased premises hides Consumer / CA Number and skips its mandator
   assert.ok(rentedMissing.some((m) => m.key === "address_proof"));
   assert.ok(rentedMissing.some((m) => m.key === "premises_supporting_proof"));
 
-  // documentEntry omits documentNumber and records Rent Agreement for Rented / Leased
+  // New rented proofs default to Rental Agreement without a consumer number.
   const rentedEntry = c.documentEntry(
     "address_proof",
     { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: "Electricity Bill", addressProofRef: "CA-99999" },
     { premisesOwnership: "Rented / Leased" },
   );
   assert.equal(rentedEntry.documentNumber, undefined);
-  assert.equal(rentedEntry.metadata?.proofType, "Rent Agreement");
+  assert.equal(rentedEntry.metadata?.proofType, "Rental Agreement");
+  for (const gstRegistered of [true, false]) {
+    assert.deepEqual(c.addressProofChoices("Rented / Leased", gstRegistered), ["Rental Agreement", "Lease Agreement"]);
+  }
+  const legacy = c.documentEntry("address_proof",
+    { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: "Rent Agreement" },
+    { premisesOwnership: "Rented / Leased" });
+  assert.equal(legacy.metadata.proofType, "Rent Agreement");
+  assert.equal(legacy.documentNumber, undefined);
 
   // UI hides addressproof-ref-input via shouldShowAddressProofRef, and backend route checks it too
   const complianceUi = read("components/vendor-compliance.tsx");
   assert.match(complianceUi, /showAddressProofRef\s*&&\s*\(/);
   const onboardingRoute = read("app/api/vendor/onboarding/route.ts");
   assert.match(onboardingRoute, /shouldShowAddressProofRef/);
+});
+
+test("Operating proof choices and stored metadata follow ownership", async () => {
+  const c = await load("lib/vendor-compliance.ts");
+  for (const [ownership, type, ref] of [["Owned", "Gas Bill", "CA-12345"], ["Rented / Leased", "Rental Agreement", ""]]) {
+    const context = { premisesOwnership: ownership };
+    for (const option of ["Owned", "Rented / Leased", "Other / Third-party or Shared Premises"]) {
+      assert.equal(c.addressProofChoices(option, true).includes(type), ownership === option);
+    }
+    const fields = { ...c.EMPTY_COMPLIANCE_FIELDS, addressProofType: type, addressProofRef: ref };
+    assert.deepEqual(c.getComplianceDocProblems("address_proof", fields, true, context), []);
+    assert.equal(c.shouldShowAddressProofRef(ownership, type), Boolean(ref));
+    const entry = c.documentEntry("address_proof", { ...fields, addressProofRef: ref || "STALE" }, context);
+    assert.equal(entry.metadata.proofType, type);
+    assert.equal(entry.documentNumber, ref || undefined);
+    assert.ok(c.documentTitle("address_proof", entry.metadata).includes(type));
+  }
 });
