@@ -6874,6 +6874,11 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
   const [tasteSelected, setTasteSelected] = useState<string[]>(
     TASTE_SETUP_CHOICES.filter((dimension) => (tasteProfile.weights[dimension] || 0) >= 0.5)
           );
+  const [addAddressOpen, setAddAddressOpen] = useState(false);
+  const [newAddrLabel, setNewAddrLabel] = useState("");
+  const [newAddrText, setNewAddrText] = useState("");
+  const [newAddrCoords, setNewAddrCoords] = useState<{ lat?: number; lng?: number }>({});
+  const [newAddrError, setNewAddrError] = useState("");
   function toggleTaste(dimension: string) {
     setTasteSelected((list) => (list.includes(dimension) ? list.filter((x) => x !== dimension) : [...list, dimension]));
 }
@@ -7021,17 +7026,48 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
 }
 
   function addAddress() {
-    const value = prompt("Enter another complete delivery address");
-    if (!value) return;
-      setState((s) => ({
-        ...s,
+    setNewAddrLabel(`Address ${(profile.addresses?.length || 0) + 1}`);
+    setNewAddrText("");
+    setNewAddrCoords({});
+    setNewAddrError("");
+    setAddAddressOpen(true);
+  }
+
+  function submitNewAddress() {
+    const trimmed = newAddrText.trim();
+    if (trimmed.length < 8) {
+      setNewAddrError("Enter a complete delivery address (at least 8 characters).");
+      return;
+    }
+    const label = newAddrLabel.trim() || `Address ${(profile.addresses?.length || 0) + 1}`;
+    setState((s) => ({
+      ...s,
       customers: s.customers.map((x) =>
         x.email === session.email
-          ? { ...x, addresses: [...(x.addresses || []), { id: id("ADR"), label: `Address ${(x.addresses?.length || 0) + 1}`, address: value, isDefault: false }] }
+          ? {
+              ...x,
+              addresses: [
+                ...(x.addresses || []),
+                {
+                  id: id("ADR"),
+                  label,
+                  address: trimmed,
+                  latitude: newAddrCoords.lat,
+                  longitude: newAddrCoords.lng,
+                  isDefault: false,
+                },
+              ],
+            }
           : x
-                ),
-  }));
-}
+      ),
+    }));
+    setAddAddressOpen(false);
+    setNewAddrLabel("");
+    setNewAddrText("");
+    setNewAddrCoords({});
+    setNewAddrError("");
+    toast.success("Delivery address added");
+  }
 
   async function clearMemory() {
     if (!confirm("Clear She Agent's learned shopping preferences? Your profile, orders, addresses and explicit food settings will stay unchanged.")) return;
@@ -7131,6 +7167,72 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
                   ))}
       </div>
       </div>
+
+      <Dialog open={addAddressOpen} onOpenChange={(open) => { setAddAddressOpen(open); if (!open) setNewAddrError(""); }}>
+        <DialogContent className="gd gd-addr max-h-[90vh] overflow-y-auto rounded-[28px] sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5"><MapPin className="size-5 text-[var(--brand-primary,#174C3C)]" />Add delivery address</DialogTitle>
+          </DialogHeader>
+          <div className="gd-intro">
+            <DialogDescription>Save another complete delivery address for faster checkout.</DialogDescription>
+          </div>
+          <div className="space-y-4">
+            <Field label="Address label">
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {["Home", "Work", "Parents", "Other"].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setNewAddrLabel(preset)}
+                      className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${newAddrLabel === preset ? "border-[#174C3C] bg-[#174C3C] text-white" : "border-[#D8E1DC] bg-white text-[#202923] hover:border-[#174C3C]"}`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={newAddrLabel}
+                  onChange={(e) => setNewAddrLabel(e.target.value)}
+                  placeholder="e.g. Home, Office, Hostel"
+                  maxLength={40}
+                  className={inputClass}
+                />
+              </div>
+            </Field>
+            <Field label="Complete delivery address">
+              <Textarea
+                autoFocus
+                value={newAddrText}
+                onChange={(e) => {
+                  setNewAddrText(e.target.value);
+                  setNewAddrCoords({});
+                  if (newAddrError) setNewAddrError("");
+                }}
+                placeholder="Flat / door no., street, landmark, area, city and PIN code"
+                className="min-h-24 rounded-xl"
+              />
+            </Field>
+            <LocationSuggestions
+              query={newAddrText}
+              onSelect={(place) => {
+                setNewAddrText(place.address);
+                setNewAddrCoords({ lat: place.latitude, lng: place.longitude });
+                setNewAddrError("");
+              }}
+            />
+            {newAddrError && <p role="alert" className="text-xs font-semibold text-[#B42332]">{newAddrError}</p>}
+          </div>
+          <DialogFooter className="mt-2 gap-2 sm:justify-end">
+            <Button type="button" variant="outline" onClick={() => setAddAddressOpen(false)} className="rounded-xl">
+              Cancel
+            </Button>
+            <Button type="button" onClick={submitNewAddress} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-white">
+              <Check className="size-4" />Save address
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
         <div className="surface-card pf2-food space-y-4 rounded-[28px] p-6">
           <div className="pf2-head"><h3>Food preferences &amp; agent instructions</h3><p>Tell us what works for your household and how She Agent should help.</p></div>
