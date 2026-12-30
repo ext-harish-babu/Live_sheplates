@@ -174,17 +174,22 @@ export async function POST(request: Request) {
       if (p0Fail.ok) {
         return NextResponse.json({ ok: true, p0PaymentFailed: true });
       }
-      const pmt = await admin.from("payments").update({ status: "failed", updated_at: new Date().toISOString() }).eq("provider_reference", payment.order_id).eq("status", "pending").select("order_id, customer_id").maybeSingle();
-      if (pmt.data?.order_id) {
-        await admin.from("orders").update({ status: "payment_failed", updated_at: new Date().toISOString() }).eq("id", pmt.data.order_id).in("status", ["awaiting_payment", "awarded"]);
-        if (pmt.data.customer_id) {
+      const failedPmts = await admin.from("payments").update({ status: "failed", updated_at: new Date().toISOString() }).eq("provider_reference", payment.order_id).eq("status", "pending").select("order_id, customer_id");
+      const failedRows = (failedPmts.data || []) as Array<{ order_id?: string; customer_id?: string }>;
+      const failedOrderIds = [...new Set(failedRows.map((r) => String(r.order_id || "")).filter(Boolean))];
+      if (failedOrderIds.length) {
+        await admin.from("orders").update({ status: "payment_failed", updated_at: new Date().toISOString() }).in("id", failedOrderIds).in("status", ["awaiting_payment", "awarded"]);
+        const firstCustomerId = failedRows.find((r) => r.customer_id)?.customer_id;
+        if (firstCustomerId) {
           await admin.from("notifications").insert({
-            recipient_id: pmt.data.customer_id,
+            recipient_id: firstCustomerId,
             kind: "payment",
             title: "Payment failed",
-            body: "Your payment could not be processed. Please try again with another payment method.",
+            body: failedOrderIds.length > 1
+              ? `Your combined payment for ${failedOrderIds.length} orders could not be processed. Please try again with another payment method.`
+              : "Your payment could not be processed. Please try again with another payment method.",
             entity_type: "order",
-            entity_id: pmt.data.order_id,
+            entity_id: failedOrderIds[0],
           });
         }
       }

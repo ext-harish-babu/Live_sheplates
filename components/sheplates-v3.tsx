@@ -137,7 +137,7 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveCustomerOnboardingDraft, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, uploadLiveProductMedia, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, uploadLiveProductMedia, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, markLiveOrdersPaidBatch, updateLiveOrderQuantity, createLiveRazorpayOrder, createLiveRazorpayBatchOrder, verifyLiveRazorpayPayment, verifyLiveRazorpayBatchPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
@@ -5394,6 +5394,86 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     .filter((item) => item.customerEmail === session.email && item.payment === "Pending" && item.status !== "Cancelled" && !isFoodDropOrderRow(item))
     .sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a) || (b.id || "").localeCompare(a.id || ""));
   const [paying, setPaying] = useState<Order | null>(null);
+  const [payingBatch, setPayingBatch] = useState<Order[] | null>(null);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const eligiblePendingOrders = useMemo(() => pendingOrders.filter((order) => order.date >= todayISO()), [pendingOrders]);
+  const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>(() => eligiblePendingOrders.map((o) => o.id));
+  const eligiblePendingKey = eligiblePendingOrders.map((o) => o.id).join(",");
+  useEffect(() => {
+    const valid = new Set(eligiblePendingOrders.map((o) => o.id));
+    setSelectedPendingIds((prev) => {
+      const kept = prev.filter((oid) => valid.has(oid));
+      return kept.length ? kept : eligiblePendingOrders.map((o) => o.id);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eligiblePendingKey]);
+  const selectedPendingOrders = eligiblePendingOrders.filter((o) => selectedPendingIds.includes(o.id));
+  const selectedPendingTotal = selectedPendingOrders.reduce((sum, o) => sum + Number(o.totalAmount ?? o.total ?? 0), 0);
+  const allEligibleSelected = eligiblePendingOrders.length > 0 && selectedPendingOrders.length === eligiblePendingOrders.length;
+
+  function togglePendingSelection(orderId: string) {
+    setSelectedPendingIds((prev) => prev.includes(orderId) ? prev.filter((x) => x !== orderId) : [...prev, orderId]);
+  }
+  function toggleAllPendingSelection() {
+    setSelectedPendingIds(allEligibleSelected ? [] : eligiblePendingOrders.map((o) => o.id));
+  }
+
+  async function handleChangePendingOrderQuantity(order: Order, delta: number) {
+    const currentQty = Math.max(1, Math.round(Number(order.items?.[0]?.quantity ?? order.quantity ?? 1)));
+    const nextQty = Math.min(99, Math.max(1, currentQty + delta));
+    if (nextQty === currentQty || updatingOrderId) return;
+    if (order.foodDropId && delta > 0) {
+      const drop = state.foodDrops.find((d) => d.id === order.foodDropId);
+      if (drop) {
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders.filter((x) => x.id !== order.id),
+          customerEmail: session.email,
+        });
+        const check = customerFoodDropLimitCheck({ drop, priorPurchasedQty: priorPurchased, inCartQty: 0, requestedQty: nextQty });
+        if (!check.allowed) {
+          toast.error(check.error || maxFoodDropPurchaseLimitMessage(check.maxPerCustomer));
+          return;
+        }
+      }
+    }
+    if (isLiveSupabaseMode()) {
+      setUpdatingOrderId(order.id);
+      try {
+        const saved = await updateLiveOrderQuantity(order.id, nextQty);
+        if (saved.snapshot) {
+          setState((current) => mergeLiveCommerce(current, saved.snapshot as LiveCommerceStateSnapshot, session));
+        }
+        toast.success(`Quantity updated to ${nextQty}.`);
+      } catch (error) {
+        toast.error(errorMessage(error, "Could not update quantity"));
+      } finally {
+        setUpdatingOrderId(null);
+      }
+      return;
+    }
+    // Demo Mode: recompute order total cleanly in state
+    const unitPrice = order.items?.[0]?.price != null
+      ? Number(order.items[0].price)
+      : (currentQty > 0 ? Number((order.subtotal ?? order.total) / currentQty) : Number(order.total));
+    const deliveryFee = Number(order.deliveryFee ?? 0);
+    const gstRate = Number(order.gstRate ?? 0);
+    const nextSubtotal = Math.round(unitPrice * nextQty * 100) / 100;
+    const nextGst = Math.round(nextSubtotal * (gstRate / 100) * 100) / 100;
+    const nextTotal = Math.round((nextSubtotal + nextGst + deliveryFee - Number(order.discountAmount ?? 0)) * 100) / 100;
+    setState((s) => ({
+      ...s,
+      orders: s.orders.map((x) => x.id === order.id ? {
+        ...x,
+        quantity: nextQty,
+        subtotal: nextSubtotal,
+        gstAmount: nextGst,
+        total: nextTotal,
+        totalAmount: nextTotal,
+        items: x.items?.length ? x.items.map((it, idx) => idx === 0 ? { ...it, quantity: nextQty } : it) : x.items,
+      } : x),
+    }));
+  }
 
 
   const [savingCart, setSavingCart] = useState(false);
@@ -5754,8 +5834,48 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     void confirm(chosen);
 }
   return <div className="space-y-6"><Heading eyebrow="CHECKOUT" title="My cart" body="Your basket is saved with your account. She Agent, Marketplace and Cart all use the same basket, including when you switch devices." />
-    {pendingOrders.length > 0 && <div className="ct-await"><h3 className="ct-await-title">Awaiting payment</h3><div className="ct-await-card">{pendingOrders.map((order) => {
+    {pendingOrders.length > 0 && <div className="ct-await"><h3 className="ct-await-title">Awaiting payment</h3><div className="ct-await-card">
+      {eligiblePendingOrders.length > 1 && <div className="ct-await-toolbar" data-testid="await-batch-bar">
+        <label className="ct-await-selectall">
+          <input type="checkbox" checked={allEligibleSelected} onChange={toggleAllPendingSelection} aria-label="Select all awaiting payment orders" />
+          <span>{selectedPendingOrders.length === eligiblePendingOrders.length ? `All ${eligiblePendingOrders.length} orders selected` : `${selectedPendingOrders.length} of ${eligiblePendingOrders.length} selected`}</span>
+        </label>
+        <div className="ct-await-summary">
+          <div className="ct-await-total"><span>Total</span><b>{money(selectedPendingTotal)}</b></div>
+          <Button
+            type="button"
+            disabled={selectedPendingOrders.length === 0 || Boolean(updatingOrderId)}
+            onClick={() => {
+              if (selectedPendingOrders.length === 1) {
+                setPaying(selectedPendingOrders[0]);
+              } else if (selectedPendingOrders.length > 1) {
+                setPayingBatch(selectedPendingOrders);
+              }
+            }}
+            className="ct-await-payall"
+          >
+            <CreditCard className="mr-1.5 size-4" />
+            {selectedPendingOrders.length > 1 ? `Pay Selected (${selectedPendingOrders.length}) · ${money(selectedPendingTotal)}` : selectedPendingOrders.length === 1 ? `Pay Selected · ${money(selectedPendingTotal)}` : "Select orders to pay"}
+          </Button>
+        </div>
+      </div>}
+      {pendingOrders.map((order) => {
       const scheduledDatePassed = order.date < todayISO();
+      const canEditQty = !scheduledDatePassed && (order.items?.length ?? 1) === 1;
+      const currentQty = Math.max(1, Math.round(Number(order.items?.[0]?.quantity ?? order.quantity ?? 1)));
+      const dropForOrder = order.foodDropId ? state.foodDrops.find((d) => d.id === order.foodDropId) : undefined;
+      const dropLimitReached = Boolean(dropForOrder && !customerFoodDropLimitCheck({
+        drop: dropForOrder,
+        priorPurchasedQty: effectiveFoodDropPurchasedCount(dropForOrder.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders.filter((x) => x.id !== order.id),
+          customerEmail: session.email,
+        }),
+        inCartQty: 0,
+        requestedQty: currentQty + 1,
+      }).allowed);
+      const isChecked = selectedPendingIds.includes(order.id);
+      const isUpdating = updatingOrderId === order.id;
       return <div key={order.id} className="ct-row relative flex flex-col gap-4 sm:flex-row sm:items-center">
         <button
           type="button"
@@ -5766,15 +5886,31 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         >
           <X className="size-4" />
             </button>
+        {eligiblePendingOrders.length > 1 && <label className="ct-row-check">
+          <input
+            type="checkbox"
+            disabled={scheduledDatePassed}
+            checked={!scheduledDatePassed && isChecked}
+            onChange={() => togglePendingSelection(order.id)}
+            aria-label={`Select ${order.description} for combined payment`}
+          />
+        </label>}
         <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-amber-50 text-amber-600"><Clock3 className="size-5" /></div>
         <div className="min-w-0 flex-1">
           <b>{order.description}</b>
           <div className="mt-1 text-sm text-stone-500">{order.date} · {order.slot} · {order.mode}</div>
-          <div className="mt-2 text-xl font-black">{money(order.total)}</div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-4">
+            <div className="text-xl font-black">{money(order.total)}</div>
+            {canEditQty && <div className="ct-qty ct-row-qty" aria-label={`Quantity for ${order.description}`}>
+              <button type="button" aria-label={`Decrease quantity of ${order.description}`} disabled={isUpdating || currentQty <= 1} onClick={() => void handleChangePendingOrderQuantity(order, -1)}>−</button>
+              <b>{isUpdating ? "…" : currentQty}</b>
+              <button type="button" aria-label={`Increase quantity of ${order.description}`} disabled={isUpdating || currentQty >= 99 || dropLimitReached} onClick={() => void handleChangePendingOrderQuantity(order, 1)}>+</button>
+            </div>}
+          </div>
           {scheduledDatePassed && <p className="mt-2 text-sm font-medium text-amber-800">Payment unavailable: the scheduled date has passed.</p>}
       </div>
             <Button
-          disabled={scheduledDatePassed}
+          disabled={scheduledDatePassed || isUpdating}
           onClick={() => setPaying(order)}
           title={scheduledDatePassed ? "Payment is unavailable because the scheduled date has passed" : undefined}
           className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-600 disabled:hover:transform-none disabled:hover:shadow-none"
@@ -6045,7 +6181,17 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
             </Button>
       </DialogContent>
     </Dialog>
-    <PaymentDialog order={paying} close={() => setPaying(null)} state={state} setState={setState} onPaid={() => navigate(paying?.scheduleId ? "My schedule" : "Orders")} />
+    <PaymentDialog
+      order={payingBatch ? null : paying}
+      orders={payingBatch || undefined}
+      close={() => { setPaying(null); setPayingBatch(null); }}
+      state={state}
+      setState={setState}
+      onPaid={() => {
+        const hadSchedule = payingBatch ? payingBatch.every((o) => Boolean(o.scheduleId)) : Boolean(paying?.scheduleId);
+        navigate(hadSchedule ? "My schedule" : "Orders");
+      }}
+    />
   </div>;
 }
 
@@ -10515,20 +10661,34 @@ function loadRazorpayScript(): Promise<boolean> {
       });
 }
 
-function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order | null; close: () => void; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPaid?: () => void }) {
+function PaymentDialog({ order, orders, close, state, setState, onPaid }: { order: Order | null; orders?: Order[]; close: () => void; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPaid?: () => void }) {
   const [method, setMethod] = useState<"UPI" | "Card" | "Net banking">("UPI");
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState(false);
-  if (!order) return null;
-  const vendor = state.vendors.find((x) => x.id === order.vendorId);
+  const activeOrders = useMemo(() => (orders && orders.length ? orders : order ? [order] : []), [orders, order]);
+  const activeOrderKey = activeOrders.map((o) => o.id).join(",");
+  useEffect(() => {
+    setPlaced(false);
+  }, [activeOrderKey]);
+  if (!activeOrders.length) return null;
+  const isBatch = activeOrders.length > 1;
+  const primaryOrder = activeOrders[0];
+  const combinedTotal = Math.round(activeOrders.reduce((sum, o) => sum + Number(o.totalAmount ?? o.total ?? 0), 0) * 100) / 100;
+  const vendor = state.vendors.find((x) => x.id === primaryOrder.vendorId);
+  const uniqueVendorNames = [...new Set(activeOrders.map((o) => state.vendors.find((v) => v.id === o.vendorId)?.businessName || "Vendor"))];
   const isLive = isLiveSupabaseMode();
-  const cityWideAddressCheck =
-    order.mode === "Vendor delivery" && isCityWideBrandsVendor(vendor?.category)
-      ? validateChennaiDeliveryAddress({ deliveryAddress: order.deliveryAddress })
-      : { ok: true as const };
+  const addressError = activeOrders
+    .map((ord) => {
+      const v = state.vendors.find((x) => x.id === ord.vendorId);
+      return ord.mode === "Vendor delivery" && isCityWideBrandsVendor(v?.category)
+        ? validateChennaiDeliveryAddress({ deliveryAddress: ord.deliveryAddress })
+        : { ok: true as const };
+    })
+    .find((res) => !res.ok);
+  const cityWideAddressCheck = addressError || { ok: true as const };
 
   async function pay() {
-    if (!order) return;
+    if (!activeOrders.length) return;
     if (!cityWideAddressCheck.ok) {
       toast.error(cityWideAddressCheck.error);
       return;
@@ -10537,11 +10697,23 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
 
     if (isLive) {
       try {
-        let liveRzpOrder: Awaited<ReturnType<typeof createLiveRazorpayOrder>> | null = null;
+        const orderIds = activeOrders.map((o) => o.id);
+        let liveRzpOrder: {
+          ok: boolean;
+          keyId: string;
+          razorpayOrderId: string;
+          amount: number;
+          currency: string;
+          orderNumber: string;
+          customer?: { name?: string; email?: string };
+          description?: string;
+        } | null = null;
         try {
           const loaded = await loadRazorpayScript();
           if (loaded && (window as unknown as { Razorpay?: unknown }).Razorpay) {
-            liveRzpOrder = await createLiveRazorpayOrder(order.id);
+            liveRzpOrder = isBatch
+              ? await createLiveRazorpayBatchOrder(orderIds)
+              : await createLiveRazorpayOrder(primaryOrder.id);
           }
         } catch (prepError) {
           const msg = errorMessage(prepError, "").toLowerCase();
@@ -10553,29 +10725,32 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         const rzpOrder = liveRzpOrder;
 
         if (!rzpOrder || !rzpOrder.keyId) {
-          const saved = await markLiveOrderPaid({ orderId: order.id, method: method, reference: `SIM-${Date.now()}` });
-          const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
+          const saved = isBatch
+            ? await markLiveOrdersPaidBatch({ orderIds, method, reference: `SIM-BATCH-${Date.now()}` })
+            : await markLiveOrderPaid({ orderId: primaryOrder.id, method, reference: `SIM-${Date.now()}` });
+          const transactions = activeOrders.map((ord) => recordTransaction(ord, method, state.vendors.find((v) => v.id === ord.vendorId)));
+          const paidIds = new Set(orderIds);
           setState((s) => {
             const base = saved.snapshot
-              ? mergeLiveCommerce(s, saved.snapshot as LiveCommerceStateSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" })
-              : { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
+              ? mergeLiveCommerce(s, saved.snapshot as LiveCommerceStateSnapshot, { email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" })
+              : { ...s, orders: s.orders.map((x) => paidIds.has(x.id) ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
             return {
               ...base,
-              transactions: [transaction, ...base.transactions],
+              transactions: [...transactions, ...base.transactions],
               notifications: [
-                notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} confirmed. Your order has been sent to the vendor.`),
+                notice(primaryOrder.customerEmail, "customer", "Payment successful", isBatch ? `${money(combinedTotal)} confirmed for ${activeOrders.length} orders.` : `${money(primaryOrder.total)} confirmed. Your order has been sent to the vendor.`),
                 ...base.notifications,
               ],
               audit: [
-                audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer confirmed payment", `${order.id} · ${money(order.total)} via ${method}`),
+                audit({ email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" }, "Customer confirmed payment", `${orderIds.join(", ")} · ${money(combinedTotal)} via ${method}`),
                 ...base.audit,
               ],
             };
           });
-          if (order.foodDropId) {
+          if (activeOrders.some((o) => Boolean(o.foodDropId))) {
             void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
           }
-          toast.success("Payment confirmed! Your order has been sent to the vendor.");
+          toast.success(isBatch ? `Payment confirmed for ${activeOrders.length} orders!` : "Payment confirmed! Your order has been sent to the vendor.");
           close();
           onPaid?.();
           return;
@@ -10588,11 +10763,11 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
           amount: rzpOrder.amount,
           currency: rzpOrder.currency || "INR",
           name: "Sheplates",
-          description: rzpOrder.description || `Order ${rzpOrder.orderNumber}`,
+          description: rzpOrder.description || (isBatch ? `${activeOrders.length} orders` : `Order ${rzpOrder.orderNumber}`),
           order_id: rzpOrder.razorpayOrderId,
           prefill: {
             name: rzpOrder.customer?.name || "",
-            email: rzpOrder.customer?.email || order.customerEmail || "",
+            email: rzpOrder.customer?.email || primaryOrder.customerEmail || "",
   },
           theme: {
             color: "var(--s-a33f27,#174C3C)",
@@ -10600,36 +10775,44 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
           handler: async (response: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }) => {
       try {
     setBusy(true);
-              const result = await verifyLiveRazorpayPayment({
-                orderId: order.id,
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-      });
+              const result = isBatch
+                ? await verifyLiveRazorpayBatchPayment({
+                    orderIds,
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature,
+                  })
+                : await verifyLiveRazorpayPayment({
+                    orderId: primaryOrder.id,
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature,
+                  });
 
               const liveSnapshot = (result.snapshot || null) as { orders?: Array<Record<string, unknown>>; schedules?: Array<Record<string, unknown>>; staff?: Array<Record<string, unknown>>; assignments?: Array<Record<string, unknown>> } | null;
-              const transaction = recordTransaction(order, "Razorpay", state.vendors.find((v) => v.id === order.vendorId));
+              const transactions = activeOrders.map((ord) => recordTransaction(ord, "Razorpay", state.vendors.find((v) => v.id === ord.vendorId)));
+              const paidIds = new Set(orderIds);
 
       setState((s) => {
                 const base = liveSnapshot
-                  ? mergeLiveCommerce(s, liveSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" })
-              : { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
+                  ? mergeLiveCommerce(s, liveSnapshot, { email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" })
+              : { ...s, orders: s.orders.map((x) => paidIds.has(x.id) ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
   return {
               ...base,
-              transactions: [transaction, ...base.transactions],
+              transactions: [...transactions, ...base.transactions],
               notifications: [
-                    notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} collected via Razorpay. Your scheduled deliveries are now confirmed.`),
+                    notice(primaryOrder.customerEmail, "customer", "Payment successful", isBatch ? `${money(combinedTotal)} collected via Razorpay for ${activeOrders.length} orders.` : `${money(primaryOrder.total)} collected via Razorpay. Your scheduled deliveries are now confirmed.`),
                 ...base.notifications,
               ],
               audit: [
-                    audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer paid via Razorpay", `${order.id} · ${money(order.total)} (Payment ID: ${response.razorpay_payment_id})`),
+                    audit({ email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" }, "Customer paid via Razorpay", `${orderIds.join(", ")} · ${money(combinedTotal)} (Payment ID: ${response.razorpay_payment_id})`),
                 ...base.audit,
               ],
 };
       });
 
-              toast.success("Payment confirmed! Your delivery schedule is active.");
-              if (order.foodDropId) {
+              toast.success(isBatch ? `Payment confirmed for ${activeOrders.length} orders!` : "Payment confirmed! Your delivery schedule is active.");
+              if (activeOrders.some((o) => Boolean(o.foodDropId))) {
                 void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
               }
               setPlaced(true);
@@ -10661,58 +10844,71 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         return;
 }
 
-    // Demo Mode Simulated Payment
+    // Demo Mode Simulated Payment (single or batch)
     await new Promise((resolve) => setTimeout(resolve, 350));
     try {
-      if (order.foodDropId) {
-        const drop = state.foodDrops.find((d) => d.id === order.foodDropId);
+      const paidIds = new Set(activeOrders.map((o) => o.id));
+      for (const ord of activeOrders) {
+        if (!ord.foodDropId) continue;
+        const drop = state.foodDrops.find((d) => d.id === ord.foodDropId);
         if (!drop) {
-          toast.error("This Food Drop is no longer available.");
+          toast.error("A Food Drop in your selection is no longer available.");
           return;
         }
         const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
           serverCounts: state.foodDropPurchased,
-          orders: state.orders.filter((x) => x.id !== order.id),
-          customerEmail: order.customerEmail,
+          orders: state.orders.filter((x) => !paidIds.has(x.id)),
+          customerEmail: ord.customerEmail,
         });
+        const batchQtyForDrop = activeOrders.filter((x) => x.foodDropId === ord.foodDropId).reduce((sum, x) => sum + x.quantity, 0);
         const check = customerFoodDropLimitCheck({
           drop,
           priorPurchasedQty: priorPurchased,
           inCartQty: 0,
-          requestedQty: order.quantity,
+          requestedQty: batchQtyForDrop,
         });
         if (!check.allowed) {
           toast.error(check.error || "Unable to complete Food Drop purchase.");
           return;
         }
       }
-      const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
+      const transactions = activeOrders.map((ord) => recordTransaction(ord, method, state.vendors.find((v) => v.id === ord.vendorId)));
       setState((s) => {
-        const targetOrder = s.orders.find((x) => x.id === order.id);
-        const alreadyPaid = targetOrder?.payment === "Paid";
-        const updatedDrops = !alreadyPaid && order.foodDropId
-          ? s.foodDrops.map((d) => d.id === order.foodDropId ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - order.quantity) } : d)
-          : s.foodDrops;
-        const nextDropPurchased = !alreadyPaid && order.foodDropId
-          ? { ...(s.foodDropPurchased || {}), [order.foodDropId]: ((s.foodDropPurchased || {})[order.foodDropId] || 0) + order.quantity }
-          : s.foodDropPurchased;
+        let updatedDrops = s.foodDrops;
+        const nextDropPurchased = { ...(s.foodDropPurchased || {}) };
+        const vendorNotices: ReturnType<typeof notice>[] = [];
+        for (const ord of activeOrders) {
+          const targetOrder = s.orders.find((x) => x.id === ord.id);
+          const alreadyPaid = targetOrder?.payment === "Paid";
+          if (!alreadyPaid && ord.foodDropId) {
+            updatedDrops = updatedDrops.map((d) => d.id === ord.foodDropId ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - ord.quantity) } : d);
+            nextDropPurchased[ord.foodDropId] = (nextDropPurchased[ord.foodDropId] || 0) + ord.quantity;
+          }
+          const vendorOwner = state.vendors.find((v) => v.id === ord.vendorId)?.ownerEmail;
+          if (vendorOwner) vendorNotices.push(notice(vendorOwner, "vendor", "New paid order", `${ord.description} is paid and confirmed for ${ord.date}.`));
+        }
         const base = {
           ...s,
           foodDrops: updatedDrops,
           foodDropPurchased: nextDropPurchased,
-          orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x),
+          orders: s.orders.map((x) => paidIds.has(x.id) ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x),
         };
-        const vendorOwner = state.vendors.find((v) => v.id === order.vendorId)?.ownerEmail;
-        const vendorNotices = vendorOwner ? [notice(vendorOwner, "vendor", "New paid order", `${order.description} is paid and confirmed for ${order.date}.`)] : [];
         return {
           ...base,
-          transactions: [transaction, ...base.transactions],
-          notifications: [notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} collected. Your scheduled deliveries are now confirmed.`), ...vendorNotices, ...base.notifications],
-          audit: [audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer paid for schedule", `${order.id} · ${money(order.total)} via ${method}`), ...base.audit],
+          transactions: [...transactions, ...base.transactions],
+          notifications: [
+            notice(primaryOrder.customerEmail, "customer", "Payment successful", isBatch ? `${money(combinedTotal)} collected for ${activeOrders.length} orders.` : `${money(primaryOrder.total)} collected. Your scheduled deliveries are now confirmed.`),
+            ...vendorNotices,
+            ...base.notifications,
+          ],
+          audit: [
+            audit({ email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" }, isBatch ? "Customer paid for multiple orders" : "Customer paid for schedule", `${activeOrders.map((o) => o.id).join(", ")} · ${money(combinedTotal)} via ${method}`),
+            ...base.audit,
+          ],
         };
       });
-      toast.success("Payment confirmed. Your delivery schedule is active.");
-              setPlaced(true);
+      toast.success(isBatch ? `Payment confirmed for ${activeOrders.length} orders.` : "Payment confirmed. Your delivery schedule is active.");
+      setPlaced(true);
     } catch (error) {
       toast.error(errorMessage(error, "Payment could not be confirmed"));
     } finally {
@@ -10720,44 +10916,67 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
 }
 }
 
-  if (placed) return <Dialog open onOpenChange={(open) => { if (!open) { close(); onPaid?.(); } }}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader className="items-center text-center"><span className="mx-auto grid size-16 place-items-center rounded-full bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]"><Check className="size-8" /></span><DialogTitle className="text-[28px] font-bold">Order placed!</DialogTitle><DialogDescription>{vendor?.businessName || "The kitchen"} has your order. We will message you when it is accepted.</DialogDescription></DialogHeader>
+  if (placed) return <Dialog open onOpenChange={(open) => { if (!open) { close(); onPaid?.(); } }}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader className="items-center text-center"><span className="mx-auto grid size-16 place-items-center rounded-full bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]"><Check className="size-8" /></span><DialogTitle className="text-[28px] font-bold">{isBatch ? `${activeOrders.length} orders placed!` : "Order placed!"}</DialogTitle><DialogDescription>{isBatch ? "The selected kitchens have your orders. We will message you when they are accepted." : `${vendor?.businessName || "The kitchen"} has your order. We will message you when it is accepted.`}</DialogDescription></DialogHeader>
     <div className="space-y-2 rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4 text-sm">
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Order number</span><b>{order.orderNumber || order.id}</b></div>
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery</span><b className="text-right">{order.date} · {order.slot}</b></div>
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Items</span><b className="text-right">{order.description}</b></div>
-      {order.subtotal != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Item subtotal</span><b className="tabular-nums">{money(order.subtotal)}</b></div>}
-      {order.deliveryFee != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery fee</span><b className="tabular-nums">{money(order.deliveryFee)}</b></div>}
-      {order.gstAmount != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">GST ({order.gstRate ?? 5}%)</span><b className="tabular-nums">{money(order.gstAmount)}</b></div>}
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Paid {isLive ? "with Razorpay" : `with ${method}`}</span><b className="tabular-nums">{money(order.totalAmount ?? order.total)}</b></div>
+      {isBatch ? activeOrders.map((ord) => (
+        <div key={ord.id} className="flex justify-between gap-4 border-b border-stone-200/70 pb-1.5 last:border-b-0 last:pb-0">
+          <div className="min-w-0">
+            <b className="block truncate">{ord.description}</b>
+            <span className="text-xs text-[var(--s-565b50,#69756E)]">{ord.orderNumber || ord.id} · Qty {ord.items?.[0]?.quantity ?? ord.quantity} · {ord.date}</span>
+          </div>
+          <b className="shrink-0 tabular-nums">{money(ord.totalAmount ?? ord.total)}</b>
+        </div>
+      )) : <>
+        <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Order number</span><b>{primaryOrder.orderNumber || primaryOrder.id}</b></div>
+        <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery</span><b className="text-right">{primaryOrder.date} · {primaryOrder.slot}</b></div>
+        <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Items</span><b className="text-right">{primaryOrder.description}</b></div>
+        {primaryOrder.subtotal != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Item subtotal</span><b className="tabular-nums">{money(primaryOrder.subtotal)}</b></div>}
+        {primaryOrder.deliveryFee != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery fee</span><b className="tabular-nums">{money(primaryOrder.deliveryFee)}</b></div>}
+        {primaryOrder.gstAmount != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">GST ({primaryOrder.gstRate ?? 5}%)</span><b className="tabular-nums">{money(primaryOrder.gstAmount)}</b></div>}
+      </>}
+      <div className="flex justify-between gap-4 pt-1"><span className="text-[var(--s-565b50,#69756E)]">Paid {isLive ? "with Razorpay" : `with ${method}`}</span><b className="tabular-nums">{money(combinedTotal)}</b></div>
       </div>
     <p className="rounded-2xl bg-[var(--s-edf3fd,#EAEAEA)] p-3 text-xs font-medium text-[#285fba]">Need a change before the kitchen accepts? Contact Support with your order number: 9600037836 (9:30 AM to 7 PM).</p>
     <div className="flex flex-wrap justify-center gap-2"><Button onClick={() => { close(); onPaid?.(); }}>Track my order</Button><Button variant="secondary" onClick={() => close()}>Back to home</Button></div></DialogContent></Dialog>;
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="pay-dialog rounded-[28px] sm:max-w-md"><div className="pay-bar"><span className="pay-lock"><DesignIcon name="secure-checkout" /></span><b>Secure Checkout</b></div><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="pay-dialog rounded-[28px] sm:max-w-md"><div className="pay-bar"><span className="pay-lock"><DesignIcon name="secure-checkout" /></span><b>Secure Checkout</b></div><DialogHeader><DialogTitle className="text-xl font-black">{isBatch ? `Pay for ${activeOrders.length} orders` : `Pay for ${primaryOrder.id}`}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
       <div className="space-y-4">
       <div className="rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4 text-sm space-y-1">
-        <Review label="Order" value={order.description} />
-        <Review label="Vendor" value={vendor?.businessName || "—"} />
-        <Review label="Delivery address" value={order.deliveryAddress || "Not provided"} />
-        {order.subtotal != null && <Review label="Item subtotal" value={money(order.subtotal)} />}
-              {order.deliveryFee != null && (
-          <Review
-            label={`Delivery fee${order.deliveryDistanceKm != null ? ` (${order.deliveryDistanceKm} km)` : ""}`}
-            value={order.mode === "Self pickup" ? `${money(0)} (Store Pickup)` : order.mode === "Third-party delivery" ? `${money(0)} (3rd Party)` : money(order.deliveryFee)}
-        />
-        )}
-              {order.gstAmount != null && (
-          <Review label={`GST${order.gstRate != null ? ` (${order.gstRate}%)` : ""}`} value={money(order.gstAmount)} />
-        )}
-              {order.discountAmount != null && order.discountAmount > 0 && (
-          <Review label="Discount" value={`−${money(order.discountAmount)}`} />
-        )}
+        {isBatch ? <>
+          {activeOrders.map((ord) => (
+            <div key={ord.id} className="flex items-start justify-between gap-3 border-b border-stone-300/60 pb-2 mb-2 last:border-b-0 last:pb-0 last:mb-0">
+              <div className="min-w-0">
+                <b className="block truncate text-sm text-[var(--s-1e1f1a,#202923)]">{ord.description}</b>
+                <span className="text-xs text-[var(--s-565b50,#69756E)]">Qty {ord.items?.[0]?.quantity ?? ord.quantity} · {ord.date} · {ord.mode}</span>
+              </div>
+              <b className="shrink-0 tabular-nums text-sm">{money(ord.totalAmount ?? ord.total)}</b>
+            </div>
+          ))}
+          <Review label="Vendor(s)" value={uniqueVendorNames.join(", ")} />
+        </> : <>
+          <Review label="Order" value={primaryOrder.description} />
+          <Review label="Vendor" value={vendor?.businessName || "—"} />
+          <Review label="Delivery address" value={primaryOrder.deliveryAddress || "Not provided"} />
+          {primaryOrder.subtotal != null && <Review label="Item subtotal" value={money(primaryOrder.subtotal)} />}
+          {primaryOrder.deliveryFee != null && (
+            <Review
+              label={`Delivery fee${primaryOrder.deliveryDistanceKm != null ? ` (${primaryOrder.deliveryDistanceKm} km)` : ""}`}
+              value={primaryOrder.mode === "Self pickup" ? `${money(0)} (Store Pickup)` : primaryOrder.mode === "Third-party delivery" ? `${money(0)} (3rd Party)` : money(primaryOrder.deliveryFee)}
+            />
+          )}
+          {primaryOrder.gstAmount != null && (
+            <Review label={`GST${primaryOrder.gstRate != null ? ` (${primaryOrder.gstRate}%)` : ""}`} value={money(primaryOrder.gstAmount)} />
+          )}
+          {primaryOrder.discountAmount != null && primaryOrder.discountAmount > 0 && (
+            <Review label="Discount" value={`−${money(primaryOrder.discountAmount)}`} />
+          )}
+        </>}
         <div className="my-1.5 h-px bg-stone-300" />
-        <Review label="Amount payable" value={money(order.totalAmount ?? order.total)} />
+        <Review label="Amount payable" value={money(combinedTotal)} />
       </div>
       {!cityWideAddressCheck.ok && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-700">{cityWideAddressCheck.error}</p>}
       {!isLive && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Demo Mode Simulated Payment</div><div className="grid grid-cols-3 gap-2">{(["UPI", "Card", "Net banking"] as const).map((item) => <button type="button" key={item} onClick={() => setMethod(item)} className={`h-11 rounded-full text-sm font-semibold ${method === item ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-[var(--s-f3ebda,#EAEAEA)] text-[var(--s-33362f,#202923)]"}`}>{item}</button>)}</div></div>}
-      <Button onClick={() => void pay()} disabled={busy || !cityWideAddressCheck.ok} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(order.total)} with Razorpay` : `Pay ${money(order.total)}`)}</Button>
+      <Button onClick={() => void pay()} disabled={busy || !cityWideAddressCheck.ok} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(combinedTotal)} with Razorpay` : `Pay ${money(combinedTotal)}`)}</Button>
       <p className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Payments are processed securely. Sheplates never stores your card or UPI details.</p><p className="text-[11px] leading-5 text-stone-400">A {PLATFORM_COMMISSION_PERCENT}% platform commission is retained; the rest is scheduled to reach the vendor {PAYOUT_CYCLE_DAYS} days after collection.</p>
       </div>
   </DialogContent></Dialog>;

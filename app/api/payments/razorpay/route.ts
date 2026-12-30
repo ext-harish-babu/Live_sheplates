@@ -206,20 +206,11 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => ({}));
     const action = String(body.action || "");
 
-    // -----------------------------------------------------------------------------------
-    // ACTION: create_order
-    // -----------------------------------------------------------------------------------
-    if (action === "create_order") {
-      if (profile.role !== "customer") {
-        return NextResponse.json({ error: "Customer access required." }, { status: 403 });
-      }
-
-      const orderId = String(body.orderId || "").trim();
-      if (!orderId) {
-        return NextResponse.json({ error: "Missing order ID." }, { status: 400 });
-      }
-
-      // Retrieve order and verify ownership
+    // Shared helper: validate & reprice one pending order on the server.
+    const preparePendingOrder = async (orderId: string, skipDropValidation = false): Promise<
+      | { ok: true; order: Record<string, unknown>; paymentId: string; totalPayableRupees: number; existingRef: string | null; dropItems: Array<{ dropId: string; quantity: number }> }
+      | { ok: false; error: string; status: number }
+    > => {
       const { data: order, error: orderError } = await admin
         .from("orders")
         .select("id,order_number,schedule_id,customer_id,vendor_id,vendor_base_total,markup_total,tax_amount,delivery_fee,customer_total,scheduled_date,scheduled_slot,status,fulfilment_mode,delivery_address,tracking_latitude,tracking_longitude")
@@ -228,10 +219,9 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       if (orderError || !order) {
-        return NextResponse.json({ error: "Order not found." }, { status: 404 });
+        return { ok: false, error: "Order not found.", status: 404 };
       }
 
-      // Check pending payment
       const { data: payment, error: paymentError } = await admin
         .from("payments")
         .select("id,amount,status,provider,provider_reference,created_at")
@@ -243,24 +233,25 @@ export async function POST(request: Request) {
 
       if (paymentError) throw paymentError;
       if (!payment) {
-        return NextResponse.json({ error: "No payment record found for this order." }, { status: 404 });
+        return { ok: false, error: "No payment record found for this order.", status: 404 };
       }
       if (order.status === "cancelled") {
-        return NextResponse.json({ error: "This unpaid order was removed and can no longer be paid." }, { status: 409 });
+        return { ok: false, error: "This unpaid order was removed and can no longer be paid.", status: 409 };
       }
       if (payment.status === "paid" || order.status === "confirmed") {
-        return NextResponse.json({ error: "This order has already been paid." }, { status: 400 });
+        return { ok: false, error: "This order has already been paid.", status: 400 };
       }
       if (order.scheduled_date < todayInIndia()) {
-        return NextResponse.json({
+        return {
+          ok: false,
           error: `The scheduled date (${order.scheduled_date}) has already passed, so this order can no longer be paid.`,
-        }, { status: 409 });
+          status: 409,
+        };
       }
 
-      // Revalidate any Food Drop stock availability and customer's purchase limit BEFORE initiating Razorpay payment
       const orderFoodDrops = await extractOrderFoodDropQuantities(admin, String(order.id));
       const isFoodDropOrder = Boolean(orderFoodDrops?.items.length);
-      if (orderFoodDrops?.items.length) {
+      if (!skipDropValidation && orderFoodDrops?.items.length) {
         const dropCheck = await validateFoodDropPurchaseBeforePayment(admin, {
           customerId: profile.id,
           items: orderFoodDrops.items,
@@ -268,14 +259,18 @@ export async function POST(request: Request) {
           requireActiveWindow: true,
         });
         if (!dropCheck.ok) {
-          return NextResponse.json({ error: dropCheck.message }, { status: dropCheck.status });
+          return { ok: false, error: dropCheck.message, status: dropCheck.status };
         }
       }
 
       const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
       const rzpSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
       if (!rzpSubGuard.allowed) {
-        return NextResponse.json({ error: rzpSubGuard.error || "This store's subscription has expired and is temporarily unavailable for new orders." }, { status: rzpSubGuard.status || 409 });
+        return {
+          ok: false,
+          error: rzpSubGuard.error || "This store's subscription has expired and is temporarily unavailable for new orders.",
+          status: rzpSubGuard.status || 409,
+        };
       }
       if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
         const addrCheck = validateChennaiDeliveryAddress({
@@ -284,11 +279,10 @@ export async function POST(request: Request) {
           deliveryAddress: order.delivery_address,
         });
         if (!addrCheck.ok) {
-          return NextResponse.json({ error: addrCheck.error }, { status: 400 });
+          return { ok: false, error: addrCheck.error, status: 400 };
         }
       }
 
-      // Trusted pricing recalculation from DB
       let totalPayableRupees = 0;
 
       if (order.schedule_id) {
@@ -300,10 +294,9 @@ export async function POST(request: Request) {
           .maybeSingle();
 
         if (schedError || !schedule) {
-          return NextResponse.json({ error: "Associated schedule record not found." }, { status: 404 });
+          return { ok: false, error: "Associated schedule record not found.", status: 404 };
         }
 
-        // Fetch vendor base price from vendor_menu_items
         const { data: menuItem, error: menuError } = await admin
           .from("vendor_menu_items")
           .select("id,vendor_base_price,active,stock_quantity")
@@ -311,16 +304,15 @@ export async function POST(request: Request) {
           .maybeSingle();
 
         if (menuError || !menuItem || !menuItem.active || (!isFoodDropOrder && Number(menuItem.stock_quantity) <= 0)) {
-          return NextResponse.json({ error: "This menu item is no longer available." }, { status: 409 });
+          return { ok: false, error: "This menu item is no longer available.", status: 409 };
         }
 
-        // Markup, GST and the delivery fee are applied by priceExistingSchedule below (lib/schedule-billing.ts).
         const dates = scheduleDates(schedule as { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null });
-        // Every delivery is billed like a cart order (product price, GST, delivery fee); a home-food plan has its own price per day.
-        // The subscription total is the sum of its deliveries, recalculated here so the browser can never change what is charged.
         const priced = await priceExistingSchedule(admin, String(order.schedule_id), dates);
         const own = priced?.deliveries.find((d) => d.date === String(order.scheduled_date));
-        if (!priced || !own) return NextResponse.json({ error: `This schedule can no longer be priced for ${order.scheduled_date}. The kitchen may have changed its weekly menu. Please book again.` }, { status: 409 });
+        if (!priced || !own) {
+          return { ok: false, error: `This schedule can no longer be priced for ${order.scheduled_date}. The kitchen may have changed its weekly menu. Please book again.`, status: 409 };
+        }
         totalPayableRupees = priced.total;
 
         await updateOrderWithBilling(admin, String(order.id), own);
@@ -331,14 +323,13 @@ export async function POST(request: Request) {
           updated_at: new Date().toISOString(),
         }).eq("id", payment.id);
       } else {
-        // Cart / Non-schedule Order
         const { data: items, error: itemsError } = await admin
           .from("order_items")
           .select("id,product_name,quantity,unit,vendor_base_price,markup_percent,customer_price")
           .eq("order_id", order.id);
 
         if (itemsError || !items || !items.length) {
-          return NextResponse.json({ error: "No items found in this order." }, { status: 400 });
+          return { ok: false, error: "No items found in this order.", status: 400 };
         }
 
         let calculatedBaseTotal = 0;
@@ -353,7 +344,6 @@ export async function POST(request: Request) {
             billingItems.push({ name: item.product_name, price: unitPrice, quantity: qty });
             continue;
           }
-          // Look up current product and markup
           const { data: prod } = await admin
             .from("vendor_menu_items")
             .select("id,vendor_base_price")
@@ -376,9 +366,6 @@ export async function POST(request: Request) {
           billingItems.push({ name: item.product_name, price: unitPrice, quantity: qty });
         }
 
-        // Fetch vendor details for dynamic delivery fee & radius calculation
-        // The delivery fee was measured and fixed when the order was created. Payment only re-prices the items and GST, so the
-        // amount cannot drift between checkout and payment, and the browser can never change what is charged.
         const billing = calculateBillingSummary({
           items: billingItems,
           mode: order.fulfilment_mode || "vendor_delivery",
@@ -427,6 +414,332 @@ export async function POST(request: Request) {
         }).eq("id", payment.id);
       }
 
+      return {
+        ok: true,
+        order: order as Record<string, unknown>,
+        paymentId: String(payment.id),
+        totalPayableRupees,
+        existingRef: payment.provider_reference?.startsWith("order_") ? String(payment.provider_reference) : null,
+        dropItems: orderFoodDrops?.items || [],
+      };
+    };
+
+    // Shared helper: finalize one verified Razorpay payment for a single order (idempotent).
+    const finalizeVerifiedOrder = async (
+      orderId: string,
+      razorpayPaymentId: string,
+      expectedRzpOrderId?: string,
+    ): Promise<{ ok: true; alreadyPaid: boolean } | { ok: false; error: string; status: number }> => {
+      const { data: order, error: orderError } = await admin
+        .from("orders")
+        .select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,status,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)")
+        .eq("id", orderId)
+        .eq("customer_id", profile.id)
+        .maybeSingle();
+
+      if (orderError || !order) return { ok: false, error: "Order not found.", status: 404 };
+
+      const { data: payment, error: paymentError } = await admin
+        .from("payments")
+        .select("id,status,provider_reference")
+        .eq("order_id", order.id)
+        .eq("customer_id", profile.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (paymentError || !payment) return { ok: false, error: "Payment record not found.", status: 404 };
+      if (order.status === "cancelled") {
+        return { ok: false, error: "This unpaid order was removed and can no longer be paid.", status: 409 };
+      }
+      if (payment.status === "paid") {
+        return { ok: true, alreadyPaid: true };
+      }
+      if (expectedRzpOrderId && payment.provider_reference && payment.provider_reference !== expectedRzpOrderId) {
+        return { ok: false, error: "Payment reference does not match this order.", status: 400 };
+      }
+
+      const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
+      const rzpSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
+      if (!rzpSubGuard.allowed) {
+        return { ok: false, error: rzpSubGuard.error || "This store's subscription has expired and is temporarily unavailable for new orders.", status: rzpSubGuard.status || 409 };
+      }
+      if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
+        const addrCheck = validateChennaiDeliveryAddress({ deliveryAddress: order.delivery_address });
+        if (!addrCheck.ok) return { ok: false, error: addrCheck.error, status: 400 };
+      }
+
+      const foodDropFinalize = await finalizeFoodDropOrderPayment(admin, String(order.id), {
+        razorpayPaymentId,
+      });
+      if (!foodDropFinalize.ok) {
+        return { ok: false, error: foodDropFinalize.message, status: 409 };
+      }
+
+      const paymentUpdate = await admin.from("payments").update({
+        status: "paid",
+        provider: "razorpay",
+        provider_reference: razorpayPaymentId,
+        updated_at: new Date().toISOString(),
+      }).eq("id", payment.id);
+      if (paymentUpdate.error) throw paymentUpdate.error;
+
+      const orderUpdate = await admin.from("orders").update({
+        status: "awarded",
+        updated_at: new Date().toISOString(),
+      }).eq("id", order.id);
+      if (orderUpdate.error) throw orderUpdate.error;
+
+      const rawSchedule = Array.isArray(order.product_schedules) ? order.product_schedules[0] : order.product_schedules;
+      if (order.schedule_id) {
+        await admin.from("product_schedules").update({
+          status: "active",
+          updated_at: new Date().toISOString(),
+        }).eq("id", order.schedule_id).eq("status", "awaiting_payment");
+      }
+
+      if (rawSchedule && order.schedule_id) {
+        const dates = scheduleDates(rawSchedule as { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null });
+        const firstItem = Array.isArray(order.order_items) ? order.order_items[0] : order.order_items;
+        const remainingDates = dates.filter((d) => d !== String(order.scheduled_date));
+        const pricedLater = await priceExistingSchedule(admin, String(order.schedule_id), remainingDates);
+        for (const date of remainingDates) {
+          const day = pricedLater?.deliveries.find((d) => d.date === date);
+          if (pricedLater && !day) continue;
+          const duplicate = await admin.from("orders").select("id").eq("schedule_id", order.schedule_id).eq("scheduled_date", date).maybeSingle();
+          if (duplicate.data?.id) continue;
+
+          const orderRow = {
+            order_number: orderNumber(), schedule_id: order.schedule_id, customer_id: order.customer_id, vendor_id: order.vendor_id,
+            fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, delivery_address: order.delivery_address ?? null, status: "confirmed",
+          };
+          const created = day
+            ? await insertOrderWithBilling(admin, orderRow, day)
+            : await admin.from("orders").insert({ ...orderRow, vendor_base_total: Number(order.vendor_base_total || 0), markup_total: Number(order.markup_total || 0), tax_amount: Number(order.tax_amount || 0), delivery_fee: Number(order.delivery_fee || 0), customer_total: Number(order.customer_total || 0) }).select("id,order_number").single();
+          if (created.error) throw created.error;
+
+          if (firstItem) {
+            const item = firstItem as Record<string, unknown>;
+            await admin.from("order_items").insert({
+              order_id: created.data.id,
+              product_name: day?.label || String(item.product_name || "Scheduled item"),
+              quantity: Number(item.quantity || 1),
+              unit: String(item.unit || "pack"),
+              vendor_base_price: day ? day.baseUnit : Number(item.vendor_base_price || 0),
+              markup_percent: day && pricedLater ? pricedLater.markupPercent : Number(item.markup_percent || 0),
+              customer_price: day ? day.customerUnit : Number(item.customer_price || 0),
+            });
+          }
+
+          await admin.from("payments").insert({
+            order_id: created.data.id,
+            customer_id: profile.id,
+            amount: 0,
+            status: "paid",
+            provider: "schedule_prepaid",
+            provider_reference: `COVERED-${order.id}`,
+          });
+        }
+      }
+
+      const { data: vendor } = await admin.from("vendors").select("owner_id,name").eq("id", order.vendor_id).maybeSingle();
+      if (vendor?.owner_id) {
+        await admin.from("notifications").insert({
+          recipient_id: vendor.owner_id,
+          kind: "new_order",
+          title: "New paid order",
+          body: `${order.order_number} is paid and waiting for your acceptance for ${order.scheduled_date}.`,
+          entity_type: "order",
+          entity_id: order.id,
+        });
+      }
+
+      await admin.from("notifications").insert({
+        recipient_id: profile.id,
+        kind: "payment",
+        title: "Payment confirmed",
+        body: `${order.order_number} is paid via Razorpay and sent to the vendor for acceptance.`,
+        entity_type: "order",
+        entity_id: order.id,
+      });
+
+      await admin.from("communication_outbox").update({
+        status: "cancelled",
+      }).eq("recipient_id", profile.id).eq("template_key", "payment_reminder").contains("payload", { orderId: order.id }).eq("status", "queued");
+
+      await enqueueVerifiedOrderBillingSync(admin, String(order.id), razorpayPaymentId);
+      return { ok: true, alreadyPaid: false };
+    };
+
+    // -----------------------------------------------------------------------------------
+    // ACTION: create_batch_order (pay multiple awaiting-payment orders together)
+    // -----------------------------------------------------------------------------------
+    if (action === "create_batch_order") {
+      if (profile.role !== "customer") {
+        return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      }
+      const rawIds = Array.isArray(body.orderIds) ? body.orderIds : [];
+      const orderIds: string[] = Array.from(new Set(rawIds.map((v: unknown) => String(v || "").trim()).filter((v: string) => Boolean(v))));
+      if (!orderIds.length) {
+        return NextResponse.json({ error: "Select at least one order to pay." }, { status: 400 });
+      }
+      if (orderIds.length > 20) {
+        return NextResponse.json({ error: "You can pay up to 20 orders together at a time." }, { status: 400 });
+      }
+
+      const preparedList: Array<{ order: Record<string, unknown>; paymentId: string; totalPayableRupees: number; existingRef: string | null; dropItems: Array<{ dropId: string; quantity: number }> }> = [];
+      for (const oid of orderIds) {
+        const prep = await preparePendingOrder(oid, true);
+        if (!prep.ok) {
+          return NextResponse.json({ error: prep.error }, { status: prep.status });
+        }
+        preparedList.push(prep);
+      }
+
+      // Validate combined Food Drop purchase limits across all selected orders in this batch
+      const combinedDrops = new Map<string, number>();
+      for (const prep of preparedList) {
+        for (const item of prep.dropItems) {
+          combinedDrops.set(item.dropId, (combinedDrops.get(item.dropId) || 0) + item.quantity);
+        }
+      }
+      if (combinedDrops.size > 0) {
+        const dropCheck = await validateFoodDropPurchaseBeforePayment(admin, {
+          customerId: profile.id,
+          items: [...combinedDrops.entries()].map(([dropId, quantity]) => ({ dropId, quantity })),
+          requireActiveWindow: true,
+        });
+        if (!dropCheck.ok) {
+          return NextResponse.json({ error: dropCheck.message }, { status: dropCheck.status });
+        }
+      }
+
+      const totalPaise = preparedList.reduce((sum, p) => sum + Math.round(p.totalPayableRupees * 100), 0);
+      if (totalPaise < 100) {
+        return NextResponse.json({ error: "Payable amount must be at least ₹1.00." }, { status: 400 });
+      }
+
+      const keyId = process.env.RAZORPAY_KEY_ID;
+      const keySecret = process.env.RAZORPAY_KEY_SECRET;
+      if (!keyId || !keySecret) {
+        return NextResponse.json({ error: "Razorpay payment gateway is not configured on the server." }, { status: 500 });
+      }
+
+      const receipt = `SPB-${Date.now().toString(36).toUpperCase()}-${orderIds.length}`;
+      const rzpRes = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          amount: totalPaise,
+          currency: "INR",
+          receipt: receipt.slice(0, 40),
+          notes: {
+            batch: "true",
+            order_count: String(orderIds.length),
+            order_ids: orderIds.join(",").slice(0, 240),
+            customer_id: profile.id,
+          },
+        }),
+      });
+
+      if (!rzpRes.ok) {
+        const errData = await rzpRes.json().catch(() => ({}));
+        const message = errData?.error?.description || "Unable to initiate combined Razorpay transaction.";
+        return NextResponse.json({ error: message }, { status: 502 });
+      }
+
+      const rzpOrder = await rzpRes.json();
+      const paymentIds = preparedList.map((p) => p.paymentId);
+      const linkRes = await admin.from("payments").update({
+        provider: "razorpay",
+        provider_reference: rzpOrder.id,
+        updated_at: new Date().toISOString(),
+      }).in("id", paymentIds);
+      if (linkRes.error) throw linkRes.error;
+
+      return NextResponse.json({
+        ok: true,
+        keyId,
+        razorpayOrderId: rzpOrder.id,
+        amount: totalPaise,
+        currency: "INR",
+        orderNumber: receipt,
+        orderIds,
+        customer: {
+          name: profile.full_name || "",
+          email: ctx.user.email || "",
+        },
+        description: `Sheplates · ${orderIds.length} orders`,
+      });
+    }
+
+    // -----------------------------------------------------------------------------------
+    // ACTION: verify_batch_payment
+    // -----------------------------------------------------------------------------------
+    if (action === "verify_batch_payment") {
+      if (profile.role !== "customer") {
+        return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      }
+      const rawIds = Array.isArray(body.orderIds) ? body.orderIds : [];
+      const orderIds: string[] = Array.from(new Set(rawIds.map((v: unknown) => String(v || "").trim()).filter((v: string) => Boolean(v))));
+      const razorpayOrderId = String(body.razorpay_order_id || "").trim();
+      const razorpayPaymentId = String(body.razorpay_payment_id || "").trim();
+      const razorpaySignature = String(body.razorpay_signature || "").trim();
+
+      if (!orderIds.length || !razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+        return NextResponse.json({ error: "Missing required payment verification details." }, { status: 400 });
+      }
+
+      const keySecret = process.env.RAZORPAY_KEY_SECRET;
+      if (!keySecret) {
+        return NextResponse.json({ error: "Razorpay secret key is not configured on the server." }, { status: 500 });
+      }
+
+      const expectedSignature = crypto
+        .createHmac("sha256", keySecret)
+        .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+        .digest("hex");
+
+      if (!timingSafeEqualHex(expectedSignature, razorpaySignature)) {
+        return NextResponse.json({ error: "Payment verification failed: invalid signature." }, { status: 400 });
+      }
+
+      for (const oid of orderIds) {
+        const fin = await finalizeVerifiedOrder(oid, razorpayPaymentId, razorpayOrderId);
+        if (!fin.ok) {
+          return NextResponse.json({ error: fin.error }, { status: fin.status });
+        }
+      }
+
+      return NextResponse.json({
+        ok: true,
+        orderIds,
+        snapshot: await commerceSnapshot(ctx),
+      });
+    }
+
+    // -----------------------------------------------------------------------------------
+    // ACTION: create_order
+    // -----------------------------------------------------------------------------------
+    if (action === "create_order") {
+      if (profile.role !== "customer") {
+        return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      }
+
+      const orderId = String(body.orderId || "").trim();
+      if (!orderId) {
+        return NextResponse.json({ error: "Missing order ID." }, { status: 400 });
+      }
+
+      const prep = await preparePendingOrder(orderId);
+      if (!prep.ok) {
+        return NextResponse.json({ error: prep.error }, { status: prep.status });
+      }
+
+      const { order, paymentId, totalPayableRupees, existingRef: existingRzpOrderId } = prep;
       const totalPaise = Math.round(totalPayableRupees * 100);
       if (totalPaise < 100) {
         return NextResponse.json({ error: "Payable amount must be at least ₹1.00." }, { status: 400 });
@@ -439,7 +752,6 @@ export async function POST(request: Request) {
       }
 
       // Safe idempotency: If payment already has a Razorpay order reference, check if it can be reused
-      const existingRzpOrderId = payment.provider_reference?.startsWith("order_") ? payment.provider_reference : null;
       if (existingRzpOrderId) {
         try {
           const checkRes = await fetch(`https://api.razorpay.com/v1/orders/${existingRzpOrderId}`, {
@@ -507,7 +819,7 @@ export async function POST(request: Request) {
         provider: "razorpay",
         provider_reference: rzpOrder.id,
         updated_at: new Date().toISOString(),
-      }).eq("id", payment.id);
+      }).eq("id", paymentId);
 
       return NextResponse.json({
         ok: true,
@@ -547,7 +859,6 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Razorpay secret key is not configured on the server." }, { status: 500 });
       }
 
-      // Verify HMAC SHA-256 signature
       const expectedSignature = crypto
         .createHmac("sha256", keySecret)
         .update(`${razorpayOrderId}|${razorpayPaymentId}`)
@@ -558,166 +869,14 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Payment verification failed: invalid signature." }, { status: 400 });
       }
 
-      // Find order and pending payment
-      const { data: order, error: orderError } = await admin
-        .from("orders")
-        .select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,status,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)")
-        .eq("id", orderId)
-        .eq("customer_id", profile.id)
-        .maybeSingle();
-
-      if (orderError || !order) {
-        return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      const fin = await finalizeVerifiedOrder(orderId, razorpayPaymentId);
+      if (!fin.ok) {
+        return NextResponse.json({ error: fin.error }, { status: fin.status });
       }
-
-      // Find payment record
-      const { data: payment, error: paymentError } = await admin
-        .from("payments")
-        .select("id,status,provider_reference")
-        .eq("order_id", order.id)
-        .eq("customer_id", profile.id)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (paymentError || !payment) {
-        return NextResponse.json({ error: "Payment record not found." }, { status: 404 });
-      }
-
-      if (order.status === "cancelled") {
-        return NextResponse.json({ error: "This unpaid order was removed and can no longer be paid." }, { status: 409 });
-      }
-
-      // If already paid, return existing snapshot idempotently without duplicate stock deduction
-      if (payment.status === "paid") {
-        return NextResponse.json({ ok: true, orderId: order.id, snapshot: await commerceSnapshot(ctx) });
-      }
-
-      const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
-      const rzpSubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
-      if (!rzpSubGuard.allowed) {
-        return NextResponse.json({ error: rzpSubGuard.error || "This store's subscription has expired and is temporarily unavailable for new orders." }, { status: rzpSubGuard.status || 409 });
-      }
-      if (order.fulfilment_mode === "vendor_delivery" && isCityWideBrandsVendor(terms.category)) {
-        const addrCheck = validateChennaiDeliveryAddress({ deliveryAddress: order.delivery_address });
-        if (!addrCheck.ok) {
-          return NextResponse.json({ error: addrCheck.error }, { status: 400 });
-        }
-      }
-
-      // Atomically deduct Food Drop stock & record customer claim ONLY after confirmed payment signature
-      const foodDropFinalize = await finalizeFoodDropOrderPayment(admin, String(order.id), {
-        razorpayPaymentId,
-      });
-      if (!foodDropFinalize.ok) {
-        return NextResponse.json({ error: foodDropFinalize.message }, { status: 409 });
-      }
-
-      // Atomically update payment to paid with razorpay_payment_id
-      const paymentUpdate = await admin.from("payments").update({
-        status: "paid",
-        provider: "razorpay",
-        provider_reference: razorpayPaymentId,
-        updated_at: new Date().toISOString(),
-      }).eq("id", payment.id);
-
-      if (paymentUpdate.error) throw paymentUpdate.error;
-
-      // Keep vendor acceptance pending after successful payment.
-      const orderUpdate = await admin.from("orders").update({
-        status: "awarded",
-        updated_at: new Date().toISOString(),
-      }).eq("id", order.id);
-
-      if (orderUpdate.error) throw orderUpdate.error;
-
-      // If linked to a product schedule, activate schedule and generate remaining delivery orders
-      const rawSchedule = Array.isArray(order.product_schedules) ? order.product_schedules[0] : order.product_schedules;
-      if (order.schedule_id) {
-        await admin.from("product_schedules").update({
-          status: "active",
-          updated_at: new Date().toISOString(),
-        }).eq("id", order.schedule_id).eq("status", "awaiting_payment");
-      }
-
-      if (rawSchedule && order.schedule_id) {
-        const dates = scheduleDates(rawSchedule as { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null });
-        const firstItem = Array.isArray(order.order_items) ? order.order_items[0] : order.order_items;
-        const remainingDates = dates.filter((d) => d !== String(order.scheduled_date));
-
-        // Each later delivery carries its own product price, GST and delivery fee (the whole subscription was paid up front).
-        const pricedLater = await priceExistingSchedule(admin, String(order.schedule_id), remainingDates);
-        for (const date of remainingDates) {
-          const day = pricedLater?.deliveries.find((d) => d.date === date);
-          if (pricedLater && !day) continue; // the chef is not cooking that day
-          const duplicate = await admin.from("orders").select("id").eq("schedule_id", order.schedule_id).eq("scheduled_date", date).maybeSingle();
-          if (duplicate.data?.id) continue;
-
-          const orderRow = {
-            order_number: orderNumber(), schedule_id: order.schedule_id, customer_id: order.customer_id, vendor_id: order.vendor_id,
-            fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, delivery_address: order.delivery_address ?? null, status: "confirmed",
-          };
-          const created = day
-            ? await insertOrderWithBilling(admin, orderRow, day)
-            : await admin.from("orders").insert({ ...orderRow, vendor_base_total: Number(order.vendor_base_total || 0), markup_total: Number(order.markup_total || 0), tax_amount: Number(order.tax_amount || 0), delivery_fee: Number(order.delivery_fee || 0), customer_total: Number(order.customer_total || 0) }).select("id,order_number").single();
-
-          if (created.error) throw created.error;
-
-          if (firstItem) {
-            const item = firstItem as Record<string, unknown>;
-            await admin.from("order_items").insert({
-              order_id: created.data.id,
-              product_name: day?.label || String(item.product_name || "Scheduled item"),
-              quantity: Number(item.quantity || 1),
-              unit: String(item.unit || "pack"),
-              vendor_base_price: day ? day.baseUnit : Number(item.vendor_base_price || 0),
-              markup_percent: day && pricedLater ? pricedLater.markupPercent : Number(item.markup_percent || 0),
-              customer_price: day ? day.customerUnit : Number(item.customer_price || 0),
-            });
-          }
-
-          await admin.from("payments").insert({
-            order_id: created.data.id,
-            customer_id: profile.id,
-            amount: 0,
-            status: "paid",
-            provider: "schedule_prepaid",
-            provider_reference: `COVERED-${order.id}`,
-          });
-        }
-      }
-
-      // Notifications & Outbox updates
-      const { data: vendor } = await admin.from("vendors").select("owner_id,name").eq("id", order.vendor_id).maybeSingle();
-      if (vendor?.owner_id) {
-        await admin.from("notifications").insert({
-          recipient_id: vendor.owner_id,
-          kind: "new_order",
-          title: "New paid order",
-          body: `${order.order_number} is paid and waiting for your acceptance for ${order.scheduled_date}.`,
-          entity_type: "order",
-          entity_id: order.id,
-        });
-      }
-
-      await admin.from("notifications").insert({
-        recipient_id: profile.id,
-        kind: "payment",
-        title: "Payment confirmed",
-        body: `${order.order_number} is paid via Razorpay and sent to the vendor for acceptance.`,
-        entity_type: "order",
-        entity_id: order.id,
-      });
-
-      await admin.from("communication_outbox").update({
-        status: "cancelled",
-      }).eq("recipient_id", profile.id).eq("template_key", "payment_reminder").contains("payload", { orderId: order.id }).eq("status", "queued");
-
-      await enqueueVerifiedOrderBillingSync(admin, String(order.id), razorpayPaymentId);
 
       return NextResponse.json({
         ok: true,
-        orderId: order.id,
+        orderId,
         snapshot: await commerceSnapshot(ctx),
       });
     }

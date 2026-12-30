@@ -4706,6 +4706,93 @@ html.theme-customer .ct-row button:disabled {
   opacity: 1;
 }
 
+html.theme-customer .ct-await-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 28px;
+  background: #F4F7F5;
+  border-bottom: 1px solid #E2EAE5;
+}
+
+html.theme-customer .ct-await-selectall {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font: 600 14px/20px var(--font-sub);
+  color: var(--brand-primary);
+}
+
+html.theme-customer .ct-await-selectall input[type="checkbox"],
+html.theme-customer .ct-row-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+html.theme-customer .ct-await-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+
+html.theme-customer .ct-await-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 500 13px/18px var(--font-sub);
+  color: #5C6B63;
+}
+
+html.theme-customer .ct-await-total b {
+  font: 600 20px/24px var(--font-app);
+  color: #202923;
+  font-variant-numeric: tabular-nums;
+}
+
+html.theme-customer .ct-await-payall {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 22px;
+  background: var(--brand-primary);
+  color: #fff;
+  font: 500 14px var(--font-sub);
+}
+
+html.theme-customer .ct-row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+html.theme-customer .ct-row-qty {
+  background: #fff;
+  border-color: #D2DBD6;
+  border-radius: 999px;
+}
+
+html.theme-customer .ct-row-qty button {
+  height: 32px !important;
+  width: 34px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: #202923 !important;
+}
+
+html.theme-customer .ct-row-qty button:disabled {
+  background: transparent !important;
+  color: #A0ABA5 !important;
+  opacity: 0.55;
+}
+
 /* ---- Secure Checkout ---- */
 html.theme-customer .pay-dialog[data-slot="dialog-content"] {
   padding: 0 !important;

@@ -27,17 +27,16 @@ export function scheduleDates(schedule: { start_date: string; end_date?: string 
   return out.length ? out : [start];
 }
 
-export type ConfirmResult = { ok: true; alreadyPaid: boolean; orderId: string } | { ok: false; reason: "payment_not_found" | "order_not_found" | "cancelled" | "amount_mismatch"; detail?: string };
+export type ConfirmResult =
+  | { ok: true; alreadyPaid: boolean; orderId: string; orderIds?: string[] }
+  | { ok: false; reason: "payment_not_found" | "order_not_found" | "cancelled" | "amount_mismatch"; detail?: string };
 
-export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayOrderId: string; razorpayPaymentId: string; amountPaise: number; currency?: string }): Promise<ConfirmResult> {
-  const found = await admin.from("payments").select("id,order_id,customer_id,amount,status,provider_reference").eq("provider_reference", input.razorpayOrderId).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const payment = found.data as { id: string; order_id: string; customer_id: string; amount: number; status: string } | null;
-  if (!payment) return { ok: false, reason: "payment_not_found", detail: input.razorpayOrderId };
+async function finalizeSinglePaymentRecord(
+  admin: SupabaseClient,
+  payment: { id: string; order_id: string; customer_id: string; amount: number; status: string },
+  razorpayPaymentId: string,
+): Promise<ConfirmResult> {
   if (payment.status === "paid") return { ok: true, alreadyPaid: true, orderId: payment.order_id };
-
-  if ((input.currency || "INR").toUpperCase() !== "INR") return { ok: false, reason: "amount_mismatch", detail: `currency ${input.currency}` };
-  const expectedPaise = Math.round(Number(payment.amount) * 100);
-  if (expectedPaise !== Math.round(input.amountPaise)) return { ok: false, reason: "amount_mismatch", detail: `expected ${expectedPaise}, got ${input.amountPaise}` };
 
   const orderResult = await admin.from("orders").select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,status,product_schedules(start_date,end_date,recurrence,weekdays),order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price)").eq("id", payment.order_id).maybeSingle();
   const order = orderResult.data as Record<string, unknown> | null;
@@ -46,14 +45,14 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
 
   // Atomically finalize any Food Drop stock deductions & purchase-limit claims BEFORE confirming payment.
   const foodDropFinalize = await finalizeFoodDropOrderPayment(admin, payment.order_id, {
-    razorpayPaymentId: input.razorpayPaymentId,
+    razorpayPaymentId,
   });
   if (!foodDropFinalize.ok) {
     return { ok: false, reason: "cancelled", detail: foodDropFinalize.message };
   }
 
   // Only one caller wins: the update only matches a payment that is not yet paid.
-  const marked = await admin.from("payments").update({ status: "paid", provider: "razorpay", provider_reference: input.razorpayPaymentId, updated_at: new Date().toISOString() }).eq("id", payment.id).neq("status", "paid").select("id");
+  const marked = await admin.from("payments").update({ status: "paid", provider: "razorpay", provider_reference: razorpayPaymentId, updated_at: new Date().toISOString() }).eq("id", payment.id).neq("status", "paid").select("id");
   if (marked.error) throw marked.error;
   if (!marked.data?.length) return { ok: true, alreadyPaid: true, orderId: payment.order_id };
 
@@ -124,8 +123,54 @@ export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayO
   await admin.from("notifications").insert({ recipient_id: payment.customer_id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is paid and waiting for vendor acceptance.`, entity_type: "order", entity_id: orderId });
   await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", payment.customer_id).eq("template_key", "payment_reminder").contains("payload", { orderId }).eq("status", "queued");
   await sendOrderEmails(admin, { order, orderId, customerId: payment.customer_id, ownerId: owner, vendorName: vendorRow?.name });
-  await enqueueVerifiedOrderBillingSync(admin, orderId, input.razorpayPaymentId);
+  await enqueueVerifiedOrderBillingSync(admin, orderId, razorpayPaymentId);
   return { ok: true, alreadyPaid: false, orderId };
+}
+
+export async function confirmPaidOrder(admin: SupabaseClient, input: { razorpayOrderId: string; razorpayPaymentId: string; amountPaise: number; currency?: string }): Promise<ConfirmResult> {
+  const found = await admin.from("payments").select("id,order_id,customer_id,amount,status,provider_reference").eq("provider_reference", input.razorpayOrderId).order("created_at", { ascending: false });
+  const payments = (found.data || []) as Array<{ id: string; order_id: string; customer_id: string; amount: number; status: string }>;
+  if (!payments.length) return { ok: false, reason: "payment_not_found", detail: input.razorpayOrderId };
+
+  // Deduplicate by order_id keeping the most recent payment row per order
+  const byOrder = new Map<string, { id: string; order_id: string; customer_id: string; amount: number; status: string }>();
+  for (const row of payments) {
+    if (!byOrder.has(row.order_id)) byOrder.set(row.order_id, row);
+  }
+  const uniquePayments = [...byOrder.values()];
+
+  if (uniquePayments.every((p) => p.status === "paid")) {
+    return {
+      ok: true,
+      alreadyPaid: true,
+      orderId: uniquePayments[0].order_id,
+      orderIds: uniquePayments.map((p) => p.order_id),
+    };
+  }
+
+  if ((input.currency || "INR").toUpperCase() !== "INR") return { ok: false, reason: "amount_mismatch", detail: `currency ${input.currency}` };
+  const expectedPaise = uniquePayments.reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0);
+  if (expectedPaise !== Math.round(input.amountPaise)) return { ok: false, reason: "amount_mismatch", detail: `expected ${expectedPaise}, got ${input.amountPaise}` };
+
+  if (uniquePayments.length === 1) {
+    return finalizeSinglePaymentRecord(admin, uniquePayments[0], input.razorpayPaymentId);
+  }
+
+  let anyNewlyPaid = false;
+  const confirmedIds: string[] = [];
+  for (const payment of uniquePayments) {
+    const res = await finalizeSinglePaymentRecord(admin, payment, input.razorpayPaymentId);
+    if (!res.ok) return res;
+    confirmedIds.push(res.orderId);
+    if (!res.alreadyPaid) anyNewlyPaid = true;
+  }
+
+  return {
+    ok: true,
+    alreadyPaid: !anyNewlyPaid,
+    orderId: confirmedIds[0] || uniquePayments[0].order_id,
+    orderIds: confirmedIds,
+  };
 }
 
 /** Best effort: a mail problem must never undo a confirmed, paid order. The dedupe key stops a repeat webhook sending twice. */
