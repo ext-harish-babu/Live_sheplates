@@ -7,7 +7,7 @@ import { PAYMENT_LINK_VALIDITY_NOTICE } from "../payment-link-expiry.ts";
 
 export type EmailTemplate =
   | "order_confirmed" | "order_status" | "order_cancelled" | "payment_failed" | "refund_issued"
-  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt" | "vendor_subscription_expiry_reminder" | "vendor_subscription_dates_confirmed" | "vendor_payment_link";
+  | "vendor_new_order" | "vendor_decision" | "agreement_signed" | "agreement_uploaded" | "agreement_review" | "subscription_reminder" | "settlement_statement" | "staff_account" | "signing_code" | "vendor_subscription_receipt" | "vendor_subscription_expiry_reminder" | "vendor_subscription_dates_confirmed" | "vendor_payment_link" | "p0_upgrade_invite";
 
 export type Rendered = { subject: string; html: string; text: string };
 
@@ -245,6 +245,40 @@ export function renderEmail(template: EmailTemplate, d: Data): Rendered {
           "Regards,",
           "Team Sheplates Operations",
         ].join("\n"),
+      };
+    }
+    case "p0_upgrade_invite": {
+      const vendorName = s(d.vendorName, "Partner");
+      const planName = s(d.planName, "Subscription");
+      const inviteLinkUrl = s(d.inviteUrl);
+      const summaryRows = [
+        row("Business", escapeHtml(vendorName)),
+        row("Target Plan", escapeHtml(planName)),
+      ].join("");
+
+      return {
+        subject: `Complete Your Sheplates ${planName} Upgrade Onboarding`,
+        html: layout(
+          `Upgrade ${vendorName} to ${planName}`,
+          p(`Hi ${escapeHtml(vendorName)},`) +
+            p(`Sheplates has invited you to upgrade your active <b>Taster</b> listing to the <b>${escapeHtml(planName)}</b> subscription plan.`) +
+            table(summaryRows) +
+            p("To complete the upgrade, sign in with this email address and submit your full Vendor Onboarding details, remaining compliance documents, and signed Vendor Partnership Agreement. Your current Taster listing stays live until Operations verifies your documents, confirms payment, and activates your upgraded store.") +
+            (inviteLinkUrl ? button("Continue to Vendor Onboarding", inviteLinkUrl) : "") +
+            p("Regards,<br><b>Team Sheplates</b>"),
+          `Questions? Write to ${BRAND.partnerSupport}.`,
+        ),
+        text: [
+          `Hi ${vendorName},`,
+          "",
+          `Sheplates has invited you to upgrade your Taster listing to the ${planName} subscription plan.`,
+          "Sign in with this email address and complete the full Vendor Onboarding process (details, compliance documents, and Vendor Partnership Agreement).",
+          "Your current Taster listing stays live until Operations verifies your documents, confirms payment, and activates your upgraded store.",
+          inviteLinkUrl ? `Open upgrade onboarding: ${inviteLinkUrl}` : "",
+          "",
+          "Regards,",
+          "Team Sheplates",
+        ].filter(Boolean).join("\n"),
       };
     }
   }
