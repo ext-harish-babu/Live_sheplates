@@ -16,6 +16,8 @@
   --lp-body: "DM Sans", ui-sans-serif, system-ui, sans-serif;
 }
 .lp { container-type: inline-size; width: 100%; overflow-x: clip; background: var(--lp-cream); color: var(--lp-ink); font-family: var(--lp-body); font-variation-settings: "opsz" 14; text-align: left; }
+/* Public pages (.lp) have no floating mobile bottom navigation bar, so clear the signed-in app's bottom body padding. */
+body:has(> .lp), body:has(.lp:not(.lp-login)) { padding-bottom: 0 !important; }
 .lp *, .lp *::before, .lp *::after { box-sizing: border-box; }
 .lp :is(h1, h2, h3, h4, p, ul, ol, li, blockquote, figure) { margin: 0; padding: 0; border: 0; list-style: none; font: inherit; letter-spacing: normal; color: inherit; text-transform: none; }
 .lp :is(button, a) { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; min-height: 0; min-width: 0; box-shadow: none; text-decoration: none; text-align: left; letter-spacing: normal; text-transform: none; cursor: pointer; border-radius: 0; transform: none; }
