@@ -69,11 +69,20 @@
 .lp .lp-y-text { font-size: 14px; line-height: 1.45; margin: 14px 0; }
 .lp-y-art { order: 9; width: 62%; max-width: 250px; height: auto; margin: 18px auto 0; }
 .lp .lp-y-join { margin-top: 14px; }
-.lp-slide-dots { position: absolute; left: 0; right: 0; bottom: 30px; display: flex; justify-content: center; gap: 8px; z-index: 2; }
-.lp .lp-slide-dots button, .lp .lp-review-dots button { width: 10px; height: 10px; border-radius: 50%; background: rgba(30, 31, 26, .28); }
-.lp .lp-slide-dots button[aria-pressed="true"] { background: var(--lp-ink); }
-.lp .lp-slide-dots.on-video button { background: rgba(255, 255, 255, .55); }
-.lp .lp-slide-dots.on-video button[aria-pressed="true"] { background: #FFFFFF; }
+/* Reference slide pager matching Blog page bl-pager: transparent thin-outline circles + full arrows + 01 / 03 counter */
+.lp-pager { display: inline-flex; align-items: center; justify-content: center; gap: 14px; }
+.lp .lp-pager button { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 1px solid currentColor; background: transparent; color: inherit; opacity: .78; transition: opacity .2s ease, background-color .2s ease, transform .15s ease; }
+.lp .lp-pager button:hover { opacity: 1; background: rgba(255, 255, 255, .14); transform: scale(1.04); }
+.lp .lp-pager button:active { transform: scale(.96); }
+.lp .lp-pager button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.lp-pager-count { min-width: 52px; text-align: center; font-family: var(--lp-body); font-size: 13px; font-weight: 500; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.lp-pager.tone-light { color: #FFFFFF; }
+.lp-pager.tone-dark { color: #202923; }
+.lp .lp-pager.tone-dark button:hover { background: rgba(32, 41, 35, .08); }
+.lp .lp-pager.on-video button { background: rgba(0, 0, 0, .28); }
+.lp .lp-pager.on-video button:hover { background: rgba(0, 0, 0, .5); }
+.lp-pager.on-video .lp-pager-count { text-shadow: 0 1px 4px rgba(0, 0, 0, .45); }
+.lp-hero-pager { position: absolute; left: 0; right: 0; bottom: 26px; z-index: 2; }
 
 .lp-ticker { overflow: hidden; white-space: nowrap; color: var(--lp-cream); font-family: var(--lp-head-font); font-size: 15px; padding: 12px 0; position: relative; z-index: 3; width: 104%; margin-left: -2%; }
 .lp-ticker.orange { background: var(--lp-orange); transform: rotate(.5deg); }
@@ -83,7 +92,7 @@
 .lp-ticker-set span { display: inline-flex; align-items: center; }
 .lp-ticker-set i { width: .64em; height: .64em; border-radius: 50%; background: currentColor; margin: 0 1.3em; }
 @keyframes lp-run { to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) { .lp-ticker-run { animation: none; } .lp-slide { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .lp-ticker-run { animation: none; } .lp-slide { transition: none; } .lp-review-anim { animation: none; } }
 
 .lp main > section:not(.lp-hero) { position: relative; padding: 48px 16px; }
 .lp main > .lp-discover, .lp main > .lp-stories { padding-top: 0; }
@@ -156,9 +165,9 @@
 .lp-quote-mark { display: block; margin-top: 28px; font-family: Georgia, serif; font-size: 72px; line-height: .6; height: 34px; color: var(--lp-orange); }
 .lp .lp-stories blockquote { font-family: var(--lp-italic); font-size: 22px; line-height: 1.3; min-height: 150px; }
 .lp .lp-who { font-size: 12px; font-weight: 700; margin-top: 12px; }
-.lp-review-dots { display: flex; gap: 8px; margin-top: 18px; }
-.lp .lp-review-dots button { background: var(--lp-orange); }
-.lp .lp-review-dots button[aria-pressed="true"] { background: #000; }
+.lp-review-anim { animation: lp-review-in .45s ease both; }
+@keyframes lp-review-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.lp-review-pager { margin-top: 22px; }
 
 .lp-collage { width: 70%; max-width: 360px; height: auto; margin: 0 auto 20px !important; }
 .lp .lp-closing .lp-h2 { font-size: 9.2cqw; }
@@ -213,8 +222,11 @@
   .lp .lp-y-explore .lp-arr { position: absolute; left: calc(180 * var(--u)); top: calc(13 * var(--u)); }
   .lp .lp-y-join { position: absolute; left: calc(557 * var(--u)); top: calc(514 * var(--u)); width: calc(144 * var(--u)); height: calc(27 * var(--u)); margin: 0; text-decoration: none; border-bottom: calc(1 * var(--u)) solid currentColor; }
   .lp-y-art { position: absolute; left: calc(1369 * var(--u)); top: calc(128 * var(--u)); width: calc(389 * var(--u)); height: calc(509 * var(--u)); margin: 0; }
-  .lp-slide-dots { bottom: calc(44 * var(--u)); gap: calc(12 * var(--u)); }
-  .lp .lp-slide-dots button { width: calc(11 * var(--u)); height: calc(11 * var(--u)); }
+  .lp-pager { gap: calc(14 * var(--u)); }
+  .lp .lp-pager button { width: calc(43 * var(--u)); height: calc(43 * var(--u)); }
+  .lp .lp-pager button svg { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+  .lp-pager-count { min-width: calc(56 * var(--u)); font-size: calc(14 * var(--u)); }
+  .lp-hero-pager { bottom: calc(34 * var(--u)); }
 
   .lp main > section:not(.lp-hero) { padding: 0; }
   .lp-ticker { position: absolute; margin: 0 !important; left: calc(-20 * var(--u)); width: calc(1960 * var(--u)) !important; height: calc(66 * var(--u)); padding: 0; font-size: calc(25 * var(--u)); letter-spacing: 0; line-height: calc(66 * var(--u)); }
@@ -312,9 +324,7 @@
   .lp-quote-mark { position: absolute; left: calc(629 * var(--u)); top: calc(757 * var(--u)); height: auto; margin: 0; font-size: calc(110 * var(--u)); line-height: 1; }
   .lp .lp-stories blockquote { min-height: 0; font-size: inherit; line-height: 1; font-style: normal; }
   .lp .lp-who { margin: 0; }
-  .lp-review-dots { display: block; margin: 0; }
-  .lp .lp-review-dots button { position: absolute; top: calc(1021 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); }
-  .lp .lp-review-dots button:nth-child(1) { left: calc(685 * var(--u)); } .lp .lp-review-dots button:nth-child(2) { left: calc(706 * var(--u)); } .lp .lp-review-dots button:nth-child(3) { left: calc(726 * var(--u)); }
+  .lp-review-pager { position: absolute; left: calc(685 * var(--u)); top: calc(1010 * var(--u)); margin: 0; }
 
   .lp-closing { height: calc(982 * var(--u)); }
   .lp-collage { position: absolute; left: calc(1176 * var(--u)); top: calc(121 * var(--u)); width: calc(510 * var(--u)); max-width: none; height: calc(851 * var(--u)); margin: 0 !important; }
