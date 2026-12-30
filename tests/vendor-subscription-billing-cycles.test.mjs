@@ -1,3 +1,5 @@
+import { offerEnd, offerError } from "../lib/subscription-offers.ts";
+import { offerAction, onboardingOffer } from "../lib/subscription-offers-server.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -27,6 +29,7 @@ import {
 import {
   applyDueScheduledPlanChanges,
   confirmVendorSubscriptionPayment,
+  startExemptTasterMonth,
   verifyRazorpayCheckoutSignature,
   verifyRazorpayPaymentLinkSignature,
 } from "../lib/vendor-subscription-server.ts";
@@ -63,6 +66,7 @@ function createMockAdmin(seed = {}) {
     ],
     vendors: seed.vendors ? [...seed.vendors] : [],
     vendor_menu_items: seed.vendor_menu_items ? [...seed.vendor_menu_items] : [],
+    vendor_subscription_offers: seed.vendor_subscription_offers || [],
     vendor_subscription_payments: seed.vendor_subscription_payments ? [...seed.vendor_subscription_payments] : [],
     vendor_plan_changes: seed.vendor_plan_changes ? [...seed.vendor_plan_changes] : [],
     vendor_subscription_reminders: seed.vendor_subscription_reminders ? [...seed.vendor_subscription_reminders] : [],
@@ -154,6 +158,7 @@ function createMockAdmin(seed = {}) {
       insert(payload) { mode = "insert"; pendingPayload = payload; return builder; },
       update(payload) { mode = "update"; pendingPayload = payload; return builder; },
       upsert(payload) { mode = "upsert"; pendingPayload = payload; return builder; },
+      is(col, val) { return builder.eq(col, val); },
       eq(col, val) { filters.push(["eq", col, val]); return builder; },
       neq(col, val) { filters.push(["neq", col, val]); return builder; },
       in(col, val) { filters.push(["in", col, val]); return builder; },
@@ -721,7 +726,7 @@ test("H6: subscription payment verification validates amount, INR currency, owne
     }
     assert.equal(
       okRes.periodEnd,
-      addBillingCycleDuration(okRes.periodStart, cycle).toISOString(),
+      cycle === "monthly" ? new Date(Date.parse(okRes.periodStart) + 35 * 86400000).toISOString() : addBillingCycleDuration(okRes.periodStart, cycle).toISOString(),
     );
 
     // Preserves Operations activation gate (does not auto-activate or open shop)
@@ -1440,5 +1445,204 @@ test("Task H9: 7/3/1-day reminders, 3-day grace period, shop hiding/order blocki
     "Expired Subscriptions",
   ]) {
     assert.ok(v3Src.includes(label), `Expected H9 UI text: ${label}`);
+  }
+});
+
+test("Welcome uses inclusive India dates and the same fixed March expiry", () => {
+  const welcome = { code: "WELCOME2027", active: true, starts_on: "2026-12-24", ends_on: "2027-01-15" };
+  const eligible = time => offerError(welcome, "monthly", true, new Date(time));
+  assert.ok(eligible("2026-12-23T18:29:59Z"));
+  assert.ok(eligible("2027-01-15T18:30:00Z"));
+  for (const time of ["2026-12-23T18:30:00Z", "2027-01-15T18:29:59Z"]) {
+    assert.equal(eligible(time), "");
+    assert.equal(offerEnd(welcome.code, time), "2027-03-14T23:59:59.999+05:30");
+    assert.ok(offerError(welcome, "monthly", false, new Date(time)));
+    assert.ok(offerError(welcome, "yearly", true, new Date(time)));
+  }
+});
+
+test("Offers preserve price, extend once from active expiry, and require payment", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T04:00:00Z") });
+  for (const [code, cycle, expected] of [
+    ["QUARTERPLUS1", "quarterly", "2030-05-31"],
+    ["HALFYEARPLUS2", "half_yearly", "2030-09-30"],
+    ["ANNUALPLUS3", "yearly", "2031-04-30"],
+  ]) {
+    const start = "2030-01-31T00:00:00.000Z";
+    const admin = createMockAdmin({
+      vendor_subscription_offers: [{ code, active: true }],
+      vendors: [{ id: "v", owner_id: "u", period_end: start }],
+      vendor_subscription_payments: [{ id: "p", user_id: "u", vendor_id: "v", payment_reference: "ref",
+        change_type: "renewal", billing_cycle: cycle, payment_link_id: "link", status: "pending",
+        amount_paise: 50000, plan_code: "crave" }],
+    });
+    const request = { action: "bind_offer", code, reference: "ref" };
+    assert.ok((await offerAction(admin, "other", "vendor", request)).error);
+    assert.ok((await offerAction(admin, "u", "vendor", { action: "manage_offers" })).error);
+    const applied = await offerAction(admin, "u", "vendor", request);
+    assert.equal(applied.end.slice(0,10), expected);
+    const confirmation = { paymentLinkId: "link", razorpayPaymentId: "pay", amountPaise: 50000 };
+    assert.equal((await confirmVendorSubscriptionPayment(admin, { ...confirmation, amountPaise: 50 })).ok, false);
+    assert.equal(admin.tables.vendors[0].period_end, start);
+    const result = await confirmVendorSubscriptionPayment(admin, confirmation);
+    assert.equal(result.periodEnd, applied.end);
+    assert.equal((await confirmVendorSubscriptionPayment(admin, confirmation)).alreadyPaid, true);
+    assert.equal(admin.tables.vendors[0].subscription_expires_at, applied.end);
+    assert.equal(admin.tables.vendor_subscription_payments[0].amount_paise, 50000);
+  }
+});
+
+test("Welcome checks vendor history, permissions and withdrawal before settlement", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T04:00:00Z") });
+  const code = "WELCOME2027";
+  const admin = createMockAdmin({
+    vendor_subscription_offers: [{ code, active: true }],
+    vendors: [{ id: "v", owner_id: "u" }],
+    vendor_subscription_payments: [{ id: "p", user_id: "u", vendor_id: "v", payment_reference: "ref",
+      change_type: "onboarding", billing_cycle: "monthly", payment_link_id: "link", status: "pending",
+      amount_paise: 50000, plan_code: "crave" }],
+  });
+  const request = { action: "bind_offer", reference: "ref", code };
+  admin.tables.vendor_subscription_payments.push({ id: "old", vendor_id: "v", status: "paid" });
+  assert.match((await offerAction(admin, "u", "vendor", request)).error, /new vendors/);
+  admin.tables.vendor_subscription_payments.pop();
+  const result = await offerAction(admin, "u", "vendor", request);
+  assert.equal(result.end, "2027-03-14T23:59:59.999+05:30");
+  assert.equal(admin.tables.vendors[0].period_end, undefined);
+  const update = { action: "manage_offers", code, active: false, starts_on: "2026-12-24", ends_on: "2027-01-15" };
+  assert.ok((await offerAction(admin, "ops", "operations", update)).error);
+  await offerAction(admin, "admin", "admin", update);
+  assert.match((await offerAction(admin, "u", "vendor", request)).error, /unavailable/);
+  const paid = await confirmVendorSubscriptionPayment(admin, { paymentLinkId: "link", razorpayPaymentId: "pay", amountPaise: 50000 });
+  assert.equal(paid.ok, true);
+  assert.equal(admin.tables.vendor_subscription_payments[0].offer_code, null);
+  assert.equal(paid.periodEnd, addBillingCycleDuration(paid.periodStart, "monthly", true).toISOString());
+});
+
+test("Onboarding offers survive verification, replacement emailed links and repeated payment callbacks", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T11:47:37.814Z") });
+  for (const [code, cycle, end] of [
+    ["WELCOME2027", "monthly", "2027-03-14T18:29:59.999Z"],
+    ["QUARTERPLUS1", "quarterly", "2027-04-28T11:47:37.000Z"],
+    ["HALFYEARPLUS2", "half_yearly", "2027-08-28T11:47:37.000Z"],
+    ["ANNUALPLUS3", "yearly", "2028-03-28T11:47:37.000Z"],
+  ]) {
+    const draft = { user_id: "u", vendor_id: null, billing_cycle: cycle, details_json: { expiryDate: "2027-08-06" } };
+    const admin = createMockAdmin({
+      vendor_onboarding_drafts: [draft],
+      vendor_subscription_offers: [{ code, active: true, starts_on: "2026-12-24", ends_on: "2027-01-15" }],
+    });
+    const preview = await offerAction(admin, "u", "vendor", { action: "draft_offer", cycle, code });
+    assert.equal(Date.parse(preview.end), Date.parse(end));
+    const saved = admin.tables.vendor_onboarding_drafts[0];
+    assert.equal(saved.details_json.subscriptionOffer, code);
+    saved.vendor_id = "v";
+    admin.tables.vendors.push({ id: "v", owner_id: "u", verification_status: "verified" });
+    const purchase = { vendor_id: "v", user_id: "u", billing_cycle: cycle, change_type: "onboarding",
+      amount_paise: 50000, plan_code: "crave" };
+    for (const id of ["old", "new"]) {
+      const offer_code = await onboardingOffer(admin, purchase, new Date());
+      assert.equal(offer_code, code);
+      admin.tables.vendor_subscription_payments.push({ ...purchase, id, payment_link_id: id,
+        payment_reference: id, offer_code, status: id === "old" ? "expired" : "pending" });
+    }
+    assert.equal(admin.tables.vendors[0].period_end, undefined);
+    const stale = await offerAction(admin, "u", "vendor", { action: "bind_offer", reference: "new", code: "" });
+    assert.ok(stale.error);
+    const callback = { paymentLinkId: "new", razorpayPaymentId: "pay", amountPaise: 50000 };
+    assert.equal((await confirmVendorSubscriptionPayment(admin, callback)).ok, true);
+    assert.equal((await confirmVendorSubscriptionPayment(admin, callback)).alreadyPaid, true);
+    const paid = admin.tables.vendor_subscription_payments[1];
+    assert.equal(paid.offer_code, code);
+    assert.equal(Date.parse(paid.period_end), Date.parse(end));
+    assert.equal(admin.tables.vendors[0].period_end, paid.period_end);
+    assert.equal(admin.tables.vendors[0].subscription_expires_at, paid.period_end);
+    assert.equal(saved.details_json.expiryDate, "2027-08-06");
+  }
+});
+
+test("First monthly access lasts exactly 35 days once, then 30 days for early and expired renewals", async t => {
+  const start = Date.parse("2027-01-31T19:15:00.123Z");
+  const day = 86400000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const admin = createMockAdmin({
+    vendors: [{ id: "new", owner_id: "owner", verification_status: "verified" }],
+  });
+  const pay = async (id, change) => {
+    const row = { id, first_month_bonus: false, vendor_id: "new", user_id: "owner", billing_cycle: "monthly", plan_code: "thrive",
+      change_type: change, payment_link_id: id, amount_paise: 94282, status: "pending" };
+    admin.tables.vendor_subscription_payments.push(row);
+    const args = { paymentLinkId: id, razorpayPaymentId: "paid_" + id, amountPaise: 94282 };
+    const receipt = await confirmVendorSubscriptionPayment(admin, args);
+    assert.equal(receipt.ok, true);
+    assert.equal((await confirmVendorSubscriptionPayment(admin, args)).alreadyPaid, true);
+    assert.equal(admin.tables.vendors[0].subscription_expires_at, receipt.periodEnd);
+    return Date.parse(receipt.periodEnd);
+  };
+  assert.equal(await pay("first", "onboarding"), start + 35 * day);
+  assert.equal(admin.tables.vendors[0].marketplace_visible, false);
+  t.mock.timers.setTime(start + 32 * day);
+  assert.equal(await pay("early", "renewal"), start + 65 * day);
+  t.mock.timers.setTime(start + 70 * day);
+  assert.equal(await pay("expired", "renewal"), start + 100 * day);
+  assert.deepEqual(admin.tables.vendor_subscription_payments.filter(p => p.first_month_bonus).map(p => p.id), ["first"]);
+  assert.equal(addBillingCycleDuration(new Date(start), "monthly").getTime(), start + 30 * day);
+});
+
+test("Every subscription plan gets 35 days without an offer or a bonus column", async t => {
+  const now = Date.parse("2027-02-01T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const plan of ["taster", "crave", "thrive", "crown"]) {
+    const admin = createMockAdmin({
+      vendors: [{ id: "v", owner_id: "u" }],
+      vendor_subscription_payments: [{
+        id: "p", vendor_id: "v", user_id: "u", change_type: "onboarding",
+        billing_cycle: "monthly", plan_code: plan, payment_link_id: "link",
+        status: "pending", offer_code: null, amount_paise: 49900,
+      }],
+    });
+    const receipt = await confirmVendorSubscriptionPayment(admin, { paymentLinkId: "link", razorpayPaymentId: "pay" });
+    assert.equal(receipt.ok, true);
+    const payment = admin.tables.vendor_subscription_payments[0];
+    assert.equal("first_month_bonus" in payment, false);
+    assert.equal(Date.parse(payment.period_end), now + 35 * 86400000);
+    assert.equal(admin.tables.vendors[0].subscription_expires_at, payment.period_end);
+  }
+});
+
+test("Exempt monthly Taster starts once on activation and preserves paid promotional dates", async () => {
+  const vendor = {
+    id: "v", vendor_kind: "subscription", vendor_plans: { code: "taster" }, billing_cycle: "monthly",
+    activated_at: "2027-01-01T12:30:00Z", period_start: null, period_end: null, subscription_started_at: null,
+    subscription_expires_at: null, subscription_renewed_at: null, marketplace_visible: false,
+  };
+  const admin = createMockAdmin({ vendors: [vendor] });
+  await startExemptTasterMonth(admin, "v");
+  assert.equal(admin.tables.vendors[0].period_end, "2027-02-05T12:30:00.000Z");
+  admin.tables.vendors[0].activated_at = "2027-01-07T12:30:00Z";
+  await startExemptTasterMonth(admin, "v");
+  assert.equal(admin.tables.vendors[0].subscription_expires_at, "2027-02-05T12:30:00.000Z");
+  assert.equal(admin.tables.vendors[0].marketplace_visible, false);
+  const promo = offerEnd("WELCOME2027", vendor.activated_at);
+  admin.tables.vendors[0].period_end = promo;
+  await startExemptTasterMonth(admin, "v");
+  assert.equal(admin.tables.vendors[0].period_end, promo);
+});
+
+test("Welcome eligibility follows the confirmed purchase instant across midnight IST", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-15T18:31:00Z") });
+  for (const [time, eligible] of [["18:29:59", true], ["18:30:00", false]]) {
+    const purchase = Date.parse("2027-01-15T" + time + "Z");
+    const admin = createMockAdmin({
+      vendors: [{ id: "v", owner_id: "u" }],
+      vendor_subscription_offers: [{ code: "WELCOME2027", active: true, starts_on: "2026-12-24", ends_on: "2027-01-15" }],
+      vendor_subscription_payments: [{ id: "p", vendor_id: "v", user_id: "u", plan_code: "crown",
+        billing_cycle: "monthly", payment_link_id: "link", change_type: "onboarding", offer_code: "WELCOME2027",
+        status: "pending", amount_paise: 99900 }],
+    });
+    const args = { paymentLinkId: "link", razorpayPaymentId: "pay", providerPaidAtSeconds: purchase / 1000 };
+    const result = await confirmVendorSubscriptionPayment(admin, args);
+    assert.equal(Date.parse(result.periodEnd), eligible ? Date.parse("2027-03-14T23:59:59.999+05:30") : purchase + 35 * 86400000);
+    assert.equal((await confirmVendorSubscriptionPayment(admin, args)).periodEnd, result.periodEnd);
   }
 });

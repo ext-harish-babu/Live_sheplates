@@ -52,10 +52,19 @@ export const VENDOR_TERMS_EFFECTIVE = "7 October 2026";
 export const MAX_COMPLIANCE_PDF_BYTES = 15 * 1024 * 1024;
 
 export const GOV_ID_TYPES = ["Passport", "Voter ID", "Driving License", "PAN Card (Personal KYC)", "Aadhaar Card"] as const;
-export const OWNED_ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Property Tax Receipt", "Local Government Premises Record", "GST Registration Certificate"] as const;
-export const RENTED_ADDRESS_PROOF_TYPES = ["Rent Agreement", "Lease Agreement"] as const;
+export const OWNED_ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Gas Bill", "Property Tax Receipt", "Local Government Premises Record", "GST Registration Certificate"] as const;
+export const RENTED_ADDRESS_PROOF_TYPES = ["Rental Agreement", "Lease Agreement"] as const;
 export const SHARED_ADDRESS_PROOF_TYPES = ["Occupancy Agreement", "Shared Premises Agreement", "Co-working Membership Agreement"] as const;
 export const ADDRESS_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Rent Agreement", "Property Tax Receipt", "Occupancy Agreement", "GST Registration Certificate", "Aadhaar Card"] as const;
+
+export function addressProofChoices(ownership: string | undefined, gstRegistered: boolean): readonly string[] {
+  if (ownership === "Rented / Leased") return RENTED_ADDRESS_PROOF_TYPES;
+  const choices: readonly string[] = ownership === "Other / Third-party or Shared Premises" ? SHARED_ADDRESS_PROOF_TYPES
+    : ownership === "Owned" ? OWNED_ADDRESS_PROOF_TYPES : ADDRESS_PROOF_TYPES;
+  return gstRegistered && !choices.includes("GST Registration Certificate")
+    ? [...choices, "GST Registration Certificate"] : choices;
+}
+
 export const RENTED_SUPPORTING_PROOF_TYPES = ["Electricity Bill", "Water Bill", "Property Tax Receipt", "GST Registration Certificate", "Owner / Landlord Premises Proof"] as const;
 export const SHARED_SUPPORTING_PROOF_TYPES = ["Owner / Operator Consent Letter", "Electricity Bill", "Water Bill", "Property Tax Receipt", "GST Registration Certificate"] as const;
 export const BUSINESS_REG_TYPES = ["GSTIN Certificate", "Udyam / MSME Registration", "Shop & Establishment Act", "Trade License", "Partnership Deed / Incorporation"] as const;
@@ -154,7 +163,7 @@ export function getComplianceDocSpecs(context?: ComplianceRequirementContext): C
     ? "Upload the Rent / Lease Agreement for your Principal Operating Address."
     : ownership === "Other / Third-party or Shared Premises"
       ? "Upload your occupancy / shared-premises agreement or consent document (subject to Admin review)."
-      : "Current utility bill (electricity/water), property tax receipt, or local-govt premises record.";
+      : "Current utility bill (electricity/water/gas), property tax receipt, or local-govt premises record.";
 
   const specs: ComplianceDocSpec[] = [
     { key: "pan", order: 1, title: panMeta.title, short: "Supplier PAN", hint: panMeta.hint, inputId: "pan-file-input", uploadLabel: "Upload PAN PDF", required: true },
@@ -547,9 +556,9 @@ export function getComplianceDocProblems(
           if (!AADHAAR_PATTERN.test(clean)) {
             problems.push("Aadhaar number must be exactly 12 digits.");
           }
-        } else if (type === "Electricity Bill") {
+        } else if (type === "Electricity Bill" || type === "Gas Bill") {
           if (clean.length < 5 || clean.length > 25 || /[^A-Za-z0-9/-]/.test(clean)) {
-            problems.push("Enter a valid consumer / CA number for Electricity Bill (5 to 25 characters).");
+            problems.push(`Enter a valid consumer / CA number for ${type} (5 to 25 characters).`);
           }
         } else if (type === "Water Bill") {
           if (clean.length < 4 || clean.length > 25 || /[^A-Za-z0-9/-]/.test(clean)) {
@@ -741,6 +750,7 @@ export function documentEntry(
       const showRef = shouldShowAddressProofRef(context?.premisesOwnership, fields.addressProofType);
       const effectiveType = context?.premisesOwnership === "Rented / Leased"
         && !(RENTED_ADDRESS_PROOF_TYPES as readonly string[]).includes(fields.addressProofType)
+        && fields.addressProofType !== "Rent Agreement" // Preserve existing uploads.
         && fields.addressProofType !== "GST Registration Certificate"
         ? RENTED_ADDRESS_PROOF_TYPES[0]
         : fields.addressProofType;

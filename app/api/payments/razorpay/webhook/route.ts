@@ -18,6 +18,7 @@ function validSignature(raw: string, signature: string, secret: string) {
 }
 
 type RzpEvent = {
+  created_at?: number;
   event?: string;
   payload?: {
     payment?: { entity?: { id?: string; order_id?: string; amount?: number; currency?: string; status?: string; error_description?: string; notes?: Record<string, string> } };
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
     if (event.event === "payment_link.paid" && event.payload?.payment_link?.entity?.id) {
       const pl = event.payload.payment_link.entity;
       const subResult = await confirmVendorSubscriptionPayment(admin, {
+        providerPaidAtSeconds: event.created_at,
         paymentLinkId: String(pl.id),
         razorpayOrderId: pl.order_id || payment?.order_id,
         razorpayPaymentId: payment?.id || String(pl.id),
@@ -109,6 +111,7 @@ export async function POST(request: Request) {
     }
     if ((event.event === "payment.captured" || event.event === "order.paid") && payment?.id && payment.order_id) {
       const subResult = await confirmVendorSubscriptionPayment(admin, {
+        providerPaidAtSeconds: event.created_at,
         razorpayOrderId: payment.order_id,
         razorpayPaymentId: payment.id,
         amountPaise: Number(payment.amount || 0),

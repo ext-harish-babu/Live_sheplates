@@ -191,7 +191,7 @@ test("Automated reminder notifies once 3 days before expiry via email + in-app n
 });
 
 test("Renewal payment confirmation extends validity from existing expiry and resets reminder marker", async () => {
-  const existingExpiry = "2026-12-17T04:00:00.000Z";
+  const existingExpiry = new Date(Date.now() + 7 * 86400000).toISOString();
   const updates = [];
   const notifications = [];
 
@@ -286,8 +286,7 @@ test("Renewal payment confirmation extends validity from existing expiry and res
   assert.equal(res.ok, true);
   assert.equal(res.changeType, "renewal");
   assert.ok(res.subscriptionExpiresAt);
-  const expectedMin = addBillingCycleMonth(existingExpiry).getTime();
-  assert.ok(new Date(res.subscriptionExpiresAt).getTime() >= expectedMin);
+  assert.equal(Date.parse(res.subscriptionExpiresAt), new Date(existingExpiry).getTime() + 30 * 86400000);
 
   const vendorUpdate = updates.find((u) => u.table === "vendors");
   assert.equal(vendorUpdate?.payload.subscription_reminder_sent_for_expiry, null);

@@ -150,6 +150,8 @@ test("Subscription payment confirmation moves onboarding to awaiting activation 
         eq() { return this; },
         in() { return this; },
         limit() { return this; },
+        async single() { return this.maybeSingle(); },
+        then(resolve) { resolve({ data: [], error: null }); }, // No previously paid subscription
         async maybeSingle() {
           if (table === "vendor_subscription_payments") {
             return {
@@ -196,6 +198,7 @@ test("Subscription payment confirmation moves onboarding to awaiting activation 
   assert.equal(res.ok, true);
   const vendorUpdate = updates.find((u) => u.table === "vendors");
   assert.equal(vendorUpdate?.payload.onboarding_status, "payment_confirmed_awaiting_activation");
+  assert.equal(Date.parse(vendorUpdate.payload.period_end) - Date.parse(vendorUpdate.payload.period_start), 35 * 86400000);
   assert.equal(vendorUpdate?.payload.operational_status, "inactive");
   assert.equal(vendorUpdate?.payload.store_open_today, false);
 });

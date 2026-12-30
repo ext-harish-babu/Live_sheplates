@@ -15,9 +15,9 @@ import {
 } from "@/lib/document-privacy";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, GOV_ID_TYPES, GSTIN_PATTERN,
-  LLP_ENTITY_PROOF_TYPES, OWNED_ADDRESS_PROOF_TYPES, PARTNERSHIP_ENTITY_PROOF_TYPES,
-  RENTED_ADDRESS_PROOF_TYPES, SHARED_ADDRESS_PROOF_TYPES, SOLE_PROP_ENTITY_PROOF_TYPES,
+  addressProofChoices, BUSINESS_REG_TYPES, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, GOV_ID_TYPES, GSTIN_PATTERN,
+  LLP_ENTITY_PROOF_TYPES, PARTNERSHIP_ENTITY_PROOF_TYPES,
+  SOLE_PROP_ENTITY_PROOF_TYPES,
   VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
   fssaiClassificationAdvisory, fssaiFieldProblem, getComplianceDocProblems, getComplianceDocSpecs,
   getSupportingPremisesProofChoices, isRequiredCompliance, maskNumber, pdfProblem, shouldShowAddressProofRef,
@@ -250,7 +250,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
   function subTypeForDocKey(key: string): string | null {
     if (key === "food_certificate") return p.fssaiLicenceType || null;
     if (key === "government_id") return p.fields.govIdType || null;
-    if (key === "address_proof") return p.fields.addressProofType || null;
+    if (key === "address_proof") return effectiveAddressProofType;
     if (key === "premises_supporting_proof") return p.fields.premisesSupportingType || null;
     if (key === "business_details") return p.fields.businessRegType || "GSTIN Certificate";
     if (key === "entity_proof") return p.fields.entityProofType || null;
@@ -383,19 +383,9 @@ export function ComplianceStep(p: ComplianceStepProps) {
     setActiveDocKey(targetKey);
 }
 
-  const baseAddressChoices = p.premisesOwnership === "Rented / Leased"
-    ? RENTED_ADDRESS_PROOF_TYPES
-    : p.premisesOwnership === "Other / Third-party or Shared Premises"
-      ? SHARED_ADDRESS_PROOF_TYPES
-      : p.premisesOwnership === "Owned"
-        ? OWNED_ADDRESS_PROOF_TYPES
-        : ADDRESS_PROOF_TYPES;
-  const addressTypeChoices: readonly string[] = gstRegistered && !baseAddressChoices.includes("GST Registration Certificate" as never)
-    ? [...baseAddressChoices, "GST Registration Certificate"]
-    : baseAddressChoices;
-  const effectiveAddressProofType = (addressTypeChoices as readonly string[]).includes(p.fields.addressProofType)
-    ? p.fields.addressProofType
-    : addressTypeChoices[0];
+  const addressTypeChoices = addressProofChoices(p.premisesOwnership, gstRegistered);
+  const effectiveAddressProofType = addressTypeChoices.includes(p.fields.addressProofType)
+    ? p.fields.addressProofType : addressTypeChoices[0];
   const showAddressProofRef = shouldShowAddressProofRef(p.premisesOwnership, effectiveAddressProofType);
 
   const entityProofChoices = p.businessEntity === "Partnership Firm"
@@ -448,14 +438,21 @@ export function ComplianceStep(p: ComplianceStepProps) {
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           <Labelled label="Document Type" htmlFor="addressproof-type-input">
-            {select("addressproof-type-input", effectiveAddressProofType, addressTypeChoices, (v) => p.setField("addressProofType", v))}
+            {select("addressproof-type-input", effectiveAddressProofType, addressTypeChoices, (v) => {
+              p.setField("addressProofType", v);
+              if (v !== effectiveAddressProofType) {
+                p.setField("addressProofRef", "");
+                p.setFile("address_proof", null);
+                updateValidation("address_proof", null);
+              }
+            })}
           </Labelled>
           {showAddressProofRef && (
             <Labelled
               label={
                 effectiveAddressProofType === "Aadhaar Card"
                   ? "Aadhaar Number (stored masked)"
-                  : effectiveAddressProofType === "Electricity Bill"
+                  : effectiveAddressProofType === "Electricity Bill" || effectiveAddressProofType === "Gas Bill"
                   ? "Consumer / CA Number"
                   : effectiveAddressProofType === "Water Bill"
                   ? "Connection / Consumer Number"

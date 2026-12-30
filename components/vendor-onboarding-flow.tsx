@@ -1,5 +1,6 @@
 "use client";
 
+import { useSubscriptionOffer } from "@/components/subscription-offers";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -69,6 +70,8 @@ export function VendorPlanAndPaymentFlow({
   const [agreementRecord, setAgreementRecord] = useState<SavedAgreementRecord | null>(
     initialAgreement || null,
   );
+  const [savedOffer, setSavedOffer] = useState<string | null>(null);
+  const draftOffer = useSubscriptionOffer(undefined, selectedCycle, undefined, savedOffer, true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -87,7 +90,7 @@ export function VendorPlanAndPaymentFlow({
       if (!res.ok) return;
       const json = (await res.json().catch(() => ({}))) as {
         plans?: PlanOffering[];
-        draft?: { selected_plan_code?: PlanCode; billing_cycle?: string | null };
+        draft?: { details_json?: { subscriptionOffer?: string }; selected_plan_code?: PlanCode; billing_cycle?: string | null };
         subscriptionSummary?: { billingCycle?: string | null } | null;
         activeAgreement?: SavedAgreementRecord | null;
       };
@@ -99,6 +102,7 @@ export function VendorPlanAndPaymentFlow({
       }
       const loadedCycle = json.draft?.billing_cycle || json.subscriptionSummary?.billingCycle;
       if (loadedCycle) setSelectedCycle(normalizeBillingCycle(loadedCycle));
+      setSavedOffer(json.draft?.details_json?.subscriptionOffer || null);
       if (json.activeAgreement) setAgreementRecord(json.activeAgreement);
     }).catch(() => null);
   }, [isFoodBrand]);
@@ -330,6 +334,10 @@ export function VendorPlanAndPaymentFlow({
               <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[var(--s-a33f27,#174C3C)]">₹{billing.totalInr.toFixed(2)}</div></div>
             </div>
           </div>
+          {selectedCycle === "monthly" && !draftOffer.end && (
+            <p className="text-sm">Your first month includes 5 free days for 35 days total. Renewals last 30 days.</p>
+          )}
+          {isLiveSupabaseMode() && draftOffer.field}
           <VendorAgreementSection
             details={details}
             planCode={effectiveSelectedPlan}
@@ -348,7 +356,7 @@ export function VendorPlanAndPaymentFlow({
             </div>
             <Button
               type="button"
-              disabled={busy || !agreementRecord || !documentsReady}
+              disabled={busy || draftOffer.busy || !agreementRecord || !documentsReady}
               onClick={() => void handleSubmitForVerification()}
               className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]"
             >

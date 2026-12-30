@@ -387,6 +387,15 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
     }
     if (!fdRes.error) foodDrops = fdRes.data || [];
     if (role === "customer") {
+      // These service-role reads bypass the customer RLS policies.
+      const ids = [...new Set([...foodDrops, ...deliverySlots].map(row => (row as { vendor_id: string }).vendor_id))];
+      if (ids.length) {
+        const stores = await admin.from("vendors").select("id").in("id", ids).eq("marketplace_visible", true);
+        const visible = new Set((stores.data || []).map(row => row.id));
+        const published = (row: unknown) => visible.has((row as { vendor_id: string }).vendor_id);
+        foodDrops = foodDrops.filter(published);
+        deliverySlots = deliverySlots.filter(published);
+      }
       foodDropPurchased = await getCustomerPurchasedFoodDropQuantities(admin, profile.id);
     }
   } catch { /* ignore */ }

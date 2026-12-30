@@ -1557,10 +1557,11 @@ export async function updateLiveVendorControls(vendorId: string, patch: {
 }) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Live account access is not available in this deployment.");
-  const { data: v } = await supabase.from("vendors").select("vendor_kind,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status").eq("id", vendorId).maybeSingle();
+  const { data: v } = await supabase.from("vendors").select("vendor_kind,marketplace_visible,verification_status,operational_status,onboarding_status,category,vendor_type,subscription_status,period_end,subscription_expires_at,subscription_date_verification_status").eq("id", vendorId).maybeSingle();
   if (v && (isFoodBrandVendor(v.category) || isFoodBrandVendor(v.vendor_type)) && patch.pickup_enabled === true) {
     throw new Error("Self pickup is disabled for Food Brand vendors.");
   }
+  if (patch.store_open_today && v?.marketplace_visible === false) throw new Error("Operations must release the store before opening.");
   if (patch.store_open_today === true || patch.operational_status === "active" || patch.marketplace_visible === true) {
     if (v && v.vendor_kind === "subscription" && (v.verification_status !== "verified" || !["active", "live"].includes(String(v.onboarding_status || "live")))) {
       throw new Error("Your store cannot be opened until verification, payment, and final Operations activation are complete.");

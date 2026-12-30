@@ -507,9 +507,10 @@ export function addBillingCycleMonth(from: Date | string = new Date(), months = 
   return new Date(Date.UTC(targetYear, targetMonthIndex, Math.min(day, maxDayInTarget), hours, minutes, seconds));
 }
 
-/** Adds the exact calendar months (1, 3, 6, or 12) for a billing cycle. */
-export function addBillingCycleDuration(from: Date | string = new Date(), billingCycle?: string | null): Date {
+/** Monthly access uses fixed days. Longer cycles use calendar months. */
+export function addBillingCycleDuration(from: Date | string = new Date(), billingCycle?: string | null, firstMonthly = false): Date {
   const meta = getBillingCycleMeta(billingCycle);
+  if (meta.code === "monthly") return new Date(new Date(from).getTime() + (firstMonthly ? 35 : 30) * 86_400_000);
   return addBillingCycleMonth(from, meta.months);
 }
 
@@ -522,6 +523,7 @@ export function addBillingCycleDuration(from: Date | string = new Date(), billin
 export function computeSubscriptionPeriod(input: {
   billingCycle?: string | null;
   paidAt: Date | string;
+  firstMonthly?: boolean;
   isRenewal?: boolean;
   existingPeriodStart?: string | null;
   existingPeriodEnd?: string | null;
@@ -548,7 +550,7 @@ export function computeSubscriptionPeriod(input: {
   return {
     billingCycle,
     periodStart: paidIso,
-    periodEnd: addBillingCycleDuration(paidDate, billingCycle).toISOString(),
+    periodEnd: addBillingCycleDuration(paidDate, billingCycle, !input.isRenewal && input.firstMonthly).toISOString(),
   };
 }
 

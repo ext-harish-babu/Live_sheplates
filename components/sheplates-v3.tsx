@@ -30,6 +30,8 @@ import { createStaffUser } from "@/lib/supabase";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ProductImageBackfill } from "@/components/admin/product-image-backfill";
+import { VendorReadiness } from "@/components/vendor-readiness";
+import { AdminOffers, useSubscriptionOffer } from "@/components/subscription-offers";
 import { ZohoBooksSettingsSection } from "@/components/admin/zoho-books-settings";
 import { VendorCatalogDeliveryFeeCard } from "@/components/vendor/catalog-delivery-fee";
 import { NutritionFill } from "@/components/admin/nutrition-fill";
@@ -46,7 +48,7 @@ import { DownloadInvoiceButton, WeeklyStatements } from "@/components/invoice-bu
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
 import { WeeklyMenuManager, WeeklyPlanTagBadges, type PlanPreset } from "@/components/weekly-menu";
 import { allVendorPlanTags, dayPrice, isOrderable, orderItemLabel, parsePlanName, planTagsFor, plansOffered, visibleCustomerHealthTags, weekdayOfDate, withMarkup, type Diet, type HealthTagVerificationStatus, type Meal, type MenuCell } from "@/lib/weekly-menu";
-import { COMPLIANCE_DOCS, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, emailFieldProblem, fssaiFieldProblem, getComplianceDocSpecs, maskNumber, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validateGstPanConsistency, validatePdfDocument, type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
+import { addressProofChoices, COMPLIANCE_DOCS, CONFIDENTIAL_DOCUMENT_RETENTION_POLICY, EMPTY_COMPLIANCE_FIELDS, GSTIN_PATTERN, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, emailFieldProblem, fssaiFieldProblem, getComplianceDocSpecs, maskNumber, outletCertificationProblem, phoneFieldProblem, pdfProblem, requiredComplianceProblems, validateGstPanConsistency, validatePdfDocument, type ComplianceFields, type ComplianceRequirementContext, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
 import {
   BUSINESS_ENTITIES,
   FSSAI_LICENCE_TYPES,
@@ -1323,7 +1325,7 @@ type LiveCommerceStateSnapshot = { orders?: Array<Record<string, unknown>>; sche
       kind: "cancellation" as const, recommendedRefundAmount: row.recommended_refund == null ? undefined : Number(row.recommended_refund),
     };
   }) : undefined;
-  const nextFoodDrops: FoodDrop[] = Array.isArray(snapshot.foodDrops) && snapshot.foodDrops.length
+  const nextFoodDrops: FoodDrop[] = Array.isArray(snapshot.foodDrops)
     ? snapshot.foodDrops.map((d) => ({
         id: String(d.id),
         vendorId: String(d.vendor_id),
@@ -2476,7 +2478,9 @@ export function SheplatesV3() {
   let vendorDisabledNavItems: Record<string, { badge: string; reason?: string }> | undefined = undefined;
   if (role === "vendor" && vendor) {
     const res: Record<string, { badge: string; reason?: string }> = {};
-    if (!canCreateFoodDrop(vendor.plan).allowed) {
+    if (vendor.marketplaceVisible === false && !["Thrive", "Crown"].includes(vendor.plan)) {
+      res["Food Drops"] = { badge: "Thrive or Crown", reason: "Food Drops setup is available on Thrive and Crown." };
+    } else if (!canCreateFoodDrop(vendor.plan).allowed) {
       res["Food Drops"] = { badge: "Upgrade to Crave", reason: "Food Drops are available on Crave, Thrive and Crown. Upgrade to Crave to unlock Food Drops." };
     }
     if (vendor.plan === "Thrive") {
@@ -3940,7 +3944,19 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       </>
     )}
     <Field label="Premises Ownership *" hint={form.premisesOwnership === "Owned" ? "Requires current utility/tax bill" : form.premisesOwnership === "Rented / Leased" ? "Requires Rent/Lease agreement + supporting utility proof" : "Requires occupancy agreement, owner consent & Admin review"}>
-      <Select value={form.premisesOwnership} onValueChange={(v) => set("premisesOwnership", v)}>
+      <Select value={form.premisesOwnership} onValueChange={(v) => {
+        set("premisesOwnership", v);
+        const choices = addressProofChoices(v, gstRegistered);
+        if (!choices.includes(docFields.addressProofType)) {
+          setDocFields(prev => ({ ...prev, addressProofType: choices[0], addressProofRef: "" }));
+          setDocFiles(prev => ({ ...prev, address_proof: null }));
+          setDocValidations(prev => {
+            const next = { ...prev };
+            delete next.address_proof;
+            return next;
+          });
+        }
+      }}>
         <SelectTrigger id="vendor-premises-ownership-select" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
         <SelectContent>{PREMISES_OWNERSHIP_OPTIONS.map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}</SelectContent>
       </Select>
@@ -7617,12 +7633,15 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
     totalInr: number;
     savingsInr?: number;
     savingsPercent?: number;
-    activeRenewalLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; billing_cycle?: string; total_amount_inr?: number } | null;
+    activeRenewalLink?: { offer_code?: string | null; payment_link_id?: string; payment_link_url?: string; payment_reference?: string; billing_cycle?: string; total_amount_inr?: number } | null;
     latestRenewalPaid?: { paid_at?: string; razorpay_payment_id?: string } | null;
     reminderActive?: boolean;
   } | null>(null);
   const [renewalCycle, setRenewalCycle] = useState<BillingCycle>(() => normalizeBillingCycle(vendor?.billingCycle));
   const [dbPlans, setDbPlans] = useState<PlanOffering[]>(() => getConfigurablePlans());
+  const existingRenewal = subSummary?.activeRenewalLink;
+  const matchingRenewal = existingRenewal?.billing_cycle === renewalCycle ? existingRenewal : null;
+  const renewalOffer = useSubscriptionOffer(vendor?.id, renewalCycle, matchingRenewal?.payment_reference, matchingRenewal?.offer_code);
   const [renewBusy, setRenewBusy] = useState(false);
   const [checkingRenewPay, setCheckingRenewPay] = useState(false);
 
@@ -7724,8 +7743,10 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
   if (active === "Verification" || active === "Profile" || active === "Vendor profile") return <VerificationView vendor={vendor} setState={setState} session={session} onOpenVendorProfile={onOpenVendorProfile} />;
   if (active === "Catalog") return <Catalog vendor={vendor} state={state} setState={setState} session={session} />;
   if (active === "Weekly menu") return <WeeklyMenuManager vendor={vendor} state={state} setState={setState} />;
+  if (active === "Food Drops" && vendor.marketplaceVisible === false && !["Thrive", "Crown"].includes(vendor.plan))
+    return <p>Food Drops setup is available on Thrive and Crown.</p>;
   if (active === "Food Drops") return <FoodDropsManager vendor={vendor} state={state} setState={setState} />;
-  if (active === "Food Shorts") return <VendorShortsManager vendor={vendor} products={state.products.filter((p) => p.vendorId === vendor.id && p.active)} shorts={{ ...shorts, publish: async (input) => { const published = await shorts.publish(input); setState((s) => ({ ...s, notifications: [notice(session.email, "vendor", "Food Short uploaded", `"${input.title.trim() || "Your Food Short"}" is published and visible within ${input.reachKm} km.`, { entityType: "food_short", type: "story_uploaded" }), ...s.notifications] })); return published; } }} />;
+  if (active === "Food Shorts") return <VendorShortsManager vendor={vendor} products={state.products.filter((p) => p.vendorId === vendor.id && p.active)} shorts={{ ...shorts, publish: async (input) => { const published = await shorts.publish(input); setState((s) => ({ ...s, notifications: [notice(session.email, "vendor", "Food Short uploaded", `"${input.title.trim() || "Your Food Short"}" ${vendor.marketplaceVisible === false ? "is saved for review" : "is published and visible within " + input.reachKm + " km"}.`, { entityType: "food_short", type: "story_uploaded" }), ...s.notifications] })); return published; } }} />;
   if (active === "Quote opportunities") {
     if (!canAccessRfq(vendor.plan).allowed) {
       return <div className="space-y-6"><Heading eyebrow="RFQ QUOTATIONS" title="Quote opportunities" body="Request for Quote (RFQ) is an exclusive Crown feature." /><Empty icon={ClipboardCheck} title="Quote opportunities are on the Crown plan" body="Upgrade to Crown to receive customer quotation requests and RFQ opportunities." /></div>;
@@ -7874,6 +7895,7 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
         await loadSubscriptionSummary();
       }
 
+      await renewalOffer.bind(targetLink?.payment_reference);
       if (targetLink?.payment_link_url && !targetLink.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(targetLink.payment_link_url)) {
         window.open(targetLink.payment_link_url, "_blank", "noopener,noreferrer");
         toast.info("Opened Razorpay renewal payment link. Complete payment and click Check Payment Status.");
@@ -7955,6 +7977,7 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
       </div>
       </div>
         )}
+    {isLiveSupabaseMode() && vendor.vendorKind !== "p0_connect" && <VendorReadiness key={vendor.id} vendorId={vendor.id} />}
     <Heading eyebrow="VENDOR WORKSPACE" title={`${greeting}, ${session.name.split(" ")[0]}`} body={`${vendor.businessName} · ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}`} action={<div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-eaf5ec,#EAEAEA)] text-[#b42332]"}`}>{vendor.openToday ? "Open today" : "Closed today"}</span><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : "bg-[var(--s-eaf5ec,#EAEAEA)] text-[#795900]"}`}>{vendor.verification}</span></div>} />
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Metric label="Orders today" value={String(ordersToday.length)} icon={ReceiptText} note={`${orders.filter((x) => !["Completed", "Cancelled"].includes(x.status)).length} upcoming in total`} />
@@ -8089,23 +8112,13 @@ function VendorArea({ active, session, state, setState, shorts, onOpenVendorProf
                 );
               })}
             </div>
+            {renewalCycle === "monthly" && <p className="text-sm">Monthly renewals last 30 days.</p>}
+            {isLiveSupabaseMode() && renewalOffer.field}
             <div className="flex flex-wrap items-center gap-2">
-              {renewalLinkMatchesCycle && activeRenewalLink?.payment_link_url && !activeRenewalLink.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(activeRenewalLink.payment_link_url) ? (
-                <a
-                  href={activeRenewalLink.payment_link_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-4 text-xs font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]"
-                >
-                  <CreditCard className="size-4" />
-                  Renew Subscription ({renewalCycleMeta.label})
-                </a>
-              ) : (
-                <Button type="button" size="sm" disabled={renewBusy} onClick={() => void handleRenewSubscription()} className="h-10 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-4 font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]">
+                <Button type="button" size="sm" disabled={renewBusy || renewalOffer.busy} onClick={() => void handleRenewSubscription()} className="h-10 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-4 font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]">
                   <CreditCard className="size-4 mr-1.5" />
                   {renewBusy ? "Preparing link…" : `Renew Subscription (${renewalCycleMeta.label})`}
                 </Button>
-              )}
               {activeRenewalLink?.payment_link_id && (
                 <Button type="button" size="sm" variant="outline" disabled={checkingRenewPay} onClick={() => void handleCheckRenewalStatus()} className="h-10 rounded-xl bg-white text-[var(--s-a33f27,#174C3C)] border-[var(--s-a33f27,#174C3C)]">
                   <RefreshCcw className={`size-3.5 mr-1.5 ${checkingRenewPay ? "animate-spin" : ""}`} />
@@ -12192,7 +12205,7 @@ function DeliverySlotsSection({
 
 function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession }) {
   const [radius, setRadius] = useState(vendor.radiusKm), [address, setAddress] = useState(vendor.address), [coords, setCoords] = useState<{ lat?: number; lng?: number }>({ lat: vendor.latitude, lng: vendor.longitude }), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false);
-  const vendorActivated = isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
+  const vendorActivated = vendor.marketplaceVisible !== false && isVendorActivatedForOperations({ vendorKind: vendor.vendorKind, onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational });
   const isFoodBrandStore = isCityWideBrandsVendor(vendor.category) || isCityWideBrandsVendor(vendor.vendorType);
   async function update(patch: Partial<Vendor>, message: string) { if (isFoodBrandStore && patch.pickup === true) return toast.error("Self pickup is disabled for Food Brand vendors."); if (patch.openToday === true && !vendorActivated) return toast.error("Shop opening stays locked until Operations completes final vendor activation."); try { if (isLiveSupabaseMode()) await updateLiveVendorControls(vendor.id, { ...(patch.openToday !== undefined ? { store_open_today: patch.openToday } : {}), ...(patch.operational ? { operational_status: patch.operational.toLowerCase() } : {}), ...(patch.delivery !== undefined ? { delivery_enabled: patch.delivery } : {}), ...(patch.pickup !== undefined ? { pickup_enabled: isFoodBrandStore ? false : patch.pickup } : {}), ...(patch.openToday === true && vendor.verification === "Verified" ? { marketplace_visible: true } : {}) }); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, ...patch, ...(isFoodBrandStore ? { pickup: false } : {}) } : x), audit: [audit(session, message, vendor.businessName), ...s.audit] })); toast.success(message); } catch (error) { toast.error(errorMessage(error, "Store control could not be saved")); } }
   function detectStore() {
@@ -12243,7 +12256,7 @@ function StoreRadius({ vendor, state, setState, session }: { vendor: Vendor; sta
         <Button onClick={saveStorePin} className="w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)]"><Check />Save store pin & radius</Button>
       </div>
       <div className="surface-card min-w-0 space-y-4 rounded-3xl p-5 sm:p-6">
-          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available only after Operations completes final vendor activation."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
+          <div data-tour="store-open"><ToggleCard icon={Store} title={vendor.openToday ? "Open today" : "Closed today"} body={vendorActivated && vendor.pendingCategory ? `Customers inside your saved radius can see active in-stock items while open. Your category change to ${vendor.pendingCategory} is awaiting approval.` : vendorActivated ? "Customers inside your saved radius can see active in-stock items while open." : "🔒 Available after Operations approves and releases your store."} checked={vendor.openToday} disabled={!vendorActivated} setChecked={(value) => update({ openToday: value, operational: value && vendorActivated ? "Active" : value ? "Inactive" : "Paused" }, value ? "Store opened for today" : "Store closed for today")} /></div>
       <div className="grid grid-cols-2 gap-3">
           <ToggleCard icon={Truck} title="Delivery" body="Your own team" checked={vendor.delivery} setChecked={(v) => update({ delivery: v }, "Delivery mode updated")} />
           <ToggleCard icon={ShoppingBag} title="Pickup" body={isFoodBrandStore ? "Disabled for Food Brands" : "At your store"} checked={isFoodBrandStore ? false : vendor.pickup} disabled={isFoodBrandStore} setChecked={(v) => update({ pickup: v }, "Pickup mode updated")} />
@@ -12654,6 +12667,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
   const [downgradeTarget, setDowngradeTarget] = useState<Vendor["plan"] | null>(null);
   const [planAgreementTarget, setPlanAgreementTarget] = useState<{ plan: Vendor["plan"]; mode: "upgrade" | "downgrade" | "cycle_change" } | null>(null);
   const [upgradeCycle, setUpgradeCycle] = useState<BillingCycle>(() => normalizeBillingCycle(vendor.billingCycle));
+  const changeOffer = useSubscriptionOffer(vendor.id, upgradeCycle);
   const [dbPlans, setDbPlans] = useState<PlanOffering[]>(() => getConfigurablePlans());
 
   const planRank: Record<Vendor["plan"], number> = {
@@ -12703,6 +12717,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
         planPrices: dbPlans,
       });
 
+      let confirmedEnd = preview.revisedPeriodEnd;
       let paymentRef = `SHP-CHG-${Date.now().toString(36).toUpperCase()}`;
 
       if (isLiveSupabaseMode()) {
@@ -12729,6 +12744,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
         if (!orderRes.ok || !orderJson.razorpayOrderId) {
           throw new Error(orderJson.error || "Could not start subscription change payment.");
         }
+        await changeOffer.bind(orderJson.payment?.payment_reference);
         paymentRef = orderJson.payment?.payment_reference || orderJson.razorpayOrderId;
 
         let rzpPaymentId = `pay_chg_${Date.now()}`;
@@ -12783,6 +12799,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
           const verifyJson = (await verifyRes.json().catch(() => ({}))) as { error?: string };
           throw new Error(verifyJson.error || "Subscription change payment verification failed.");
         }
+        confirmedEnd = (await verifyRes.json()).periodEnd || confirmedEnd;
         await loadFlowState();
       }
 
@@ -12796,7 +12813,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
               nextCycle: upgradeCycle,
               changeType: mode,
               effectiveDate: preview.effectiveDate,
-              revisedEndDate: preview.revisedPeriodEnd,
+              revisedEndDate: confirmedEnd,
               amountPaidInr: preview.additionalPayableInr,
               paymentReference: paymentRef,
               requestedAt: new Date().toISOString(),
@@ -12806,14 +12823,14 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
             audit(
               session,
               "Scheduled subscription change",
-              `${vendor.businessName}: ${vendor.plan} (${preview.currentBillingCycleLabel}) → ${target} (${preview.newBillingCycleLabel}), Paid ₹${preview.additionalPayableInr.toFixed(2)} (Ref: ${paymentRef}), Effective ${formatSubscriptionDateDisplay(preview.effectiveDate)} to ${formatSubscriptionDateDisplay(preview.revisedPeriodEnd)}`,
+              `${vendor.businessName}: ${vendor.plan} (${preview.currentBillingCycleLabel}) → ${target} (${preview.newBillingCycleLabel}), Paid ₹${preview.additionalPayableInr.toFixed(2)} (Ref: ${paymentRef}), Effective ${formatSubscriptionDateDisplay(preview.effectiveDate)} to ${formatSubscriptionDateDisplay(confirmedEnd)}`,
             ),
             ...s.audit,
           ],
         }));
         setPlanAgreementTarget(null);
         toast.success(
-          `Payment verified! Your ${target} (${preview.newBillingCycleLabel}) plan is scheduled to activate on ${formatSubscriptionDateDisplay(preview.effectiveDate)} and will remain valid until ${formatSubscriptionDateDisplay(preview.revisedPeriodEnd)}.`,
+          `Payment verified! Your ${target} (${preview.newBillingCycleLabel}) plan is scheduled to activate on ${formatSubscriptionDateDisplay(preview.effectiveDate)} and will remain valid until ${formatSubscriptionDateDisplay(confirmedEnd)}.`,
         );
         return;
       }
@@ -12916,11 +12933,12 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
       status?: string | null;
       created_at?: string | null;
     }>;
-    activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; plan_code?: string; billing_cycle?: string; base_amount_inr?: number; gst_percent?: number; gst_amount_inr?: number; total_amount_inr?: number; expires_at?: string } | null;
+    activePaymentLink?: { offer_code?: string | null; payment_link_id?: string; payment_link_url?: string; payment_reference?: string; plan_code?: string; billing_cycle?: string; base_amount_inr?: number; gst_percent?: number; gst_amount_inr?: number; total_amount_inr?: number; expires_at?: string } | null;
     expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; expires_at?: string; status?: string } | null;
-    paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
+    paidPayment?: { offer_code?: string | null; period_end?: string | null; razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
     documents?: Array<{ id: string; document_type: string; file_name?: string; document_number?: string; document_status?: string; review_remark?: string }>;
   } | null>(null);
+  const onboardingOffer = useSubscriptionOffer(vendor.id, flowSnapshot?.activePaymentLink?.billing_cycle || "monthly", flowSnapshot?.activePaymentLink?.payment_reference, flowSnapshot?.activePaymentLink?.offer_code);
   const [payBusy, setPayBusy] = useState(false);
   const [resubmitDocBusy, setResubmitDocBusy] = useState<string>("");
   const [resubmitValidations, setResubmitValidations] = useState<Record<string, DocumentValidationEntry>>({});
@@ -12999,6 +13017,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     if (!link) return;
     setPayBusy(true);
     try {
+      await onboardingOffer.bind(link.payment_reference);
       if (link.payment_link_url && !link.payment_link_url.includes("plink_sim_") && /^https:\/\/rzp\.io|razorpay\.com/i.test(link.payment_link_url)) {
         window.open(link.payment_link_url, "_blank", "noopener,noreferrer");
         toast.info("Opened Razorpay payment link. Return here after paying or refresh status.");
@@ -13221,8 +13240,12 @@ setCertError(certProblem); return toast.error(certProblem);
                     <div><span className="text-stone-500">GST ({link.gst_percent || 18}%)</span><div className="font-black text-[#1E1F1A]">₹{Number(link.gst_amount_inr || 0).toFixed(2)}</div></div>
                     <div><span className="text-stone-500">Total Payable Amount</span><div className="font-black text-[#A33F27]">₹{Number(link.total_amount_inr || 0).toFixed(2)}</div></div>
                   </div>
+                  {link.billing_cycle === "monthly" && !onboardingOffer.end && (
+                    <p>Your first monthly subscription lasts 35 days, including 5 free days. Monthly renewals last 30 days.</p>
+                  )}
+                  {onboardingOffer.field}
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" disabled={payBusy} onClick={() => void handlePaySubscriptionLink()} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]">
+                    <Button type="button" disabled={payBusy || onboardingOffer.busy} onClick={() => void handlePaySubscriptionLink()} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black text-white hover:bg-[var(--s-a8301a,#174C3C)]">
                       <CreditCard className="size-4 mr-2" />
                       {payBusy ? "Confirming payment…" : "Open Razorpay Payment Link & Pay"}
                     </Button>
@@ -13244,6 +13267,10 @@ setCertError(certProblem); return toast.error(certProblem);
               {paid && (
                 <div className="rounded-2xl bg-stone-50 border border-stone-200 p-3 text-xs text-stone-700 flex flex-wrap gap-4">
                   <span>Payment Status: <b className="text-emerald-700">Paid</b></span>
+                  {paid.offer_code && <span>Applied offer: <b>{paid.offer_code}</b></span>}
+                  {(flowSnapshot?.subscriptionSummary?.periodEnd || paid.period_end) && (
+                    <span>Subscription expires: <b>{formatSubscriptionDateDisplay(flowSnapshot?.subscriptionSummary?.periodEnd || paid.period_end)}</b></span>
+                  )}
                   {paid.razorpay_payment_id && <span>Transaction ID: <b className="font-mono">{paid.razorpay_payment_id}</b></span>}
                   {paid.paid_at && <span>Paid at: <b>{new Date(paid.paid_at).toLocaleString("en-IN")}</b></span>}
                 </div>
@@ -13285,7 +13312,7 @@ setCertError(certProblem); return toast.error(certProblem);
               <span className="text-sm font-bold text-stone-800 sm:col-span-3 truncate max-w-xs" title={vendor.certificateName || ""}>{vendor.certificateName || <span className="font-normal text-stone-400 italic">Not added</span>}</span>
       </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
-              <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">Expires</span>
+              <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">FSSAI certificate expires</span>
               <span className="text-sm font-bold text-stone-800 sm:col-span-3">{vendor.expiryDate || <span className="font-normal text-stone-400 italic">Not set</span>}</span>
       </div>
             <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
@@ -13575,12 +13602,13 @@ setCertError(certProblem); return toast.error(certProblem);
                     <div><span className="text-stone-500">GST Amount ({preview.gstRatePercent}%):</span> <b>₹{preview.gstAmountInr.toFixed(2)}</b></div>
                     <div><span className="text-stone-500">Additional Payable Amount:</span> <b className="text-[#CC3A1E]">₹{preview.additionalPayableInr.toFixed(2)}</b></div>
                     <div><span className="text-stone-500">Effective Date:</span> <b>{preview.isImmediate ? "Immediate on payment" : formatSubscriptionDateDisplay(preview.effectiveDate)}</b></div>
-                    <div><span className="text-stone-500">Revised Subscription End Date:</span> <b>{formatSubscriptionDateDisplay(preview.revisedPeriodEnd)}</b></div>
+                    <div><span className="text-stone-500">Revised Subscription End Date:</span> <b>{formatSubscriptionDateDisplay(changeOffer.end || preview.revisedPeriodEnd)}</b></div>
                   </div>
                   <p className="rounded-xl border border-amber-200 bg-white px-3 py-2 text-[11px] font-semibold text-stone-700">
                     {preview.policyNote}
                   </p>
                 </div>
+                {isLiveSupabaseMode() && changeOffer.field}
                 <VendorAgreementSection
                   isPlanChange
                   details={{
@@ -15594,9 +15622,9 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       subscriptionAmountInr?: number | null;
       totalInr?: number;
     } | null;
-    activePaymentLink?: { payment_link_id?: string; payment_link_url?: string; payment_reference?: string; billing_cycle?: string; status?: string; total_amount_inr?: number; expires_at?: string } | null;
+    activePaymentLink?: { offer_code?: string | null; payment_link_id?: string; payment_link_url?: string; payment_reference?: string; billing_cycle?: string; status?: string; total_amount_inr?: number; expires_at?: string } | null;
     expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; status?: string; expires_at?: string } | null;
-    paidPayment?: { razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
+    paidPayment?: { offer_code?: string | null; razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
     scheduledSubscription?: {
       planCode?: string;
       planName?: string;
@@ -15909,6 +15937,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     }
 
     async function handleActivateVendor(v: Vendor) {
+      if (!window.confirm("Confirm vendor training is complete and activate dashboard access? The store will stay on hold.")) return;
       setActionBusy("activate");
       try {
         if (isLiveSupabaseMode()) {
@@ -15917,11 +15946,11 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
         }
         setState((s) => ({
           ...s,
-          vendors: s.vendors.map((x) => x.id === v.id ? { ...x, operational: "Active", onboardingStatus: "active", openToday: false, activatedAt: new Date().toISOString() } : x),
-          notifications: [notice(v.ownerEmail, "vendor", "Your store is now Active", `${v.businessName} has been activated by Operations. You can now publish products and open your shop.`), ...s.notifications],
+          vendors: s.vendors.map((x) => x.id === v.id ? { ...x, operational: "Active", onboardingStatus: "active", marketplaceVisible: false, openToday: false, activatedAt: new Date().toISOString() } : x),
+          notifications: [notice(v.ownerEmail, "vendor", "Account activated for setup", `${v.businessName} is on hold until Operations approves the store.`), ...s.notifications],
           audit: [audit(session, "Activated vendor", `${v.businessName} · ${v.plan}`), ...s.audit],
         }));
-        toast.success(`${v.businessName} is now Active! Store remains closed until the vendor opens it.`);
+        toast.success(`${v.businessName} is ready for setup. The store stays on hold until final approval.`);
       } catch (e) {
         toast.error(errorMessage(e, "Vendor could not be activated"));
       } finally {
@@ -16044,7 +16073,7 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                 </div>
               </div>
             )}
-          <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[var(--s-565b50,#69756E)]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[var(--s-565b50,#69756E)]">Expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[var(--s-565b50,#69756E)]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[var(--s-565b50,#69756E)]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {isCityWideBrandsVendor(picked.category) ? "Chennai-wide" : `${picked.radiusKm} km radius`}</div></div></div>
+          <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[var(--s-565b50,#69756E)]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[var(--s-565b50,#69756E)]">Certificate expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[var(--s-565b50,#69756E)]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[var(--s-565b50,#69756E)]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {isCityWideBrandsVendor(picked.category) ? "Chennai-wide" : `${picked.radiusKm} km radius`}</div></div></div>
             {isCityWideBrandsVendor(picked.category) && (
               <div className="rounded-2xl border border-[var(--s-ebd596,#E8EDE8)] bg-[var(--s-fbf8ef,#EAEAEA)] p-4 text-xs text-stone-700 grid gap-2 sm:grid-cols-2">
                 <div><span className="font-bold text-[var(--s-a33f27,#174C3C)]">Food Brands Hub:</span> <b>{picked.address}</b></div>
@@ -16129,6 +16158,9 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                     <div><span className="text-stone-500">Selected Plan:</span> <b>{picked.plan}</b></div>
                     <div><span className="text-stone-500">Billing Cycle:</span> <b>{getBillingCycleMeta(fd?.subscriptionSummary?.billingCycle || picked.billingCycle).label}</b></div>
                     <div><span className="text-stone-500">Subscription Amount:</span> <b>₹{Number(fd?.subscriptionSummary?.subscriptionAmountInr ?? fd?.paidPayment?.total_amount_inr ?? picked.subscriptionAmountInr ?? calculatePlanBilling(picked.plan, undefined, normalizeBillingCycle(fd?.subscriptionSummary?.billingCycle || picked.billingCycle)).totalInr).toFixed(2)}</b></div>
+                    {(fd?.activePaymentLink?.offer_code || fd?.paidPayment?.offer_code) && (
+                      <div><span className="text-stone-500">Subscription offer:</span> <b>{fd?.activePaymentLink?.offer_code || fd?.paidPayment?.offer_code}</b></div>
+                    )}
                     <div><span className="text-stone-500">Period Start:</span> <b>{(fd?.subscriptionSummary?.periodStart || picked.periodStart || picked.subscriptionStartedAt) ? formatSubscriptionDateDisplay(fd?.subscriptionSummary?.periodStart || picked.periodStart || picked.subscriptionStartedAt) : "—"}</b></div>
                     <div><span className="text-stone-500">Period End / Next Renewal:</span> <b>{(fd?.subscriptionSummary?.periodEnd || picked.periodEnd || picked.subscriptionExpiresAt) ? formatSubscriptionDateDisplay(fd?.subscriptionSummary?.periodEnd || picked.periodEnd || picked.subscriptionExpiresAt) : "—"}</b></div>
                     {(fd?.scheduledSubscription || picked.scheduledPlanChange) && (
@@ -16212,6 +16244,14 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
                       </div>
                     );
                   })()}
+                  {isLiveSupabaseMode() && picked.vendorKind !== "p0_connect" && (
+                    <VendorReadiness key={picked.id + stage} vendorId={picked.id} staff onVisibility={(visible) => {
+                      setState(s => ({ ...s, vendors: s.vendors.map(v => v.id === picked.id
+                        ? { ...v, marketplaceVisible: visible, openToday: false } : v) }));
+                      void loadPickedFlow(picked.id);
+                      void reloadData();
+                    }} />
+                  )}
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100">
                     {picked.verification === "Verified" && stage !== "Active" && !fd?.paidPayment && picked.plan !== "Taster" && (
                       <Button type="button" disabled={actionBusy === "payment_link" || !adminDone} onClick={() => void handleSendPaymentLink(picked)} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-white">
@@ -17048,6 +17088,7 @@ function UsersView({ session, state, setState }: { session: DemoSession; state: 
     <Dialog open={!!viewing} onOpenChange={(value) => !value && setViewing(null)}><DialogContent className="max-h-[90vh] overflow-y-auto rounded-[28px] sm:max-w-lg"><DialogHeader><DialogTitle className="text-xl font-bold">Customer details</DialogTitle><DialogDescription>This view was recorded in the audit log.</DialogDescription></DialogHeader>{viewing && <div className="space-y-2 text-sm">{[["Email", viewing.email], ["Phone", viewing.phone || "Not given"], ["Default address", viewing.address || "Not given"], ["Household size", String(viewing.householdSize)], ["Diet", viewing.diet || "No preference"], ["Allergies", viewing.allergies.join(", ") || "None"], ["Goals", viewing.goals.join(", ") || "None"], ["Dislikes", viewing.dislikes || "None"]].map(([k, v]) => <div key={k} className="flex justify-between gap-4 rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] px-4 py-3"><span className="text-[var(--s-565b50,#69756E)]">{k}</span><b className="text-right">{v}</b></div>)}</div>}</DialogContent></Dialog>
     {live && <StaffSecuritySettings session={session} />}
     {live && <StaffAccessManager session={session} />}
+    {live && <AdminOffers />}
     {live && <ZohoBooksSettingsSection />}
     <div className="surface-card overflow-x-auto rounded-[28px]"><div className="p-5 pb-0 text-sm font-black">Team accounts created from this portal</div>{state.staffAccounts.length ? <Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead><TableHead>Created by</TableHead><TableHead>Created</TableHead><TableHead>Mode</TableHead></TableRow></TableHeader><TableBody>{state.staffAccounts.map((account) => <TableRow key={account.id}><TableCell><b>{account.name}</b></TableCell><TableCell>{account.email}</TableCell><TableCell className="capitalize">{account.role}</TableCell><TableCell>{account.createdBy}</TableCell><TableCell>{account.createdAt}</TableCell><TableCell><Status className={account.mode === "live" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : ""}>{account.mode === "live" ? "Live account" : "Local test"}</Status></TableCell></TableRow>)}</TableBody></Table> : <div className="p-5"><Empty icon={UserCog} title="No team users created yet" body="Use Create user to give Operations teammates their own login." /></div>}</div>
     {!isLiveSupabaseMode() && <div className="surface-card overflow-x-auto rounded-[28px]"><div className="p-5 pb-0 text-sm font-black">Demo login identities (testing only)</div><Table><TableHeader><TableRow><TableHead>User</TableHead><TableHead>Role</TableHead><TableHead>Purpose</TableHead><TableHead>Password</TableHead></TableRow></TableHeader><TableBody>{demoAccounts.map((account) => <TableRow key={account.email}><TableCell><b>{account.name}</b><div className="text-xs text-stone-500">{account.email}</div></TableCell><TableCell className="capitalize">{account.role}</TableCell><TableCell>{account.detail}</TableCell><TableCell className="font-mono text-xs">{account.password}</TableCell></TableRow>)}</TableBody></Table></div>}
