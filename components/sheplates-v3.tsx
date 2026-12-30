@@ -1432,22 +1432,28 @@ function LocationSuggestions({ query, onSelect, hidden = false }: { query: strin
   return (
     <div className="mt-2 w-full" data-testid="location-suggestions">
       {/* In the page flow (not floating over it), so the suggestions never cover the "Find typed address" button or the map. */}
-      <div className="min-w-0 max-w-full space-y-1 overflow-hidden rounded-2xl border border-stone-200 bg-white max-h-56 overflow-y-auto overscroll-contain p-1.5">
+      <div className="sp-loc-suggestions-list max-h-56 min-w-0 max-w-full overflow-y-auto overscroll-contain rounded-2xl border border-[#E8EDE8] bg-white p-1.5 shadow-sm">
         {visibleSuggestions.map((item, index) => {
           const [primary, ...rest] = item.address.split(",");
-  return (
-            <button type="button" key={`${item.latitude}-${item.longitude}-${index}`} onClick={() => { onSelect(item); setSuggestions([]); setDismissed(item.address); }} className="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left hover:bg-[var(--s-fcf1c8,#EAEAEA)]">
-              <MapPin className="mt-0.5 size-4 shrink-0 text-[var(--s-a33f27,#174C3C)]" />
+          const secondary = rest.join(",").trim();
+          return (
+            <button
+              type="button"
+              key={`${item.latitude}-${item.longitude}-${index}`}
+              onClick={() => { onSelect(item); setSuggestions([]); setDismissed(item.address); }}
+              className="sp-loc-suggestion flex w-full items-start gap-2.5 rounded-xl bg-transparent px-3 py-2.5 text-left transition-colors hover:bg-[#F2F6F3]"
+            >
+              <MapPin className="mt-0.5 size-4 shrink-0 text-[#174C3C]" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-bold text-stone-800">{primary.trim()}</span>
-                <span className="block truncate text-xs text-stone-500">{rest.join(",").trim()}</span>
+                <span className="block truncate text-sm font-semibold text-[#202923]">{primary.trim()}</span>
+                {secondary && <span className="mt-0.5 block truncate text-xs text-[#69756E]">{secondary}</span>}
               </span>
             </button>
           );
         })}
       </div>
-      </div>
-          );
+    </div>
+  );
 }
 
 
