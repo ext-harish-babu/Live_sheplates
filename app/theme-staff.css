@@ -289,3 +289,296 @@ html:where(.theme-staff, :has(.lp-team)).theme-customer .sh .hm-hero-h, html:whe
   html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-p { font-size: 14px; line-height: 1.45; margin-top: 14px; }
   html:where(.theme-staff, :has(.lp-team)).theme-customer .hm-hero-cta { margin-top: 22px; }
 }
+
+/* Vendor Profile / Store Preview modal inside Admin, Operations, and Vendor dashboards */
+html:not(.theme-customer) .st-page[data-slot="dialog-content"] {
+  padding: 0 !important;
+  background: #F4F5F3 !important;
+  border: 0 !important;
+  border-radius: 24px !important;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: block;
+}
+html:not(.theme-customer) .st-page [data-slot="dialog-close"] {
+  top: 14px;
+  right: 16px;
+  z-index: 10;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+html:not(.theme-customer) .st-page .st-head {
+  display: none;
+}
+html:not(.theme-customer) .st-page .st-banner {
+  position: relative;
+  width: 100%;
+  height: 190px;
+  overflow: hidden;
+  background: #E8EDE8;
+}
+html:not(.theme-customer) .st-page .st-banner > * {
+  width: 100%;
+  height: 100%;
+}
+html:not(.theme-customer) .st-page .st-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+html:not(.theme-customer) .st-page .st-band {
+  background: #FFF9F1;
+  border-bottom: 1px solid #EAE4D7;
+}
+html:not(.theme-customer) .st-page .st-band-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 20px 24px 22px;
+}
+html:not(.theme-customer) .st-page .st-logo {
+  position: relative;
+  flex: none;
+  width: 96px;
+  height: 96px;
+  margin-top: -48px;
+  border-radius: 50%;
+  background: #EAEAEA;
+  overflow: visible;
+}
+html:not(.theme-customer) .st-page .st-logo > :first-child {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 3px solid #FFF9F1;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
+}
+html:not(.theme-customer) .st-page .st-qr {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid #FFF9F1;
+  border-radius: 50%;
+  background: #174C3C;
+  color: #fff;
+  cursor: pointer;
+}
+html:not(.theme-customer) .st-page .st-info {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+html:not(.theme-customer) .st-page .st-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 800;
+  color: #202923;
+}
+html:not(.theme-customer) .st-page .st-tick {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: #2F8F5B;
+}
+html:not(.theme-customer) .st-page .st-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #69756E;
+}
+html:not(.theme-customer) .st-page .st-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+html:not(.theme-customer) .st-page .st-ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+html:not(.theme-customer) .st-page .st-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+html:not(.theme-customer) .st-page .st-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #EAEAEA;
+  color: #202923;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+html:not(.theme-customer) .st-page .st-chip-g {
+  background: #E6F4EC;
+  color: #174C3C;
+}
+html:not(.theme-customer) .st-page .st-chip-p {
+  background: #FCE5E0;
+  color: #9A4B3F;
+}
+html:not(.theme-customer) .st-page .st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  align-self: center;
+}
+html:not(.theme-customer) .st-page .st-wrap {
+  padding: 20px 24px 28px;
+}
+html:not(.theme-customer) .st-page .st-bio {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #565B50;
+}
+html:not(.theme-customer) .st-page .st-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 20px;
+  align-items: start;
+}
+html:not(.theme-customer) .st-page .st-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  background: #EAEAEA;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+html:not(.theme-customer) .st-page .st-tabs [role="tab"] {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #69756E;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+html:not(.theme-customer) .st-page .st-tabs [role="tab"][aria-selected="true"] {
+  background: #fff;
+  color: #174C3C;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+html:not(.theme-customer) .st-page .st-content {
+  margin-top: 18px;
+}
+html:not(.theme-customer) .st-page .sv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 14px;
+}
+html:not(.theme-customer) .st-page .sv-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #EAEAEA;
+}
+html:not(.theme-customer) .st-page .sv-img {
+  position: relative;
+  aspect-ratio: 1.5;
+  overflow: hidden;
+  background: #EAEAEA;
+}
+html:not(.theme-customer) .st-page .sv-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+html:not(.theme-customer) .st-page .st-cart {
+  border-radius: 20px;
+  background: #fff;
+  border: 1px solid #E8EDE8;
+  padding: 18px;
+}
+html:not(.theme-customer) .st-page .st-about section {
+  background: #fff;
+  border: 1px solid #EAEAEA;
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+html:not(.theme-customer) .st-page .st-about h3 {
+  font-size: 13px;
+  font-weight: 800;
+  color: #202923;
+  margin-bottom: 6px;
+}
+html:not(.theme-customer) .st-page .st-about-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+html:not(.theme-customer) .st-page .st-about dl {
+  display: grid;
+  gap: 4px;
+}
+html:not(.theme-customer) .st-page .st-about dt {
+  font-size: 11px;
+  color: #69756E;
+  font-weight: 600;
+}
+html:not(.theme-customer) .st-page .st-about dd {
+  font-size: 13px;
+  color: #202923;
+  margin-bottom: 6px;
+}
+html:not(.theme-customer) .st-page .st-quiet {
+  color: #828181;
+}
+@media (max-width: 900px) {
+  html:not(.theme-customer) .st-page .st-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  html:not(.theme-customer) .st-page .st-band-in {
+    padding: 16px 16px 18px;
+    gap: 14px;
+  }
+  html:not(.theme-customer) .st-page .st-logo {
+    width: 76px;
+    height: 76px;
+    margin-top: -36px;
+  }
+  html:not(.theme-customer) .st-page .st-name {
+    font-size: 19px;
+  }
+  html:not(.theme-customer) .st-page .st-wrap {
+    padding: 16px;
+  }
+  html:not(.theme-customer) .st-page .st-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

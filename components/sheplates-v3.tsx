@@ -5102,10 +5102,63 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     : scheduleOwner?.address ? [{ id: "default-address", label: "Home", address: scheduleOwner.address, latitude: scheduleOwner.latitude, longitude: scheduleOwner.longitude, isDefault: true }] : [];
   const [scheduleAddressId, setScheduleAddressId] = useState(scheduleAddresses.find((a) => a.isDefault)?.id || scheduleAddresses[0]?.id || "");
   const [scheduleNewAddress, setScheduleNewAddress] = useState("");
+  const [scheduleNewLabel, setScheduleNewLabel] = useState("Home");
+  const [scheduleNewCoords, setScheduleNewCoords] = useState<{ lat?: number; lng?: number }>({});
+  const [scheduleNewError, setScheduleNewError] = useState("");
+  const [savingNewAddress, setSavingNewAddress] = useState(false);
   const [scheduleUseNew, setScheduleUseNew] = useState(false);
   const [showAllDates, setShowAllDates] = useState(false);
   const [mediaViewerOpen, setMediaViewerOpen] = useState(false);
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
+
+  async function saveScheduleNewAddress() {
+    const trimmed = scheduleNewAddress.trim();
+    if (trimmed.length < 8) {
+      setScheduleNewError("Enter a complete delivery address (at least 8 characters).");
+      return;
+    }
+    setSavingNewAddress(true);
+    setScheduleNewError("");
+    let coords = scheduleNewCoords;
+    if (coords.lat == null || coords.lng == null) {
+      try {
+        const place = await findLocation({ address: trimmed });
+        if (place?.latitude != null && place?.longitude != null) {
+          coords = { lat: place.latitude, lng: place.longitude };
+        }
+      } catch {
+        // Keep saving address even if geocoding is temporarily unavailable
+      }
+    }
+    const newId = id("ADR");
+    const label = scheduleNewLabel.trim() || `Address ${scheduleAddresses.length + 1}`;
+    const newEntry = {
+      id: newId,
+      label,
+      address: trimmed,
+      latitude: coords.lat,
+      longitude: coords.lng,
+      isDefault: false,
+    };
+    setState((s) => ({
+      ...s,
+      customers: s.customers.map((x) => {
+        if (x.email !== session.email) return x;
+        const baseList = x.addresses?.length
+          ? x.addresses
+          : x.address
+            ? [{ id: "default-address", label: "Home", address: x.address, latitude: x.latitude, longitude: x.longitude, isDefault: true }]
+            : [];
+        return { ...x, addresses: [...baseList, newEntry] };
+      }),
+    }));
+    setScheduleAddressId(newId);
+    setScheduleUseNew(false);
+    setScheduleNewAddress("");
+    setScheduleNewCoords({});
+    setSavingNewAddress(false);
+    toast.success("Delivery address added and selected");
+  }
   const targetVendor = product ? state.vendors.find((item) => item.id === product.vendorId) : undefined;
   const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
   const supportsVendorDelivery = targetVendor?.delivery === true;
@@ -5242,7 +5295,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     try {
       let scheduleId = id("SCH"); let orderId = id("ORD");
       if (isLiveSupabaseMode()) {
-        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, deliveryAddress: mode === "Self pickup" ? undefined : chosenScheduleAddress, customerLatitude: scheduleUseNew ? undefined : (scheduleCoords?.latitude ?? scheduleCustomer?.latitude), customerLongitude: scheduleUseNew ? undefined : (scheduleCoords?.longitude ?? scheduleCustomer?.longitude), customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
+        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, deliveryAddress: mode === "Self pickup" ? undefined : chosenScheduleAddress, customerLatitude: scheduleUseNew ? scheduleNewCoords.lat : (scheduleCoords?.latitude ?? scheduleCustomer?.latitude), customerLongitude: scheduleUseNew ? scheduleNewCoords.lng : (scheduleCoords?.longitude ?? scheduleCustomer?.longitude), customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
       }
       const frozenUnitPrice = deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state));
       const schedule: Schedule = { id: scheduleId, customerEmail: session.email, productId: scheduledProduct.id, vendorId: scheduledProduct.vendorId, startDate, endDate, recurrence, weekdays: days, timeSlot: slot, quantity, unit: scheduledProduct.baseUnit, mode, estimatedOccurrences: occurrences, status: "Active", nextDeliveryAt: deliveryDates[0], whatsappReminder: true };
@@ -5331,12 +5384,52 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     </Field>
         )}
       </div>
-  )}{mode !== "Self pickup" && <div className="grid gap-2" data-testid="schedule-address"><div className="sch-to"><div className="sch-label">Deliver to</div><button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)}>Add New Address</button></div>{scheduleAddresses.map((address) => (
-    <button type="button" key={address.id} aria-pressed={!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id} onClick={() => { setScheduleAddressId(address.id); setScheduleUseNew(false); }} className={`w-full rounded-2xl border p-3 text-left transition ${!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-f3ebda,#EAEAEA)]" : "border-stone-200 bg-white"}`}>
+  )}{mode !== "Self pickup" && <div className="grid gap-2" data-testid="schedule-address"><div className="sch-to"><div className="sch-label">Deliver to</div><button type="button" aria-pressed={scheduleUseNew} onClick={() => { setScheduleUseNew((v) => !v); setScheduleNewError(""); }}>{scheduleUseNew ? "Cancel" : "Add New Address"}</button></div>{scheduleAddresses.map((address) => (
+    <button type="button" key={address.id} aria-pressed={!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id} onClick={() => { setScheduleAddressId(address.id); setScheduleUseNew(false); setScheduleNewError(""); }} className={`w-full rounded-2xl border p-3 text-left transition ${!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-f3ebda,#EAEAEA)]" : "border-stone-200 bg-white"}`}>
       <span className="flex items-center justify-between gap-3"><span className="font-black">{address.label}{address.isDefault ? " · Default" : ""}</span><MapPin className="size-4 shrink-0 text-[var(--s-a33f27,#174C3C)]" /></span>
       <span className="mt-1 block text-sm text-stone-600">{address.address}</span>
     </button>))}
-    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}
+    {scheduleUseNew && (
+      <div className="space-y-2.5 rounded-2xl border border-[#174C3C]/25 bg-[#F8FAF9] p-3.5">
+        <div className="flex flex-wrap gap-1.5">
+          {["Home", "Work", "Parents", "Other"].map((presetLabel) => (
+            <button
+              key={presetLabel}
+              type="button"
+              onClick={() => setScheduleNewLabel(presetLabel)}
+              className={`rounded-full px-3 py-1 text-xs font-bold transition ${scheduleNewLabel === presetLabel ? "bg-[#174C3C] text-white" : "border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"}`}
+            >
+              {presetLabel}
+            </button>
+          ))}
+        </div>
+        <Field label="New delivery address">
+          <Textarea
+            value={scheduleNewAddress}
+            onChange={(event) => { setScheduleNewAddress(event.target.value); setScheduleNewCoords({}); if (scheduleNewError) setScheduleNewError(""); }}
+            placeholder="Flat, street, landmark, area, city and PIN"
+            className="min-h-20 rounded-xl bg-white"
+          />
+        </Field>
+        <LocationSuggestions
+          query={scheduleNewAddress}
+          onSelect={(place) => {
+            setScheduleNewAddress(place.address);
+            setScheduleNewCoords({ lat: place.latitude, lng: place.longitude });
+            setScheduleNewError("");
+          }}
+        />
+        {scheduleNewError && <p role="alert" className="text-xs font-semibold text-[#B42332]">{scheduleNewError}</p>}
+        <div className="flex flex-wrap gap-2 pt-0.5">
+          <Button type="button" size="sm" disabled={savingNewAddress} onClick={() => void saveScheduleNewAddress()} className="rounded-xl bg-[#174C3C] font-bold text-white hover:bg-[#123c2f]">
+            <Check className="size-4" />{savingNewAddress ? "Saving…" : "Save & use address"}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setScheduleUseNew(false); setScheduleNewError(""); }} className="rounded-xl">
+            Cancel
+          </Button>
+        </div>
+      </div>
+    )}
     {outsideRadius && firstBill.warningMessage && <p role="alert" className="text-xs font-semibold text-[#B42332]">{firstBill.warningMessage}</p>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div><div className="sch-confirm-head"><div className="sch-label">Confirmed delivery</div><span>{deliveryDates.length} Confirmed</span></div><div className="sch-dates">{(showAllDates ? deliveryDates.slice(0, 120) : deliveryDates.slice(0, 8)).map((date) => <span key={date}>{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>)}{deliveryDates.length > 8 && <button type="button" onClick={() => setShowAllDates(!showAllDates)}>{showAllDates ? "Show Fewer Dates" : "Show All Dates"}</button>}</div></div></div><div className="sch-side p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><h3 className="sch-summary">Order Summary</h3><div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><div className="sch-total"><Review label="Total to activate schedule" value={money(price)} /></div></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
