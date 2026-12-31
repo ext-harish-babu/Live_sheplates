@@ -3327,13 +3327,57 @@ html.theme-customer .pfood-add {
   color: #fff !important;
 }
 
-html.theme-customer main[data-page="Profile & food"] .surface-card button.w-full {
+html.theme-customer main[data-page="Profile & food"] .surface-card button[data-slot="button"].w-full:not(.sp-loc-suggestion) {
   width: auto !important;
   justify-self: start;
   padding-inline: 28px;
   border-color: var(--brand-primary) !important;
   background: var(--brand-primary) !important;
   color: #fff !important;
+}
+
+/* Keep address autocomplete dropdown rows clean & readable across all pages (Customer, Vendor, Ops, Admin) */
+html.theme-customer main[data-page="Profile & food"] .surface-card [data-testid="location-suggestions"] button.sp-loc-suggestion,
+html.theme-customer [data-testid="location-suggestions"] button.sp-loc-suggestion,
+html body [data-testid="location-suggestions"] button.sp-loc-suggestion,
+html body button.sp-loc-suggestion {
+  display: flex !important;
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  min-height: 0 !important;
+  padding: 10px 12px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  color: #202923 !important;
+  box-shadow: none !important;
+  text-align: left !important;
+}
+
+html.theme-customer main[data-page="Profile & food"] .surface-card [data-testid="location-suggestions"] button.sp-loc-suggestion:hover,
+html.theme-customer [data-testid="location-suggestions"] button.sp-loc-suggestion:hover,
+html body [data-testid="location-suggestions"] button.sp-loc-suggestion:hover,
+html body button.sp-loc-suggestion:hover {
+  background: #F2F6F3 !important;
+  background-color: #F2F6F3 !important;
+}
+
+html body button.sp-loc-suggestion svg {
+  color: #174C3C !important;
+  flex-shrink: 0 !important;
+}
+
+html body button.sp-loc-suggestion span.font-semibold {
+  color: #202923 !important;
+}
+
+html body button.sp-loc-suggestion span.text-xs {
+  color: #69756E !important;
 }
 
 @media (max-width: 639px) {
@@ -4660,6 +4704,93 @@ html.theme-customer .ct-row button:disabled {
   background: #69756E !important;
   color: #fff !important;
   opacity: 1;
+}
+
+html.theme-customer .ct-await-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 28px;
+  background: #F4F7F5;
+  border-bottom: 1px solid #E2EAE5;
+}
+
+html.theme-customer .ct-await-selectall {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font: 600 14px/20px var(--font-sub);
+  color: var(--brand-primary);
+}
+
+html.theme-customer .ct-await-selectall input[type="checkbox"],
+html.theme-customer .ct-row-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+html.theme-customer .ct-await-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+
+html.theme-customer .ct-await-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 500 13px/18px var(--font-sub);
+  color: #5C6B63;
+}
+
+html.theme-customer .ct-await-total b {
+  font: 600 20px/24px var(--font-app);
+  color: #202923;
+  font-variant-numeric: tabular-nums;
+}
+
+html.theme-customer .ct-await-payall {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 22px;
+  background: var(--brand-primary);
+  color: #fff;
+  font: 500 14px var(--font-sub);
+}
+
+html.theme-customer .ct-row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+html.theme-customer .ct-row-qty {
+  background: #fff;
+  border-color: #D2DBD6;
+  border-radius: 999px;
+}
+
+html.theme-customer .ct-row-qty button {
+  height: 32px !important;
+  width: 34px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: #202923 !important;
+}
+
+html.theme-customer .ct-row-qty button:disabled {
+  background: transparent !important;
+  color: #A0ABA5 !important;
+  opacity: 0.55;
 }
 
 /* ---- Secure Checkout ---- */

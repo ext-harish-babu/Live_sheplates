@@ -137,7 +137,7 @@ import {
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, getSupabaseBrowserClient, loadMyStaffAccess, listStaffMembers, updateStaffMember, type StaffMember, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, deleteLiveNotification, clearLiveNotifications, saveLiveCustomerProfile, saveLiveCustomerOnboardingDraft, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
-  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, createLiveRazorpayOrder, verifyLiveRazorpayPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
+  saveLiveMarketplaceHome, cancelLiveOrderAsStaff, requestLiveCancellation, decideLiveCancellation, createVendorAsOperations, loadLiveVendorMarkups, saveLiveCampaign, deleteLiveCampaign, uploadLiveProductImage, uploadLiveProductMedia, generateLiveProductImage, saveLiveProductFoodType, deleteLiveVendorProduct, clearLiveVendorProducts, setLiveProductActive, setLiveProductAvailableToday, submitLiveVendorApplication, recordCustomerTermsAcceptance, acceptLiveVendorTerms, updateLiveVendorControls, saveLiveVendorPlan, saveLiveItemMarkup, createLiveScheduledCheckout, syncLiveCart, checkoutLiveCart, markLiveOrderPaid, markLiveOrdersPaidBatch, updateLiveOrderQuantity, createLiveRazorpayOrder, createLiveRazorpayBatchOrder, verifyLiveRazorpayPayment, verifyLiveRazorpayBatchPayment, saveLiveDeliveryStaff, deleteLiveDeliveryStaff, saveLiveDeliverySlot, deleteLiveDeliverySlot, toggleLiveDeliverySlot, assignLiveDeliveryStaff, resubmitLiveVendorVerification, saveLiveOutletCertificate, uploadLiveCertificate, updateLiveOrderStatus, getLiveOrderVerificationCode, verifyLiveOrderVerificationCode, operationsOverrideLiveOrderCompletion, rescheduleLiveOrder, rescheduleLiveSchedule, notifyLiveNutritionReview, saveLiveTourCompleted,
   pauseLiveSchedule, resumeLiveSchedule, closeLiveSchedule, reopenLiveSchedule,
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop, verifyLiveFoodDropPickup, reviewLiveWeeklyPlanHealthTags,
@@ -161,6 +161,16 @@ import {
   PRODUCT_DESCRIPTION_MAX_LENGTH,
   sanitizeProductDescription,
 } from "@/lib/product-description";
+import {
+  MAX_GALLERY_IMAGES,
+  MAX_SPIN_VIDEO_DURATION_S,
+  hasExtendedProductMedia,
+  normalizeGalleryImages,
+  normalizeSpinVideoUrl,
+  validateGalleryImageFile,
+  validateProductSpinVideoFile,
+} from "@/lib/product-media";
+import { ProductMediaViewer, ProductSpinPreviewCard } from "@/components/product-media-viewer";
 import {
   clearLocalCustomerOnboardingDraft,
   clearLocalVendorOnboardingDraft,
@@ -266,6 +276,8 @@ export type Product = {
   protein: number; carbs: number; fat: number; fibre: number; dietaryTags: string[];
   description?: string;
   packAmount?: number; packMeasure?: string; liveDistanceKm?: number; imageUrl?: string; originalImageUrl?: string;
+  galleryImages?: string[];
+  spinVideoUrl?: string;
   nutritionStatus?: "Verified" | "Estimated" | "Pending review"; nutritionConfidence?: number; nutritionNote?: string;
   /** Chosen by the vendor; never guessed. No mark is shown while it is unset. */
   foodType?: FoodType;
@@ -1146,6 +1158,8 @@ function productFromLive(row: LiveMenuItemRow): Product {
     gstRate: row.gst_rate != null ? Number(row.gst_rate) : null,
     availableToday: Boolean(row.available_today),
     availableTodayDate: row.available_today_date || undefined,
+    galleryImages: normalizeGalleryImages(row.gallery_images),
+    spinVideoUrl: normalizeSpinVideoUrl(row.spin_video_url),
     cuisineTags: Array.isArray(row.cuisine_tags) ? row.cuisine_tags.filter(Boolean) : undefined,
     healthTags: Array.isArray(row.health_tags) ? row.health_tags.filter(Boolean) : undefined,
     healthTagsStatus: (row.health_tags_status as HealthTagVerificationStatus | undefined) || undefined,
@@ -1168,6 +1182,8 @@ function marketplaceProductFromLive(row: LiveMarketplaceRow): Product {
     skuId: row.sku_id || undefined,
     availableToday: Boolean(row.available_today),
     availableTodayDate: row.available_today_date || undefined,
+    galleryImages: normalizeGalleryImages(row.gallery_images),
+    spinVideoUrl: normalizeSpinVideoUrl(row.spin_video_url),
     skuGroupName: row.sku_group_name || undefined,
     packSize: row.pack_size || undefined,
     unitType: row.unit_type || undefined,
@@ -1417,22 +1433,28 @@ function LocationSuggestions({ query, onSelect, hidden = false }: { query: strin
   return (
     <div className="mt-2 w-full" data-testid="location-suggestions">
       {/* In the page flow (not floating over it), so the suggestions never cover the "Find typed address" button or the map. */}
-      <div className="min-w-0 max-w-full space-y-1 overflow-hidden rounded-2xl border border-stone-200 bg-white max-h-56 overflow-y-auto overscroll-contain p-1.5">
+      <div className="sp-loc-suggestions-list max-h-56 min-w-0 max-w-full overflow-y-auto overscroll-contain rounded-2xl border border-[#E8EDE8] bg-white p-1.5 shadow-sm">
         {visibleSuggestions.map((item, index) => {
           const [primary, ...rest] = item.address.split(",");
-  return (
-            <button type="button" key={`${item.latitude}-${item.longitude}-${index}`} onClick={() => { onSelect(item); setSuggestions([]); setDismissed(item.address); }} className="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left hover:bg-[var(--s-fcf1c8,#EAEAEA)]">
-              <MapPin className="mt-0.5 size-4 shrink-0 text-[var(--s-a33f27,#174C3C)]" />
+          const secondary = rest.join(",").trim();
+          return (
+            <button
+              type="button"
+              key={`${item.latitude}-${item.longitude}-${index}`}
+              onClick={() => { onSelect(item); setSuggestions([]); setDismissed(item.address); }}
+              className="sp-loc-suggestion flex w-full items-start gap-2.5 rounded-xl bg-transparent px-3 py-2.5 text-left transition-colors hover:bg-[#F2F6F3]"
+            >
+              <MapPin className="mt-0.5 size-4 shrink-0 text-[#174C3C]" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-bold text-stone-800">{primary.trim()}</span>
-                <span className="block truncate text-xs text-stone-500">{rest.join(",").trim()}</span>
+                <span className="block truncate text-sm font-semibold text-[#202923]">{primary.trim()}</span>
+                {secondary && <span className="mt-0.5 block truncate text-xs text-[#69756E]">{secondary}</span>}
               </span>
             </button>
           );
         })}
       </div>
-      </div>
-          );
+    </div>
+  );
 }
 
 
@@ -4076,7 +4098,7 @@ function VendorOnboarding({ session, p0UpgradeInvitationId, setState, onLogout, 
     </Field>
     <Button type="button" onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
 {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-2"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body={isCityWideBrandsVendor(form.vendorType) ? "Not available for Food Brands (delivery only)" : "Customer collects from your store"} checked={isCityWideBrandsVendor(form.vendorType) ? false : form.pickup} disabled={isCityWideBrandsVendor(form.vendorType)} setChecked={(v) => set("pickup", v)} /></div>}
-  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} reusedDocuments={effectiveReusedDocs} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
+  {step === 4 && <ComplianceStep openDoc={openDoc} docProblem={docProblem} fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fssaiLicenceType={form.fssaiLicenceType} setFssaiLicenceType={(v) => set("fssaiLicenceType", v)} fssaiBusinessName={form.fssaiBusinessName} setFssaiBusinessName={(v) => set("fssaiBusinessName", v)} fssaiPremisesAddress={form.fssaiPremisesAddress} setFssaiPremisesAddress={(v) => set("fssaiPremisesAddress", v)} fssaiFoodActivity={form.fssaiFoodActivity} setFssaiFoodActivity={(v) => set("fssaiFoodActivity", v)} gstRegistered={gstRegistered} setGstRegistered={setGstRegistered} gstSupplyType={gstSupplyType} setGstSupplyType={setGstSupplyType} gstUnregisteredDeclaration={gstUnregisteredDeclaration} setGstUnregisteredDeclaration={setGstUnregisteredDeclaration} gstEnrolmentEligible={gstEnrolmentEligible} setGstEnrolmentEligible={setGstEnrolmentEligible} gstEnrolmentNumber={gstEnrolmentNumber} setGstEnrolmentNumber={setGstEnrolmentNumber} businessEntity={form.businessEntity} businessName={form.businessName} tradeName={form.businessName} ownerName={form.ownerName} legalBusinessName={form.legalBusinessName} principalAddress={form.address} addressFssaiConfirmed={addressFssaiConfirmed} setAddressFssaiConfirmed={setAddressFssaiConfirmed} premisesOwnership={form.premisesOwnership} repDesignation={form.ownerRole} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} validationStates={docValidations} onValidationChange={(key, entry) => setDocValidations((prev) => { if (!entry) { const next = { ...prev }; delete next[key]; return next; } return { ...prev, [key]: entry }; })} reusedDocuments={effectiveReusedDocs} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
   {step === 4 && Object.keys(previouslyAttachedFiles).length > 0 && (!file || Object.keys(docFiles).length === 0) && (
     <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
       <b>Draft restored:</b> Browsers cannot auto-reload local PDF files after a page refresh. Please re-attach your previously selected PDF(s) before final submission: <span className="font-mono">{Object.values(previouslyAttachedFiles).join(", ")}</span>.
@@ -5081,9 +5103,63 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     : scheduleOwner?.address ? [{ id: "default-address", label: "Home", address: scheduleOwner.address, latitude: scheduleOwner.latitude, longitude: scheduleOwner.longitude, isDefault: true }] : [];
   const [scheduleAddressId, setScheduleAddressId] = useState(scheduleAddresses.find((a) => a.isDefault)?.id || scheduleAddresses[0]?.id || "");
   const [scheduleNewAddress, setScheduleNewAddress] = useState("");
+  const [scheduleNewLabel, setScheduleNewLabel] = useState("Home");
+  const [scheduleNewCoords, setScheduleNewCoords] = useState<{ lat?: number; lng?: number }>({});
+  const [scheduleNewError, setScheduleNewError] = useState("");
+  const [savingNewAddress, setSavingNewAddress] = useState(false);
   const [scheduleUseNew, setScheduleUseNew] = useState(false);
   const [showAllDates, setShowAllDates] = useState(false);
+  const [mediaViewerOpen, setMediaViewerOpen] = useState(false);
   const chosenScheduleAddress = scheduleUseNew ? scheduleNewAddress.trim() : (scheduleAddresses.find((a) => a.id === scheduleAddressId) || scheduleAddresses[0])?.address || "";
+
+  async function saveScheduleNewAddress() {
+    const trimmed = scheduleNewAddress.trim();
+    if (trimmed.length < 8) {
+      setScheduleNewError("Enter a complete delivery address (at least 8 characters).");
+      return;
+    }
+    setSavingNewAddress(true);
+    setScheduleNewError("");
+    let coords = scheduleNewCoords;
+    if (coords.lat == null || coords.lng == null) {
+      try {
+        const place = await findLocation({ address: trimmed });
+        if (place?.latitude != null && place?.longitude != null) {
+          coords = { lat: place.latitude, lng: place.longitude };
+        }
+      } catch {
+        // Keep saving address even if geocoding is temporarily unavailable
+      }
+    }
+    const newId = id("ADR");
+    const label = scheduleNewLabel.trim() || `Address ${scheduleAddresses.length + 1}`;
+    const newEntry = {
+      id: newId,
+      label,
+      address: trimmed,
+      latitude: coords.lat,
+      longitude: coords.lng,
+      isDefault: false,
+    };
+    setState((s) => ({
+      ...s,
+      customers: s.customers.map((x) => {
+        if (x.email !== session.email) return x;
+        const baseList = x.addresses?.length
+          ? x.addresses
+          : x.address
+            ? [{ id: "default-address", label: "Home", address: x.address, latitude: x.latitude, longitude: x.longitude, isDefault: true }]
+            : [];
+        return { ...x, addresses: [...baseList, newEntry] };
+      }),
+    }));
+    setScheduleAddressId(newId);
+    setScheduleUseNew(false);
+    setScheduleNewAddress("");
+    setScheduleNewCoords({});
+    setSavingNewAddress(false);
+    toast.success("Delivery address added and selected");
+  }
   const targetVendor = product ? state.vendors.find((item) => item.id === product.vendorId) : undefined;
   const isFoodBrandTarget = Boolean(targetVendor && (isCityWideBrandsVendor(targetVendor.category) || isCityWideBrandsVendor(targetVendor.vendorType)));
   const supportsVendorDelivery = targetVendor?.delivery === true;
@@ -5220,7 +5296,7 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     try {
       let scheduleId = id("SCH"); let orderId = id("ORD");
       if (isLiveSupabaseMode()) {
-        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, deliveryAddress: mode === "Self pickup" ? undefined : chosenScheduleAddress, customerLatitude: scheduleUseNew ? undefined : (scheduleCoords?.latitude ?? scheduleCustomer?.latitude), customerLongitude: scheduleUseNew ? undefined : (scheduleCoords?.longitude ?? scheduleCustomer?.longitude), customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
+        const saved = await createLiveScheduledCheckout({ productId: scheduledProduct.id, foodDropId: foodDrop?.id, startDate, endDate: endDate || undefined, recurrence, weekdays: days, slot: effectiveSlot, quantity, unit: scheduledProduct.baseUnit, mode, deliveryInstructions: finalInstructions, deliveryAddress: mode === "Self pickup" ? undefined : chosenScheduleAddress, customerLatitude: scheduleUseNew ? scheduleNewCoords.lat : (scheduleCoords?.latitude ?? scheduleCustomer?.latitude), customerLongitude: scheduleUseNew ? scheduleNewCoords.lng : (scheduleCoords?.longitude ?? scheduleCustomer?.longitude), customerPrice: deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state)), perDeliveryTotal: perDelivery, total: price, whatsappReminder: true }); scheduleId = String(saved.scheduleId); orderId = String(saved.orderId);
       }
       const frozenUnitPrice = deliveryDates[0] ? unitOn(deliveryDates[0]) : (foodDrop ? foodDrop.dropPrice : finalPrice(scheduledProduct, state));
       const schedule: Schedule = { id: scheduleId, customerEmail: session.email, productId: scheduledProduct.id, vendorId: scheduledProduct.vendorId, startDate, endDate, recurrence, weekdays: days, timeSlot: slot, quantity, unit: scheduledProduct.baseUnit, mode, estimatedOccurrences: occurrences, status: "Active", nextDeliveryAt: deliveryDates[0], whatsappReminder: true };
@@ -5267,7 +5343,10 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     } catch (error) { toast.error(errorMessage(error, "Schedule could not be saved")); }
 }
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[var(--s-fcf1c8,#EAEAEA)] p-6 text-[var(--s-1e1f1a,#202923)]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[var(--s-33362f,#202923)]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="sch-product"><div className="sch-product-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-10" />}</div><div className="min-w-0"><h3>{product.name}</h3><p>{vendor.businessName}</p><p>{product.baseUnit}</p><b>{money(finalPrice(product, state))}</b>{!foodDrop && productTodayCheck.showAvailableTodayTag ? <div className="mt-2"><span data-testid="available-today-tag" className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">Available Today</span></div> : !foodDrop && isProductAvailableTodayFlag(scheduledProduct) && productTodayCheck.reason === "lead_time" ? <div className="mt-2"><span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Available Today enabled · 6-hr cutoff passed</span></div> : null}{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}</div></div><div className="sch-section"><h3>Delivery schedule</h3><p>Set when and where you&apos;d like your order delivered.</p></div><div><div className="sch-label">Repeat</div><div className="sch-tabs">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" aria-pressed={recurrence === item} onClick={() => setRecurrence(item)}>{item}</button>)}</div></div><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "Starting delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday ? <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p> : !foodDrop && !productTodayCheck.eligible ? <p className="mt-1 text-xs font-medium text-amber-700">{isProductAvailableTodayFlag(scheduledProduct) ? productTodayCheck.message : "Same-day ordering is disabled for this product; choose tomorrow or a future date."}</p> : null}</Field><Field label="End delivery date (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div>{recurrence === "Custom" && <div><div className="sch-label">Delivery days</div><div className="sch-days">{weekdays.map((day) => <button type="button" key={day} aria-pressed={days.includes(day)} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])}>{day}</button>)}</div><p className="sch-hint">Your first delivery stays fixed. These days apply to repeat deliveries.</p></div>}<div className="sch-two"><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.filter(({ eligible }) => startDate !== todayISO() || eligible).map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && canOrderProductToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="sch-label">Number of packs per delivery</div><div className="sch-packs"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="One pack fewer">−</button><span>{quantity} × {product.baseUnit}</span><button type="button" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} aria-label="One pack more">+</button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[var(--s-a33f27,#174C3C)]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
+  const scheduleHasExtendedMedia = hasExtendedProductMedia(product);
+  const scheduleCanOpenGallery = Boolean(product.imageUrl || scheduleHasExtendedMedia);
+  const scheduleGalleryExtraCount = normalizeGalleryImages(product.galleryImages).filter((u) => u !== product.imageUrl).length;
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="sch-page max-h-[94vh] overflow-y-auto rounded-[28px] p-0 sm:max-w-5xl"><div className="sch-head bg-[var(--s-fcf1c8,#EAEAEA)] p-6 text-[var(--s-1e1f1a,#202923)]"><DialogHeader><DialogTitle className="flex items-center gap-3 text-2xl font-bold"><span className="grid size-12 place-items-center rounded-2xl bg-[var(--s-cc3a1e,#174C3C)]"><CalendarDays /></span>Schedule {product.name}</DialogTitle><DialogDescription className="text-[var(--s-33362f,#202923)]">Choose the exact first delivery date, delivery period, repeat pattern, time and pack quantity.</DialogDescription></DialogHeader></div><div className="sch-body grid gap-0 lg:grid-cols-[.8fr_1.2fr]">    <div className="sch-form space-y-6 p-6 lg:order-2"><div className="sch-product"><button type="button" disabled={!scheduleCanOpenGallery} onClick={() => setMediaViewerOpen(true)} aria-label={product.spinVideoUrl ? `Open 360 degree view for ${product.name}` : `Zoom photos for ${product.name}`} className={`sch-product-img relative overflow-hidden ${scheduleCanOpenGallery ? "cursor-pointer transition hover:opacity-95" : ""}`} style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-10" />}{product.spinVideoUrl ? <span data-testid="product-360-badge" className="absolute bottom-1.5 left-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-white">360°</span> : scheduleGalleryExtraCount > 0 ? <span data-testid="product-angles-badge" className="absolute bottom-1.5 left-1.5 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-bold text-white">+{scheduleGalleryExtraCount}</span> : null}</button><div className="min-w-0"><h3>{product.name}</h3><p>{vendor.businessName}</p><p>{product.baseUnit}</p><b>{money(finalPrice(product, state))}</b>{scheduleHasExtendedMedia && <div className="mt-1.5"><button type="button" onClick={() => setMediaViewerOpen(true)} className="inline-flex items-center gap-1 rounded-full border border-[#DDE4DD] bg-[#F6F8F6] px-2.5 py-0.5 text-[11px] font-semibold text-[#174C3C] transition hover:bg-[#E8EDE8]">{product.spinVideoUrl ? "View 360° spin & photos" : `View all ${scheduleGalleryExtraCount + (product.imageUrl ? 1 : 0)} angles`}</button></div>}{!foodDrop && productTodayCheck.showAvailableTodayTag ? <div className="mt-2"><span data-testid="available-today-tag" className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">Available Today</span></div> : !foodDrop && isProductAvailableTodayFlag(scheduledProduct) && productTodayCheck.reason === "lead_time" ? <div className="mt-2"><span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Available Today enabled · 6-hr cutoff passed</span></div> : null}{(() => { const pt = planKind ? planTagsFor(state.weeklyMenus || [], product.vendorId, planKind.meal, planKind.diet) : { cuisineTags: product.cuisineTags || [], healthTags: product.healthTags || [], healthTagsStatus: product.healthTagsStatus || "unverified" as HealthTagVerificationStatus }; return (pt.cuisineTags.length > 0 || visibleCustomerHealthTags(pt.healthTags, pt.healthTagsStatus).tags.length > 0) ? <div className="mt-3"><WeeklyPlanTagBadges cuisineTags={pt.cuisineTags} healthTags={pt.healthTags} healthTagsStatus={pt.healthTagsStatus} compact /></div> : null; })()}</div></div><ProductMediaViewer open={mediaViewerOpen} onClose={() => setMediaViewerOpen(false)} name={product.name} imageUrl={product.imageUrl} galleryImages={product.galleryImages} spinVideoUrl={product.spinVideoUrl} /><div className="sch-section"><h3>Delivery schedule</h3><p>Set when and where you&apos;d like your order delivered.</p></div><div><div className="sch-label">Repeat</div><div className="sch-tabs">{(["Once", "Daily", "Weekly", "Custom"] as const).map((item) => <button key={item} type="button" aria-pressed={recurrence === item} onClick={() => setRecurrence(item)}>{item}</button>)}</div></div><div className="grid gap-4 sm:grid-cols-2"><Field label={recurrence === "Once" ? "Delivery date" : "Starting delivery date"}><input aria-label={recurrence === "Once" ? "Delivery date" : "First delivery date"} type="date" {...pickDateOnly} min={minScheduleDate} max={latestOrderDate()} value={startDate} onChange={(e) => { const nextDate = e.target.value; setStartDate(nextDate); if (endDate && endDate < nextDate) setEndDate(nextDate); }} className={inputClass} />{!shopOpenToday ? <p className="mt-1 text-xs font-medium text-amber-700">Shop is closed today — same-day ordering is disabled; choose tomorrow or a future date.</p> : !foodDrop && !productTodayCheck.eligible ? <p className="mt-1 text-xs font-medium text-amber-700">{isProductAvailableTodayFlag(scheduledProduct) ? productTodayCheck.message : "Same-day ordering is disabled for this product; choose tomorrow or a future date."}</p> : null}</Field><Field label="End delivery date (optional)"><input type="date" {...pickDateOnly} min={startDate || minScheduleDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputClass} /></Field></div>{recurrence === "Custom" && <div><div className="sch-label">Delivery days</div><div className="sch-days">{weekdays.map((day) => <button type="button" key={day} aria-pressed={days.includes(day)} onClick={() => setDays(days.includes(day) ? days.filter((x) => x !== day) : [...days, day])}>{day}</button>)}</div><p className="sch-hint">Your first delivery stays fixed. These days apply to repeat deliveries.</p></div>}<div className="sch-two"><Field label="Preferred time"><Select value={effectiveSlot} onValueChange={setSlot}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{scheduleSlotStates.filter(({ eligible }) => startDate !== todayISO() || eligible).map(({ label, eligible }) => <SelectItem key={label} value={label} disabled={!eligible}>{eligible ? label : `${label} (Unavailable — < 6 hrs left)`}</SelectItem>)}</SelectContent></Select>{startDate === todayISO() && canOrderProductToday && !selectedSlotCheck.eligible && <p role="alert" className="mt-1.5 text-xs font-semibold text-[#B42332]">{SAME_DAY_LEAD_ERROR}</p>}</Field><div><div className="sch-label">Number of packs per delivery</div><div className="sch-packs"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="One pack fewer">−</button><span>{quantity} × {product.baseUnit}</span><button type="button" disabled={foodDrop ? quantity >= dropMaxAllowed : false} onClick={() => setQuantity(foodDrop ? Math.min(dropMaxAllowed, quantity + 1) : quantity + 1)} aria-label="One pack more">+</button></div>{foodDrop && (<div className="mt-2 space-y-1 text-xs font-semibold"><p className="text-[var(--s-a33f27,#174C3C)]">Remaining stock: {foodDrop.remainingQuantity <= 0 ? "Sold Out" : `${foodDrop.remainingQuantity} left`} · Max {dropMaxPerCustomer} unit(s) per customer{dropPriorPurchased > 0 ? ` (${dropPriorPurchased} already purchased)` : ""}</p>{(dropLimitCheck && !dropLimitCheck.allowed) || (dropPriorPurchased + dropInCartQty + quantity >= dropMaxPerCustomer) ? (<p className="text-amber-800">{dropLimitCheck && !dropLimitCheck.allowed ? dropLimitCheck.error : maxFoodDropPurchaseLimitMessage(dropMaxPerCustomer)}</p>) : null}</div>)}</div></div><Field label="Fulfilment"><Select value={modes.includes(mode) ? mode : modes[0]} onValueChange={(v) => { const nextMode = v as DeliveryMode; setMode(nextMode); if (nextMode === "Third-party delivery" && recurrence !== "Once") { setRecurrence("Once"); setEndDate(""); setDays([]); } }}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{modes.map((x) => <SelectItem key={x} value={x} disabled={x === "Third-party delivery" ? !isLiveSupabaseMode() || !state.thirdPartyDeliveryAvailable : x === "Vendor delivery" ? !supportsVendorDelivery : !supportsPickup}>{x}</SelectItem>)}</SelectContent></Select></Field>{mode === "Third-party delivery" && (
     <div className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 text-xs text-amber-950 shadow-sm space-y-1.5">
       <div className="flex items-center gap-2 font-black text-amber-900">
         <AlertTriangle className="size-4 shrink-0 text-amber-600" />
@@ -5306,12 +5385,52 @@ function ScheduleDialog({ product, preset, foodDrop, close, session, state, setS
     </Field>
         )}
       </div>
-  )}{mode !== "Self pickup" && <div className="grid gap-2" data-testid="schedule-address"><div className="sch-to"><div className="sch-label">Deliver to</div><button type="button" aria-pressed={scheduleUseNew} onClick={() => setScheduleUseNew(true)}>Add New Address</button></div>{scheduleAddresses.map((address) => (
-    <button type="button" key={address.id} aria-pressed={!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id} onClick={() => { setScheduleAddressId(address.id); setScheduleUseNew(false); }} className={`w-full rounded-2xl border p-3 text-left transition ${!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-f3ebda,#EAEAEA)]" : "border-stone-200 bg-white"}`}>
+  )}{mode !== "Self pickup" && <div className="grid gap-2" data-testid="schedule-address"><div className="sch-to"><div className="sch-label">Deliver to</div><button type="button" aria-pressed={scheduleUseNew} onClick={() => { setScheduleUseNew((v) => !v); setScheduleNewError(""); }}>{scheduleUseNew ? "Cancel" : "Add New Address"}</button></div>{scheduleAddresses.map((address) => (
+    <button type="button" key={address.id} aria-pressed={!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id} onClick={() => { setScheduleAddressId(address.id); setScheduleUseNew(false); setScheduleNewError(""); }} className={`w-full rounded-2xl border p-3 text-left transition ${!scheduleUseNew && (scheduleAddressId || scheduleAddresses[0]?.id) === address.id ? "border-[var(--s-202923,#174C3C)] bg-[var(--s-f3ebda,#EAEAEA)]" : "border-stone-200 bg-white"}`}>
       <span className="flex items-center justify-between gap-3"><span className="font-black">{address.label}{address.isDefault ? " · Default" : ""}</span><MapPin className="size-4 shrink-0 text-[var(--s-a33f27,#174C3C)]" /></span>
       <span className="mt-1 block text-sm text-stone-600">{address.address}</span>
     </button>))}
-    {scheduleUseNew && <Field label="New delivery address"><Textarea value={scheduleNewAddress} onChange={(event) => setScheduleNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-20 rounded-xl" /></Field>}
+    {scheduleUseNew && (
+      <div className="space-y-2.5 rounded-2xl border border-[#174C3C]/25 bg-[#F8FAF9] p-3.5">
+        <div className="flex flex-wrap gap-1.5">
+          {["Home", "Work", "Parents", "Other"].map((presetLabel) => (
+            <button
+              key={presetLabel}
+              type="button"
+              onClick={() => setScheduleNewLabel(presetLabel)}
+              className={`rounded-full px-3 py-1 text-xs font-bold transition ${scheduleNewLabel === presetLabel ? "bg-[#174C3C] text-white" : "border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"}`}
+            >
+              {presetLabel}
+            </button>
+          ))}
+        </div>
+        <Field label="New delivery address">
+          <Textarea
+            value={scheduleNewAddress}
+            onChange={(event) => { setScheduleNewAddress(event.target.value); setScheduleNewCoords({}); if (scheduleNewError) setScheduleNewError(""); }}
+            placeholder="Flat, street, landmark, area, city and PIN"
+            className="min-h-20 rounded-xl bg-white"
+          />
+        </Field>
+        <LocationSuggestions
+          query={scheduleNewAddress}
+          onSelect={(place) => {
+            setScheduleNewAddress(place.address);
+            setScheduleNewCoords({ lat: place.latitude, lng: place.longitude });
+            setScheduleNewError("");
+          }}
+        />
+        {scheduleNewError && <p role="alert" className="text-xs font-semibold text-[#B42332]">{scheduleNewError}</p>}
+        <div className="flex flex-wrap gap-2 pt-0.5">
+          <Button type="button" size="sm" disabled={savingNewAddress} onClick={() => void saveScheduleNewAddress()} className="rounded-xl bg-[#174C3C] font-bold text-white hover:bg-[#123c2f]">
+            <Check className="size-4" />{savingNewAddress ? "Saving…" : "Save & use address"}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setScheduleUseNew(false); setScheduleNewError(""); }} className="rounded-xl">
+            Cancel
+          </Button>
+        </div>
+      </div>
+    )}
     {outsideRadius && firstBill.warningMessage && <p role="alert" className="text-xs font-semibold text-[#B42332]">{firstBill.warningMessage}</p>}</div>}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div><div className="sch-confirm-head"><div className="sch-label">Confirmed delivery</div><span>{deliveryDates.length} Confirmed</span></div><div className="sch-dates">{(showAllDates ? deliveryDates.slice(0, 120) : deliveryDates.slice(0, 8)).map((date) => <span key={date}>{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>)}{deliveryDates.length > 8 && <button type="button" onClick={() => setShowAllDates(!showAllDates)}>{showAllDates ? "Show Fewer Dates" : "Show All Dates"}</button>}</div></div></div><div className="sch-side p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><h3 className="sch-summary">Order Summary</h3><div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><div className="sch-total"><Review label="Total to activate schedule" value={money(price)} /></div></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[var(--s-cc3a1e,#174C3C)] font-black hover:bg-[var(--s-a8301a,#174C3C)]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
@@ -5369,6 +5488,86 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     .filter((item) => item.customerEmail === session.email && item.payment === "Pending" && item.status !== "Cancelled" && !isFoodDropOrderRow(item))
     .sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a) || (b.id || "").localeCompare(a.id || ""));
   const [paying, setPaying] = useState<Order | null>(null);
+  const [payingBatch, setPayingBatch] = useState<Order[] | null>(null);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const eligiblePendingOrders = useMemo(() => pendingOrders.filter((order) => order.date >= todayISO()), [pendingOrders]);
+  const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>(() => eligiblePendingOrders.map((o) => o.id));
+  const eligiblePendingKey = eligiblePendingOrders.map((o) => o.id).join(",");
+  useEffect(() => {
+    const valid = new Set(eligiblePendingOrders.map((o) => o.id));
+    setSelectedPendingIds((prev) => {
+      const kept = prev.filter((oid) => valid.has(oid));
+      return kept.length ? kept : eligiblePendingOrders.map((o) => o.id);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eligiblePendingKey]);
+  const selectedPendingOrders = eligiblePendingOrders.filter((o) => selectedPendingIds.includes(o.id));
+  const selectedPendingTotal = selectedPendingOrders.reduce((sum, o) => sum + Number(o.totalAmount ?? o.total ?? 0), 0);
+  const allEligibleSelected = eligiblePendingOrders.length > 0 && selectedPendingOrders.length === eligiblePendingOrders.length;
+
+  function togglePendingSelection(orderId: string) {
+    setSelectedPendingIds((prev) => prev.includes(orderId) ? prev.filter((x) => x !== orderId) : [...prev, orderId]);
+  }
+  function toggleAllPendingSelection() {
+    setSelectedPendingIds(allEligibleSelected ? [] : eligiblePendingOrders.map((o) => o.id));
+  }
+
+  async function handleChangePendingOrderQuantity(order: Order, delta: number) {
+    const currentQty = Math.max(1, Math.round(Number(order.items?.[0]?.quantity ?? order.quantity ?? 1)));
+    const nextQty = Math.min(99, Math.max(1, currentQty + delta));
+    if (nextQty === currentQty || updatingOrderId) return;
+    if (order.foodDropId && delta > 0) {
+      const drop = state.foodDrops.find((d) => d.id === order.foodDropId);
+      if (drop) {
+        const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders.filter((x) => x.id !== order.id),
+          customerEmail: session.email,
+        });
+        const check = customerFoodDropLimitCheck({ drop, priorPurchasedQty: priorPurchased, inCartQty: 0, requestedQty: nextQty });
+        if (!check.allowed) {
+          toast.error(check.error || maxFoodDropPurchaseLimitMessage(check.maxPerCustomer));
+          return;
+        }
+      }
+    }
+    if (isLiveSupabaseMode()) {
+      setUpdatingOrderId(order.id);
+      try {
+        const saved = await updateLiveOrderQuantity(order.id, nextQty);
+        if (saved.snapshot) {
+          setState((current) => mergeLiveCommerce(current, saved.snapshot as LiveCommerceStateSnapshot, session));
+        }
+        toast.success(`Quantity updated to ${nextQty}.`);
+      } catch (error) {
+        toast.error(errorMessage(error, "Could not update quantity"));
+      } finally {
+        setUpdatingOrderId(null);
+      }
+      return;
+    }
+    // Demo Mode: recompute order total cleanly in state
+    const unitPrice = order.items?.[0]?.price != null
+      ? Number(order.items[0].price)
+      : (currentQty > 0 ? Number((order.subtotal ?? order.total) / currentQty) : Number(order.total));
+    const deliveryFee = Number(order.deliveryFee ?? 0);
+    const gstRate = Number(order.gstRate ?? 0);
+    const nextSubtotal = Math.round(unitPrice * nextQty * 100) / 100;
+    const nextGst = Math.round(nextSubtotal * (gstRate / 100) * 100) / 100;
+    const nextTotal = Math.round((nextSubtotal + nextGst + deliveryFee - Number(order.discountAmount ?? 0)) * 100) / 100;
+    setState((s) => ({
+      ...s,
+      orders: s.orders.map((x) => x.id === order.id ? {
+        ...x,
+        quantity: nextQty,
+        subtotal: nextSubtotal,
+        gstAmount: nextGst,
+        total: nextTotal,
+        totalAmount: nextTotal,
+        items: x.items?.length ? x.items.map((it, idx) => idx === 0 ? { ...it, quantity: nextQty } : it) : x.items,
+      } : x),
+    }));
+  }
 
 
   const [savingCart, setSavingCart] = useState(false);
@@ -5729,8 +5928,48 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
     void confirm(chosen);
 }
   return <div className="space-y-6"><Heading eyebrow="CHECKOUT" title="My cart" body="Your basket is saved with your account. She Agent, Marketplace and Cart all use the same basket, including when you switch devices." />
-    {pendingOrders.length > 0 && <div className="ct-await"><h3 className="ct-await-title">Awaiting payment</h3><div className="ct-await-card">{pendingOrders.map((order) => {
+    {pendingOrders.length > 0 && <div className="ct-await"><h3 className="ct-await-title">Awaiting payment</h3><div className="ct-await-card">
+      {eligiblePendingOrders.length > 1 && <div className="ct-await-toolbar" data-testid="await-batch-bar">
+        <label className="ct-await-selectall">
+          <input type="checkbox" checked={allEligibleSelected} onChange={toggleAllPendingSelection} aria-label="Select all awaiting payment orders" />
+          <span>{selectedPendingOrders.length === eligiblePendingOrders.length ? `All ${eligiblePendingOrders.length} orders selected` : `${selectedPendingOrders.length} of ${eligiblePendingOrders.length} selected`}</span>
+        </label>
+        <div className="ct-await-summary">
+          <div className="ct-await-total"><span>Total</span><b>{money(selectedPendingTotal)}</b></div>
+          <Button
+            type="button"
+            disabled={selectedPendingOrders.length === 0 || Boolean(updatingOrderId)}
+            onClick={() => {
+              if (selectedPendingOrders.length === 1) {
+                setPaying(selectedPendingOrders[0]);
+              } else if (selectedPendingOrders.length > 1) {
+                setPayingBatch(selectedPendingOrders);
+              }
+            }}
+            className="ct-await-payall"
+          >
+            <CreditCard className="mr-1.5 size-4" />
+            {selectedPendingOrders.length > 1 ? `Pay Selected (${selectedPendingOrders.length}) · ${money(selectedPendingTotal)}` : selectedPendingOrders.length === 1 ? `Pay Selected · ${money(selectedPendingTotal)}` : "Select orders to pay"}
+          </Button>
+        </div>
+      </div>}
+      {pendingOrders.map((order) => {
       const scheduledDatePassed = order.date < todayISO();
+      const canEditQty = !scheduledDatePassed && (order.items?.length ?? 1) === 1;
+      const currentQty = Math.max(1, Math.round(Number(order.items?.[0]?.quantity ?? order.quantity ?? 1)));
+      const dropForOrder = order.foodDropId ? state.foodDrops.find((d) => d.id === order.foodDropId) : undefined;
+      const dropLimitReached = Boolean(dropForOrder && !customerFoodDropLimitCheck({
+        drop: dropForOrder,
+        priorPurchasedQty: effectiveFoodDropPurchasedCount(dropForOrder.id, {
+          serverCounts: state.foodDropPurchased,
+          orders: state.orders.filter((x) => x.id !== order.id),
+          customerEmail: session.email,
+        }),
+        inCartQty: 0,
+        requestedQty: currentQty + 1,
+      }).allowed);
+      const isChecked = selectedPendingIds.includes(order.id);
+      const isUpdating = updatingOrderId === order.id;
       return <div key={order.id} className="ct-row relative flex flex-col gap-4 sm:flex-row sm:items-center">
         <button
           type="button"
@@ -5741,15 +5980,31 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
         >
           <X className="size-4" />
             </button>
+        {eligiblePendingOrders.length > 1 && <label className="ct-row-check">
+          <input
+            type="checkbox"
+            disabled={scheduledDatePassed}
+            checked={!scheduledDatePassed && isChecked}
+            onChange={() => togglePendingSelection(order.id)}
+            aria-label={`Select ${order.description} for combined payment`}
+          />
+        </label>}
         <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-amber-50 text-amber-600"><Clock3 className="size-5" /></div>
         <div className="min-w-0 flex-1">
           <b>{order.description}</b>
           <div className="mt-1 text-sm text-stone-500">{order.date} · {order.slot} · {order.mode}</div>
-          <div className="mt-2 text-xl font-black">{money(order.total)}</div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-4">
+            <div className="text-xl font-black">{money(order.total)}</div>
+            {canEditQty && <div className="ct-qty ct-row-qty" aria-label={`Quantity for ${order.description}`}>
+              <button type="button" aria-label={`Decrease quantity of ${order.description}`} disabled={isUpdating || currentQty <= 1} onClick={() => void handleChangePendingOrderQuantity(order, -1)}>−</button>
+              <b>{isUpdating ? "…" : currentQty}</b>
+              <button type="button" aria-label={`Increase quantity of ${order.description}`} disabled={isUpdating || currentQty >= 99 || dropLimitReached} onClick={() => void handleChangePendingOrderQuantity(order, 1)}>+</button>
+            </div>}
+          </div>
           {scheduledDatePassed && <p className="mt-2 text-sm font-medium text-amber-800">Payment unavailable: the scheduled date has passed.</p>}
       </div>
             <Button
-          disabled={scheduledDatePassed}
+          disabled={scheduledDatePassed || isUpdating}
           onClick={() => setPaying(order)}
           title={scheduledDatePassed ? "Payment is unavailable because the scheduled date has passed" : undefined}
           className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-600 disabled:hover:transform-none disabled:hover:shadow-none"
@@ -6020,7 +6275,17 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
             </Button>
       </DialogContent>
     </Dialog>
-    <PaymentDialog order={paying} close={() => setPaying(null)} state={state} setState={setState} onPaid={() => navigate(paying?.scheduleId ? "My schedule" : "Orders")} />
+    <PaymentDialog
+      order={payingBatch ? null : paying}
+      orders={payingBatch || undefined}
+      close={() => { setPaying(null); setPayingBatch(null); }}
+      state={state}
+      setState={setState}
+      onPaid={() => {
+        const hadSchedule = payingBatch ? payingBatch.every((o) => Boolean(o.scheduleId)) : Boolean(paying?.scheduleId);
+        navigate(hadSchedule ? "My schedule" : "Orders");
+      }}
+    />
   </div>;
 }
 
@@ -6703,6 +6968,11 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
   const [tasteSelected, setTasteSelected] = useState<string[]>(
     TASTE_SETUP_CHOICES.filter((dimension) => (tasteProfile.weights[dimension] || 0) >= 0.5)
           );
+  const [addAddressOpen, setAddAddressOpen] = useState(false);
+  const [newAddrLabel, setNewAddrLabel] = useState("");
+  const [newAddrText, setNewAddrText] = useState("");
+  const [newAddrCoords, setNewAddrCoords] = useState<{ lat?: number; lng?: number }>({});
+  const [newAddrError, setNewAddrError] = useState("");
   function toggleTaste(dimension: string) {
     setTasteSelected((list) => (list.includes(dimension) ? list.filter((x) => x !== dimension) : [...list, dimension]));
 }
@@ -6850,17 +7120,48 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
 }
 
   function addAddress() {
-    const value = prompt("Enter another complete delivery address");
-    if (!value) return;
-      setState((s) => ({
-        ...s,
+    setNewAddrLabel(`Address ${(profile.addresses?.length || 0) + 1}`);
+    setNewAddrText("");
+    setNewAddrCoords({});
+    setNewAddrError("");
+    setAddAddressOpen(true);
+  }
+
+  function submitNewAddress() {
+    const trimmed = newAddrText.trim();
+    if (trimmed.length < 8) {
+      setNewAddrError("Enter a complete delivery address (at least 8 characters).");
+      return;
+    }
+    const label = newAddrLabel.trim() || `Address ${(profile.addresses?.length || 0) + 1}`;
+    setState((s) => ({
+      ...s,
       customers: s.customers.map((x) =>
         x.email === session.email
-          ? { ...x, addresses: [...(x.addresses || []), { id: id("ADR"), label: `Address ${(x.addresses?.length || 0) + 1}`, address: value, isDefault: false }] }
+          ? {
+              ...x,
+              addresses: [
+                ...(x.addresses || []),
+                {
+                  id: id("ADR"),
+                  label,
+                  address: trimmed,
+                  latitude: newAddrCoords.lat,
+                  longitude: newAddrCoords.lng,
+                  isDefault: false,
+                },
+              ],
+            }
           : x
-                ),
-  }));
-}
+      ),
+    }));
+    setAddAddressOpen(false);
+    setNewAddrLabel("");
+    setNewAddrText("");
+    setNewAddrCoords({});
+    setNewAddrError("");
+    toast.success("Delivery address added");
+  }
 
   async function clearMemory() {
     if (!confirm("Clear She Agent's learned shopping preferences? Your profile, orders, addresses and explicit food settings will stay unchanged.")) return;
@@ -6960,6 +7261,72 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
                   ))}
       </div>
       </div>
+
+      <Dialog open={addAddressOpen} onOpenChange={(open) => { setAddAddressOpen(open); if (!open) setNewAddrError(""); }}>
+        <DialogContent className="gd gd-addr max-h-[90vh] overflow-y-auto rounded-[28px] sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5"><MapPin className="size-5 text-[var(--brand-primary,#174C3C)]" />Add delivery address</DialogTitle>
+          </DialogHeader>
+          <div className="gd-intro">
+            <DialogDescription>Save another complete delivery address for faster checkout.</DialogDescription>
+          </div>
+          <div className="space-y-4">
+            <Field label="Address label">
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {["Home", "Work", "Parents", "Other"].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setNewAddrLabel(preset)}
+                      className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${newAddrLabel === preset ? "border-[#174C3C] bg-[#174C3C] text-white" : "border-[#D8E1DC] bg-white text-[#202923] hover:border-[#174C3C]"}`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={newAddrLabel}
+                  onChange={(e) => setNewAddrLabel(e.target.value)}
+                  placeholder="e.g. Home, Office, Hostel"
+                  maxLength={40}
+                  className={inputClass}
+                />
+              </div>
+            </Field>
+            <Field label="Complete delivery address">
+              <Textarea
+                autoFocus
+                value={newAddrText}
+                onChange={(e) => {
+                  setNewAddrText(e.target.value);
+                  setNewAddrCoords({});
+                  if (newAddrError) setNewAddrError("");
+                }}
+                placeholder="Flat / door no., street, landmark, area, city and PIN code"
+                className="min-h-24 rounded-xl"
+              />
+            </Field>
+            <LocationSuggestions
+              query={newAddrText}
+              onSelect={(place) => {
+                setNewAddrText(place.address);
+                setNewAddrCoords({ lat: place.latitude, lng: place.longitude });
+                setNewAddrError("");
+              }}
+            />
+            {newAddrError && <p role="alert" className="text-xs font-semibold text-[#B42332]">{newAddrError}</p>}
+          </div>
+          <DialogFooter className="mt-2 gap-2 sm:justify-end">
+            <Button type="button" variant="outline" onClick={() => setAddAddressOpen(false)} className="rounded-xl">
+              Cancel
+            </Button>
+            <Button type="button" onClick={submitNewAddress} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] text-white">
+              <Check className="size-4" />Save address
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
         <div className="surface-card pf2-food space-y-4 rounded-[28px] p-6">
           <div className="pf2-head"><h3>Food preferences &amp; agent instructions</h3><p>Tell us what works for your household and how She Agent should help.</p></div>
@@ -8399,9 +8766,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
             />
           </Field>
           <Field label="Preferred Channel">
-            <select disabled aria-label="Preferred Channel" className={inputClass}>
-              <option>{CAMPAIGN_CHANNEL}</option>
-            </select>
+            <input type="text" readOnly value={CAMPAIGN_CHANNEL} aria-label="Preferred Channel" className={`${inputClass} cursor-default`} />
           </Field>
           <Field label="Notes for Admin">
             <Textarea
@@ -10490,20 +10855,34 @@ function loadRazorpayScript(): Promise<boolean> {
       });
 }
 
-function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order | null; close: () => void; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPaid?: () => void }) {
+function PaymentDialog({ order, orders, close, state, setState, onPaid }: { order: Order | null; orders?: Order[]; close: () => void; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPaid?: () => void }) {
   const [method, setMethod] = useState<"UPI" | "Card" | "Net banking">("UPI");
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState(false);
-  if (!order) return null;
-  const vendor = state.vendors.find((x) => x.id === order.vendorId);
+  const activeOrders = useMemo(() => (orders && orders.length ? orders : order ? [order] : []), [orders, order]);
+  const activeOrderKey = activeOrders.map((o) => o.id).join(",");
+  useEffect(() => {
+    setPlaced(false);
+  }, [activeOrderKey]);
+  if (!activeOrders.length) return null;
+  const isBatch = activeOrders.length > 1;
+  const primaryOrder = activeOrders[0];
+  const combinedTotal = Math.round(activeOrders.reduce((sum, o) => sum + Number(o.totalAmount ?? o.total ?? 0), 0) * 100) / 100;
+  const vendor = state.vendors.find((x) => x.id === primaryOrder.vendorId);
+  const uniqueVendorNames = [...new Set(activeOrders.map((o) => state.vendors.find((v) => v.id === o.vendorId)?.businessName || "Vendor"))];
   const isLive = isLiveSupabaseMode();
-  const cityWideAddressCheck =
-    order.mode === "Vendor delivery" && isCityWideBrandsVendor(vendor?.category)
-      ? validateChennaiDeliveryAddress({ deliveryAddress: order.deliveryAddress })
-      : { ok: true as const };
+  const addressError = activeOrders
+    .map((ord) => {
+      const v = state.vendors.find((x) => x.id === ord.vendorId);
+      return ord.mode === "Vendor delivery" && isCityWideBrandsVendor(v?.category)
+        ? validateChennaiDeliveryAddress({ deliveryAddress: ord.deliveryAddress })
+        : { ok: true as const };
+    })
+    .find((res) => !res.ok);
+  const cityWideAddressCheck = addressError || { ok: true as const };
 
   async function pay() {
-    if (!order) return;
+    if (!activeOrders.length) return;
     if (!cityWideAddressCheck.ok) {
       toast.error(cityWideAddressCheck.error);
       return;
@@ -10512,11 +10891,23 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
 
     if (isLive) {
       try {
-        let liveRzpOrder: Awaited<ReturnType<typeof createLiveRazorpayOrder>> | null = null;
+        const orderIds = activeOrders.map((o) => o.id);
+        let liveRzpOrder: {
+          ok: boolean;
+          keyId: string;
+          razorpayOrderId: string;
+          amount: number;
+          currency: string;
+          orderNumber: string;
+          customer?: { name?: string; email?: string };
+          description?: string;
+        } | null = null;
         try {
           const loaded = await loadRazorpayScript();
           if (loaded && (window as unknown as { Razorpay?: unknown }).Razorpay) {
-            liveRzpOrder = await createLiveRazorpayOrder(order.id);
+            liveRzpOrder = isBatch
+              ? await createLiveRazorpayBatchOrder(orderIds)
+              : await createLiveRazorpayOrder(primaryOrder.id);
           }
         } catch (prepError) {
           const msg = errorMessage(prepError, "").toLowerCase();
@@ -10528,29 +10919,32 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         const rzpOrder = liveRzpOrder;
 
         if (!rzpOrder || !rzpOrder.keyId) {
-          const saved = await markLiveOrderPaid({ orderId: order.id, method: method, reference: `SIM-${Date.now()}` });
-          const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
+          const saved = isBatch
+            ? await markLiveOrdersPaidBatch({ orderIds, method, reference: `SIM-BATCH-${Date.now()}` })
+            : await markLiveOrderPaid({ orderId: primaryOrder.id, method, reference: `SIM-${Date.now()}` });
+          const transactions = activeOrders.map((ord) => recordTransaction(ord, method, state.vendors.find((v) => v.id === ord.vendorId)));
+          const paidIds = new Set(orderIds);
           setState((s) => {
             const base = saved.snapshot
-              ? mergeLiveCommerce(s, saved.snapshot as LiveCommerceStateSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" })
-              : { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
+              ? mergeLiveCommerce(s, saved.snapshot as LiveCommerceStateSnapshot, { email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" })
+              : { ...s, orders: s.orders.map((x) => paidIds.has(x.id) ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
             return {
               ...base,
-              transactions: [transaction, ...base.transactions],
+              transactions: [...transactions, ...base.transactions],
               notifications: [
-                notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} confirmed. Your order has been sent to the vendor.`),
+                notice(primaryOrder.customerEmail, "customer", "Payment successful", isBatch ? `${money(combinedTotal)} confirmed for ${activeOrders.length} orders.` : `${money(primaryOrder.total)} confirmed. Your order has been sent to the vendor.`),
                 ...base.notifications,
               ],
               audit: [
-                audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer confirmed payment", `${order.id} · ${money(order.total)} via ${method}`),
+                audit({ email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" }, "Customer confirmed payment", `${orderIds.join(", ")} · ${money(combinedTotal)} via ${method}`),
                 ...base.audit,
               ],
             };
           });
-          if (order.foodDropId) {
+          if (activeOrders.some((o) => Boolean(o.foodDropId))) {
             void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
           }
-          toast.success("Payment confirmed! Your order has been sent to the vendor.");
+          toast.success(isBatch ? `Payment confirmed for ${activeOrders.length} orders!` : "Payment confirmed! Your order has been sent to the vendor.");
           close();
           onPaid?.();
           return;
@@ -10563,11 +10957,11 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
           amount: rzpOrder.amount,
           currency: rzpOrder.currency || "INR",
           name: "Sheplates",
-          description: rzpOrder.description || `Order ${rzpOrder.orderNumber}`,
+          description: rzpOrder.description || (isBatch ? `${activeOrders.length} orders` : `Order ${rzpOrder.orderNumber}`),
           order_id: rzpOrder.razorpayOrderId,
           prefill: {
             name: rzpOrder.customer?.name || "",
-            email: rzpOrder.customer?.email || order.customerEmail || "",
+            email: rzpOrder.customer?.email || primaryOrder.customerEmail || "",
   },
           theme: {
             color: "var(--s-a33f27,#174C3C)",
@@ -10575,36 +10969,44 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
           handler: async (response: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }) => {
       try {
     setBusy(true);
-              const result = await verifyLiveRazorpayPayment({
-                orderId: order.id,
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-      });
+              const result = isBatch
+                ? await verifyLiveRazorpayBatchPayment({
+                    orderIds,
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature,
+                  })
+                : await verifyLiveRazorpayPayment({
+                    orderId: primaryOrder.id,
+                    razorpay_order_id: response.razorpay_order_id,
+                    razorpay_payment_id: response.razorpay_payment_id,
+                    razorpay_signature: response.razorpay_signature,
+                  });
 
               const liveSnapshot = (result.snapshot || null) as { orders?: Array<Record<string, unknown>>; schedules?: Array<Record<string, unknown>>; staff?: Array<Record<string, unknown>>; assignments?: Array<Record<string, unknown>> } | null;
-              const transaction = recordTransaction(order, "Razorpay", state.vendors.find((v) => v.id === order.vendorId));
+              const transactions = activeOrders.map((ord) => recordTransaction(ord, "Razorpay", state.vendors.find((v) => v.id === ord.vendorId)));
+              const paidIds = new Set(orderIds);
 
       setState((s) => {
                 const base = liveSnapshot
-                  ? mergeLiveCommerce(s, liveSnapshot, { email: order.customerEmail, name: order.customerEmail, role: "customer" })
-              : { ...s, orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
+                  ? mergeLiveCommerce(s, liveSnapshot, { email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" })
+              : { ...s, orders: s.orders.map((x) => paidIds.has(x.id) ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x) };
   return {
               ...base,
-              transactions: [transaction, ...base.transactions],
+              transactions: [...transactions, ...base.transactions],
               notifications: [
-                    notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} collected via Razorpay. Your scheduled deliveries are now confirmed.`),
+                    notice(primaryOrder.customerEmail, "customer", "Payment successful", isBatch ? `${money(combinedTotal)} collected via Razorpay for ${activeOrders.length} orders.` : `${money(primaryOrder.total)} collected via Razorpay. Your scheduled deliveries are now confirmed.`),
                 ...base.notifications,
               ],
               audit: [
-                    audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer paid via Razorpay", `${order.id} · ${money(order.total)} (Payment ID: ${response.razorpay_payment_id})`),
+                    audit({ email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" }, "Customer paid via Razorpay", `${orderIds.join(", ")} · ${money(combinedTotal)} (Payment ID: ${response.razorpay_payment_id})`),
                 ...base.audit,
               ],
 };
       });
 
-              toast.success("Payment confirmed! Your delivery schedule is active.");
-              if (order.foodDropId) {
+              toast.success(isBatch ? `Payment confirmed for ${activeOrders.length} orders!` : "Payment confirmed! Your delivery schedule is active.");
+              if (activeOrders.some((o) => Boolean(o.foodDropId))) {
                 void loadLiveFoodDrops().then((remote) => { if (remote) setState((c) => ({ ...c, foodDrops: remote })); }).catch(() => undefined);
               }
               setPlaced(true);
@@ -10636,58 +11038,71 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         return;
 }
 
-    // Demo Mode Simulated Payment
+    // Demo Mode Simulated Payment (single or batch)
     await new Promise((resolve) => setTimeout(resolve, 350));
     try {
-      if (order.foodDropId) {
-        const drop = state.foodDrops.find((d) => d.id === order.foodDropId);
+      const paidIds = new Set(activeOrders.map((o) => o.id));
+      for (const ord of activeOrders) {
+        if (!ord.foodDropId) continue;
+        const drop = state.foodDrops.find((d) => d.id === ord.foodDropId);
         if (!drop) {
-          toast.error("This Food Drop is no longer available.");
+          toast.error("A Food Drop in your selection is no longer available.");
           return;
         }
         const priorPurchased = effectiveFoodDropPurchasedCount(drop.id, {
           serverCounts: state.foodDropPurchased,
-          orders: state.orders.filter((x) => x.id !== order.id),
-          customerEmail: order.customerEmail,
+          orders: state.orders.filter((x) => !paidIds.has(x.id)),
+          customerEmail: ord.customerEmail,
         });
+        const batchQtyForDrop = activeOrders.filter((x) => x.foodDropId === ord.foodDropId).reduce((sum, x) => sum + x.quantity, 0);
         const check = customerFoodDropLimitCheck({
           drop,
           priorPurchasedQty: priorPurchased,
           inCartQty: 0,
-          requestedQty: order.quantity,
+          requestedQty: batchQtyForDrop,
         });
         if (!check.allowed) {
           toast.error(check.error || "Unable to complete Food Drop purchase.");
           return;
         }
       }
-      const transaction = recordTransaction(order, method, state.vendors.find((v) => v.id === order.vendorId));
+      const transactions = activeOrders.map((ord) => recordTransaction(ord, method, state.vendors.find((v) => v.id === ord.vendorId)));
       setState((s) => {
-        const targetOrder = s.orders.find((x) => x.id === order.id);
-        const alreadyPaid = targetOrder?.payment === "Paid";
-        const updatedDrops = !alreadyPaid && order.foodDropId
-          ? s.foodDrops.map((d) => d.id === order.foodDropId ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - order.quantity) } : d)
-          : s.foodDrops;
-        const nextDropPurchased = !alreadyPaid && order.foodDropId
-          ? { ...(s.foodDropPurchased || {}), [order.foodDropId]: ((s.foodDropPurchased || {})[order.foodDropId] || 0) + order.quantity }
-          : s.foodDropPurchased;
+        let updatedDrops = s.foodDrops;
+        const nextDropPurchased = { ...(s.foodDropPurchased || {}) };
+        const vendorNotices: ReturnType<typeof notice>[] = [];
+        for (const ord of activeOrders) {
+          const targetOrder = s.orders.find((x) => x.id === ord.id);
+          const alreadyPaid = targetOrder?.payment === "Paid";
+          if (!alreadyPaid && ord.foodDropId) {
+            updatedDrops = updatedDrops.map((d) => d.id === ord.foodDropId ? { ...d, remainingQuantity: Math.max(0, d.remainingQuantity - ord.quantity) } : d);
+            nextDropPurchased[ord.foodDropId] = (nextDropPurchased[ord.foodDropId] || 0) + ord.quantity;
+          }
+          const vendorOwner = state.vendors.find((v) => v.id === ord.vendorId)?.ownerEmail;
+          if (vendorOwner) vendorNotices.push(notice(vendorOwner, "vendor", "New paid order", `${ord.description} is paid and confirmed for ${ord.date}.`));
+        }
         const base = {
           ...s,
           foodDrops: updatedDrops,
           foodDropPurchased: nextDropPurchased,
-          orders: s.orders.map((x) => x.id === order.id ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x),
+          orders: s.orders.map((x) => paidIds.has(x.id) ? { ...x, payment: "Paid" as const, status: "Confirmed" as const } : x),
         };
-        const vendorOwner = state.vendors.find((v) => v.id === order.vendorId)?.ownerEmail;
-        const vendorNotices = vendorOwner ? [notice(vendorOwner, "vendor", "New paid order", `${order.description} is paid and confirmed for ${order.date}.`)] : [];
         return {
           ...base,
-          transactions: [transaction, ...base.transactions],
-          notifications: [notice(order.customerEmail, "customer", "Payment successful", `${money(order.total)} collected. Your scheduled deliveries are now confirmed.`), ...vendorNotices, ...base.notifications],
-          audit: [audit({ email: order.customerEmail, name: order.customerEmail, role: "customer" }, "Customer paid for schedule", `${order.id} · ${money(order.total)} via ${method}`), ...base.audit],
+          transactions: [...transactions, ...base.transactions],
+          notifications: [
+            notice(primaryOrder.customerEmail, "customer", "Payment successful", isBatch ? `${money(combinedTotal)} collected for ${activeOrders.length} orders.` : `${money(primaryOrder.total)} collected. Your scheduled deliveries are now confirmed.`),
+            ...vendorNotices,
+            ...base.notifications,
+          ],
+          audit: [
+            audit({ email: primaryOrder.customerEmail, name: primaryOrder.customerEmail, role: "customer" }, isBatch ? "Customer paid for multiple orders" : "Customer paid for schedule", `${activeOrders.map((o) => o.id).join(", ")} · ${money(combinedTotal)} via ${method}`),
+            ...base.audit,
+          ],
         };
       });
-      toast.success("Payment confirmed. Your delivery schedule is active.");
-              setPlaced(true);
+      toast.success(isBatch ? `Payment confirmed for ${activeOrders.length} orders.` : "Payment confirmed. Your delivery schedule is active.");
+      setPlaced(true);
     } catch (error) {
       toast.error(errorMessage(error, "Payment could not be confirmed"));
     } finally {
@@ -10695,44 +11110,67 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
 }
 }
 
-  if (placed) return <Dialog open onOpenChange={(open) => { if (!open) { close(); onPaid?.(); } }}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader className="items-center text-center"><span className="mx-auto grid size-16 place-items-center rounded-full bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]"><Check className="size-8" /></span><DialogTitle className="text-[28px] font-bold">Order placed!</DialogTitle><DialogDescription>{vendor?.businessName || "The kitchen"} has your order. We will message you when it is accepted.</DialogDescription></DialogHeader>
+  if (placed) return <Dialog open onOpenChange={(open) => { if (!open) { close(); onPaid?.(); } }}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader className="items-center text-center"><span className="mx-auto grid size-16 place-items-center rounded-full bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]"><Check className="size-8" /></span><DialogTitle className="text-[28px] font-bold">{isBatch ? `${activeOrders.length} orders placed!` : "Order placed!"}</DialogTitle><DialogDescription>{isBatch ? "The selected kitchens have your orders. We will message you when they are accepted." : `${vendor?.businessName || "The kitchen"} has your order. We will message you when it is accepted.`}</DialogDescription></DialogHeader>
     <div className="space-y-2 rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4 text-sm">
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Order number</span><b>{order.orderNumber || order.id}</b></div>
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery</span><b className="text-right">{order.date} · {order.slot}</b></div>
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Items</span><b className="text-right">{order.description}</b></div>
-      {order.subtotal != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Item subtotal</span><b className="tabular-nums">{money(order.subtotal)}</b></div>}
-      {order.deliveryFee != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery fee</span><b className="tabular-nums">{money(order.deliveryFee)}</b></div>}
-      {order.gstAmount != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">GST ({order.gstRate ?? 5}%)</span><b className="tabular-nums">{money(order.gstAmount)}</b></div>}
-      <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Paid {isLive ? "with Razorpay" : `with ${method}`}</span><b className="tabular-nums">{money(order.totalAmount ?? order.total)}</b></div>
+      {isBatch ? activeOrders.map((ord) => (
+        <div key={ord.id} className="flex justify-between gap-4 border-b border-stone-200/70 pb-1.5 last:border-b-0 last:pb-0">
+          <div className="min-w-0">
+            <b className="block truncate">{ord.description}</b>
+            <span className="text-xs text-[var(--s-565b50,#69756E)]">{ord.orderNumber || ord.id} · Qty {ord.items?.[0]?.quantity ?? ord.quantity} · {ord.date}</span>
+          </div>
+          <b className="shrink-0 tabular-nums">{money(ord.totalAmount ?? ord.total)}</b>
+        </div>
+      )) : <>
+        <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Order number</span><b>{primaryOrder.orderNumber || primaryOrder.id}</b></div>
+        <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery</span><b className="text-right">{primaryOrder.date} · {primaryOrder.slot}</b></div>
+        <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Items</span><b className="text-right">{primaryOrder.description}</b></div>
+        {primaryOrder.subtotal != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Item subtotal</span><b className="tabular-nums">{money(primaryOrder.subtotal)}</b></div>}
+        {primaryOrder.deliveryFee != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">Delivery fee</span><b className="tabular-nums">{money(primaryOrder.deliveryFee)}</b></div>}
+        {primaryOrder.gstAmount != null && <div className="flex justify-between gap-4"><span className="text-[var(--s-565b50,#69756E)]">GST ({primaryOrder.gstRate ?? 5}%)</span><b className="tabular-nums">{money(primaryOrder.gstAmount)}</b></div>}
+      </>}
+      <div className="flex justify-between gap-4 pt-1"><span className="text-[var(--s-565b50,#69756E)]">Paid {isLive ? "with Razorpay" : `with ${method}`}</span><b className="tabular-nums">{money(combinedTotal)}</b></div>
       </div>
     <p className="rounded-2xl bg-[var(--s-edf3fd,#EAEAEA)] p-3 text-xs font-medium text-[#285fba]">Need a change before the kitchen accepts? Contact Support with your order number: 9600037836 (9:30 AM to 7 PM).</p>
     <div className="flex flex-wrap justify-center gap-2"><Button onClick={() => { close(); onPaid?.(); }}>Track my order</Button><Button variant="secondary" onClick={() => close()}>Back to home</Button></div></DialogContent></Dialog>;
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="pay-dialog rounded-[28px] sm:max-w-md"><div className="pay-bar"><span className="pay-lock"><DesignIcon name="secure-checkout" /></span><b>Secure Checkout</b></div><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="pay-dialog rounded-[28px] sm:max-w-md"><div className="pay-bar"><span className="pay-lock"><DesignIcon name="secure-checkout" /></span><b>Secure Checkout</b></div><DialogHeader><DialogTitle className="text-xl font-black">{isBatch ? `Pay for ${activeOrders.length} orders` : `Pay for ${primaryOrder.id}`}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
       <div className="space-y-4">
       <div className="rounded-2xl bg-[var(--s-f3ebda,#EAEAEA)] p-4 text-sm space-y-1">
-        <Review label="Order" value={order.description} />
-        <Review label="Vendor" value={vendor?.businessName || "—"} />
-        <Review label="Delivery address" value={order.deliveryAddress || "Not provided"} />
-        {order.subtotal != null && <Review label="Item subtotal" value={money(order.subtotal)} />}
-              {order.deliveryFee != null && (
-          <Review
-            label={`Delivery fee${order.deliveryDistanceKm != null ? ` (${order.deliveryDistanceKm} km)` : ""}`}
-            value={order.mode === "Self pickup" ? `${money(0)} (Store Pickup)` : order.mode === "Third-party delivery" ? `${money(0)} (3rd Party)` : money(order.deliveryFee)}
-        />
-        )}
-              {order.gstAmount != null && (
-          <Review label={`GST${order.gstRate != null ? ` (${order.gstRate}%)` : ""}`} value={money(order.gstAmount)} />
-        )}
-              {order.discountAmount != null && order.discountAmount > 0 && (
-          <Review label="Discount" value={`−${money(order.discountAmount)}`} />
-        )}
+        {isBatch ? <>
+          {activeOrders.map((ord) => (
+            <div key={ord.id} className="flex items-start justify-between gap-3 border-b border-stone-300/60 pb-2 mb-2 last:border-b-0 last:pb-0 last:mb-0">
+              <div className="min-w-0">
+                <b className="block truncate text-sm text-[var(--s-1e1f1a,#202923)]">{ord.description}</b>
+                <span className="text-xs text-[var(--s-565b50,#69756E)]">Qty {ord.items?.[0]?.quantity ?? ord.quantity} · {ord.date} · {ord.mode}</span>
+              </div>
+              <b className="shrink-0 tabular-nums text-sm">{money(ord.totalAmount ?? ord.total)}</b>
+            </div>
+          ))}
+          <Review label="Vendor(s)" value={uniqueVendorNames.join(", ")} />
+        </> : <>
+          <Review label="Order" value={primaryOrder.description} />
+          <Review label="Vendor" value={vendor?.businessName || "—"} />
+          <Review label="Delivery address" value={primaryOrder.deliveryAddress || "Not provided"} />
+          {primaryOrder.subtotal != null && <Review label="Item subtotal" value={money(primaryOrder.subtotal)} />}
+          {primaryOrder.deliveryFee != null && (
+            <Review
+              label={`Delivery fee${primaryOrder.deliveryDistanceKm != null ? ` (${primaryOrder.deliveryDistanceKm} km)` : ""}`}
+              value={primaryOrder.mode === "Self pickup" ? `${money(0)} (Store Pickup)` : primaryOrder.mode === "Third-party delivery" ? `${money(0)} (3rd Party)` : money(primaryOrder.deliveryFee)}
+            />
+          )}
+          {primaryOrder.gstAmount != null && (
+            <Review label={`GST${primaryOrder.gstRate != null ? ` (${primaryOrder.gstRate}%)` : ""}`} value={money(primaryOrder.gstAmount)} />
+          )}
+          {primaryOrder.discountAmount != null && primaryOrder.discountAmount > 0 && (
+            <Review label="Discount" value={`−${money(primaryOrder.discountAmount)}`} />
+          )}
+        </>}
         <div className="my-1.5 h-px bg-stone-300" />
-        <Review label="Amount payable" value={money(order.totalAmount ?? order.total)} />
+        <Review label="Amount payable" value={money(combinedTotal)} />
       </div>
       {!cityWideAddressCheck.ok && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-700">{cityWideAddressCheck.error}</p>}
       {!isLive && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Demo Mode Simulated Payment</div><div className="grid grid-cols-3 gap-2">{(["UPI", "Card", "Net banking"] as const).map((item) => <button type="button" key={item} onClick={() => setMethod(item)} className={`h-11 rounded-full text-sm font-semibold ${method === item ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-[var(--s-f3ebda,#EAEAEA)] text-[var(--s-33362f,#202923)]"}`}>{item}</button>)}</div></div>}
-      <Button onClick={() => void pay()} disabled={busy || !cityWideAddressCheck.ok} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(order.total)} with Razorpay` : `Pay ${money(order.total)}`)}</Button>
+      <Button onClick={() => void pay()} disabled={busy || !cityWideAddressCheck.ok} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(combinedTotal)} with Razorpay` : `Pay ${money(combinedTotal)}`)}</Button>
       <p className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Payments are processed securely. Sheplates never stores your card or UPI details.</p><p className="text-[11px] leading-5 text-stone-400">A {PLATFORM_COMMISSION_PERCENT}% platform commission is retained; the rest is scheduled to reach the vendor {PAYOUT_CYCLE_DAYS} days after collection.</p>
       </div>
   </DialogContent></Dialog>;
@@ -13365,7 +13803,21 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: "validating" } }));
     try {
       const subType = String(doc.metadata?.idType || doc.metadata?.proofType || doc.metadata?.regType || "") || null;
-      const aiRes = await requestDocumentValidation({ file, expectedType: isCertificate ? "food_certificate" : doc.document_type, expectedSubType: subType });
+      const aiRes = await requestDocumentValidation({
+        file,
+        expectedType: isCertificate ? "food_certificate" : doc.document_type,
+        expectedSubType: subType,
+        expectedDetails: {
+          businessName: vendor.businessName || null,
+          legalBusinessName: vendor.legalBusinessName || vendor.businessName || null,
+          tradeName: vendor.tradeName || vendor.businessName || null,
+          ownerName: vendor.ownerName || null,
+          representativeName: vendor.ownerName || null,
+          address: vendor.address || null,
+          fssaiNumber: isCertificate ? (vendor.fssaiNumber || null) : null,
+          documentNumber: isCertificate ? (vendor.fssaiNumber || null) : null,
+        },
+      });
       setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: aiRes.status, result: aiRes } }));
       if (aiRes.status === "invalid_document") {
         return toast.error(aiRes.reason);
@@ -14378,6 +14830,10 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
   const [foodType, setFoodType] = useState<FoodType | "">("");
   const [imageUrl, setImageUrl] = useState("");
   const [originalImageUrl, setOriginalImageUrl] = useState("");
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [spinVideoUrl, setSpinVideoUrl] = useState("");
+  const [galleryBusy, setGalleryBusy] = useState(false);
+  const [spinBusy, setSpinBusy] = useState(false);
 
   const [foodNameError, setFoodNameError] = useState(false);
   const [foodNameValid, setFoodNameValid] = useState<boolean | null>(null);
@@ -14466,6 +14922,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setFoodType(editingProduct.foodType || "");
       setImageUrl(editingProduct.imageUrl || "");
       setOriginalImageUrl(editingProduct.originalImageUrl || editingProduct.imageUrl || "");
+      setGalleryImages(normalizeGalleryImages(editingProduct.galleryImages));
+      setSpinVideoUrl(normalizeSpinVideoUrl(editingProduct.spinVideoUrl) || "");
       setNutrition({
         calories: editingProduct.calories || 0,
         protein: editingProduct.protein || 0,
@@ -14504,6 +14962,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       setFoodType("");
       setImageUrl("");
       setOriginalImageUrl("");
+      setGalleryImages([]);
+      setSpinVideoUrl("");
       setNutrition({ calories: 0, protein: 0, carbs: 0, fat: 0, fibre: 0 });
       setNutritionConfidence(undefined);
       setNutritionNote("");
@@ -14749,6 +15209,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             packAmount: packSpec.amount,
             packMeasure: packSpec.measure,
             imageUrl: publishedImage,
+            galleryImages: normalizeGalleryImages(galleryImages),
+            spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl) ?? null,
             foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode,
@@ -14775,6 +15237,8 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
             description: cleanDesc || undefined,
             imageUrl: publishedImage,
           originalImageUrl: originalImageUrl || undefined,
+          galleryImages: normalizeGalleryImages(galleryImages),
+          spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl),
           hsnCode: gstValidation.hsnCode ?? undefined,
           gstRate: gstValidation.gstRate,
           nutritionStatus,
@@ -14801,7 +15265,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
         vendorId: vendor.id, name: name.trim(), category, unit: effectivePack, price, stock, active,
         availableToday: effectiveAvailableToday, availableTodayDate: availableTodayDate ?? null,
         calories: nutrition.calories, protein: nutrition.protein, carbs: nutrition.carbs, fat: nutrition.fat, fibre: nutrition.fibre,
-        dietaryTags: [], packAmount: packSpec.amount, packMeasure: packSpec.measure, imageUrl: publishedImage, foodType,
+        dietaryTags: [], packAmount: packSpec.amount, packMeasure: packSpec.measure, imageUrl: publishedImage, galleryImages: normalizeGalleryImages(galleryImages), spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl) ?? null, foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode,
             gstRate: gstValidation.gstRate,
@@ -14813,7 +15277,7 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
       const product: Product = {
         id: productId, vendorId: vendor.id, name: name.trim(), category, emoji: unitsByCategory[category]?.[0]?.emoji || "📦", baseUnit: effectivePack,
         quantityStep: 1, vendorPrice: price, stock, active, availableToday: effectiveAvailableToday, availableTodayDate, ...nutrition, dietaryTags: [], packAmount: packSpec.amount,
-        packMeasure: packSpec.measure, imageUrl: publishedImage, originalImageUrl: originalImageUrl || undefined, foodType,
+        packMeasure: packSpec.measure, imageUrl: publishedImage, originalImageUrl: originalImageUrl || undefined, galleryImages: normalizeGalleryImages(galleryImages), spinVideoUrl: normalizeSpinVideoUrl(spinVideoUrl), foodType,
             description: cleanDesc || undefined,
             hsnCode: gstValidation.hsnCode ?? undefined,
             gstRate: gstValidation.gstRate,
@@ -15099,7 +15563,133 @@ function ProductDialog({ open, close, vendor, setState, session, editingProduct,
         <div className="rounded-[22px] border border-stone-200/80 bg-[var(--s-f3ebda,#EAEAEA)] p-4"><div className="flex items-center justify-between gap-3"><div><div className="text-xs font-black uppercase tracking-[.12em] text-stone-500">Nutrition source · optional</div><p className="mt-1 text-xs leading-5 text-stone-500">For a better estimate, paste package-label values or recipe/ingredient details, or upload a nutrition-label photo. You can also publish without nutrition.</p></div><Sparkles className="size-5 shrink-0 text-[var(--s-a33f27,#174C3C)]" /></div><Textarea value={nutritionSource} onChange={(e) => setNutritionSource(e.target.value)} className="mt-3 min-h-20 rounded-xl bg-white" placeholder="Example: 250 g cooked rice, 120 g chicken, 15 g oil... or paste label text" /><label className="mt-3 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) { if (file.size === 0) { toast.error(`"${file.name}" is empty (0 bytes). Please upload a valid nutrition-label photo.`); e.target.value = ""; return; } readImage(file, setNutritionLabelImage); } }} /><ImageUp className="size-4" />{nutritionLabelImage ? "Nutrition label attached" : "Upload nutrition-label photo"}</label></div>
         <div className="grid gap-4 lg:grid-cols-2"><div className={`rounded-2xl p-4 ${nutritionStatus === "Pending review" ? "bg-amber-50/80" : "bg-[var(--s-f3ebda,#EAEAEA)]"}`}><div className={`text-xs font-black uppercase tracking-wider ${nutritionStatus === "Pending review" ? "text-amber-800" : "text-[var(--s-1e1f1a,#202923)]"}`}>Per selected pack: {packSize}</div><div className="mt-3 grid grid-cols-2 gap-2">{metrics.map(([key, label]) => <Field key={key} label={label}><input type="number" min="0" step="0.1" value={nutrition[key] || ""} placeholder="Optional" onChange={(e) => { setNutrition((x) => ({ ...x, [key]: Number(e.target.value || 0) })); setNutritionConfidence(undefined); setNutritionNote("Nutrition entered manually; Operations review may be required."); setConfirmed(false); }} className={inputClass} /></Field>)}</div></div><div className="surface-card rounded-[22px] p-4"><div className="flex items-center justify-between gap-2"><div className="text-xs font-black uppercase tracking-wider text-stone-500">Nutrition status</div><Status className={nutritionStatus === "Pending review" ? "border-amber-200 bg-amber-50 text-amber-800" : nutritionStatus === "Verified" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : ""}>{nutritionStatus}</Status></div>{nutritionConfidence !== undefined && <p className="mt-2 text-xs text-stone-500">Estimate confidence: {Math.round(nutritionConfidence)}%</p>}{nutritionNote && <p className="mt-2 text-sm leading-5 text-stone-600">{nutritionNote}</p>}{per100 ? <div className="mt-3 space-y-2 text-sm"><div className="text-[10px] font-black uppercase tracking-[.12em] text-stone-400">Comparable basis</div><Review label={`Calories / 100 ${["ml", "litre", "L"].includes(packSpec.measure) ? "ml" : "g"}`} value={`${per100.calories} kcal`} /><Review label="Protein" value={`${per100.protein} g`} /><Review label="Carbs" value={`${per100.carbs} g`} /><Review label="Fat" value={`${per100.fat} g`} /></div> : <p className="mt-3 text-sm text-stone-500">Nutrition can be left blank. Customers will see “Nutrition pending” until it is reviewed.</p>}{nutritionConsistent && <label className="mt-5 flex items-start gap-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900"><Switch checked={confirmed} onCheckedChange={setConfirmed} /><span><b>I verified these values.</b><br />I checked the estimate against the package label or recipe.</span></label>}</div></div>
       </div>
-      <div className="surface-card-muted rounded-[28px] p-4"><div className="flex items-center justify-between"><div><div className="text-xs font-black uppercase tracking-[.14em] text-[var(--s-a33f27,#174C3C)]">Product media</div><h3 className="mt-1 font-black">Marketplace image</h3></div><ImageUp className="text-[var(--s-a33f27,#174C3C)]" /></div><div className="mt-4 grid aspect-square place-items-center overflow-hidden rounded-3xl shadow-inner" style={{ background: imageUrl ? undefined : categoryVisual(category).bg }}>{imageUrl ? <img src={imageUrl} alt="Product preview" className="h-full w-full object-cover" /> : <ProductGlyph category={category} iconClassName="size-12" />}</div><label className="mt-4 flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => chooseImage(e.target.files?.[0])} /><ImageUp className="size-4" />Upload real product photo</label><Button onClick={enhanceImage} disabled={!imageUrl || imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "AI enhance for marketplace"}</Button><Button onClick={() => void draftImage()} disabled={imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "Create a sample image with AI"}</Button>{originalImageUrl && imageUrl !== originalImageUrl && <button onClick={() => setImageUrl(originalImageUrl)} className="mt-2 w-full text-center text-xs font-black text-stone-500">Restore original image</button>}<p className="mt-3 text-[11px] leading-5 text-stone-500">Image enhancement preserves the real product and pack while improving presentation. Review the result before publishing. If you skip the photo, a sample image is drawn for you automatically; replace it any time with a real photo.</p></div>
+      <div className="surface-card-muted rounded-[28px] p-4"><div className="flex items-center justify-between"><div><div className="text-xs font-black uppercase tracking-[.14em] text-[var(--s-a33f27,#174C3C)]">Product media</div><h3 className="mt-1 font-black">Marketplace image</h3></div><ImageUp className="text-[var(--s-a33f27,#174C3C)]" /></div><div className="mt-4 grid aspect-square place-items-center overflow-hidden rounded-3xl shadow-inner" style={{ background: imageUrl ? undefined : categoryVisual(category).bg }}>{imageUrl ? <img src={imageUrl} alt="Product preview" className="h-full w-full object-cover" /> : <ProductGlyph category={category} iconClassName="size-12" />}</div><label className="mt-4 flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white text-sm font-black"><input type="file" accept="image/*" className="hidden" onChange={(e) => chooseImage(e.target.files?.[0])} /><ImageUp className="size-4" />Upload real product photo</label><Button onClick={enhanceImage} disabled={!imageUrl || imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "AI enhance for marketplace"}</Button><Button onClick={() => void draftImage()} disabled={imageBusy} variant="outline" className="mt-2 h-11 w-full rounded-xl"><Sparkles />{imageBusy ? "Working…" : "Create a sample image with AI"}</Button>{originalImageUrl && imageUrl !== originalImageUrl && <button onClick={() => setImageUrl(originalImageUrl)} className="mt-2 w-full text-center text-xs font-black text-stone-500">Restore original image</button>}<p className="mt-3 text-[11px] leading-5 text-stone-500">Image enhancement preserves the real product and pack while improving presentation. Review the result before publishing. If you skip the photo, a sample image is drawn for you automatically; replace it any time with a real photo.</p>
+        <div className="mt-4 space-y-3 border-t border-stone-200/80 pt-4">
+          <div>
+            <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#174C3C]">Extra angles · optional</div>
+            <p className="mt-0.5 text-[11px] text-stone-500">Add up to {MAX_GALLERY_IMAGES} photos (top, side, close-up, back label).</p>
+            {galleryImages.length > 0 && (
+              <div className="mt-2 grid grid-cols-4 gap-1.5">
+                {galleryImages.map((url, idx) => (
+                  <div key={`${url}-${idx}`} className="relative aspect-square overflow-hidden rounded-xl border border-stone-200 bg-white">
+                    <img src={url} alt={`Angle ${idx + 1}`} className="h-full w-full object-cover" />
+                    <button
+                      type="button"
+                      aria-label={`Remove angle photo ${idx + 1}`}
+                      onClick={() => setGalleryImages((prev) => prev.filter((_, i) => i !== idx))}
+                      className="absolute right-0.5 top-0.5 inline-flex size-5 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <label className={`mt-2 flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-xs font-black ${galleryBusy || galleryImages.length >= MAX_GALLERY_IMAGES ? "pointer-events-none opacity-60" : ""}`}>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                className="hidden"
+                disabled={galleryBusy || galleryImages.length >= MAX_GALLERY_IMAGES}
+                onChange={async (e) => {
+                  const files = Array.from(e.target.files || []);
+                  e.target.value = "";
+                  if (!files.length) return;
+                  const remaining = Math.max(0, MAX_GALLERY_IMAGES - galleryImages.length);
+                  const chosen = files.slice(0, remaining);
+                  setGalleryBusy(true);
+                  try {
+                    const added: string[] = [];
+                    for (const file of chosen) {
+                      const check = validateGalleryImageFile(file);
+                      if (!check.ok) { toast.error(check.error); continue; }
+                      if (isLiveSupabaseMode()) {
+                        added.push(await uploadLiveProductMedia(vendor.id, file, "image"));
+                      } else {
+                        added.push(URL.createObjectURL(file));
+                      }
+                    }
+                    if (added.length) {
+                      setGalleryImages((prev) => normalizeGalleryImages([...prev, ...added]));
+                      toast.success(`Added ${added.length} angle photo${added.length === 1 ? "" : "s"}.`);
+                    }
+                  } catch (err) {
+                    toast.error(errorMessage(err, "Could not upload angle photos."));
+                  } finally {
+                    setGalleryBusy(false);
+                  }
+                }}
+              />
+              <ImageUp className="size-3.5" />
+              {galleryBusy ? "Uploading angles…" : galleryImages.length >= MAX_GALLERY_IMAGES ? `Maximum ${MAX_GALLERY_IMAGES} added` : `Add angle photos (${galleryImages.length}/${MAX_GALLERY_IMAGES})`}
+            </label>
+          </div>
+          <div>
+            <div className="text-[11px] font-black uppercase tracking-[.12em] text-[#174C3C]">360° spin video · optional</div>
+            <p className="mt-0.5 text-[11px] text-stone-500">Short 5–{MAX_SPIN_VIDEO_DURATION_S}s MP4/WebM/MOV clip moving slowly around the item. Customers drag left/right to rotate.</p>
+            {spinVideoUrl && (
+              <div className="mt-2 space-y-1.5">
+                <ProductSpinPreviewCard src={spinVideoUrl} alt={name || "Product"} />
+                <button
+                  type="button"
+                  onClick={() => setSpinVideoUrl("")}
+                  className="w-full text-center text-xs font-bold text-red-600 hover:underline"
+                >
+                  Remove 360° spin video
+                </button>
+              </div>
+            )}
+            <label className={`mt-2 flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border bg-white px-3 text-xs font-black ${spinBusy ? "pointer-events-none opacity-60" : ""}`}>
+              <input
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                className="hidden"
+                disabled={spinBusy}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  const check = validateProductSpinVideoFile(file);
+                  if (!check.ok) { toast.error(check.error); return; }
+                  const probeUrl = URL.createObjectURL(file);
+                  try {
+                    const dur = await new Promise<number>((resolve) => {
+                      const v = document.createElement("video");
+                      v.preload = "metadata";
+                      v.muted = true;
+                      v.src = probeUrl;
+                      const t = window.setTimeout(() => resolve(0), 6000);
+                      v.onloadedmetadata = () => { window.clearTimeout(t); resolve(Number.isFinite(v.duration) ? v.duration : 0); };
+                      v.onerror = () => { window.clearTimeout(t); resolve(0); };
+                    });
+                    if (dur > MAX_SPIN_VIDEO_DURATION_S + 0.5) {
+                      toast.error(`Keep the 360° video under ${MAX_SPIN_VIDEO_DURATION_S} seconds for fast loading.`);
+                      return;
+                    }
+                  } finally {
+                    URL.revokeObjectURL(probeUrl);
+                  }
+                  setSpinBusy(true);
+                  try {
+                    const nextUrl = isLiveSupabaseMode()
+                      ? await uploadLiveProductMedia(vendor.id, file, "spin_video")
+                      : URL.createObjectURL(file);
+                    setSpinVideoUrl(nextUrl);
+                    toast.success("360° spin video uploaded.");
+                  } catch (err) {
+                    toast.error(errorMessage(err, "Could not upload 360° spin video."));
+                  } finally {
+                    setSpinBusy(false);
+                  }
+                }}
+              />
+              <Clapperboard className="size-3.5" />
+              {spinBusy ? "Uploading 360° video…" : spinVideoUrl ? "Replace 360° spin video" : "Upload 360° spin video"}
+            </label>
+          </div>
+        </div>
+      </div>
       </div>
     {nutritionPresent && !nutritionConsistent && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">The entered calories and macros do not align. This does not block publishing; the product will be marked “Nutrition pending” and Operations will be notified.</div>}
     {!nutritionPresent && <div className="rounded-2xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"><b>Nutrition is optional.</b> Publish now if you do not have it. Operations will receive a review notification and the marketplace will show nutrition as pending.</div>}
@@ -18260,7 +18850,7 @@ function NotificationDrawer({ open, setOpen, session, state, setState, onNavigat
   }, []);
 
   async function enable() {
-    const result = await requestAndRegisterDeviceNotifications({ userId: session?.email, email: session?.email, role: session?.role });
+    const result = await requestAndRegisterDeviceNotifications({ userId: session?.userId, email: session?.email, role: session?.role });
     setDeviceStatus(result.status);
     if (result.status === "granted") toast.success(result.message);
     else if (result.status === "denied") toast.error(result.message);
@@ -18321,7 +18911,7 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
   }, []);
 
   async function enable() {
-    const result = await requestAndRegisterDeviceNotifications({ userId: session?.email, email: session?.email, role: session?.role });
+    const result = await requestAndRegisterDeviceNotifications({ userId: session?.userId, email: session?.email, role: session?.role });
     setDeviceStatus(result.status);
     if (result.status === "granted") toast.success(result.message);
     else if (result.status === "denied") toast.error(result.message);
@@ -18336,26 +18926,48 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
 }
 
   async function removeOne(notificationId: string) {
+    const removed = state.notifications.find((item) => item.id === notificationId);
     setState((s) => ({
       ...s,
       notifications: s.notifications.filter((item) => item.id !== notificationId),
     }));
-    if (isLiveSupabaseMode()) {
-      void deleteLiveNotification(notificationId).catch(() => {});
+    try {
+      if (isLiveSupabaseMode()) {
+        await deleteLiveNotification(notificationId);
+      }
+      toast.success("Notification removed");
+    } catch (error) {
+      if (removed) {
+        setState((s) => ({
+          ...s,
+          notifications: s.notifications.some((item) => item.id === removed.id)
+            ? s.notifications
+            : [removed, ...s.notifications],
+        }));
+      }
+      toast.error(errorMessage(error, "Notification could not be removed"));
     }
-    toast.success("Notification removed");
   }
 
   async function clearAll() {
     if (!items.length) return;
+    const previous = items;
     setState((s) => ({
       ...s,
       notifications: s.notifications.filter((item) => !notificationBelongsToSession(item, session)),
     }));
-    if (isLiveSupabaseMode()) {
-      void clearLiveNotifications().catch(() => {});
+    try {
+      if (isLiveSupabaseMode()) {
+        await clearLiveNotifications();
+      }
+      toast.success("All notifications cleared");
+    } catch (error) {
+      setState((s) => ({
+        ...s,
+        notifications: [...previous, ...s.notifications.filter((item) => !previous.some((p) => p.id === item.id))],
+      }));
+      toast.error(errorMessage(error, "Notifications could not be cleared"));
     }
-    toast.success("All notifications cleared");
   }
 
   async function handleNotificationClick(item: Notification) {
@@ -18573,13 +19185,49 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
   const [busy, setBusy] = useState(false);
   const [awaitingPhoto, setAwaitingPhoto] = useState<{ orderId: string; complaintText: string } | null>(null);
   const [kitchenConflict, setKitchenConflict] = useState<{ currentVendorName: string; requestedVendorName: string; conflictingProductId: string; requestedQuantity: number } | null>(null);
-  const bottom = useRef<HTMLDivElement>(null); const fileInputRef = useRef<HTMLInputElement>(null); const abortRef = useRef<number | null>(null);
+  const bottom = useRef<HTMLDivElement>(null); const chatScrollRef = useRef<HTMLDivElement>(null); const fileInputRef = useRef<HTMLInputElement>(null); const abortRef = useRef<number | null>(null);
   const conversationIdRef = useRef<string | null>(null);
+  const didScrollOnOpenRef = useRef(false);
+  const historyJustLoadedRef = useRef(false);
   const scope = useMemo(() => scopedContext(session, state), [session, state]);
   const cartItems = state.cart.filter((item) => item.customerEmail === session.email);
   const cartTotal = cartItems.reduce((sum, item) => { const product = state.products.find((p) => p.id === item.productId); return sum + (product ? finalPrice(product, state) * item.quantity : 0); }, 0);
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, busy]);
-  useEffect(() => { if (!open) setMessage(""); }, [open]);
+  useEffect(() => {
+    if (!open) {
+      didScrollOnOpenRef.current = false;
+      setMessage("");
+      return;
+    }
+    const scrollToBottom = (instant: boolean) => {
+      const el = chatScrollRef.current;
+      if (!el) return;
+      if (instant) {
+        if (typeof el.scrollTo === "function") {
+          el.scrollTo({ top: el.scrollHeight, behavior: "instant" as ScrollBehavior });
+        } else {
+          el.scrollTop = el.scrollHeight;
+        }
+      } else if (typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      } else {
+        bottom.current?.scrollIntoView({ behavior: "smooth" });
+      }
+    };
+    const isInitialOpen = !didScrollOnOpenRef.current;
+    const isHistoryHydration = historyJustLoadedRef.current;
+    if (isInitialOpen || isHistoryHydration) {
+      didScrollOnOpenRef.current = true;
+      historyJustLoadedRef.current = false;
+      scrollToBottom(true);
+      const raf = window.requestAnimationFrame(() => scrollToBottom(true));
+      const timer = window.setTimeout(() => scrollToBottom(true), 150);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.clearTimeout(timer);
+      };
+    }
+    scrollToBottom(false);
+  }, [open, messages, busy]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && session.email && messages.length > 0) {
@@ -18621,6 +19269,7 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
           conversationIdRef.current = data.conversationId;
 }
         if (Array.isArray(data.messages) && data.messages.length > 0) {
+          historyJustLoadedRef.current = true;
           setMessages(data.messages.map((m) => ({
             role: m.role,
             text: m.text,
@@ -18925,7 +19574,7 @@ function SheAgent({ page = false, open, setOpen, session, state, setState, navig
   return <div className={page ? "k-agent-page" : "fixed inset-0 z-70 sm:pointer-events-none"}>{!page && <button onClick={() => setOpen(false)} className="absolute inset-0 bg-[var(--s-1e1f1a,#202923)]/35 backdrop-blur-[2px] sm:hidden" aria-label="Close She Agent" />}<section className="sp-agent-panel pointer-events-auto absolute inset-x-0 bottom-0 flex h-[92dvh] flex-col overflow-hidden rounded-t-[30px] border border-white/60 bg-[var(--s-f3ebda,#EAEAEA)] shadow-[0_-20px_80px_rgba(25, 19, 21,.22)] sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(790px,calc(100vh-36px))] sm:w-120 sm:rounded-4xl sm:shadow-[0_24px_90px_rgba(25, 19, 21,.28)]">
     <div className="relative overflow-hidden bg-[var(--s-cc3a1e,#174C3C)] px-5 pb-5 pt-5 text-white"><div className="absolute -right-12 -top-16 size-44 rounded-full bg-[var(--s-cc3a1e,#174C3C)]/30 blur-3xl" /><div className="absolute -bottom-20 left-12 size-40 rounded-full bg-[#b42332]/20 blur-3xl" /><div className="relative flex items-center gap-3"><div className="sp-agent-orb sp-agent-orb-large relative grid size-12 place-items-center rounded-[18px] text-white"><DesignIcon name="sheagent" className="ag-bot" /><span className="sp-agent-orb-status absolute -right-1 -top-1 size-3 rounded-full" /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 className="text-lg font-black">She Agent</h2><span className="rounded-full border border-white/10 bg-white/10 px-2 py-1 text-[10px] font-black uppercase tracking-wider text-white/70">Commerce assistant</span></div><p className="mt-0.5 truncate text-xs text-white/55">{session.role === "customer" ? "Your local shopping copilot" : `${roleName[session.role]} copilot`}</p></div><button onClick={() => setOpen(false)} className="grid size-10 place-items-center rounded-full bg-white/10 transition hover:bg-white/15" aria-label="Close"><X className="size-4" /></button></div>{session.role === "customer" && <div className="ag-basket relative mt-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/8 px-3 py-2.5 text-xs"><ShoppingCart className="size-4" /><span className="font-bold">Review basket</span><span className="ag-count">{cartItems.length} item{cartItems.length === 1 ? "" : "s"}</span><span className="ag-total font-black">{money(cartTotal)}</span>{cartItems.length > 0 && <button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} aria-label="View" className="ag-view"><ChevronRight className="size-4" /></button>}</div>}</div>
     <div className="border-b border-stone-200/70 bg-white/80 px-5 py-3 text-[11px] font-semibold leading-5 text-stone-500 backdrop-blur"><ShieldCheck className="mr-1.5 inline size-3.5 text-[var(--s-a33f27,#174C3C)]" />{scopeCopy} Sensitive payments, refunds and approvals remain human-confirmed.</div>
-    <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-5">{messages.length === 1 && session.role === "customer" && <div className="mb-5 grid grid-cols-2 gap-2">{[["Nearby now", "What products are available near me?"], ["Plan for me", "Plan something useful for me today"], ["Food preferences", "Show options that fit my preferences"], ["Track order", "Where is my next order?"]].map(([label, prompt]) => <button key={label} onClick={() => void send(prompt)} className="surface-card rounded-[22px] p-3 text-left transition hover:-translate-y-0.5 hover:border-[var(--s-202923,#174C3C)]/40 hover:shadow-md"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><div className="mt-2 text-xs font-black">{label}</div><div className="mt-1 text-[10px] leading-4 text-stone-400">{prompt}</div></button>)}</div>}<div className="space-y-4">{messages.map((item, index) => <div key={index} className={`ag-row ag-${item.role} flex ${item.role === "user" ? "justify-end" : "justify-start"}`}>{item.role !== "user" && <span className="ag-face" aria-hidden="true"><DesignIcon name="sheagent" className="ag-face-ico" /></span>}<div className={`ag-bubble max-w-[92%] ${item.role === "user" ? "rounded-[22px_22px_8px_22px] bg-[var(--s-202923,#174C3C)] text-white shadow-[0_16px_36px_rgba(22, 17, 18,.18)]" : "rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 text-stone-700 shadow-[0_16px_40px_rgba(35,26,21,.08)]"} px-4 py-3 text-sm leading-6`}>{item.role !== "user" && <b className="ag-name">She Agent</b>}<div>{item.text}</div>{item.productIds?.length ? <div className="mt-3 space-y-2"><div className="ag-cards">{item.productIds.map((productId) => { const product = state.products.find((p) => p.id === productId); if (!product) return null; const vendor = state.vendors.find((v) => v.id === product.vendorId); const inCart = state.cart.some((x) => x.customerEmail === session.email && x.productId === product.id); const isOutOfStock = product.stock <= 0; const rating = productRating(product.id, state.reviews); const wished = state.wishlist.some((w) => w.customerEmail === session.email && w.productId === product.id); return <article key={product.id} className="ag-card"><div className="ag-card-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-9" />}{session.role === "customer" && <button type="button" aria-pressed={wished} aria-label={wished ? "Remove from wishlist" : "Save to wishlist"} onClick={() => setState((s) => ({ ...s, wishlist: wished ? s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...s.wishlist] }))} className={`ag-heart${wished ? " on" : ""}`}><Heart className="size-4" /></button>}</div><div className="ag-card-body"><div className="ag-card-name"><h4>{product.name}</h4><FoodTypeMark type={product.foodType} hideLabel /></div><p>{product.baseUnit} · {vendor?.businessName || "Verified kitchen"}</p>{rating && <p className="ag-rate"><b aria-hidden="true">★</b>{rating.average.toFixed(1)} ({rating.count})</p>}{(isOutOfStock || product.stock <= 5) && <p className="ag-stock">{isOutOfStock ? "Out of stock" : `Only ${product.stock} left`}</p>}<b className="ag-price">{money(finalPrice(product, state))}</b><div className="ag-card-btns"><button type="button" disabled={isOutOfStock} onClick={() => void addProduct(product.id)} className="ag-add">{isOutOfStock ? "Sold out" : inCart ? "Add +" : <><ShoppingCart className="size-3.5" />Add</>}</button>{session.role === "customer" && onPlan && <button type="button" disabled={isOutOfStock} onClick={() => { onPlan(product, { startDate: tomorrow(), recurrence: "Once", weekdays: [], quantity: 1 }); if (!page) setOpen(false); }} className="ag-plan"><CalendarDays className="size-3.5" />Schedule</button>}</div></div></article>; })}</div>{item.basketTotal !== undefined && <div className="flex items-center justify-between gap-2 pt-1"><span className="text-[11px] font-bold text-stone-400">Suggested total {money(item.basketTotal)}</span><button onClick={() => void addSuggestedBasket(item.productIds || [])} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-2 text-[11px] font-black text-white">Add suggested basket</button></div>}</div> : null}{item.selectableOrders?.length ? <div className="mt-3 space-y-2"><div className="text-[11px] font-bold text-stone-500">Other active orders:</div>{item.selectableOrders.map((ord) => <button type="button" onClick={() => void send(`Track order #${ord.orderNumber}`)} key={ord.id} className="surface-card-muted flex w-full items-center justify-between gap-3 rounded-2xl p-3 text-left transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]"><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[var(--s-1e1f1a,#202923)]">{ord.productNames.join(", ") || ord.orderNumber}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{ord.vendorName} · {ord.date}{ord.slot ? ` · ${ord.slot}` : ""}</div><div className="mt-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">{ord.status}</div></div><div className="text-right"><div className="text-xs font-black text-[var(--s-1e1f1a,#202923)]">{money(ord.total)}</div><span className="mt-1 inline-block rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-2 py-1 text-[10px] font-bold text-white">Track</span></div></button>)}</div> : null}{(item.text.includes("View cart") || item.text.includes("கூடையைப் பார்க்கவும்") || item.intent === "view_basket" || item.intent === "add_to_basket") && <div className="mt-2.5"><button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 text-xs font-black text-white shadow-xs transition hover:bg-[var(--s-a8301a,#174C3C)]"><ShoppingCart className="size-3.5" />View cart</button></div>}{item.isError && item.retryText && <div className="mt-2.5"><button type="button" onClick={() => void send(item.retryText)} className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"><Sparkles className="size-3.5" />Try again</button></div>}</div></div>)}{kitchenConflict && <div className="surface-card rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 shadow-sm"><div className="flex items-center gap-1.5 font-black text-amber-900"><ShieldCheck className="size-4 text-amber-600" />One kitchen per order</div><p className="mt-1 leading-5">Your cart currently has items from <b>{kitchenConflict.currentVendorName}</b>. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => { const currName = kitchenConflict.currentVendorName; setKitchenConflict(null); setMessages((curr) => [...curr, { role: "agent", text: `Kept your current basket from ${currName}.` }]); }} className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 shadow-2xs hover:bg-amber-100">Keep current cart</button><button type="button" onClick={async () => { const { conflictingProductId, requestedQuantity, requestedVendorName } = kitchenConflict; setKitchenConflict(null); await startNewCartWithProduct(conflictingProductId, requestedQuantity, requestedVendorName); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 font-black text-white shadow-2xs hover:bg-[var(--s-a8301a,#174C3C)]">Start new cart with {kitchenConflict.requestedVendorName}</button></div></div>}{busy && !messages.some((m) => m.streaming) && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 px-4 py-3 text-sm text-stone-500 shadow-[0_14px_36px_rgba(35,26,21,.08)]"><span className="flex gap-1"><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:120ms]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:240ms]" /></span>Working on the best options…</div></div>}<div ref={bottom} /></div></div>
+    <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 py-5 sm:px-5">{messages.length === 1 && session.role === "customer" && <div className="mb-5 grid grid-cols-2 gap-2">{[["Nearby now", "What products are available near me?"], ["Plan for me", "Plan something useful for me today"], ["Food preferences", "Show options that fit my preferences"], ["Track order", "Where is my next order?"]].map(([label, prompt]) => <button key={label} onClick={() => void send(prompt)} className="surface-card rounded-[22px] p-3 text-left transition hover:-translate-y-0.5 hover:border-[var(--s-202923,#174C3C)]/40 hover:shadow-md"><Sparkles className="size-4 text-[var(--s-a33f27,#174C3C)]" /><div className="mt-2 text-xs font-black">{label}</div><div className="mt-1 text-[10px] leading-4 text-stone-400">{prompt}</div></button>)}</div>}<div className="space-y-4">{messages.map((item, index) => <div key={index} className={`ag-row ag-${item.role} flex ${item.role === "user" ? "justify-end" : "justify-start"}`}>{item.role !== "user" && <span className="ag-face" aria-hidden="true"><DesignIcon name="sheagent" className="ag-face-ico" /></span>}<div className={`ag-bubble max-w-[92%] ${item.role === "user" ? "rounded-[22px_22px_8px_22px] bg-[var(--s-202923,#174C3C)] text-white shadow-[0_16px_36px_rgba(22, 17, 18,.18)]" : "rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 text-stone-700 shadow-[0_16px_40px_rgba(35,26,21,.08)]"} px-4 py-3 text-sm leading-6`}>{item.role !== "user" && <b className="ag-name">She Agent</b>}<div>{item.text}</div>{item.productIds?.length ? <div className="mt-3 space-y-2"><div className="ag-cards">{item.productIds.map((productId) => { const product = state.products.find((p) => p.id === productId); if (!product) return null; const vendor = state.vendors.find((v) => v.id === product.vendorId); const inCart = state.cart.some((x) => x.customerEmail === session.email && x.productId === product.id); const isOutOfStock = product.stock <= 0; const rating = productRating(product.id, state.reviews); const wished = state.wishlist.some((w) => w.customerEmail === session.email && w.productId === product.id); return <article key={product.id} className="ag-card"><div className="ag-card-img" style={{ background: product.imageUrl ? undefined : categoryVisual(product.category).bg }}>{product.imageUrl ? <img src={product.imageUrl} alt={product.name} /> : <ProductGlyph category={product.category} iconClassName="size-9" />}{session.role === "customer" && <button type="button" aria-pressed={wished} aria-label={wished ? "Remove from wishlist" : "Save to wishlist"} onClick={() => setState((s) => ({ ...s, wishlist: wished ? s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...s.wishlist] }))} className={`ag-heart${wished ? " on" : ""}`}><Heart className="size-4" /></button>}</div><div className="ag-card-body"><div className="ag-card-name"><h4>{product.name}</h4><FoodTypeMark type={product.foodType} hideLabel /></div><p>{product.baseUnit} · {vendor?.businessName || "Verified kitchen"}</p>{rating && <p className="ag-rate"><b aria-hidden="true">★</b>{rating.average.toFixed(1)} ({rating.count})</p>}{(isOutOfStock || product.stock <= 5) && <p className="ag-stock">{isOutOfStock ? "Out of stock" : `Only ${product.stock} left`}</p>}<b className="ag-price">{money(finalPrice(product, state))}</b><div className="ag-card-btns"><button type="button" disabled={isOutOfStock} onClick={() => void addProduct(product.id)} className="ag-add">{isOutOfStock ? "Sold out" : inCart ? "Add +" : <><ShoppingCart className="size-3.5" />Add</>}</button>{session.role === "customer" && onPlan && <button type="button" disabled={isOutOfStock} onClick={() => { onPlan(product, { startDate: tomorrow(), recurrence: "Once", weekdays: [], quantity: 1 }); if (!page) setOpen(false); }} className="ag-plan"><CalendarDays className="size-3.5" />Schedule</button>}</div></div></article>; })}</div>{item.basketTotal !== undefined && <div className="flex items-center justify-between gap-2 pt-1"><span className="text-[11px] font-bold text-stone-400">Suggested total {money(item.basketTotal)}</span><button onClick={() => void addSuggestedBasket(item.productIds || [])} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-2 text-[11px] font-black text-white">Add suggested basket</button></div>}</div> : null}{item.selectableOrders?.length ? <div className="mt-3 space-y-2"><div className="text-[11px] font-bold text-stone-500">Other active orders:</div>{item.selectableOrders.map((ord) => <button type="button" onClick={() => void send(`Track order #${ord.orderNumber}`)} key={ord.id} className="surface-card-muted flex w-full items-center justify-between gap-3 rounded-2xl p-3 text-left transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]"><div className="min-w-0 flex-1"><div className="truncate text-xs font-black text-[var(--s-1e1f1a,#202923)]">{ord.productNames.join(", ") || ord.orderNumber}</div><div className="mt-0.5 truncate text-[10px] text-stone-500">{ord.vendorName} · {ord.date}{ord.slot ? ` · ${ord.slot}` : ""}</div><div className="mt-1 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">{ord.status}</div></div><div className="text-right"><div className="text-xs font-black text-[var(--s-1e1f1a,#202923)]">{money(ord.total)}</div><span className="mt-1 inline-block rounded-lg bg-[var(--s-cc3a1e,#174C3C)] px-2 py-1 text-[10px] font-bold text-white">Track</span></div></button>)}</div> : null}{(item.text.includes("View cart") || item.text.includes("கூடையைப் பார்க்கவும்") || item.intent === "view_basket" || item.intent === "add_to_basket") && <div className="mt-2.5"><button type="button" onClick={() => { navigate("Cart"); if (!page) setOpen(false); }} className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 text-xs font-black text-white shadow-xs transition hover:bg-[var(--s-a8301a,#174C3C)]"><ShoppingCart className="size-3.5" />View cart</button></div>}{item.isError && item.retryText && <div className="mt-2.5"><button type="button" onClick={() => void send(item.retryText)} className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"><Sparkles className="size-3.5" />Try again</button></div>}</div></div>)}{kitchenConflict && <div className="surface-card rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 shadow-sm"><div className="flex items-center gap-1.5 font-black text-amber-900"><ShieldCheck className="size-4 text-amber-600" />One kitchen per order</div><p className="mt-1 leading-5">Your cart currently has items from <b>{kitchenConflict.currentVendorName}</b>. Sheplates delivers from one kitchen per order to ensure hot, fresh delivery.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => { const currName = kitchenConflict.currentVendorName; setKitchenConflict(null); setMessages((curr) => [...curr, { role: "agent", text: `Kept your current basket from ${currName}.` }]); }} className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 font-bold text-amber-900 shadow-2xs hover:bg-amber-100">Keep current cart</button><button type="button" onClick={async () => { const { conflictingProductId, requestedQuantity, requestedVendorName } = kitchenConflict; setKitchenConflict(null); await startNewCartWithProduct(conflictingProductId, requestedQuantity, requestedVendorName); }} className="rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 font-black text-white shadow-2xs hover:bg-[var(--s-a8301a,#174C3C)]">Start new cart with {kitchenConflict.requestedVendorName}</button></div></div>}{busy && !messages.some((m) => m.streaming) && <div className="flex justify-start"><div className="inline-flex items-center gap-2 rounded-[22px_22px_22px_8px] border border-stone-200/80 bg-white/96 px-4 py-3 text-sm text-stone-500 shadow-[0_14px_36px_rgba(35,26,21,.08)]"><span className="flex gap-1"><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:120ms]" /><span className="size-1.5 animate-bounce rounded-full bg-[var(--s-cc3a1e,#174C3C)] [animation-delay:240ms]" /></span>Working on the best options…</div></div>}<div ref={bottom} /></div></div>
     <div className="border-t border-stone-200/80 bg-white/96 p-3.5 backdrop-blur sm:p-4"><input ref={fileInputRef} type="file" accept="image/*" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file && file.size <= 0) { toast.error(`"${file.name}" is empty (0 bytes). Please choose a valid image file.`); e.target.value = ""; return; } if (file) void handlePhotoSelected(file); e.target.value = ""; }} />{awaitingPhoto && <div className="mb-3 flex gap-2"><Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()} className="flex-1 rounded-xl border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"><ImageUp />Attach photo for {awaitingPhoto.orderId}</Button><Button type="button" variant="ghost" onClick={() => setAwaitingPhoto(null)} className="rounded-xl">Cancel</Button></div>}<div className="mb-3 flex gap-2 overflow-x-auto pb-1">{agentPrompts(session.role).map((prompt) => <button key={prompt} onClick={() => void send(prompt)} disabled={busy} className="ag-chip whitespace-nowrap rounded-full border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] px-3 py-2 text-[11px] font-bold text-stone-600 transition hover:border-[var(--s-202923,#174C3C)]/40 hover:bg-[var(--s-fcf1c8,#EAEAEA)]"><AgentChipIcon prompt={prompt} />{prompt}</button>)}</div><div className="ag-input flex items-end gap-2 rounded-[20px] border border-stone-200 bg-[var(--s-f3ebda,#EAEAEA)] p-2 focus-within:border-[var(--s-202923,#174C3C)]/50 focus-within:ring-4 focus-within:ring-[var(--s-cc3a1e,#174C3C)]/10"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={session.role === "customer" ? "Ask naturally about food, products, orders or your plans…" : "Ask She Agent…"} className="min-h-10 max-h-28 resize-none border-0 bg-transparent px-2 py-2 shadow-none focus-visible:ring-0" /><Button onClick={() => void send()} disabled={busy || !message.trim()} className="size-10 shrink-0 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] p-0 hover:bg-[var(--s-a8301a,#174C3C)]" aria-label="Send"><Send className="size-4" /></Button></div><p className="ag-foot mt-2 px-1 text-[10px] leading-4 text-stone-400"><Info className="mr-1 inline size-3" />She Agent can prepare and modify a proposal. You confirm checkout, payment and sensitive actions.</p></div>
   </section></div>;
 }

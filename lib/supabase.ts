@@ -42,6 +42,8 @@ export type LiveMarketplaceRow = {
   description?: string | null;
   available_today?: boolean | null;
   available_today_date?: string | null;
+  gallery_images?: string[] | null;
+  spin_video_url?: string | null;
 };
 
 export type MarketplaceDiagnostics = {
@@ -139,6 +141,8 @@ export type LiveMenuItemRow = {
   health_tags_review_note?: string | null;
   available_today?: boolean | null;
   available_today_date?: string | null;
+  gallery_images?: string[] | null;
+  spin_video_url?: string | null;
 };
 
 export function getSupabaseBrowserClient() {
@@ -600,40 +604,52 @@ export async function clearLiveCustomerMemory(userId: string) {
  * Adds each product's food type (veg, non_veg, egg) to rows already loaded. It reads through one small function so it
  * respects who may see what, and it is quiet when the function or column is not deployed yet: products then show no mark.
  */
-async function attachFoodTypes<T extends { food_type?: string | null; description?: string | null; available_today?: boolean | null; available_today_date?: string | null }>(supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>, rows: T[], idOf: (row: T) => string) {
+const missingProductRpcs = new Set<string>();
+function isMissingRpcError(error: { code?: string; message?: string; status?: number } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "PGRST202" || error.code === "42883" || error.status === 404 || /could not find the function|does not exist/i.test(error.message || "");
+}
+
+async function attachFoodTypes<T extends { food_type?: string | null; description?: string | null; available_today?: boolean | null; available_today_date?: string | null; gallery_images?: string[] | null; spin_video_url?: string | null }>(supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>, rows: T[], idOf: (row: T) => string) {
   const ids = rows.map(idOf).filter(Boolean).slice(0, 1000);
   if (!ids.length) return;
-  try {
-    const { data, error } = await supabase.rpc("product_food_types", { p_ids: ids });
-    if (!error && Array.isArray(data) && data.length) {
-      const types = new Map((data as Array<{ id: string; food_type: string | null }>).map((row) => [row.id, row.food_type]));
-      for (const row of rows) {
-        const val = types.get(idOf(row));
-        if (val !== undefined) row.food_type = val;
-      }
-    }
-  } catch { /* not deployed yet */ }
-
-  let hydratedAvailViaRpc = false;
-  try {
-    const { data: availData, error: availErr } = await supabase.rpc("product_today_availability", { p_ids: ids });
-    if (!availErr && Array.isArray(availData)) {
-      hydratedAvailViaRpc = true;
-      const availMap = new Map(
-        (availData as Array<{ id: string; available_today: boolean | null; available_today_date: string | null }>).map((r) => [
-          r.id,
-          r,
-        ]),
-      );
-      for (const row of rows) {
-        const val = availMap.get(idOf(row));
-        if (val) {
-          row.available_today = Boolean(val.available_today);
-          row.available_today_date = val.available_today_date ?? null;
+  if (!missingProductRpcs.has("product_food_types")) {
+    try {
+      const { data, error } = await supabase.rpc("product_food_types", { p_ids: ids });
+      if (isMissingRpcError(error)) missingProductRpcs.add("product_food_types");
+      else if (!error && Array.isArray(data) && data.length) {
+        const types = new Map((data as Array<{ id: string; food_type: string | null }>).map((row) => [row.id, row.food_type]));
+        for (const row of rows) {
+          const val = types.get(idOf(row));
+          if (val !== undefined) row.food_type = val;
         }
       }
-    }
-  } catch { /* RPC not deployed yet */ }
+    } catch { /* not deployed yet */ }
+  }
+
+  let hydratedAvailViaRpc = false;
+  if (!missingProductRpcs.has("product_today_availability")) {
+    try {
+      const { data: availData, error: availErr } = await supabase.rpc("product_today_availability", { p_ids: ids });
+      if (isMissingRpcError(availErr)) missingProductRpcs.add("product_today_availability");
+      else if (!availErr && Array.isArray(availData)) {
+        hydratedAvailViaRpc = true;
+        const availMap = new Map(
+          (availData as Array<{ id: string; available_today: boolean | null; available_today_date: string | null }>).map((r) => [
+            r.id,
+            r,
+          ]),
+        );
+        for (const row of rows) {
+          const val = availMap.get(idOf(row));
+          if (val) {
+            row.available_today = Boolean(val.available_today);
+            row.available_today_date = val.available_today_date ?? null;
+          }
+        }
+      }
+    } catch { /* RPC not deployed yet */ }
+  }
 
   let hydratedAvailViaDirect = false;
   try {
@@ -681,6 +697,53 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
             if (val) {
               row.available_today = Boolean(val.available_today);
               row.available_today_date = val.available_today_date ?? null;
+            }
+          }
+        }
+      }
+    } catch { /* ignore fallback errors */ }
+  }
+
+  let hydratedMediaViaRpc = false;
+  if (!missingProductRpcs.has("product_media_details")) {
+    try {
+      const { data: mediaData, error: mediaErr } = await supabase.rpc("product_media_details", { p_ids: ids });
+      if (isMissingRpcError(mediaErr)) missingProductRpcs.add("product_media_details");
+      else if (!mediaErr && Array.isArray(mediaData)) {
+        hydratedMediaViaRpc = true;
+        const mediaMap = new Map(
+          (mediaData as Array<{ id: string; gallery_images?: string[] | null; spin_video_url?: string | null }>).map((r) => [
+            r.id,
+            r,
+          ]),
+        );
+        for (const row of rows) {
+          const val = mediaMap.get(idOf(row));
+          if (val) {
+            row.gallery_images = Array.isArray(val.gallery_images) ? val.gallery_images : [];
+            row.spin_video_url = val.spin_video_url ?? null;
+          }
+        }
+      }
+    } catch { /* RPC not deployed yet */ }
+  }
+
+  if (!hydratedMediaViaRpc && typeof window !== "undefined") {
+    try {
+      for (let i = 0; i < ids.length; i += 100) {
+        const chunk = ids.slice(i, i + 100);
+        const res = await fetch(`/api/commerce?action=product_media&ids=${encodeURIComponent(chunk.join(","))}`, {
+          cache: "no-store",
+        }).catch(() => null);
+        if (!res || !res.ok) continue;
+        const json = await res.json().catch(() => null) as { items?: Array<{ id: string; gallery_images?: string[]; spin_video_url?: string | null }> } | null;
+        if (json?.items && Array.isArray(json.items)) {
+          const map = new Map(json.items.map((item) => [item.id, item]));
+          for (const row of rows) {
+            const val = map.get(idOf(row));
+            if (val) {
+              row.gallery_images = Array.isArray(val.gallery_images) ? val.gallery_images : [];
+              row.spin_video_url = val.spin_video_url ?? null;
             }
           }
         }
@@ -845,6 +908,8 @@ export async function loadLiveGuestVendorStore(vendorId: string): Promise<{
           active: Boolean(item.active ?? true),
           available_today: Boolean(item.available_today ?? false),
           available_today_date: (item.available_today_date as string | null) ?? null,
+          gallery_images: Array.isArray(item.gallery_images) ? (item.gallery_images as string[]) : [],
+          spin_video_url: (item.spin_video_url as string | null) ?? null,
         }));
         await attachFoodTypes(supabase, liveProducts, (p) => p.id);
         const liveBranding: LiveVendorBranding = {
@@ -966,7 +1031,10 @@ export async function loadLiveVendorWorkspace(vendorId: string) {
   const vendorPromise = Promise.resolve(vendorResult);
   const documentsPromise = supabase.from("vendor_documents").select("id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,metadata").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   const outletsPromise = supabase.from("vendor_outlets").select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").eq("vendor_id", vendorId).order("created_at", { ascending: true });
-  let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  let productResult: { data: unknown; error: { message?: string } | null } = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,gallery_images,spin_video_url,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  if (productResult.error && /gallery_images|spin_video_url/i.test(productResult.error.message || "")) {
+    productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
+  }
   if (productResult.error && /available_today/i.test(productResult.error.message || "")) {
     productResult = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,nutrition_status,nutrition_confidence,nutrition_note,food_type,pack_size,unit_type,sku_group_name,sku_group_id,sku_id,description,hsn_code,gst_rate").eq("vendor_id", vendorId).order("created_at", { ascending: false });
   }
@@ -1062,7 +1130,7 @@ export async function loadLiveOperationsWorkspace() {
         .replace("billing_cycle,period_start,period_end,subscription_amount_inr,subscription_started_at,subscription_expires_at,subscription_renewed_at,scheduled_plan_code,scheduled_billing_cycle,scheduled_effective_date,scheduled_period_end,scheduled_change_type,", "");
       return supabase.from("vendors").select(opsLegacySelect).order("created_at", { ascending: false });
     })(),
-    supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
+    supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,gallery_images,spin_video_url,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false }),
     supabase.from("profiles").select("id,full_name,role,vendor_id"),
     supabase.from("vendor_documents").select("id,vendor_id,document_type,document_number,storage_path,file_name,expiry_date,verification_status,document_status,review_remark,reviewed_at,access_revoked_at,metadata,created_at").order("created_at", { ascending: false }),
     supabase.from("platform_settings").select("config").eq("setting_key", "marketplace_home").maybeSingle(),
@@ -1071,6 +1139,9 @@ export async function loadLiveOperationsWorkspace() {
   ]);
   const vendors = vendorRes;
   let products: { data: unknown; error: { message?: string } | null } = productsResult;
+  if (products.error && /gallery_images|spin_video_url/i.test(products.error.message || "")) {
+    products = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,available_today,available_today_date,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false });
+  }
   if (products.error && /available_today/i.test(products.error.message || "")) {
     products = await supabase.from("vendor_menu_items").select("id,vendor_id,name,category,unit,quantity_step,stock_quantity,vendor_base_price,active,calories_per_unit,protein_g,carbs_g,fat_g,fibre_g,dietary_tags,pack_amount,pack_measure,image_url,food_type,description,hsn_code,gst_rate").order("created_at", { ascending: false });
   }
@@ -1255,6 +1326,72 @@ export async function uploadLiveProductImage(vendorId: string, dataUrl: string) 
   return result.publicUrl;
 }
 
+export async function uploadLiveProductMedia(vendorId: string, file: File, kind: "image" | "spin_video"): Promise<string> {
+  const token = await getAccessToken();
+  const response = await fetch("/api/product-media-upload", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({
+      vendorId,
+      kind,
+      fileName: file.name,
+      contentType: file.type,
+      fileSize: file.size,
+    }),
+  });
+  const rawText = await response.text();
+  let result: {
+    publicUrl?: string;
+    bucket?: string;
+    path?: string;
+    token?: string;
+    signedUrl?: string;
+    contentType?: string;
+    error?: string;
+  } = {};
+  try {
+    result = rawText ? (JSON.parse(rawText) as typeof result) : {};
+  } catch {
+    throw new Error(
+      response.status === 413
+        ? kind === "spin_video"
+          ? "360° video is too large. Keep it under 20 MB."
+          : "Image is too large. Keep it under 10 MB."
+        : rawText || "Could not prepare media upload.",
+    );
+  }
+  if (!response.ok || !result.publicUrl) {
+    throw new Error(result.error || (kind === "spin_video" ? "360° video upload failed." : "Angle photo upload failed."));
+  }
+
+  // Upload binary directly to Supabase Storage using the signed URL so app server body limits never block large photos/videos.
+  if (result.path && result.token) {
+    const supabase = getSupabaseBrowserClient();
+    const bucket = result.bucket || "product-media";
+    const contentType = result.contentType || file.type || (kind === "spin_video" ? "video/mp4" : "image/jpeg");
+    if (supabase) {
+      const uploaded = await supabase.storage.from(bucket).uploadToSignedUrl(result.path, result.token, file, {
+        contentType,
+        cacheControl: "31536000",
+      });
+      if (!uploaded.error) return result.publicUrl;
+      if (result.signedUrl) {
+        const putRes = await fetch(result.signedUrl, {
+          method: "PUT",
+          headers: { "Content-Type": contentType },
+          body: file,
+        });
+        if (putRes.ok) return result.publicUrl;
+      }
+      throw new Error(uploaded.error.message || "Direct storage upload failed.");
+    }
+  }
+  return result.publicUrl;
+}
+
 /** Asks the server to draw a sample picture for a product with no photo. Send productId to attach it, or name and category to preview. */
 export async function generateLiveProductImage(input: { productId?: string; name?: string; category?: string; force?: boolean }): Promise<string> {
   const token = await getAccessToken();
@@ -1306,6 +1443,7 @@ export async function saveLiveVendorProduct(input: {
   vendorId: string; name: string; category: string; unit: string; price: number; stock: number;
   active: boolean; calories: number; protein: number; carbs: number; fat: number; fibre: number;
   availableToday?: boolean; availableTodayDate?: string | null;
+  galleryImages?: string[]; spinVideoUrl?: string | null;
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
   hsnCode?: string | null; gstRate?: number | null;
@@ -1335,6 +1473,8 @@ export async function saveLiveVendorProduct(input: {
     calories_per_unit: input.calories, protein_g: input.protein, carbs_g: input.carbs,
     fat_g: input.fat, fibre_g: input.fibre, dietary_tags: input.dietaryTags,
     pack_amount: input.packAmount, pack_measure: input.packMeasure, image_url: input.imageUrl || null,
+    gallery_images: Array.isArray(input.galleryImages) ? input.galleryImages : [],
+    spin_video_url: input.spinVideoUrl || null,
     description: input.description ? input.description.slice(0, 200) : null,
     hsn_code: hsnVal,
     gst_rate: gstVal,
@@ -1351,6 +1491,11 @@ export async function saveLiveVendorProduct(input: {
   };
   const payload = input.foodType ? { ...basePayload, food_type: input.foodType } : basePayload;
   let result = await supabase.from("vendor_menu_items").insert(payload).select("id").single();
+  if (result.error && /gallery_images|spin_video_url/i.test(result.error.message || "")) {
+    const { gallery_images: _gi, spin_video_url: _sv, ...withoutMedia } = payload as Record<string, unknown>;
+    void _gi; void _sv;
+    result = await supabase.from("vendor_menu_items").insert(withoutMedia).select("id").single();
+  }
   if (result.error && /available_today/i.test(result.error.message || "")) {
     const { available_today: _at, available_today_date: _atd, ...withoutAvail } = payload as Record<string, unknown>;
     void _at; void _atd;
@@ -1394,6 +1539,7 @@ export async function updateLiveVendorProduct(input: {
   id: string; vendorId: string; name: string; category: string; unit: string; price: number; stock: number;
   active: boolean; calories: number; protein: number; carbs: number; fat: number; fibre: number;
   availableToday?: boolean; availableTodayDate?: string | null;
+  galleryImages?: string[]; spinVideoUrl?: string | null;
   dietaryTags: string[]; packAmount: number; packMeasure: string; imageUrl?: string; foodType?: "veg" | "non_veg" | "egg";
   description?: string;
   hsnCode?: string | null; gstRate?: number | null;
@@ -1414,6 +1560,8 @@ export async function updateLiveVendorProduct(input: {
     calories_per_unit: input.calories, protein_g: input.protein, carbs_g: input.carbs,
     fat_g: input.fat, fibre_g: input.fibre, dietary_tags: input.dietaryTags,
     pack_amount: input.packAmount, pack_measure: input.packMeasure, image_url: input.imageUrl || null,
+    ...(input.galleryImages !== undefined ? { gallery_images: Array.isArray(input.galleryImages) ? input.galleryImages : [] } : {}),
+    ...(input.spinVideoUrl !== undefined ? { spin_video_url: input.spinVideoUrl || null } : {}),
     food_type: input.foodType || null,
     description: input.description ? input.description.slice(0, 200) : null,
     hsn_code: hsnVal,
@@ -1429,6 +1577,11 @@ export async function updateLiveVendorProduct(input: {
     updated_at: new Date().toISOString(),
   };
   let result = await supabase.from("vendor_menu_items").update(payload).eq("id", input.id).select("id").maybeSingle();
+  if (result.error && /gallery_images|spin_video_url/i.test(result.error.message || "")) {
+    const { gallery_images: _gi, spin_video_url: _sv, ...withoutMedia } = payload as Record<string, unknown>;
+    void _gi; void _sv;
+    result = await supabase.from("vendor_menu_items").update(withoutMedia).eq("id", input.id).select("id").maybeSingle();
+  }
   if (result.error && /available_today/i.test(result.error.message || "")) {
     const { available_today: _at, available_today_date: _atd, ...withoutAvail } = payload as Record<string, unknown>;
     void _at; void _atd;
@@ -1822,17 +1975,29 @@ export async function markLiveNotificationsRead() {
 }
 
 export async function deleteLiveNotification(notificationId: string) {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) return;
-  await supabase.from("notifications").delete().eq("id", notificationId);
+  const token = await getAccessToken();
+  if (!token) throw new Error("Sign in again to remove notifications.");
+  const res = await fetch(`/api/notifications?id=${encodeURIComponent(notificationId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || "Notification could not be removed.");
+  }
 }
 
 export async function clearLiveNotifications() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) return;
-  const { data } = await supabase.auth.getUser();
-  if (!data?.user?.id) return;
-  await supabase.from("notifications").delete().eq("recipient_id", data.user.id);
+  const token = await getAccessToken();
+  if (!token) throw new Error("Sign in again to clear notifications.");
+  const res = await fetch("/api/notifications?clearAll=true", {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || "Notifications could not be cleared.");
+  }
 }
 
 export async function saveLiveTourCompleted(userId: string, toursCompleted: string[]) {
@@ -2618,6 +2783,14 @@ export async function markLiveOrderPaid(input: { orderId: string; method: string
   return commerceRequest({ action: "mark_paid", ...input });
 }
 
+export async function markLiveOrdersPaidBatch(input: { orderIds: string[]; method: string; reference?: string }) {
+  return commerceRequest({ action: "mark_batch_paid", ...input });
+}
+
+export async function updateLiveOrderQuantity(orderId: string, quantity: number) {
+  return commerceRequest({ action: "update_order_quantity", orderId, quantity });
+}
+
 export async function createLiveRazorpayOrder(orderId: string) {
   const token = await getAccessToken();
   const response = await fetch("/api/payments/razorpay", {
@@ -2640,6 +2813,28 @@ export async function createLiveRazorpayOrder(orderId: string) {
   };
 }
 
+export async function createLiveRazorpayBatchOrder(orderIds: string[]) {
+  const token = await getAccessToken();
+  const response = await fetch("/api/payments/razorpay", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ action: "create_batch_order", orderIds }),
+  });
+  const result = await response.json() as Record<string, unknown> & { error?: string };
+  if (!response.ok) throw new Error(result.error || "Could not create combined Razorpay order.");
+  return result as {
+    ok: boolean;
+    keyId: string;
+    razorpayOrderId: string;
+    amount: number;
+    currency: string;
+    orderNumber: string;
+    orderIds: string[];
+    customer?: { name?: string; email?: string };
+    description?: string;
+  };
+}
+
 export async function verifyLiveRazorpayPayment(payload: {
   orderId: string;
   razorpay_order_id: string;
@@ -2654,6 +2849,23 @@ export async function verifyLiveRazorpayPayment(payload: {
   });
   const result = await response.json() as Record<string, unknown> & { error?: string };
   if (!response.ok) throw new Error(result.error || "Payment verification failed.");
+  return result;
+}
+
+export async function verifyLiveRazorpayBatchPayment(payload: {
+  orderIds: string[];
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}) {
+  const token = await getAccessToken();
+  const response = await fetch("/api/payments/razorpay", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ action: "verify_batch_payment", ...payload }),
+  });
+  const result = await response.json() as Record<string, unknown> & { error?: string };
+  if (!response.ok) throw new Error(result.error || "Combined payment verification failed.");
   return result;
 }
 export async function saveLiveDeliveryStaff(input: { staffId?: string; name: string; phone: string; active?: boolean }) {

@@ -209,6 +209,9 @@ export type ComplianceStepProps = {
   gstEnrolmentEligible?: boolean; setGstEnrolmentEligible?: (value: boolean) => void;
   gstEnrolmentNumber?: string; setGstEnrolmentNumber?: (value: string) => void;
   businessEntity?: string;
+  businessName?: string;
+  tradeName?: string;
+  ownerName?: string;
   legalBusinessName?: string;
   principalAddress?: string;
   addressFssaiConfirmed?: boolean; setAddressFssaiConfirmed?: (value: boolean) => void;
@@ -278,6 +281,66 @@ export function ComplianceStep(p: ComplianceStepProps) {
     return null;
   }
 
+  function expectedDetailsForDocKey(key: string) {
+    const base = {
+      businessName: p.businessName || null,
+      tradeName: p.tradeName || p.businessName || null,
+      legalBusinessName: p.legalBusinessName || p.businessName || null,
+      ownerName: p.ownerName || null,
+      representativeName: p.ownerName || null,
+      address: p.principalAddress || null,
+    };
+    if (key === "food_certificate") {
+      return {
+        ...base,
+        fssaiNumber: p.fssai || null,
+        fssaiBusinessName: p.fssaiBusinessName || null,
+        fssaiPremisesAddress: p.fssaiPremisesAddress || null,
+        documentNumber: p.fssai || null,
+        expiryDate: p.expiry || null,
+      };
+    }
+    if (key === "pan") {
+      return { ...base, panNumber: p.fields.panNumber || null, documentNumber: p.fields.panNumber || null };
+    }
+    if (key === "business_details") {
+      return { ...base, gstin: p.fields.businessRegNumber || null, documentNumber: p.fields.businessRegNumber || null };
+    }
+    if (key === "government_id") {
+      return { ...base, documentNumber: p.fields.govIdNumber || null };
+    }
+    if (key === "bank_details") {
+      return {
+        ...base,
+        bankName: p.fields.bankName || null,
+        bankAccountNumber: p.fields.bankAccountNumber || null,
+        bankIfsc: p.fields.bankIfsc || null,
+        documentNumber: p.fields.bankAccountNumber || null,
+      };
+    }
+    if (key === "address_proof") {
+      return {
+        ...base,
+        documentNumber: p.fields.addressProofRef || null,
+        premisesOwnerName: p.fields.premisesOwnerName || null,
+        fssaiPremisesAddress: p.fssaiPremisesAddress || null,
+      };
+    }
+    if (key === "premises_supporting_proof") {
+      return { ...base, documentNumber: p.fields.premisesSupportingRef || null };
+    }
+    if (key === "entity_proof") {
+      return { ...base, documentNumber: p.fields.entityProofRef || null };
+    }
+    if (key === "entity_incorporation") {
+      return { ...base, documentNumber: p.fields.incorporationNumber || null };
+    }
+    if (key === "rep_authorisation") {
+      return { ...base, documentNumber: p.fields.repAuthRef || null };
+    }
+    return base;
+  }
+
   async function runAiValidation(key: string, file: File | null, title: string): Promise<DocumentValidationResult | null> {
     if (!file) {
       updateValidation(key, null);
@@ -289,6 +352,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
         file,
         expectedType: key,
         expectedSubType: subTypeForDocKey(key),
+        expectedDetails: expectedDetailsForDocKey(key),
       });
       if (res.status === "invalid_document") {
         const reasonWithPrompt = /re-?upload|upload again/i.test(res.reason)

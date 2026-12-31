@@ -920,7 +920,7 @@ export async function POST(request: Request) {
     const offerCode = await onboardingOffer(ctx.admin, {
       vendor_id: vendorId, user_id: String(vRec.owner_id || ctx.user.id),
       billing_cycle: billingCycle, change_type: "onboarding", effective_from: agreedEffectiveFrom,
-    }, new Date(nowIso));
+    }, new Date(nowIso)).catch(() => null);
 
     const link = await createRazorpayPaymentLinkOnServer({
       amountPaise: priceBreakdown.totalPayablePaise,
@@ -949,33 +949,43 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle();
 
-    const { data: pmt, error: pmtErr } = await ctx.admin
+    const linkInsertPayload: Record<string, unknown> = {
+      vendor_id: vendorId,
+      user_id: String(vRec.owner_id || ctx.user.id),
+      plan_code: planCode,
+      billing_cycle: billingCycle,
+      change_type: "onboarding",
+      ...(offerCode ? { offer_code: offerCode } : {}),
+      agreement_record_id: activeAg?.id || null,
+      razorpay_order_id: link.id,
+      payment_link_id: link.id,
+      payment_link_url: link.shortUrl,
+      payment_reference: paymentReference,
+      amount_paise: priceBreakdown.totalPayablePaise,
+      base_amount_inr: priceBreakdown.baseAmountInr,
+      gst_percent: priceBreakdown.gstRatePercent,
+      gst_amount_inr: priceBreakdown.gstAmountInr,
+      total_amount_inr: priceBreakdown.totalPayableInr,
+      status: "pending",
+      sent_by: ctx.user.id,
+      sent_at: nowIso,
+      expires_at: expiresAt.toISOString(),
+      effective_from: agreedEffectiveFrom,
+    };
+    let linkIns = await ctx.admin
       .from("vendor_subscription_payments")
-      .insert({
-        vendor_id: vendorId,
-        user_id: String(vRec.owner_id || ctx.user.id),
-        plan_code: planCode,
-        billing_cycle: billingCycle,
-        change_type: "onboarding",
-        offer_code: offerCode,
-        agreement_record_id: activeAg?.id || null,
-        razorpay_order_id: link.id,
-        payment_link_id: link.id,
-        payment_link_url: link.shortUrl,
-        payment_reference: paymentReference,
-        amount_paise: priceBreakdown.totalPayablePaise,
-        base_amount_inr: priceBreakdown.baseAmountInr,
-        gst_percent: priceBreakdown.gstRatePercent,
-        gst_amount_inr: priceBreakdown.gstAmountInr,
-        total_amount_inr: priceBreakdown.totalPayableInr,
-        status: "pending",
-        sent_by: ctx.user.id,
-        sent_at: nowIso,
-        expires_at: expiresAt.toISOString(),
-        effective_from: agreedEffectiveFrom,
-      })
+      .insert(linkInsertPayload)
       .select("*")
       .single();
+    if (linkIns.error && /offer_code/i.test(linkIns.error.message || "")) {
+      const { offer_code: _oc, ...withoutOffer } = linkInsertPayload;
+      linkIns = await ctx.admin
+        .from("vendor_subscription_payments")
+        .insert(withoutOffer)
+        .select("*")
+        .single();
+    }
+    const { data: pmt, error: pmtErr } = linkIns;
 
     if (pmtErr || !pmt) return NextResponse.json({ error: "Could not save subscription payment link." }, { status: 500 });
 
@@ -1052,7 +1062,7 @@ export async function POST(request: Request) {
     const documentId = String(body.documentId || "");
     const vendorId = String(body.vendorId || ctx.profile.vendor_id || "");
     if (!documentId || !vendorId) return NextResponse.json({ error: "Document and vendor ID are required." }, { status: 400 });
-    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,onboarding_status,verification_status").eq("id", vendorId).maybeSingle();
+    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,address,onboarding_status,verification_status").eq("id", vendorId).maybeSingle();
     if (!vRec || ctx.profile.role !== "vendor" || vRec.owner_id !== ctx.user.id || ctx.profile.vendor_id !== vendorId) {
       return NextResponse.json({ error: "Not authorized to update this document." }, { status: 403 });
     }
@@ -1094,11 +1104,35 @@ export async function POST(request: Request) {
         number = maskAadhaarForStorage(number);
       }
     }
+    const { data: compProfile } = await ctx.admin
+      .from("vendor_compliance_profiles")
+      .select("legal_business_name,trade_name,authorised_rep_name,gstin,fssai_business_name,fssai_premises_address,principal_address,premises_owner_name")
+      .eq("vendor_id", vendorId)
+      .maybeSingle();
+    const expectedType = certificate ? "food_certificate" : doc.document_type;
     const validation = await validateStorageDocumentWithAi({
       admin: ctx.admin, bucket: "vendor-certificates", storagePath, fileName,
-      expectedType: certificate ? "food_certificate" : doc.document_type, expectedSubType,
+      expectedType, expectedSubType,
+      expectedDetails: {
+        businessName: vRec.name ? String(vRec.name) : null,
+        legalBusinessName: compProfile?.legal_business_name ? String(compProfile.legal_business_name) : null,
+        tradeName: compProfile?.trade_name ? String(compProfile.trade_name) : null,
+        ownerName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
+        representativeName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
+        fssaiBusinessName: compProfile?.fssai_business_name ? String(compProfile.fssai_business_name) : null,
+        fssaiPremisesAddress: compProfile?.fssai_premises_address ? String(compProfile.fssai_premises_address) : null,
+        gstin: compProfile?.gstin ? String(compProfile.gstin) : null,
+        address: (compProfile?.principal_address || vRec.address) ? String(compProfile?.principal_address || vRec.address) : null,
+        premisesOwnerName: compProfile?.premises_owner_name ? String(compProfile.premises_owner_name) : null,
+        documentNumber: number || null,
+        panNumber: expectedType === "pan" ? (number || null) : null,
+        fssaiNumber: expectedType === "food_certificate" ? (number || null) : null,
+        bankAccountNumber: expectedType === "bank_details" ? (number || null) : null,
+        expiryDate: expiry || null,
+      },
     });
     if (validation.status === "invalid_document") {
+      await ctx.admin.storage.from("vendor-certificates").remove([storagePath]).catch(() => null);
       return NextResponse.json({ error: validation.reason, validation }, { status: 422 });
     }
     metadata.ai_validation = {
@@ -1175,7 +1209,7 @@ export async function POST(request: Request) {
     if (!vendorId) return NextResponse.json({ error: "Vendor ID is required." }, { status: 400 });
     const rpc = await ctx.caller.rpc("activate_verified_paid_vendor", { target_vendor: vendorId });
     if (rpc.error) return NextResponse.json({ error: rpc.error.message }, { status: 400 });
-    await startExemptTasterMonth(ctx.admin, vendorId);
+    await startExemptTasterMonth(ctx.admin, vendorId).catch(() => null);
     return NextResponse.json({ ok: true, onboardingStatus: "active" });
   }
 
@@ -1719,13 +1753,17 @@ export async function POST(request: Request) {
       notes: { userId: ctx.user.id, planCode, billingCycle, changeType, agreementRecordId: String(activeAg.id), paymentReference },
     });
 
+    const orderOfferCode = changeType === "onboarding"
+      ? await onboardingOffer(ctx.admin, {
+          vendor_id: targetVendorId, user_id: ctx.user.id, billing_cycle: billingCycle,
+          change_type: changeType, effective_from: effectiveFromDate,
+        }, new Date(nowIso)).catch(() => null)
+      : null;
+
     const paymentInsertPayload: Record<string, unknown> = {
       vendor_id: targetVendorId || null,
       user_id: ctx.user.id,
-      ...(changeType === "onboarding" ? { offer_code: await onboardingOffer(ctx.admin, {
-        vendor_id: targetVendorId, user_id: ctx.user.id, billing_cycle: billingCycle,
-        change_type: changeType, effective_from: effectiveFromDate,
-      }, new Date(nowIso)) } : {}),
+      ...(orderOfferCode ? { offer_code: orderOfferCode } : {}),
       plan_code: planCode,
       billing_cycle: billingCycle,
       previous_plan_code: typeof body.previousPlanCode === "string" ? normalizePlanCode(body.previousPlanCode) : null,
@@ -1744,8 +1782,8 @@ export async function POST(request: Request) {
       effective_from: effectiveFromDate,
     };
     let pmtIns = await ctx.admin.from("vendor_subscription_payments").insert(paymentInsertPayload).select("*").single();
-    if (pmtIns.error && /previous_billing_cycle|adjustment_amount|change_type/i.test(pmtIns.error.message || "")) {
-      const { previous_billing_cycle: _pbc, adjustment_amount: _adj, ...compatPayload } = paymentInsertPayload;
+    if (pmtIns.error && /previous_billing_cycle|adjustment_amount|change_type|offer_code/i.test(pmtIns.error.message || "")) {
+      const { previous_billing_cycle: _pbc, adjustment_amount: _adj, offer_code: _oc, ...compatPayload } = paymentInsertPayload;
       if (compatPayload.change_type === "cycle_change") compatPayload.change_type = "upgrade";
       pmtIns = await ctx.admin.from("vendor_subscription_payments").insert(compatPayload).select("*").single();
     }

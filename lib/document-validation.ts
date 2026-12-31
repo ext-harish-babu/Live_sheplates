@@ -18,6 +18,62 @@ export type DocumentValidationSpec = {
   allowImages?: boolean;
 };
 
+export type ExpectedVendorDocumentDetails = {
+  businessName?: string | null;
+  legalBusinessName?: string | null;
+  tradeName?: string | null;
+  ownerName?: string | null;
+  representativeName?: string | null;
+  fssaiNumber?: string | null;
+  fssaiBusinessName?: string | null;
+  fssaiPremisesAddress?: string | null;
+  panNumber?: string | null;
+  gstin?: string | null;
+  documentNumber?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankIfsc?: string | null;
+  address?: string | null;
+  premisesOwnerName?: string | null;
+  expiryDate?: string | null;
+};
+
+export function sanitizeExpectedDocumentDetails(
+  raw: unknown,
+): ExpectedVendorDocumentDetails | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const clean = (key: keyof ExpectedVendorDocumentDetails, maxLen = 200): string | undefined => {
+    const val = src[key];
+    if (typeof val !== "string") return undefined;
+    const trimmed = val.trim().replace(/\s+/g, " ").slice(0, maxLen);
+    return trimmed ? trimmed : undefined;
+  };
+  const out: ExpectedVendorDocumentDetails = {
+    businessName: clean("businessName", 160),
+    legalBusinessName: clean("legalBusinessName", 160),
+    tradeName: clean("tradeName", 160),
+    ownerName: clean("ownerName", 120),
+    representativeName: clean("representativeName", 120),
+    fssaiNumber: clean("fssaiNumber", 30),
+    fssaiBusinessName: clean("fssaiBusinessName", 160),
+    fssaiPremisesAddress: clean("fssaiPremisesAddress", 320),
+    panNumber: clean("panNumber", 20),
+    gstin: clean("gstin", 25),
+    documentNumber: clean("documentNumber", 50),
+    bankName: clean("bankName", 120),
+    bankAccountNumber: clean("bankAccountNumber", 32),
+    bankIfsc: clean("bankIfsc", 20),
+    address: clean("address", 320),
+    premisesOwnerName: clean("premisesOwnerName", 140),
+    expiryDate: clean("expiryDate", 20),
+  };
+  const filtered = Object.fromEntries(
+    Object.entries(out).filter(([, v]) => Boolean(v)),
+  ) as ExpectedVendorDocumentDetails;
+  return Object.keys(filtered).length > 0 ? filtered : null;
+}
+
 export type DocumentValidationResult = {
   status: DocumentValidationStatus;
   statusLabel: "Validating" | "Accepted" | "Invalid Document" | "Manual Verification Required";
@@ -30,6 +86,8 @@ export type DocumentValidationResult = {
   matchesExpected: boolean;
   canProceed: boolean;
   aiEvaluated: boolean;
+  detailsVerified?: boolean;
+  mismatchedFields?: string[];
   reason: string;
   advisoryNote: string;
 };
@@ -266,6 +324,7 @@ export async function requestDocumentValidation(input: {
   file: File;
   expectedType: string;
   expectedSubType?: string | null;
+  expectedDetails?: ExpectedVendorDocumentDetails | null;
   accessToken?: string | null;
 }): Promise<DocumentValidationResult> {
   const spec = resolveDocumentValidationSpec(input.expectedType, input.expectedSubType);
@@ -347,6 +406,8 @@ export async function requestDocumentValidation(input: {
   form.append("file", input.file);
   form.append("expectedType", input.expectedType);
   if (input.expectedSubType) form.append("expectedSubType", input.expectedSubType);
+  const sanitizedDetails = sanitizeExpectedDocumentDetails(input.expectedDetails);
+  if (sanitizedDetails) form.append("expectedDetails", JSON.stringify(sanitizedDetails));
 
   const response = await fetch("/api/document-validate", {
     method: "POST",

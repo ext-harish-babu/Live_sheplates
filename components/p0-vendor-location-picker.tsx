@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { MapPin } from "@/components/icons";
 import { errorMessage } from "@/lib/error-message";
 import type { ReactElement } from "react";
 
@@ -127,19 +128,20 @@ export function P0VendorLocationPicker({
     : null);
   const radius = Number(radiusKm);
 
-  return <section className="space-y-3 rounded-2xl border border-stone-200 bg-stone-50 p-3 sm:col-span-2" aria-label="Set vendor location">
+  return <section className="col-span-full min-w-0 space-y-3 rounded-2xl border border-stone-200 bg-stone-50 p-3" aria-label="Set vendor location">
     <div>
       <h3 className="text-sm font-black text-stone-900">Set vendor location</h3>
       <p className="mt-1 text-xs leading-5 text-stone-500">Search for the full business address or use GPS. Confirm the pin before creating this P0 vendor.</p>
     </div>
-    {suggestions.length > 0 && <div className="max-h-52 overflow-y-auto rounded-xl border border-stone-200 bg-white p-1.5">
+    {suggestions.length > 0 && <div className="sp-loc-suggestions-list max-h-56 overflow-y-auto overscroll-contain rounded-2xl border border-[#E8EDE8] bg-white p-1.5 shadow-sm" data-testid="location-suggestions">
       {suggestions.map((place, index) => {
         const [primary, ...rest] = place.address.split(",");
-        return <button type="button" key={`${place.latitude}-${place.longitude}-${index}`} onClick={() => { setDraftPlace({ place, query }); setLocationError(""); setSuggestions([]); }} className="flex w-full items-start gap-2 rounded-lg p-2.5 text-left hover:bg-rose-50">
-          <span aria-hidden="true" className="mt-0.5 text-base text-rose-600">●</span>
-          <span className="min-w-0">
-            <span className="block truncate text-xs font-black text-stone-800">{primary.trim()}</span>
-            <span className="mt-0.5 block truncate text-xs text-stone-500">{rest.join(",").trim()}</span>
+        const secondary = rest.join(",").trim();
+        return <button type="button" key={`${place.latitude}-${place.longitude}-${index}`} onClick={() => { setDraftPlace({ place, query }); setLocationError(""); setSuggestions([]); }} className="sp-loc-suggestion flex w-full items-start gap-2.5 rounded-xl bg-transparent px-3 py-2.5 text-left transition-colors hover:bg-[#F2F6F3]">
+          <MapPin className="mt-0.5 size-4 shrink-0 text-[#174C3C]" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-[#202923]">{primary.trim()}</span>
+            {secondary && <span className="mt-0.5 block truncate text-xs text-[#69756E]">{secondary}</span>}
           </span>
         </button>;
       })}

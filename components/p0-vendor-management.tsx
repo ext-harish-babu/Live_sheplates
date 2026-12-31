@@ -70,25 +70,28 @@ function UploadField({ label, kind, file, error, onPick, onClear, inputRef, vali
     event.target.value = "";
   }
   const shown = error || localError;
-  return <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
-    <span>{label}</span>
-    {file ? <div className="space-y-1.5"><div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5">
-      {kind === "image" && previewUrl && (
-        <img src={previewUrl} alt={`${label} preview`} className="h-24 w-full rounded-lg border border-emerald-200 bg-white object-cover" />
-      )}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">✓</span>
-        <span className="min-w-0 flex-1 basis-32 truncate font-semibold text-emerald-800" title={file.name}>{file.name}</span>
-        <span className="shrink-0 font-mono text-[10px] text-stone-500">{(file.size / 1024).toFixed(0)} KB</span>
-        <span className="flex shrink-0 gap-2">
-          <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">Replace<input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} /></label>
-          <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
-        </span>
+  return <div className="flex h-full w-full min-w-0 flex-col gap-1.5 text-xs font-bold">
+    <span className="truncate leading-5 text-[#202923]" title={label}>{label}</span>
+    {file ? <div className="w-full min-w-0 flex-1 space-y-1.5"><div className="flex h-full w-full min-w-0 flex-col justify-between gap-2.5 overflow-hidden rounded-[12px] border border-[#2F8F5B]/45 bg-[#EFF8F3] p-3">
+      <div className="flex min-w-0 items-center gap-2.5">
+        {kind === "image" && previewUrl ? (
+          <img src={previewUrl} alt={`${label} preview`} className="size-10 shrink-0 rounded-lg border border-[#2F8F5B]/30 bg-white object-cover" />
+        ) : (
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#174C3C] text-[11px] font-bold text-white">✓</span>
+        )}
+        <div className="min-w-0 flex-1">
+          <span className="block truncate font-semibold text-[#174C3C]" title={file.name}>{file.name}</span>
+          <span className="block font-mono text-[10px] font-medium text-[#5C6B63]">{(file.size / 1024).toFixed(0)} KB</span>
+        </div>
+      </div>
+      <div className="flex min-w-0 items-center justify-end gap-2 border-t border-[#2F8F5B]/20 pt-2">
+        <label className="cursor-pointer whitespace-nowrap rounded-lg border border-[#CDBF9F] bg-white px-2.5 py-1 text-[11px] font-bold text-[#202923] transition hover:border-[#174C3C] hover:bg-[#F7FAF8]">Replace<input ref={ref} type="file" accept={accept} className="sr-only" onChange={choose} /></label>
+        <button type="button" aria-label={`Remove ${label}`} onClick={() => { setLocalError(""); onClear(); }} className="whitespace-nowrap rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 transition hover:bg-red-50">Remove</button>
       </div>
     </div><DocumentValidationBadge entry={validation} compact /></div>
-    : <div className="space-y-1.5"><label className={`mt-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-xl border border-dashed px-3 py-2.5 transition ${validation?.status === "invalid_document" ? "border-rose-300 bg-rose-50/40" : validation?.status === "validating" ? "border-sky-300 bg-sky-50/40" : "border-stone-300 bg-white hover:border-[var(--s-202923,#174C3C)]"}`}>
-      <span className="text-stone-400">↑</span>
-      <span className="min-w-0 font-normal text-stone-600">
+    : <div className="w-full min-w-0 flex-1 space-y-1.5"><label className={`flex min-h-[52px] w-full min-w-0 cursor-pointer items-center gap-2.5 overflow-hidden rounded-[12px] border border-dashed px-3.5 py-3 transition ${validation?.status === "invalid_document" ? "border-rose-300 bg-rose-50/40" : validation?.status === "validating" ? "border-sky-300 bg-sky-50/40" : "border-[#CDBF9F] bg-white hover:border-[#174C3C]"}`}>
+      <span className="shrink-0 text-sm text-[#69756E]">↑</span>
+      <span className="min-w-0 flex-1 truncate font-normal text-[#5C6B63]">
         {validation?.status === "validating"
           ? `Validating ${label}…`
           : validation?.status === "invalid_document"
@@ -317,7 +320,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [form, setForm] = useState({
     name: "", category: "", description: "", locality: "", address: "",
     latitude: "", longitude: "", radius: "5", contactName: "", contactPhone: "",
-    businessEmail: "", whatsappNumber: "", durationHours: "7", fssaiRequired: false,
+    businessEmail: "", whatsappNumber: "", durationHours: "7", fssaiRequired: true,
     fssaiNumber: "", expiryDate: "",
   });
   const [certificate, setCertificate] = useState<File | null>(null);
@@ -327,7 +330,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
   const [businessImage, setBusinessImage] = useState<File | null>(null);
   const [productImage, setProductImage] = useState<File | null>(null);
   // A Connect vendor has no login, so Operations keeps the owner's ID, bank and address proof on the record.
-  const [proofs, setProofs] = useState<{ government_id: File | null; bank_details: File | null; address_proof: File | null }>({ government_id: null, bank_details: null, address_proof: null });
+  const [proofs, setProofs] = useState<{ government_id: File | null; address_proof: File | null }>({ government_id: null, address_proof: null });
   const [proofError, setProofError] = useState("");
   const shopImageInput = useRef<HTMLInputElement>(null);
   const coverImageInput = useRef<HTMLInputElement>(null);
@@ -412,7 +415,20 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     }
     onAccepted?.(null);
     setDocValidations((prev) => ({ ...prev, [key]: { status: "validating" } }));
-    const res = await requestDocumentValidation({ file, expectedType });
+    const res = await requestDocumentValidation({
+      file,
+      expectedType,
+      expectedDetails: {
+        businessName: form.name || null,
+        legalBusinessName: form.name || null,
+        ownerName: form.contactName || null,
+        representativeName: form.contactName || null,
+        fssaiNumber: expectedType === "food_certificate" ? (form.fssaiNumber || null) : null,
+        documentNumber: expectedType === "food_certificate" ? (form.fssaiNumber || null) : null,
+        address: form.address || form.locality || null,
+        expiryDate: expectedType === "food_certificate" ? (form.expiryDate || null) : null,
+      },
+    });
     if (res.status === "invalid_document") {
       const reason = /re-?upload|upload again/i.test(res.reason)
         ? res.reason
@@ -437,12 +453,14 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     const emailProblem = emailFieldProblem(form.businessEmail, "business email address", true);
     const phoneProblem = phoneFieldProblem(form.contactPhone, "contact phone number");
     const waProblem = phoneFieldProblem(form.whatsappNumber, "WhatsApp number");
-    const fssaiProblem = form.fssaiRequired ? fssaiFieldProblem(form.fssaiNumber, true) : null;
+    const fssaiProblem = fssaiFieldProblem(form.fssaiNumber, true);
     const today = new Date().toISOString().slice(0, 10);
-    const expiredProblem = form.fssaiRequired && form.expiryDate && form.expiryDate < today
-      ? "This certificate has expired. Use a date that is today or later."
-      : null;
-    const certMissing = form.fssaiRequired && !certificate ? "Upload the FSSAI certificate PDF to continue." : null;
+    const expiredProblem = !form.expiryDate
+      ? "Enter the FSSAI certificate expiry date."
+      : form.expiryDate < today
+        ? "This certificate has expired. Use a date that is today or later."
+        : null;
+    const certMissing = !certificate ? "Upload the FSSAI certificate PDF to continue." : null;
 
     setEmailError(emailProblem ?? "");
     setPhoneError(phoneProblem ?? "");
@@ -450,16 +468,15 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setFssaiError(fssaiProblem ?? "");
     setExpiryError(expiredProblem ?? "");
     if (certMissing) setCertError(certMissing);
-    const proofMissing = !proofs.government_id || !proofs.bank_details || !proofs.address_proof
-      ? `Upload the owner's ${[!proofs.government_id && "ID proof", !proofs.bank_details && "bank proof", !proofs.address_proof && "address proof"].filter(Boolean).join(", ")} to continue.` : "";
+    const proofMissing = !proofs.government_id || !proofs.address_proof
+      ? `Upload the owner's ${[!proofs.government_id && "ID proof", !proofs.address_proof && "address proof"].filter(Boolean).join(" and ")} to continue.` : "";
     setProofError(proofMissing);
 
     if (emailProblem || phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || proofMissing) return;
 
     const activeDocKeys = [
-      ...(form.fssaiRequired && certificate ? ["food_certificate"] : []),
+      ...(certificate ? ["food_certificate"] : []),
       ...(proofs.government_id ? ["government_id"] : []),
-      ...(proofs.bank_details ? ["bank_details"] : []),
       ...(proofs.address_proof ? ["address_proof"] : []),
     ];
     for (const k of activeDocKeys) {
@@ -512,8 +529,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     const whatsappNumber = `+91${rawWaDigits}`;
     const contactPhone = normalizeIndianMobile(form.contactPhone)!;
 
-    if (form.fssaiRequired && !isAdmin && !permissions.can_upload) {
-      const msg = "Your Operations account also needs certificate-upload permission.";
+    if (!isAdmin && !permissions.can_upload) {
+      const msg = "Your Operations account also needs certificate-upload permission to create a Taster vendor with the mandatory FSSAI certificate.";
       setError(msg);
       toast.error(msg);
       return;
@@ -540,7 +557,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         payload.append("businessEmail", form.businessEmail.trim().toLowerCase());
         payload.append("whatsappNumber", whatsappNumber);
         payload.append("durationHours", form.durationHours);
-        payload.append("fssaiRequired", String(form.fssaiRequired));
+        payload.append("fssaiRequired", "true");
         if (includeImages) {
           if (shopImage) payload.append("shopImage", shopImage);
           if (coverImage) payload.append("coverImage", coverImage);
@@ -587,7 +604,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       request.append("businessEmail", form.businessEmail.trim().toLowerCase());
       request.append("whatsappNumber", whatsappNumber);
       request.append("durationHours", form.durationHours);
-      request.append("fssaiRequired", String(form.fssaiRequired));
+      request.append("fssaiRequired", "true");
       if (shopImage) request.append("shopImage", shopImage);
       if (coverImage) request.append("coverImage", coverImage);
       if (businessImage) request.append("businessImage", businessImage);
@@ -621,7 +638,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         }
       }
       createdVendorId = result.vendorId;
-      if (form.fssaiRequired && certificate) {
+      if (certificate) {
         await uploadLiveCertificate({
           vendorId: result.vendorId,
           file: certificate,
@@ -629,14 +646,14 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           expiryDate: form.expiryDate,
         });
       }
-      for (const documentType of ["government_id", "bank_details", "address_proof"] as const) {
+      for (const documentType of ["government_id", "address_proof"] as const) {
         const proof = proofs[documentType];
         if (proof) await uploadLiveCertificate({ vendorId: result.vendorId, file: proof, documentType });
       }
       const successMsg = "Taster vendor saved as pending, inactive and hidden until verification, payment and activation.";
       setNotice(successMsg);
       toast.success(successMsg);
-      setProofs({ government_id: null, bank_details: null, address_proof: null }); setProofError("");
+      setProofs({ government_id: null, address_proof: null }); setProofError("");
       setCertificate(null);
       setShopImage(null);
       setCoverImage(null);
@@ -654,7 +671,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       setForm({
         name: "", category: "", description: "", locality: "", address: "",
         latitude: "", longitude: "", radius: "5", contactName: "", contactPhone: "",
-        businessEmail: "", whatsappNumber: "", durationHours: "7", fssaiRequired: false, fssaiNumber: "", expiryDate: "",
+        businessEmail: "", whatsappNumber: "", durationHours: "7", fssaiRequired: true, fssaiNumber: "", expiryDate: "",
       });
       await reload();
     } catch (caught) {
@@ -736,7 +753,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     }
   }
 
-  async function uploadMandatoryOwnerDoc(vendorId: string, docType: "government_id" | "bank_details" | "address_proof", file: File) {
+  async function uploadMandatoryOwnerDoc(vendorId: string, docType: "government_id" | "address_proof", file: File) {
     if (file.size <= 0) return toast.error("The selected file is empty (0 bytes).");
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
       return toast.error("Only PDF files are accepted for compliance documents.");
@@ -746,7 +763,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setOwnerDocUploading(key);
     setError("");
     try {
-      const aiRes = await requestDocumentValidation({ file, expectedType: docType });
+      const vendorRecord = vendors.find((v) => v.id === vendorId);
+      const aiRes = await requestDocumentValidation({
+        file,
+        expectedType: docType,
+        expectedDetails: vendorRecord ? {
+          businessName: vendorRecord.name || null,
+          legalBusinessName: vendorRecord.name || null,
+          ownerName: vendorRecord.p0_contact_name || null,
+          representativeName: vendorRecord.p0_contact_name || null,
+          address: vendorRecord.locality || null,
+        } : null,
+      });
       if (aiRes.status === "invalid_document") {
         toast.error(aiRes.reason || `Please re-upload a valid ${TASTER_DOC_TITLE[docType]}.`);
         return;
@@ -1064,7 +1092,6 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
             const certificateValid = Boolean(fssaiDoc?.documentNumber && fssaiDoc.expiryDate && fssaiDoc.expiryDate >= todayIso);
             const mandatoryTypes = [
               "government_id",
-              "bank_details",
               "address_proof",
               ...(vendor.p0_fssai_required ? ["food_certificate"] : []),
             ] as const;
@@ -1075,7 +1102,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
               return true;
             }).length;
             const allMandatoryDocsVerified = verifiedMandatoryCount === mandatoryTypes.length;
-            const missingOrRejectedOwnerTypes = (["government_id", "bank_details", "address_proof"] as const).filter((docType) => {
+            const missingOrRejectedOwnerTypes = (["government_id", "address_proof"] as const).filter((docType) => {
               const doc = activeDocs.find((d) => d.documentType === docType);
               return !doc || doc.documentStatus === "rejected";
             });
@@ -1271,7 +1298,20 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                     event.target.value = "";
                     setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: null } }));
                     setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: "validating" } }));
-                    void requestDocumentValidation({ file: f, expectedType: "food_certificate" }).then((res) => {
+                    void requestDocumentValidation({
+                      file: f,
+                      expectedType: "food_certificate",
+                      expectedDetails: {
+                        businessName: vendor.name || null,
+                        legalBusinessName: vendor.name || null,
+                        ownerName: vendor.p0_contact_name || null,
+                        representativeName: vendor.p0_contact_name || null,
+                        fssaiNumber: certificateValue.number || null,
+                        documentNumber: certificateValue.number || null,
+                        address: vendor.locality || null,
+                        expiryDate: certificateValue.expiry || null,
+                      },
+                    }).then((res) => {
                       if (res.status === "invalid_document") {
                         const reason = /re-?upload|upload again/i.test(res.reason)
                           ? res.reason
@@ -1447,7 +1487,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           {teamWriteMessage}
         </p>
       )}
-      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-1">
+      <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-1">
         <label className="grid content-start text-xs font-bold">Business name<input required value={form.name} onChange={(event) => updateForm("name", event.target.value)} className={inputClass} /></label>
         <div className="flex flex-col text-xs font-bold">
           <span>Category</span>
@@ -1469,7 +1509,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           </Select>
         </div>
         {form.category === "Other" && (
-          <label className="grid content-start text-xs font-bold md:col-span-2 xl:col-span-1">
+          <label className="col-span-full grid min-w-0 content-start text-xs font-bold">
             Your category
             <input
               required
@@ -1560,7 +1600,7 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           updateForm("latitude", "");
           updateForm("longitude", "");
         }} className={inputClass} /></label>
-        <div className="grid content-start gap-2 text-xs font-bold md:col-span-2">
+        <div className="col-span-full grid min-w-0 content-start gap-2 text-xs font-bold">
           <label className="grid content-start gap-1">
             Address<textarea value={form.address} onChange={(event) => {
           updateForm("address", event.target.value);
@@ -1612,64 +1652,72 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
             toast.success("Address Saved");
           }}
         />
-        <label className="grid content-start text-xs font-bold">Latitude (optional)<input type="number" step="any" min="-90" max="90" value={form.latitude} onChange={(event) => updateForm("latitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold">Longitude (optional)<input type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold">Service radius (km)<input required type="number" step="0.5" min="0.5" max="100" value={form.radius} onChange={(event) => updateForm("radius", event.target.value)} className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
-        <UploadField label="Shop image (optional)" kind="image" file={shopImage} error={shopImageError} inputRef={shopImageInput} onPick={(f) => { setShopImage(f); setShopImageError(""); }} onClear={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} />
-        <UploadField label="Cover image (optional)" kind="image" file={coverImage} error={coverImageError} inputRef={coverImageInput} onPick={(f) => { setCoverImage(f); setCoverImageError(""); }} onClear={() => { setCoverImage(null); setCoverImageError(""); if (coverImageInput.current) coverImageInput.current.value = ""; }} />
-        <UploadField label="Business image (optional)" kind="image" file={businessImage} error={businessImageError} inputRef={businessImageInput} onPick={(f) => { setBusinessImage(f); setBusinessImageError(""); }} onClear={() => { setBusinessImage(null); setBusinessImageError(""); if (businessImageInput.current) businessImageInput.current.value = ""; }} />
-        <UploadField label="Product image (optional)" kind="image" file={productImage} error={productImageError} inputRef={productImageInput} onPick={(f) => { setProductImage(f); setProductImageError(""); }} onClear={() => { setProductImage(null); setProductImageError(""); if (productImageInput.current) productImageInput.current.value = ""; }} />
-        <label className="grid content-start text-xs font-bold md:col-span-2">Description<textarea value={form.description} onChange={(event) => updateForm("description", event.target.value)} className={inputClass} /></label>
+        <div className="col-span-full grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="grid min-w-0 content-start text-xs font-bold">Latitude (optional)<input type="number" step="any" min="-90" max="90" value={form.latitude} onChange={(event) => updateForm("latitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
+          <label className="grid min-w-0 content-start text-xs font-bold">Longitude (optional)<input type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
+        </div>
+        <div className="col-span-full grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="grid min-w-0 content-start text-xs font-bold">Service radius (km)<input required type="number" step="0.5" min="0.5" max="100" value={form.radius} onChange={(event) => updateForm("radius", event.target.value)} className={inputClass} /></label>
+          <label className="grid min-w-0 content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
+        </div>
+        <div className="col-span-full grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-1">
+          <UploadField label="Shop image (optional)" kind="image" file={shopImage} error={shopImageError} inputRef={shopImageInput} onPick={(f) => { setShopImage(f); setShopImageError(""); }} onClear={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} />
+          <UploadField label="Cover image (optional)" kind="image" file={coverImage} error={coverImageError} inputRef={coverImageInput} onPick={(f) => { setCoverImage(f); setCoverImageError(""); }} onClear={() => { setCoverImage(null); setCoverImageError(""); if (coverImageInput.current) coverImageInput.current.value = ""; }} />
+          <UploadField label="Business image (optional)" kind="image" file={businessImage} error={businessImageError} inputRef={businessImageInput} onPick={(f) => { setBusinessImage(f); setBusinessImageError(""); }} onClear={() => { setBusinessImage(null); setBusinessImageError(""); if (businessImageInput.current) businessImageInput.current.value = ""; }} />
+          <UploadField label="Product image (optional)" kind="image" file={productImage} error={productImageError} inputRef={productImageInput} onPick={(f) => { setProductImage(f); setProductImageError(""); }} onClear={() => { setProductImage(null); setProductImageError(""); if (productImageInput.current) productImageInput.current.value = ""; }} />
+        </div>
+        <label className="col-span-full grid min-w-0 content-start text-xs font-bold">Description<textarea value={form.description} onChange={(event) => updateForm("description", event.target.value)} className={inputClass} /></label>
       </div>
-      <label className="mt-4 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.fssaiRequired} onChange={(event) => updateForm("fssaiRequired", event.target.checked)} />FSSAI certificate is required for this business</label>
-      {form.fssaiRequired && <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-3">
-        <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
-          <label htmlFor="p0-fssai-number">FSSAI number</label>
-          <input
-            id="p0-fssai-number"
-            required
-            type="text"
-            inputMode="numeric"
-            maxLength={14}
-            value={form.fssaiNumber}
-            onChange={(event) => {
-              const v = event.target.value.replace(/[^\d]/g, "").slice(0, 14);
-              updateForm("fssaiNumber", v);
-              if (fssaiError) setFssaiError("");
-            }}
-            onBlur={() => setFssaiError(fssaiFieldProblem(form.fssaiNumber, true) ?? "")}
-            placeholder="14-digit FSSAI licence number"
-            className={inputClass}
-          />
-          <span className="mt-0.5 font-normal text-stone-500">{form.fssaiNumber.length}/14 digits</span>
-          {fssaiError && <p role="alert" className="text-xs font-semibold text-red-600">{fssaiError}</p>}
+      <fieldset className="mt-4 rounded-2xl border border-stone-200 p-4">
+        <legend className="px-1 text-sm font-bold">FSSAI certificate <span className="text-red-600">*</span></legend>
+        <p className="mb-3 text-xs text-stone-600">Mandatory for every new Taster vendor. Provide the 14-digit licence number, expiry date, and PDF certificate.</p>
+        <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-1">
+          <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
+            <label htmlFor="p0-fssai-number">FSSAI number</label>
+            <input
+              id="p0-fssai-number"
+              required
+              type="text"
+              inputMode="numeric"
+              maxLength={14}
+              value={form.fssaiNumber}
+              onChange={(event) => {
+                const v = event.target.value.replace(/[^\d]/g, "").slice(0, 14);
+                updateForm("fssaiNumber", v);
+                if (fssaiError) setFssaiError("");
+              }}
+              onBlur={() => setFssaiError(fssaiFieldProblem(form.fssaiNumber, true) ?? "")}
+              placeholder="14-digit FSSAI licence number"
+              className={inputClass}
+            />
+            <span className="mt-0.5 font-normal text-stone-500">{form.fssaiNumber.length}/14 digits</span>
+            {fssaiError && <p role="alert" className="text-xs font-semibold text-red-600">{fssaiError}</p>}
+          </div>
+          <div className="grid min-w-0 content-start gap-1 text-xs font-bold">
+            <label htmlFor="p0-expiry-date">Expiry date</label>
+            <input
+              id="p0-expiry-date"
+              required
+              type="date"
+              min={new Date().toISOString().slice(0, 10)}
+              value={form.expiryDate}
+              onChange={(event) => { updateForm("expiryDate", event.target.value); if (expiryError) setExpiryError(""); }}
+              onBlur={() => {
+                const today = new Date().toISOString().slice(0, 10);
+                setExpiryError(!form.expiryDate ? "Enter the FSSAI certificate expiry date." : form.expiryDate < today ? "This certificate has expired." : "");
+              }}
+              className={inputClass}
+            />
+            {expiryError && <p role="alert" className="text-xs font-semibold text-red-600">{expiryError}</p>}
+          </div>
+          <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} validation={docValidations.food_certificate} onPick={(f) => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", f, (accepted) => setCertificate(accepted)); }} onClear={() => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", null, () => setCertificate(null)); if (certInputRef.current) certInputRef.current.value = ""; }} />
         </div>
-        <div className="grid content-start gap-1 text-xs font-bold">
-          <label htmlFor="p0-expiry-date">Expiry date</label>
-          <input
-            id="p0-expiry-date"
-            required
-            type="date"
-            min={new Date().toISOString().slice(0, 10)}
-            value={form.expiryDate}
-            onChange={(event) => { updateForm("expiryDate", event.target.value); if (expiryError) setExpiryError(""); }}
-            onBlur={() => {
-              const today = new Date().toISOString().slice(0, 10);
-              setExpiryError(form.expiryDate && form.expiryDate < today ? "This certificate has expired." : "");
-            }}
-            className={inputClass}
-          />
-          {expiryError && <p role="alert" className="text-xs font-semibold text-red-600">{expiryError}</p>}
-        </div>
-        <UploadField label="Certificate file (PDF only)" kind="pdf" file={certificate} error={certError} inputRef={certInputRef} validation={docValidations.food_certificate} onPick={(f) => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", f, (accepted) => setCertificate(accepted)); }} onClear={() => { setCertError(""); void validateP0Doc("food_certificate", "food_certificate", null, () => setCertificate(null)); if (certInputRef.current) certInputRef.current.value = ""; }} />
-      </div>}
+      </fieldset>
       <fieldset className="mt-4 rounded-2xl border border-stone-200 p-4">
         <legend className="px-1 text-sm font-bold">Owner documents <span className="text-red-600">*</span></legend>
-        <p className="mb-3 text-xs text-stone-600">Required for every Taster vendor. They are kept on the vendor record and are not shown to customers. The bank proof is visible only to authorized staff.</p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <p className="mb-3 text-xs text-stone-600">Required for every Taster vendor. They are kept on the vendor record and are not shown to customers.</p>
+        <div className="grid min-w-0 items-stretch gap-3 md:grid-cols-2 xl:grid-cols-1">
           <UploadField label="ID proof (PDF)" kind="pdf" file={proofs.government_id} error="" validation={docValidations.government_id} onPick={(f) => { setProofError(""); void validateP0Doc("government_id", "government_id", f, (accepted) => setProofs((c) => ({ ...c, government_id: accepted }))); }} onClear={() => { void validateP0Doc("government_id", "government_id", null, () => setProofs((c) => ({ ...c, government_id: null }))); }} />
-          <UploadField label="Bank proof (PDF)" kind="pdf" file={proofs.bank_details} error="" validation={docValidations.bank_details} onPick={(f) => { setProofError(""); void validateP0Doc("bank_details", "bank_details", f, (accepted) => setProofs((c) => ({ ...c, bank_details: accepted }))); }} onClear={() => { void validateP0Doc("bank_details", "bank_details", null, () => setProofs((c) => ({ ...c, bank_details: null }))); }} />
           <UploadField label="Address proof (PDF)" kind="pdf" file={proofs.address_proof} error="" validation={docValidations.address_proof} onPick={(f) => { setProofError(""); void validateP0Doc("address_proof", "address_proof", f, (accepted) => setProofs((c) => ({ ...c, address_proof: accepted }))); }} onClear={() => { void validateP0Doc("address_proof", "address_proof", null, () => setProofs((c) => ({ ...c, address_proof: null }))); }} />
         </div>
         {proofError && <p role="alert" className="mt-2 text-xs font-semibold text-red-600">{proofError}</p>}

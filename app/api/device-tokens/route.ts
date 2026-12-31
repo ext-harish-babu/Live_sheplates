@@ -50,14 +50,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing device token or subscription endpoint." }, { status: 400 });
   }
 
-  // If no auth user found, return 401
+  // If no auth user found, reject cleanly instead of writing invalid values to uuid column.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!userId) {
-    // Check if client provided fallback userId in body
-    if (body.userId) {
-      userId = body.userId;
-    } else {
-      return NextResponse.json({ error: "Sign in required to register device notifications." }, { status: 401 });
-    }
+    return NextResponse.json({ error: "Sign in required to register device notifications." }, { status: 401 });
+  }
+  if (!UUID_RE.test(userId)) {
+    return NextResponse.json({ error: "Invalid user identifier." }, { status: 400 });
   }
 
   // Upsert subscription into push_subscriptions table

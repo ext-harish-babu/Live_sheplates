@@ -163,3 +163,136 @@ test("Operating proof AI checks gas supply and rental agreements", () => {
   assert.match(resolveDocumentValidationSpec("address_proof", "Gas Bill").expectedSignals, /gas supply address/i);
   assert.equal(resolveDocumentValidationSpec("address_proof", "Rental Agreement").canonicalType, "rent_lease_agreement");
 });
+
+test("Cross-validation rejects another vendor's document even if AI classifies document type as accepted", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default;
+  const validationMod = await import("../lib/document-validation.ts");
+
+  let mockAiResponse = {
+    clearlyMarkedSample: false,
+    identifierMatch: "mismatch",
+    nameMatch: "mismatch",
+    addressMatch: "mismatch",
+    mismatchedFields: ["FSSAI number", "FBO / business name"],
+    detectedType: "fssai_certificate",
+    detectedLabel: "FSSAI Certificate",
+    matchesExpected: true,
+    isReadable: true,
+    confidence: 0.96,
+    validationStatus: "accepted",
+    reason: "Document matches FSSAI layout but belongs to 12345678901234.",
+  };
+
+  const js = ts.transpileModule(readFileSync(new URL("../lib/document-validation-server.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  new Function("exports", "require", "process", js)(
+    exports,
+    (key) => {
+      if (key === "./document-validation.ts") return validationMod;
+      if (key === "./uruv-ai.ts") {
+        return {
+          uruvApiKey: () => "mock-key",
+          UruvAiError: class extends Error {},
+          uruvChat: async () => ({ choices: [{ message: { content: JSON.stringify(mockAiResponse) } }] }),
+        };
+      }
+      throw new Error(`Unexpected import: ${key}`);
+    },
+    { env: { NODE_ENV: "production" } },
+  );
+
+  const validPdf = new TextEncoder().encode("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF");
+  const details = {
+    businessName: "Vendor Alpha Kitchen",
+    legalBusinessName: "Vendor Alpha Foods",
+    fssaiNumber: "11223344556677",
+    address: "12 Anna Salai, Chennai 600002",
+  };
+
+  // 1. Mismatch must be rejected even if AI claims validationStatus=accepted & matchesExpected=true
+  const mismatch = await exports.validateVendorDocumentWithAi({
+    bytes: validPdf,
+    mimeType: "application/pdf",
+    fileName: "other-vendor-fssai.pdf",
+    expectedType: "food_certificate",
+    expectedDetails: details,
+  });
+  assert.equal(mismatch.status, "invalid_document");
+  assert.equal(mismatch.matchesExpected, false);
+  assert.equal(mismatch.canProceed, false);
+  assert.equal(mismatch.detailsVerified, false);
+  assert.ok(!mismatch.reason.includes("11223344556677"), "Must not echo raw FSSAI number");
+  assert.ok(!mismatch.reason.includes("12345678901234"), "Must not echo raw document number");
+
+  // 2. Uncertain ownership must downgrade accepted -> manual_verification_required
+  mockAiResponse = {
+    ...mockAiResponse,
+    identifierMatch: "match",
+    nameMatch: "uncertain",
+    addressMatch: "match",
+    mismatchedFields: [],
+  };
+  const uncertain = await exports.validateVendorDocumentWithAi({
+    bytes: validPdf,
+    mimeType: "application/pdf",
+    fileName: "blurry-fssai.pdf",
+    expectedType: "food_certificate",
+    expectedDetails: details,
+  });
+  assert.equal(uncertain.status, "manual_verification_required");
+  assert.equal(uncertain.detailsVerified, false);
+
+  // 3. All fields matching returns accepted + detailsVerified: true
+  mockAiResponse = {
+    ...mockAiResponse,
+    identifierMatch: "match",
+    nameMatch: "match",
+    addressMatch: "match",
+    mismatchedFields: [],
+  };
+  const matched = await exports.validateVendorDocumentWithAi({
+    bytes: validPdf,
+    mimeType: "application/pdf",
+    fileName: "alpha-fssai.pdf",
+    expectedType: "food_certificate",
+    expectedDetails: details,
+  });
+  assert.equal(matched.status, "accepted");
+  assert.equal(matched.detailsVerified, true);
+  assert.equal(matched.canProceed, true);
+
+  // 4. Utility bill address proof with landlord name mismatch (address matches) -> manual review, not hard reject
+  mockAiResponse = {
+    ...mockAiResponse,
+    detectedType: "address_proof",
+    detectedLabel: "Electricity Bill",
+    identifierMatch: "not_provided",
+    nameMatch: "mismatch",
+    addressMatch: "match",
+    mismatchedFields: ["name"],
+  };
+  const utilityBill = await exports.validateVendorDocumentWithAi({
+    bytes: validPdf,
+    mimeType: "application/pdf",
+    fileName: "eb-bill.pdf",
+    expectedType: "address_proof",
+    expectedSubType: "Electricity Bill",
+    expectedDetails: {
+      businessName: "Vendor Alpha Kitchen",
+      address: "12 Anna Salai, Chennai 600002",
+    },
+  });
+  assert.equal(utilityBill.status, "manual_verification_required");
+});
+
+test("Server onboarding and upload routes forward vendor details for cross-validation", () => {
+  assert.match(validationApi, /expectedDetails/);
+  assert.match(onboardingApi, /expectedDetails:/);
+  assert.match(onboardingFlowApi, /expectedDetails:/);
+  assert.match(certUploadApi, /expectedDetails:/);
+  assert.match(complianceUi, /expectedDetailsForDocKey/);
+  assert.match(p0Ui, /expectedDetails:/);
+});

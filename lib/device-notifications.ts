@@ -89,24 +89,38 @@ export async function requestAndRegisterDeviceNotifications(user?: { userId?: st
       } catch {}
     }
 
-    // Register with server
-    const tokenPayload = {
-      action: "register",
-      endpoint: endpoint || `browser-${navigator.userAgent.slice(0, 30)}-${Date.now()}`,
-      p256dh,
-      authSecret,
-      platform: "web",
-      userId: user?.userId,
-      role: user?.role,
-    };
-
+    // Register with server using the authenticated Supabase session token.
+    let accessToken = "";
     try {
-      await fetch("/api/device-tokens", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(tokenPayload),
-      });
+      const { getAccessToken } = await import("@/lib/supabase");
+      accessToken = (await getAccessToken()) || "";
     } catch {}
+
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const safeUserId = user?.userId && uuidRe.test(user.userId) ? user.userId : undefined;
+
+    if (accessToken || safeUserId) {
+      const tokenPayload = {
+        action: "register",
+        endpoint: endpoint || `browser-${navigator.userAgent.slice(0, 30)}-${Date.now()}`,
+        p256dh,
+        authSecret,
+        platform: "web",
+        ...(safeUserId ? { userId: safeUserId } : {}),
+        role: user?.role,
+      };
+
+      try {
+        await fetch("/api/device-tokens", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify(tokenPayload),
+        });
+      } catch {}
+    }
 
     // Show confirmation local test notification
     try {
@@ -136,10 +150,22 @@ export async function deregisterDeviceNotifications(user?: { userId?: string }):
       }
     }
 
+    let accessToken = "";
+    try {
+      const { getAccessToken } = await import("@/lib/supabase");
+      accessToken = (await getAccessToken()) || "";
+    } catch {}
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const safeUserId = user?.userId && uuidRe.test(user.userId) ? user.userId : undefined;
+    if (!accessToken && !safeUserId && !endpoint) return;
+
     await fetch("/api/device-tokens", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "deregister", endpoint, userId: user?.userId }),
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify({ action: "deregister", endpoint, ...(safeUserId ? { userId: safeUserId } : {}) }),
     }).catch(() => {});
   } catch {}
 }

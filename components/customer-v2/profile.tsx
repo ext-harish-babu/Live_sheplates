@@ -320,7 +320,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
           <span className="st-chip">{vendor.ownerRole || "Proprietor"}: {vendor.ownerName || "Verified Vendor"}</span>
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-3">
+      <div className="st-actions flex shrink-0 flex-wrap items-center gap-3">
         <ShopStatusBoard vendorId={vendor.id} openToday={vendor.openToday} deliverySlots={state.deliverySlots || []} />
         <button type="button" aria-pressed={following} onClick={() => { if (isGuest || !customerEmail) { onRequireAuth?.({ type: "follow" }); return; } void social.toggleFollow(vendor.id).then(() => { if (!following) onFollowed?.(vendor); toast.success(following ? `Unfollowed ${vendor.businessName}` : `Following ${vendor.businessName}`); }).catch((e) => toast.error(errorMessage(e, "Could not update follow"))); }} className={`st-follow ${following ? "on" : ""} h-11 rounded-full px-7 text-sm font-black transition ${following ? "border border-stone-300 bg-white text-stone-700" : "bg-[var(--s-202923,#174C3C)] text-white shadow-none"}`}>{following ? "Following" : "Follow"}</button>
       </div>

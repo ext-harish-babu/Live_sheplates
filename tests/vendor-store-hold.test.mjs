@@ -107,9 +107,17 @@ test("SQL migration keeps Store Hold independent, audited, trigger-guarded, and 
     migration.indexOf("CREATE OR REPLACE FUNCTION public.set_vendor_store_hold"),
     migration.indexOf("CREATE OR REPLACE FUNCTION public.release_vendor_store_hold"),
   );
+  const releaseFn = migration.slice(
+    migration.indexOf("CREATE OR REPLACE FUNCTION public.release_vendor_store_hold"),
+    migration.indexOf("REVOKE ALL ON FUNCTION public.set_vendor_store_hold"),
+  );
   assert.doesNotMatch(holdFn, /verification_status\s*=/i);
   assert.doesNotMatch(holdFn, /operational_status\s*=/i);
   assert.doesNotMatch(holdFn, /subscription_status\s*=/i);
+  assert.match(holdFn, /v_actor_role\s+public\.app_role/i);
+  assert.match(releaseFn, /v_actor_role\s+public\.app_role/i);
+  assert.match(holdFn, /VALUES\s*\(\s*p_actor,\s*v_actor_role,\s*'vendor_store_hold'/i);
+  assert.match(releaseFn, /VALUES\s*\(\s*p_actor,\s*v_actor_role,\s*'vendor_store_released'/i);
 });
 
 test("Backend API, order guard, vendor reopen guard, and Admin/Ops/Vendor UI enforce Store Hold end-to-end", () => {

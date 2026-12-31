@@ -134,6 +134,13 @@ DECLARE
   v_remarks text := trim(coalesce(p_remarks, ''));
   v_reason text := trim(coalesce(p_reason, ''));
   v_actor_name text := coalesce(nullif(trim(coalesce(p_actor_name, '')), ''), 'Sheplates Staff');
+  v_actor_role_text text := coalesce(nullif(lower(trim(coalesce(p_actor_role, ''))), ''), 'operations');
+  v_actor_role public.app_role := CASE v_actor_role_text
+    WHEN 'admin' THEN 'admin'::public.app_role
+    WHEN 'vendor' THEN 'vendor'::public.app_role
+    WHEN 'customer' THEN 'customer'::public.app_role
+    ELSE 'operations'::public.app_role
+  END;
   v_now timestamptz := now();
   v_reason_label text;
 BEGIN
@@ -171,14 +178,14 @@ BEGIN
     vendor_id, action, reason, remarks, checklist, actor_id, actor_name, actor_role, previous_open_today, created_at
   ) VALUES (
     p_vendor, 'hold', v_reason, v_remarks, coalesce(v_row.store_hold_checklist, '{}'::jsonb),
-    p_actor, v_actor_name, coalesce(nullif(trim(coalesce(p_actor_role, '')), ''), 'operations'),
+    p_actor, v_actor_name, v_actor_role_text,
     v_row.store_open_today, v_now
   );
 
   INSERT INTO public.audit_logs(actor_id, actor_role, action, entity_type, entity_id, before_data, after_data)
   VALUES (
     p_actor,
-    coalesce(nullif(trim(coalesce(p_actor_role, '')), ''), 'operations'),
+    v_actor_role,
     'vendor_store_hold',
     'vendor',
     p_vendor::text,
@@ -233,6 +240,13 @@ DECLARE
   v_row public.vendors;
   v_remarks text := trim(coalesce(p_remarks, ''));
   v_actor_name text := coalesce(nullif(trim(coalesce(p_actor_name, '')), ''), 'Sheplates Staff');
+  v_actor_role_text text := coalesce(nullif(lower(trim(coalesce(p_actor_role, ''))), ''), 'operations');
+  v_actor_role public.app_role := CASE v_actor_role_text
+    WHEN 'admin' THEN 'admin'::public.app_role
+    WHEN 'vendor' THEN 'vendor'::public.app_role
+    WHEN 'customer' THEN 'customer'::public.app_role
+    ELSE 'operations'::public.app_role
+  END;
   v_now timestamptz := now();
   v_checklist jsonb := coalesce(p_checklist, '{}'::jsonb);
 BEGIN
@@ -270,14 +284,14 @@ BEGIN
     vendor_id, action, reason, remarks, checklist, actor_id, actor_name, actor_role, previous_open_today, created_at
   ) VALUES (
     p_vendor, 'release', v_row.store_hold_reason, v_remarks, v_checklist,
-    p_actor, v_actor_name, coalesce(nullif(trim(coalesce(p_actor_role, '')), ''), 'operations'),
+    p_actor, v_actor_name, v_actor_role_text,
     v_row.store_open_today, v_now
   );
 
   INSERT INTO public.audit_logs(actor_id, actor_role, action, entity_type, entity_id, before_data, after_data)
   VALUES (
     p_actor,
-    coalesce(nullif(trim(coalesce(p_actor_role, '')), ''), 'operations'),
+    v_actor_role,
     'vendor_store_released',
     'vendor',
     p_vendor::text,

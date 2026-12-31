@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { insertOrderWithBilling, priceSchedule } from "@/lib/schedule-billing";
+import { insertOrderWithBilling, priceExistingSchedule, priceSchedule, updateOrderWithBilling } from "@/lib/schedule-billing";
 import { canCancelOrder } from "@/lib/order-cancel-rules";
 import { canProcessCancellations, canUpdateOrders, maskOrdersForStaff, canRead } from "@/lib/staff-access";
 import { pauseScheduleServer, resumeScheduleServer, closeScheduleServer, processScheduleDeadlines } from "@/lib/schedule-pause";
@@ -23,6 +23,7 @@ import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/
 import { staffGuard } from "@/lib/staff-guard";
 import { outletCertificationProblem } from "@/lib/vendor-compliance";
 import {
+  extractOrderFoodDropQuantities,
   finalizeFoodDropOrderPayment,
   getCustomerPurchasedFoodDropQuantities,
   validateFoodDropPurchaseBeforePayment,
@@ -456,6 +457,55 @@ export async function GET(request: Request) {
     } catch (error) {
       const { message } = errorDetails(error);
       return NextResponse.json({ error: message || "Could not load today's availability." }, { status: 500 });
+    }
+  }
+
+  if (searchParams.get("action") === "product_media") {
+    try {
+      const rawIds = String(searchParams.get("ids") || "");
+      const ids = Array.from(
+        new Set(
+          rawIds
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => /^[0-9a-f-]{36}$/i.test(s)),
+        ),
+      ).slice(0, 200);
+      if (!ids.length) {
+        return NextResponse.json({ ok: true, items: [] });
+      }
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!url || !service) {
+        return NextResponse.json({ ok: true, items: [] });
+      }
+      const admin = createClient(url, service, { auth: { persistSession: false } });
+      const { data, error } = await admin
+        .from("vendor_menu_items")
+        .select("id, gallery_images, spin_video_url, active, vendor:vendors!inner(verification_status, marketplace_visible)")
+        .in("id", ids)
+        .eq("active", true);
+      if (error) {
+        if (/gallery_images|spin_video_url/i.test(error.message || "")) {
+          return NextResponse.json({ ok: true, items: [], migrationPending: true });
+        }
+        throw error;
+      }
+      const items = (data || [])
+        .filter((row: Record<string, unknown>) => {
+          const v = Array.isArray(row.vendor) ? row.vendor[0] : row.vendor;
+          const vr = v as Record<string, unknown> | null | undefined;
+          return vr && String(vr.verification_status || "") === "verified" && vr.marketplace_visible === true;
+        })
+        .map((row: Record<string, unknown>) => ({
+          id: String(row.id),
+          gallery_images: Array.isArray(row.gallery_images) ? row.gallery_images : [],
+          spin_video_url: (row.spin_video_url as string | null) ?? null,
+        }));
+      return NextResponse.json({ ok: true, items });
+    } catch (error) {
+      const { message } = errorDetails(error);
+      return NextResponse.json({ error: message || "Could not load product media." }, { status: 500 });
     }
   }
 
@@ -1687,6 +1737,251 @@ export async function POST(request: Request) {
       await admin.from("notifications").insert({ recipient_id: order.customer_id, kind: "order", title: "Food Drop collected", body: `${order.order_number} was handed over. Enjoy your meal!`, entity_type: "order", entity_id: orderId });
       return NextResponse.json({ ok: true, snapshot: await commerceSnapshot(ctx) });
     }
+    if (action === "update_order_quantity") {
+      if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      const orderId = String(body.orderId || "").trim();
+      const nextQty = Number(body.quantity);
+      if (!orderId) return NextResponse.json({ error: "Order ID is required." }, { status: 400 });
+      if (!Number.isInteger(nextQty) || nextQty < 1 || nextQty > 99) {
+        return NextResponse.json({ error: "Choose a quantity from 1 to 99." }, { status: 400 });
+      }
+
+      const { data: order, error: orderErr } = await admin
+        .from("orders")
+        .select("id,order_number,schedule_id,food_drop_id,customer_id,vendor_id,delivery_fee,fulfilment_mode,scheduled_date,status,order_items(id,product_name,quantity,unit,vendor_base_price,markup_percent,customer_price,food_drop_id)")
+        .eq("id", orderId)
+        .eq("customer_id", profile.id)
+        .maybeSingle();
+      if (orderErr || !order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+      if (order.status === "cancelled") return NextResponse.json({ error: "This order has been cancelled." }, { status: 409 });
+      if (order.scheduled_date < todayInIndia()) {
+        return NextResponse.json({ error: "Cannot change quantity after the scheduled date has passed." }, { status: 409 });
+      }
+
+      const { data: payment } = await admin
+        .from("payments")
+        .select("id,status")
+        .eq("order_id", order.id)
+        .eq("customer_id", profile.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!payment || payment.status === "paid") {
+        return NextResponse.json({ error: "Only unpaid orders awaiting payment can be edited." }, { status: 409 });
+      }
+
+      const orderItems = (Array.isArray(order.order_items) ? order.order_items : []) as Array<{
+        id: string;
+        product_name: string;
+        quantity: number;
+        unit: string;
+        vendor_base_price: number;
+        markup_percent: number;
+        customer_price: number;
+        food_drop_id?: string | null;
+      }>;
+      if (orderItems.length !== 1) {
+        return NextResponse.json({ error: "Edit quantities directly inside your basket for multi-item orders." }, { status: 400 });
+      }
+
+      const singleItem = orderItems[0];
+      const dropId = singleItem.food_drop_id || (order as { food_drop_id?: string | null }).food_drop_id || null;
+      if (dropId) {
+        const dropCheck = await validateFoodDropPurchaseBeforePayment(admin, {
+          customerId: profile.id,
+          items: [{ dropId: String(dropId), quantity: nextQty }],
+          excludeOrderId: String(order.id),
+          requireActiveWindow: true,
+        });
+        if (!dropCheck.ok) {
+          return NextResponse.json({ error: dropCheck.message }, { status: dropCheck.status });
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+
+      if (order.schedule_id) {
+        const { data: schedule } = await admin
+          .from("product_schedules")
+          .select("id,menu_item_id,start_date,end_date,recurrence,weekdays,quantity")
+          .eq("id", order.schedule_id)
+          .eq("customer_id", profile.id)
+          .maybeSingle();
+        if (!schedule) return NextResponse.json({ error: "Associated schedule not found." }, { status: 404 });
+
+        if (!dropId) {
+          const { data: prod } = await admin
+            .from("vendor_menu_items")
+            .select("stock_quantity,name")
+            .eq("id", schedule.menu_item_id)
+            .maybeSingle();
+          if (prod && order.scheduled_date === todayInIndia() && Number(prod.stock_quantity || 0) < nextQty) {
+            return NextResponse.json({ error: `Only ${Number(prod.stock_quantity || 0)} left in stock for ${String(prod.name || "this item")}.` }, { status: 409 });
+          }
+        }
+
+        const prevQty = Number(schedule.quantity || singleItem.quantity || 1);
+        const updSched = await admin.from("product_schedules").update({ quantity: nextQty, updated_at: nowIso }).eq("id", schedule.id);
+        if (updSched.error) throw updSched.error;
+
+        const dates = scheduleDates(schedule as { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null });
+        const priced = await priceExistingSchedule(admin, String(order.schedule_id), dates);
+        const own = priced?.deliveries.find((d) => d.date === String(order.scheduled_date));
+        if (!priced || !own) {
+          await admin.from("product_schedules").update({ quantity: prevQty, updated_at: nowIso }).eq("id", schedule.id);
+          return NextResponse.json({ error: "Could not recalculate price for the updated quantity." }, { status: 409 });
+        }
+
+        await updateOrderWithBilling(admin, String(order.id), own);
+        await admin.from("order_items").update({ quantity: nextQty }).eq("id", singleItem.id);
+        await admin.from("payments").update({ amount: priced.total, updated_at: nowIso }).eq("id", payment.id);
+      } else {
+        if (!dropId) {
+          const { data: prod } = await admin
+            .from("vendor_menu_items")
+            .select("stock_quantity,name")
+            .eq("vendor_id", order.vendor_id)
+            .eq("name", singleItem.product_name)
+            .maybeSingle();
+          if (prod && order.scheduled_date === todayInIndia() && Number(prod.stock_quantity || 0) < nextQty) {
+            return NextResponse.json({ error: `Only ${Number(prod.stock_quantity || 0)} left in stock for ${String(prod.name || "this item")}.` }, { status: 409 });
+          }
+        }
+
+        const terms = await loadVendorBillingTerms(admin, String(order.vendor_id));
+        const baseUnit = Number(singleItem.vendor_base_price || 0);
+        const customerUnit = Number(singleItem.customer_price || 0);
+        const calculatedBaseTotal = Math.round(baseUnit * nextQty * 100) / 100;
+        const billing = calculateBillingSummary({
+          items: [{ name: singleItem.product_name, price: customerUnit, quantity: nextQty }],
+          mode: order.fulfilment_mode || "vendor_delivery",
+          fixedDelivery: { fee: Number(order.delivery_fee || 0), distanceKm: null },
+          serviceRadiusKm: terms.radiusKm,
+          gstMode: terms.gstMode,
+          vendorCategory: terms.category,
+          vendorPlan: terms.plan,
+          commissionPercentOverride: terms.commissionPercent,
+        });
+
+        await admin.from("order_items").update({ quantity: nextQty }).eq("id", singleItem.id);
+        const baseUpdatePayload = {
+          vendor_base_total: calculatedBaseTotal,
+          markup_total: Math.round(Math.max(0, billing.subtotal - calculatedBaseTotal) * 100) / 100,
+          tax_amount: billing.gstAmount,
+          delivery_fee: billing.deliveryFee,
+          customer_total: billing.totalAmount,
+          updated_at: nowIso,
+        };
+        const updRes = await admin.from("orders").update({
+          ...baseUpdatePayload,
+          subtotal: billing.subtotal,
+          gst_amount: billing.gstAmount,
+          gst_rate: billing.gstRate,
+          discount_amount: billing.discountAmount,
+          total_amount: billing.totalAmount,
+          currency: billing.currency,
+          delivery_distance: billing.deliveryDistanceKm,
+          commission_percent: billing.commissionPercent,
+          commission_amount: billing.commissionAmount,
+          vendor_payout: billing.vendorPayout,
+          invoice_type: billing.invoiceType,
+          gst_mode: billing.gstMode,
+        }).eq("id", order.id);
+        if (updRes.error && (updRes.error.code === "42703" || /column .* does not exist/i.test(updRes.error.message || ""))) {
+          await admin.from("orders").update(baseUpdatePayload).eq("id", order.id);
+        }
+        await admin.from("payments").update({ amount: billing.totalAmount, updated_at: nowIso }).eq("id", payment.id);
+      }
+
+      return NextResponse.json({ ok: true, snapshot: await commerceSnapshot(ctx) });
+    }
+
+    if (action === "mark_batch_paid") {
+      if (process.env.NEXT_PUBLIC_DEMO_MODE === "false") {
+        if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+          return NextResponse.json({ error: "Direct payment marking is disabled in live mode when Razorpay is configured. Complete checkout via Razorpay." }, { status: 403 });
+        }
+      }
+      if (profile.role !== "customer") return NextResponse.json({ error: "Customer access required." }, { status: 403 });
+      const rawIds = Array.isArray(body.orderIds) ? body.orderIds : [];
+      const orderIds = [...new Set(rawIds.map((v: unknown) => String(v || "").trim()).filter(Boolean))];
+      if (!orderIds.length) return NextResponse.json({ error: "Select at least one order to pay." }, { status: 400 });
+
+      const batchRef = String(body.reference || `SIM-BATCH-${Date.now()}`);
+      const method = String(body.method || "checkout").toLowerCase();
+      const nowIso = new Date().toISOString();
+
+      // Revalidate combined Food Drop purchase limits across the batch first
+      const combinedDrops = new Map<string, number>();
+      for (const oid of orderIds) {
+        const orderDrops = await extractOrderFoodDropQuantities(admin, oid);
+        for (const item of orderDrops?.items || []) {
+          combinedDrops.set(item.dropId, (combinedDrops.get(item.dropId) || 0) + item.quantity);
+        }
+      }
+      if (combinedDrops.size > 0) {
+        const dropCheck = await validateFoodDropPurchaseBeforePayment(admin, {
+          customerId: profile.id,
+          items: [...combinedDrops.entries()].map(([dropId, quantity]) => ({ dropId, quantity })),
+          requireActiveWindow: true,
+        });
+        if (!dropCheck.ok) {
+          return NextResponse.json({ error: dropCheck.message }, { status: dropCheck.status });
+        }
+      }
+
+      for (const oid of orderIds) {
+        const { data: order } = await admin
+          .from("orders")
+          .select("id,order_number,schedule_id,customer_id,vendor_id,customer_total,scheduled_date,scheduled_slot,fulfilment_mode,delivery_address,vendor_base_total,markup_total,tax_amount,delivery_fee,status,order_items(product_name,quantity,unit,vendor_base_price,markup_percent,customer_price),product_schedules(start_date,end_date,recurrence,weekdays)")
+          .eq("id", oid)
+          .eq("customer_id", profile.id)
+          .maybeSingle();
+        if (!order || order.status === "cancelled") continue;
+        const paySubGuard = await assertVendorSubscriptionAllowsCustomerOrders(admin, String(order.vendor_id));
+        if (!paySubGuard.allowed) {
+          return NextResponse.json({ error: paySubGuard.error || "This store is temporarily unavailable for new orders." }, { status: paySubGuard.status || 409 });
+        }
+        const rawSchedule = Array.isArray(order.product_schedules) ? order.product_schedules[0] : order.product_schedules;
+        if (order.fulfilment_mode === "third_party_delivery" && rawSchedule && String(rawSchedule.recurrence) !== "once") {
+          return NextResponse.json({ error: "Third-party delivery is available for one-time plans only." }, { status: 400 });
+        }
+        const foodDropFinalize = await finalizeFoodDropOrderPayment(admin, order.id);
+        if (!foodDropFinalize.ok) {
+          return NextResponse.json({ error: foodDropFinalize.message }, { status: 409 });
+        }
+        await admin.from("payments").update({ status: "paid", provider: method, provider_reference: batchRef, updated_at: nowIso }).eq("order_id", order.id).eq("customer_id", profile.id);
+        await admin.from("orders").update({ status: "awarded", updated_at: nowIso }).eq("id", order.id);
+        if (order.schedule_id) await admin.from("product_schedules").update({ status: "active", updated_at: nowIso }).eq("id", order.schedule_id).eq("status", "awaiting_payment");
+        if (rawSchedule && order.schedule_id) {
+          const dates = scheduleDates(rawSchedule as { start_date: string; end_date?: string | null; recurrence: string; weekdays?: number[] | null });
+          const firstItem = Array.isArray(order.order_items) ? order.order_items[0] : order.order_items;
+          const remainingDates = dates.filter((date) => date !== String(order.scheduled_date));
+          for (const date of remainingDates) {
+            const duplicate = await admin.from("orders").select("id").eq("schedule_id", order.schedule_id).eq("scheduled_date", date).maybeSingle();
+            if (duplicate.data?.id) continue;
+            const created = await admin.from("orders").insert({
+              order_number: orderNumber(), schedule_id: order.schedule_id, customer_id: order.customer_id, vendor_id: order.vendor_id,
+              vendor_base_total: Number(order.vendor_base_total || 0), markup_total: Number(order.markup_total || 0), tax_amount: Number(order.tax_amount || 0), delivery_fee: Number(order.delivery_fee || 0),
+              customer_total: Number(order.customer_total || 0), fulfilment_mode: order.fulfilment_mode, scheduled_date: date, scheduled_slot: order.scheduled_slot, delivery_address: order.delivery_address ?? null, status: "confirmed",
+            }).select("id").single();
+            if (created.error) throw created.error;
+            if (firstItem) {
+              const item = firstItem as Record<string, unknown>;
+              await admin.from("order_items").insert({ order_id: created.data.id, product_name: String(item.product_name || "Scheduled item"), quantity: Number(item.quantity || 1), unit: String(item.unit || "pack"), vendor_base_price: Number(item.vendor_base_price || 0), markup_percent: Number(item.markup_percent || 0), customer_price: Number(item.customer_price || 0) });
+            }
+            await admin.from("payments").insert({ order_id: created.data.id, customer_id: profile.id, amount: 0, status: "paid", provider: "schedule_prepaid", provider_reference: `COVERED-${order.id}` });
+          }
+        }
+        const { data: vendor } = await admin.from("vendors").select("owner_id,name").eq("id", order.vendor_id).maybeSingle();
+        if (vendor?.owner_id) await admin.from("notifications").insert({ recipient_id: vendor.owner_id, kind: "new_order", title: "New paid order", body: `${order.order_number} is paid and waiting for your acceptance for ${order.scheduled_date}.`, entity_type: "order", entity_id: order.id });
+        await admin.from("notifications").insert({ recipient_id: profile.id, kind: "payment", title: "Payment confirmed", body: `${order.order_number} is paid and has been sent to the vendor for acceptance.`, entity_type: "order", entity_id: order.id });
+        await admin.from("communication_outbox").update({ status: "cancelled" }).eq("recipient_id", profile.id).eq("template_key", "payment_reminder").contains("payload", { orderId: order.id }).eq("status", "queued");
+      }
+
+      return NextResponse.json({ ok: true, orderIds, snapshot: await commerceSnapshot(ctx) });
+    }
+
     if (action === "mark_paid") {
       if (process.env.NEXT_PUBLIC_DEMO_MODE === "false") {
         if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {

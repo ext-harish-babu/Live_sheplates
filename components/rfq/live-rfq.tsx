@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import type * as React from "react";
 import { DesignIcon } from "@/components/customer-v2/design-icon";
 import { Button } from "@/components/ui/button";
-import { acceptQuote, loadCustomerRfqs, loadOpsRfqs, loadVendorRfqs, rfqIsOpen, rfqStatusLabel, submitQuote, uploadCustomerRfqDocument, type CustomerRfq, type VendorRfq } from "@/lib/rfq";
+import { acceptQuote, loadCustomerQuoteItems, loadCustomerRfqs, loadOpsRfqs, loadVendorRfqs, rfqIsOpen, rfqStatusLabel, submitQuote, uploadCustomerRfqDocument, type CustomerRfq, type RfqQuoteItem, type VendorRfq } from "@/lib/rfq";
 
 const money = (v: number) => {
   const safe = Number.isFinite(v) ? v : 0;
@@ -43,6 +43,36 @@ export function LiveCustomerRfqs({ onCreateNew, toggle }: { onCreateNew?: () => 
   const { data, error, busy, reload } = useLoader(loadCustomerRfqs);
   const [confirm, setConfirm] = useState(""); const [accepting, setAccepting] = useState("");
   const [uploading, setUploading] = useState("");
+  const [expandedQuotes, setExpandedQuotes] = useState<Record<string, boolean>>({});
+  const [quoteItemsMap, setQuoteItemsMap] = useState<Record<string, { loading: boolean; error: string; items: RfqQuoteItem[] | null }>>({});
+  const fetchQuoteItems = useCallback(async (quoteId: string, force = false) => {
+    setQuoteItemsMap((prev) => {
+      const current = prev[quoteId];
+      if (!force && current && (current.loading || current.items !== null)) return prev;
+      return { ...prev, [quoteId]: { loading: true, error: "", items: current?.items ?? null } };
+    });
+    try {
+      const items = await loadCustomerQuoteItems(quoteId);
+      setQuoteItemsMap((prev) => ({ ...prev, [quoteId]: { loading: false, error: "", items } }));
+    } catch (e) {
+      setQuoteItemsMap((prev) => ({
+        ...prev,
+        [quoteId]: { loading: false, error: errorMessage(e, "Could not load quoted items"), items: prev[quoteId]?.items ?? null },
+      }));
+    }
+  }, []);
+  const toggleQuoteItems = useCallback((quoteId: string) => {
+    setExpandedQuotes((prev) => {
+      const nextOpen = !prev[quoteId];
+      if (nextOpen) void fetchQuoteItems(quoteId);
+      return { ...prev, [quoteId]: nextOpen };
+    });
+  }, [fetchQuoteItems]);
+  const handleManualRefresh = useCallback(async () => {
+    await reload();
+    const openQuoteIds = Object.keys(expandedQuotes).filter((id) => expandedQuotes[id]);
+    await Promise.all(openQuoteIds.map((id) => fetchQuoteItems(id, true)));
+  }, [reload, expandedQuotes, fetchQuoteItems]);
   async function uploadDocuments(requirementId: string, files: FileList | null) {
     if (!files?.length) return;
     const selected = Array.from(files);
@@ -93,7 +123,7 @@ export function LiveCustomerRfqs({ onCreateNew, toggle }: { onCreateNew?: () => 
     <div className="rq-bar">
       <div className="rq-filters" role="tablist" aria-label="Filter requests">{([["all", "All requests"], ["quoted", "Quotes received"], ["waiting", "Awaiting"]] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
       <label className="rq-search"><DesignIcon name="search" className="rq-search-ico" /><input type="search" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Search" aria-label="Search requests" /></label>
-      <div className="rq-bar-end">{toggle}<Button variant="outline" onClick={() => void reload()} disabled={busy} className="rq-refresh"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div>
+      <div className="rq-bar-end">{toggle}<Button variant="outline" onClick={() => void handleManualRefresh()} disabled={busy} className="rq-refresh"><RefreshCcw className={busy ? "animate-spin" : ""} />Refresh</Button></div>
     </div>
     {error && <p role="alert" className="rq-error">{error}</p>}
     {data && !data.length && <div className="rq-empty"><ClipboardCheck className="mx-auto size-8 text-[var(--s-a33f27,#174C3C)]" /><h3>No monthly requirements yet</h3><p>Create and publish a monthly requirement here to invite eligible local Crown vendors.</p>{onCreateNew && <Button type="button" onClick={onCreateNew} className="rq-cta">Create monthly requirement</Button>}</div>}
@@ -124,15 +154,88 @@ export function LiveCustomerRfqs({ onCreateNew, toggle }: { onCreateNew?: () => 
           <div className="rq-quotes">
             {r.order && <p className="rq-order" data-testid="rfq-order"><BadgeCheck className="mr-1.5 inline size-4" />Order {r.order.number} · {money(r.order.total)} · payment pending. Find it under Orders.</p>}
             {r.quotes.length === 0 && !r.order && <p className="rq-wait">No vendor has quoted yet. Responses stay open until {day(r.quoteDeadline)}.</p>}
-            {r.quotes.map((q) => <div key={q.id} data-testid="quote-card" className={`rq-quote${q.id === r.awardedQuoteId ? " won" : ""}`}>
-              <span className="rq-avatar sm">{q.vendorName.slice(0, 2)}</span>
-              <div className="rq-quote-main"><h4>{q.vendorName}</h4><p>Covers {q.coveragePercent}% of your list · Delivery {q.deliveryFee ? money(q.deliveryFee) : "free"} · Valid until {q.validUntil ? day(q.validUntil) : "closing"}</p></div>
-              {q.status !== "submitted" ? <Chip status={q.status} label={q.status === "selected" ? "Selected" : "Not selected"} /> : <span className="rq-verified"><DesignIcon name="tick" className="rq-ico" />Verified vendor</span>}
-              <div className="rq-quote-total"><span>Total quote</span><b data-testid="quote-total">{money(q.total)}</b></div>
-              {r.status !== "awarded" && q.status === "submitted" && (confirm === q.id
-                ? <div className="rq-confirm"><Button disabled={accepting === q.id} onClick={() => void accept(q.id)} className="rq-cta"><Check />Yes, create the order</Button><Button variant="outline" onClick={() => setConfirm("")} className="rq-refresh">Cancel</Button></div>
-                : <Button onClick={() => setConfirm(q.id)} className="rq-cta">Review &amp; Accept</Button>)}
-            </div>)}
+            {r.quotes.map((q) => {
+              const isItemsOpen = Boolean(expandedQuotes[q.id]);
+              const qState = quoteItemsMap[q.id];
+              const qItems = qState?.items || [];
+              const itemsSubtotal = qItems.reduce((sum, item) => sum + (item.available ? item.lineTotal : 0), 0);
+              return <div key={q.id} data-testid="quote-card" className={`rq-quote${q.id === r.awardedQuoteId ? " won" : ""}`}>
+                <span className="rq-avatar sm">{q.vendorName.slice(0, 2)}</span>
+                <div className="rq-quote-main">
+                  <h4>{q.vendorName}</h4>
+                  <p>Covers {q.coveragePercent}% of your list · Delivery {q.deliveryFee ? money(q.deliveryFee) : "free"} · Valid until {q.validUntil ? day(q.validUntil) : "closing"}</p>
+                  <button
+                    type="button"
+                    data-testid="toggle-quote-items"
+                    aria-expanded={isItemsOpen}
+                    onClick={() => toggleQuoteItems(q.id)}
+                    className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[#DDE4DD] bg-[#F6F8F6] px-2.5 py-1 text-[11px] font-semibold text-[#174C3C] transition hover:bg-[#E8EDE8]"
+                  >
+                    {isItemsOpen ? "Hide products & prices" : "View products & prices"}
+                  </button>
+                </div>
+                {q.status !== "submitted" ? <Chip status={q.status} label={q.status === "selected" ? "Selected" : "Not selected"} /> : <span className="rq-verified"><DesignIcon name="tick" className="rq-ico" />Verified vendor</span>}
+                <div className="rq-quote-total"><span>Total quote</span><b data-testid="quote-total">{money(q.total)}</b></div>
+                {r.status !== "awarded" && q.status === "submitted" && (confirm === q.id
+                  ? <div className="rq-confirm"><Button disabled={accepting === q.id} onClick={() => void accept(q.id)} className="rq-cta"><Check />Yes, create the order</Button><Button variant="outline" onClick={() => setConfirm("")} className="rq-refresh">Cancel</Button></div>
+                  : <Button onClick={() => { setConfirm(q.id); setExpandedQuotes((prev) => ({ ...prev, [q.id]: true })); void fetchQuoteItems(q.id); }} className="rq-cta">Review &amp; Accept</Button>)}
+                {isItemsOpen && (
+                  <div data-testid="quote-items-panel" className="w-full basis-full rounded-2xl border border-[#E8EDE8] bg-[#F9FBF9] p-3.5 text-xs">
+                    {qState?.loading && !qState.items ? (
+                      <p className="py-2 text-center text-[#69756E]">Loading quoted products &amp; prices…</p>
+                    ) : qState?.error && !qState.items ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-rose-700">
+                        <span>{qState.error}</span>
+                        <button type="button" onClick={() => void fetchQuoteItems(q.id, true)} className="font-semibold underline">Retry</button>
+                      </div>
+                    ) : qItems.length === 0 ? (
+                      <p className="py-2 text-center text-[#69756E]">No product line items were found for this quotation.</p>
+                    ) : (
+                      <>
+                        <div className="overflow-x-auto rounded-xl border border-[#E8EDE8] bg-white">
+                          <table className="w-full min-w-[380px] text-left text-xs">
+                            <thead className="border-b border-[#E8EDE8] bg-[#F6F8F6] text-[10px] font-bold uppercase tracking-wider text-[#69756E]">
+                              <tr>
+                                <th className="px-3 py-2">Product</th>
+                                <th className="px-3 py-2 text-right">Qty</th>
+                                <th className="px-3 py-2 text-right">Unit price</th>
+                                <th className="px-3 py-2 text-right">Amount</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#EEF2EE]">
+                              {qItems.map((item) => (
+                                <tr key={item.id} className={item.available ? "text-[#202923]" : "bg-stone-50/70 text-[#828181]"}>
+                                  <td className="px-3 py-2 font-medium">
+                                    <span>{item.productName}</span>
+                                    {item.offeredBrand && <span className="ml-1.5 text-[11px] font-normal text-[#69756E]">({item.offeredBrand})</span>}
+                                    {!item.available && (
+                                      <span className="ml-2 inline-flex rounded-full border border-stone-200 bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+                                        Not available
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{item.quantity} {item.unit}</td>
+                                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{item.available ? money(item.unitPrice) : "—"}</td>
+                                  <td className="px-3 py-2 text-right font-semibold tabular-nums whitespace-nowrap">{item.available ? money(item.lineTotal) : "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-x-5 gap-y-1 text-[11px] text-[#69756E]">
+                          <span>Items subtotal: <b className="tabular-nums text-[#202923]">{money(itemsSubtotal)}</b></span>
+                          <span>Delivery: <b className="tabular-nums text-[#202923]">{q.deliveryFee > 0 ? money(q.deliveryFee) : "Free"}</b></span>
+                          {q.taxAmount && q.taxAmount > 0 ? (
+                            <span>Tax: <b className="tabular-nums text-[#202923]">{money(q.taxAmount)}</b></span>
+                          ) : null}
+                          <span>Total quote: <b className="tabular-nums text-[#174C3C]">{money(q.total)}</b></span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>;
+            })}
           </div>
         </div>
       </>}

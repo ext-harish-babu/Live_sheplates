@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { MAX_DOCUMENT_VALIDATION_BYTES } from "@/lib/document-validation";
+import { MAX_DOCUMENT_VALIDATION_BYTES, sanitizeExpectedDocumentDetails, type ExpectedVendorDocumentDetails } from "@/lib/document-validation";
 import { validateVendorDocumentWithAi } from "@/lib/document-validation-server";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +46,7 @@ export async function POST(request: Request) {
 
   let expectedType = "";
   let expectedSubType = "";
+  let expectedDetails: ExpectedVendorDocumentDetails | null = null;
   let fileName = "document.pdf";
   let mimeType = "application/pdf";
   let bytes: Uint8Array;
@@ -60,6 +61,14 @@ export async function POST(request: Request) {
     const file = form.get("file");
     expectedType = String(form.get("expectedType") || "").trim();
     expectedSubType = String(form.get("expectedSubType") || "").trim();
+    const rawDetails = form.get("expectedDetails");
+    if (typeof rawDetails === "string" && rawDetails.trim()) {
+      try {
+        expectedDetails = sanitizeExpectedDocumentDetails(JSON.parse(rawDetails));
+      } catch {
+        expectedDetails = null;
+      }
+    }
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "Choose a file to validate." }, { status: 400 });
     }
@@ -75,9 +84,11 @@ export async function POST(request: Request) {
       fileName?: string;
       expectedType?: string;
       expectedSubType?: string;
+      expectedDetails?: unknown;
     };
     expectedType = String(body.expectedType || "").trim();
     expectedSubType = String(body.expectedSubType || "").trim();
+    expectedDetails = sanitizeExpectedDocumentDetails(body.expectedDetails);
     fileName = String(body.fileName || "document.pdf").trim();
     const parsed = typeof body.dataUrl === "string" ? parseDataUrl(body.dataUrl) : null;
     if (!parsed) {
@@ -100,6 +111,7 @@ export async function POST(request: Request) {
     fileName,
     expectedType,
     expectedSubType: expectedSubType || null,
+    expectedDetails,
   });
 
   return NextResponse.json({ ok: true, validation });

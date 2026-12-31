@@ -62,13 +62,55 @@ function Ticker({ tone }: { tone: "orange" | "dark" }) {
   );
 }
 
+const HERO_SLIDE_COUNT = 3;
+
+function SlidePager({
+  index,
+  total,
+  onPrev,
+  onNext,
+  label,
+  prevLabel,
+  nextLabel,
+  className = "",
+}: {
+  index: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+  label: string;
+  prevLabel: string;
+  nextLabel: string;
+  className?: string;
+}) {
+  return (
+    <div className={`lp-pager ${className}`} role="group" aria-label={label}>
+      <button type="button" aria-label={prevLabel} onClick={onPrev}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M19 12H5M11 6l-6 6 6 6" />
+        </svg>
+      </button>
+      <span className="lp-pager-count" aria-live="polite">
+        {String(index + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
+      </span>
+      <button type="button" aria-label={nextLabel} onClick={onNext}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M5 12h14M13 6l6 6-6 6" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 function Hero({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void }) {
   const [slide, setSlide] = useState(0);
   const [paused, setPaused] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
+  const goPrev = () => setSlide((current) => (current - 1 + HERO_SLIDE_COUNT) % HERO_SLIDE_COUNT);
+  const goNext = () => setSlide((current) => (current + 1) % HERO_SLIDE_COUNT);
   useEffect(() => {
     if (paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setTimeout(() => setSlide((current) => (current + 1) % 3), slide === 2 ? 12000 : 6000);
+    const timer = window.setTimeout(() => setSlide((current) => (current + 1) % HERO_SLIDE_COUNT), slide === 2 ? 12000 : 6000);
     return () => window.clearTimeout(timer);
   }, [paused, slide]);
   // The video only loads and plays while its banner is showing.
@@ -103,17 +145,30 @@ function Hero({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void
       <div className={`lp-slide s-video ${slide === 2 ? "on" : ""}`} inert={slide !== 2}>
         <video ref={video} src="/api/media/banner" poster={`${ART}/banner-poster.jpg`} muted loop playsInline preload="none" aria-label="Fresh food packed for delivery" />
       </div>
-      <div className={`lp-slide-dots ${slide === 2 ? "on-video" : ""}`}>
-        {["Sheplates, your neighbourhood marketplace", "Good food, good mood", "Watch: food packed for delivery"].map((label, index) => (
-          <button key={label} type="button" aria-label={label} aria-pressed={slide === index} onClick={() => setSlide(index)} />
-        ))}
-      </div>
+      <SlidePager
+        index={slide}
+        total={HERO_SLIDE_COUNT}
+        onPrev={goPrev}
+        onNext={goNext}
+        label="Hero banner navigation"
+        prevLabel="Previous slide"
+        nextLabel="Next slide"
+        className={`lp-hero-pager ${slide === 1 ? "tone-dark" : "tone-light"}${slide === 2 ? " on-video" : ""}`}
+      />
     </section>
   );
 }
 
 export function LandingPage({ onLogin, onVendor }: { onLogin: () => void; onVendor: () => void }) {
   const [review, setReview] = useState(0);
+  const [reviewPaused, setReviewPaused] = useState(false);
+  const prevReview = () => setReview((current) => (current - 1 + REVIEWS.length) % REVIEWS.length);
+  const nextReview = () => setReview((current) => (current + 1) % REVIEWS.length);
+  useEffect(() => {
+    if (reviewPaused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setTimeout(() => setReview((current) => (current + 1) % REVIEWS.length), 5500);
+    return () => window.clearTimeout(timer);
+  }, [review, reviewPaused]);
   // Footer links on the other public pages point at sections here; this page renders after they are followed.
   useEffect(() => {
     const id = window.location.hash.slice(1);
@@ -219,7 +274,13 @@ export function LandingPage({ onLogin, onVendor }: { onLogin: () => void; onVend
           </ul>
         </section>
 
-        <section className="lp-stories">
+        <section
+          className="lp-stories"
+          onMouseEnter={() => setReviewPaused(true)}
+          onMouseLeave={() => setReviewPaused(false)}
+          onFocus={() => setReviewPaused(true)}
+          onBlur={() => setReviewPaused(false)}
+        >
           <Ticker tone="dark" />
           <div className="lp-rating">
             <span className="lp-stars" aria-hidden="true">★★★★<i>★</i></span>
@@ -229,11 +290,18 @@ export function LandingPage({ onLogin, onVendor }: { onLogin: () => void; onVend
           <p className="lp-eyebrow" data-t="e5">(05 — REAL STORIES · REAL PEOPLE)</p>
           <h2 className="lp-h2"><span data-t="w1">GOOD FOOD.</span> <span data-t="w2">REAL PEOPLE.</span> <span data-t="w3" className="lp-it red">HAPPY MEMORIES.</span></h2>
           <span className="lp-quote-mark" aria-hidden="true">“</span>
-          <blockquote aria-live="polite">{REVIEWS[review].map((line, index) => <span key={line} data-t={`qu${index}`}>{line} </span>)}</blockquote>
+          <blockquote key={review} className="lp-review-anim" aria-live="polite">{REVIEWS[review].map((line, index) => <span key={line} data-t={`qu${index}`}>{line} </span>)}</blockquote>
           <p className="lp-who" data-t="who">— SHEPLATES CUSTOMER</p>
-          <div className="lp-review-dots">
-            {REVIEWS.map((lines, index) => <button key={lines[0]} type="button" aria-label={`Review ${index + 1}`} aria-pressed={review === index} onClick={() => setReview(index)} />)}
-          </div>
+          <SlidePager
+            index={review}
+            total={REVIEWS.length}
+            onPrev={prevReview}
+            onNext={nextReview}
+            label="Customer reviews navigation"
+            prevLabel="Previous review"
+            nextLabel="Next review"
+            className="lp-review-pager tone-dark"
+          />
         </section>
 
         <section className="lp-closing">

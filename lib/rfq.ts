@@ -5,8 +5,18 @@ import { getAccessToken, getSupabaseBrowserClient } from "@/lib/supabase";
 import { canAccessRfq } from "@/lib/plans";
 
 export type RfqItem = { id: string; name: string; quantity: number; unit: string; brand?: string };
+export type RfqQuoteItem = {
+  id: string;
+  productName: string;
+  offeredBrand?: string;
+  available: boolean;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  lineTotal: number;
+};
 export type CustomerRfqDocument = { id: string; fileName: string; contentType?: string; createdAt: string; url: string };
-export type RfqQuoteSummary = { id: string; vendorId: string; vendorName: string; status: string; coveragePercent: number; total: number; deliveryFee: number; validUntil?: string };
+export type RfqQuoteSummary = { id: string; vendorId: string; vendorName: string; status: string; coveragePercent: number; total: number; deliveryFee: number; taxAmount?: number; validUntil?: string };
 export type CustomerRfq = {
   id: string; title: string; locality: string; deliveryDate: string; quoteDeadline: string; fulfilment: string; status: string;
   invited: number; items: RfqItem[]; documents: CustomerRfqDocument[]; quotes: RfqQuoteSummary[]; awardedQuoteId?: string | null; order?: { number: string; total: number; status: string };
@@ -48,7 +58,7 @@ export async function loadCustomerRfqs(): Promise<CustomerRfq[]> {
   const rows = (res.data || []) as unknown as Record<string, unknown>[];
   const quotes = await Promise.all(rows.map(async (r) => {
     const q = await sb.rpc("customer_quote_comparison", { target_requirement: r.id });
-    return ((q.data || []) as Record<string, unknown>[]).map((x): RfqQuoteSummary => ({ id: String(x.quote_id), vendorId: String(x.vendor_id), vendorName: String(x.vendor_name), status: String(x.quote_status), coveragePercent: num(x.coverage_percent), total: num(x.customer_total), deliveryFee: num(x.delivery_fee), validUntil: (x.valid_until as string | null) || undefined }));
+    return ((q.data || []) as Record<string, unknown>[]).map((x): RfqQuoteSummary => ({ id: String(x.quote_id), vendorId: String(x.vendor_id), vendorName: String(x.vendor_name), status: String(x.quote_status), coveragePercent: num(x.coverage_percent), total: num(x.customer_total), deliveryFee: num(x.delivery_fee), taxAmount: num(x.tax_amount), validUntil: (x.valid_until as string | null) || undefined }));
   }));
   const documents = await Promise.all(rows.map(async (r) => Promise.all(
     ((r.customer_requirement_files || []) as Record<string, unknown>[]).map(async (file): Promise<CustomerRfqDocument> => {
@@ -103,6 +113,26 @@ export async function uploadCustomerRfqDocument(requirementId: string, file: Fil
     if (removed.error) throw new Error(`${saved.error.message} The uploaded file could not be removed: ${removed.error.message}`);
     throw new Error(saved.error.message);
   }
+}
+
+export async function loadCustomerQuoteItems(quoteId: string): Promise<RfqQuoteItem[]> {
+  const res = await client().rpc("customer_quote_items", { target_quote: quoteId });
+  if (res.error) throw new Error(res.error.message);
+  return ((res.data || []) as Record<string, unknown>[]).map((row): RfqQuoteItem => {
+    const available = Boolean(row.available);
+    const quantity = num(row.quantity);
+    const unitPrice = available ? num(row.customer_unit_price) : 0;
+    return {
+      id: String(row.quote_item_id),
+      productName: String(row.product_name || ""),
+      offeredBrand: (row.offered_brand as string | null)?.trim() || undefined,
+      available,
+      quantity,
+      unit: String(row.unit || ""),
+      unitPrice,
+      lineTotal: available ? Math.round(unitPrice * quantity * 100) / 100 : 0,
+    };
+  });
 }
 
 export async function acceptQuote(quoteId: string): Promise<{ orderId: string; orderNumber: string; total: number }> {

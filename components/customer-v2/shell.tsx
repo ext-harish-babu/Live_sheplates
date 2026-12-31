@@ -17,9 +17,9 @@ type Icon = ComponentType<{ className?: string }>;
 export const CUSTOMER_MENU: { key: string; label: string; icon: Icon }[] = [
   { key: "Marketplace", label: "Home", icon: designIcon("home") },
   { key: "Search", label: "Marketplace", icon: designIcon("marketplace") },
+  { key: "Maps", label: "Map", icon: designIcon("map") },
   { key: "Food Drops", label: "Food Drop", icon: designIcon("fooddrops") },
   { key: "Stories", label: "Stories", icon: designIcon("stories") },
-  { key: "Maps", label: "Map", icon: designIcon("map") },
   { key: "My quotations", label: "Quotations", icon: designIcon("quotation") },
   { key: "My schedule", label: "Schedules", icon: designIcon("schedules") },
   { key: "Orders", label: "Orders", icon: designIcon("orders") },
