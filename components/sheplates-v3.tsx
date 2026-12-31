@@ -18617,7 +18617,7 @@ function NotificationDrawer({ open, setOpen, session, state, setState, onNavigat
   }, []);
 
   async function enable() {
-    const result = await requestAndRegisterDeviceNotifications({ userId: session?.email, email: session?.email, role: session?.role });
+    const result = await requestAndRegisterDeviceNotifications({ userId: session?.userId, email: session?.email, role: session?.role });
     setDeviceStatus(result.status);
     if (result.status === "granted") toast.success(result.message);
     else if (result.status === "denied") toast.error(result.message);
@@ -18678,7 +18678,7 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
   }, []);
 
   async function enable() {
-    const result = await requestAndRegisterDeviceNotifications({ userId: session?.email, email: session?.email, role: session?.role });
+    const result = await requestAndRegisterDeviceNotifications({ userId: session?.userId, email: session?.email, role: session?.role });
     setDeviceStatus(result.status);
     if (result.status === "granted") toast.success(result.message);
     else if (result.status === "denied") toast.error(result.message);

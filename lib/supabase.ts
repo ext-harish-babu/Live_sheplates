@@ -604,40 +604,52 @@ export async function clearLiveCustomerMemory(userId: string) {
  * Adds each product's food type (veg, non_veg, egg) to rows already loaded. It reads through one small function so it
  * respects who may see what, and it is quiet when the function or column is not deployed yet: products then show no mark.
  */
+const missingProductRpcs = new Set<string>();
+function isMissingRpcError(error: { code?: string; message?: string; status?: number } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "PGRST202" || error.code === "42883" || error.status === 404 || /could not find the function|does not exist/i.test(error.message || "");
+}
+
 async function attachFoodTypes<T extends { food_type?: string | null; description?: string | null; available_today?: boolean | null; available_today_date?: string | null; gallery_images?: string[] | null; spin_video_url?: string | null }>(supabase: NonNullable<ReturnType<typeof getSupabaseBrowserClient>>, rows: T[], idOf: (row: T) => string) {
   const ids = rows.map(idOf).filter(Boolean).slice(0, 1000);
   if (!ids.length) return;
-  try {
-    const { data, error } = await supabase.rpc("product_food_types", { p_ids: ids });
-    if (!error && Array.isArray(data) && data.length) {
-      const types = new Map((data as Array<{ id: string; food_type: string | null }>).map((row) => [row.id, row.food_type]));
-      for (const row of rows) {
-        const val = types.get(idOf(row));
-        if (val !== undefined) row.food_type = val;
-      }
-    }
-  } catch { /* not deployed yet */ }
-
-  let hydratedAvailViaRpc = false;
-  try {
-    const { data: availData, error: availErr } = await supabase.rpc("product_today_availability", { p_ids: ids });
-    if (!availErr && Array.isArray(availData)) {
-      hydratedAvailViaRpc = true;
-      const availMap = new Map(
-        (availData as Array<{ id: string; available_today: boolean | null; available_today_date: string | null }>).map((r) => [
-          r.id,
-          r,
-        ]),
-      );
-      for (const row of rows) {
-        const val = availMap.get(idOf(row));
-        if (val) {
-          row.available_today = Boolean(val.available_today);
-          row.available_today_date = val.available_today_date ?? null;
+  if (!missingProductRpcs.has("product_food_types")) {
+    try {
+      const { data, error } = await supabase.rpc("product_food_types", { p_ids: ids });
+      if (isMissingRpcError(error)) missingProductRpcs.add("product_food_types");
+      else if (!error && Array.isArray(data) && data.length) {
+        const types = new Map((data as Array<{ id: string; food_type: string | null }>).map((row) => [row.id, row.food_type]));
+        for (const row of rows) {
+          const val = types.get(idOf(row));
+          if (val !== undefined) row.food_type = val;
         }
       }
-    }
-  } catch { /* RPC not deployed yet */ }
+    } catch { /* not deployed yet */ }
+  }
+
+  let hydratedAvailViaRpc = false;
+  if (!missingProductRpcs.has("product_today_availability")) {
+    try {
+      const { data: availData, error: availErr } = await supabase.rpc("product_today_availability", { p_ids: ids });
+      if (isMissingRpcError(availErr)) missingProductRpcs.add("product_today_availability");
+      else if (!availErr && Array.isArray(availData)) {
+        hydratedAvailViaRpc = true;
+        const availMap = new Map(
+          (availData as Array<{ id: string; available_today: boolean | null; available_today_date: string | null }>).map((r) => [
+            r.id,
+            r,
+          ]),
+        );
+        for (const row of rows) {
+          const val = availMap.get(idOf(row));
+          if (val) {
+            row.available_today = Boolean(val.available_today);
+            row.available_today_date = val.available_today_date ?? null;
+          }
+        }
+      }
+    } catch { /* RPC not deployed yet */ }
+  }
 
   let hydratedAvailViaDirect = false;
   try {
@@ -693,25 +705,28 @@ async function attachFoodTypes<T extends { food_type?: string | null; descriptio
   }
 
   let hydratedMediaViaRpc = false;
-  try {
-    const { data: mediaData, error: mediaErr } = await supabase.rpc("product_media_details", { p_ids: ids });
-    if (!mediaErr && Array.isArray(mediaData)) {
-      hydratedMediaViaRpc = true;
-      const mediaMap = new Map(
-        (mediaData as Array<{ id: string; gallery_images?: string[] | null; spin_video_url?: string | null }>).map((r) => [
-          r.id,
-          r,
-        ]),
-      );
-      for (const row of rows) {
-        const val = mediaMap.get(idOf(row));
-        if (val) {
-          row.gallery_images = Array.isArray(val.gallery_images) ? val.gallery_images : [];
-          row.spin_video_url = val.spin_video_url ?? null;
+  if (!missingProductRpcs.has("product_media_details")) {
+    try {
+      const { data: mediaData, error: mediaErr } = await supabase.rpc("product_media_details", { p_ids: ids });
+      if (isMissingRpcError(mediaErr)) missingProductRpcs.add("product_media_details");
+      else if (!mediaErr && Array.isArray(mediaData)) {
+        hydratedMediaViaRpc = true;
+        const mediaMap = new Map(
+          (mediaData as Array<{ id: string; gallery_images?: string[] | null; spin_video_url?: string | null }>).map((r) => [
+            r.id,
+            r,
+          ]),
+        );
+        for (const row of rows) {
+          const val = mediaMap.get(idOf(row));
+          if (val) {
+            row.gallery_images = Array.isArray(val.gallery_images) ? val.gallery_images : [];
+            row.spin_video_url = val.spin_video_url ?? null;
+          }
         }
       }
-    }
-  } catch { /* RPC not deployed yet */ }
+    } catch { /* RPC not deployed yet */ }
+  }
 
   if (!hydratedMediaViaRpc && typeof window !== "undefined") {
     try {

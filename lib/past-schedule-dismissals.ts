@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { getSupabaseBrowserClient, isLiveSupabaseMode } from "./supabase";
 
+let dismissalRpcUnavailable = false;
+
 function demoIds(key: string): string[] {
   return JSON.parse(localStorage.getItem(key) ?? "[]");
 }
@@ -17,10 +19,17 @@ export function usePastScheduleDismissals(customer: string) {
   useEffect(() => {
     let cancelled = false;
     async function load() {
+      if (live && dismissalRpcUnavailable) {
+        if (!cancelled) setLoaded({ key, ids: null });
+        return;
+      }
       try {
         const result = live
           ? await getSupabaseBrowserClient()?.rpc("dismissed_past_schedule_ids")
           : { data: demoIds(key), error: null };
+        if (result?.error && (result.error.code === "PGRST202" || result.error.code === "42883" || /could not find the function|does not exist/i.test(result.error.message || ""))) {
+          dismissalRpcUnavailable = true;
+        }
         if (!result || result.error || !Array.isArray(result.data)) throw new Error();
         if (!cancelled) setLoaded({ key, ids: new Set<string>(result.data) });
       } catch {
