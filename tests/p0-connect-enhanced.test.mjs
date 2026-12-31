@@ -132,6 +132,19 @@ test("Taster Vendors document inspection, per-doc review actions, custom modal p
   assert.match(complianceUi, /<PdfPreviewDialog doc=\{open\}/);
   assert.match(complianceUi, /Under Review/);
 
+  // Bank proof removed from Taster vendor mandatory requirements & upload layout fixed
+  const removeBankMigration = await readFile(
+    new URL("../supabase/migrations/20261231000100_taster_remove_bank_proof_requirement.sql", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(api, /"bank_details"/);
+  assert.doesNotMatch(ui, /Bank proof \(PDF\)/);
+  assert.match(ui, /FSSAI certificate <span className="text-red-600">\*<\/span>/);
+  assert.match(api, /p_fssai_required: true/);
+  assert.match(ui, /col-span-full grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-1/);
+  assert.match(ui, /overflow-hidden rounded-\[12px\]/);
+  assert.doesNotMatch(removeBankMigration, /'bank_details'/);
+
   // Requirement 2: Rename P0 Connect vendors to Taster Vendors in Admin & Operations UI and notifications
   assert.match(staffAccess, /p0_connect:\s*"Taster Vendors"/);
   assert.doesNotMatch(sheplatesV3, /"P0 Connect vendors"/);

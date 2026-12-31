@@ -551,12 +551,15 @@ export async function POST(request: Request) {
       if (businessEmailProblem) {
         return NextResponse.json({ error: businessEmailProblem }, { status: 400 });
       }
-      // Server-side FSSAI validation (only when fssaiRequired=true)
-      if (body.fssaiRequired === true || body.fssaiRequired === "true") {
-        const fssaiRaw = String(body.fssaiNumber || "").trim();
-        if (fssaiRaw && !/^\d{14}$/.test(fssaiRaw)) {
-          return NextResponse.json({ error: "FSSAI number must be exactly 14 digits." }, { status: 400 });
-        }
+      // Server-side mandatory FSSAI validation for every newly created Taster vendor
+      const fssaiRaw = String(body.fssaiNumber || "").trim();
+      if (!/^\d{14}$/.test(fssaiRaw)) {
+        return NextResponse.json({ error: "A valid 14-digit FSSAI number is required for Taster vendors." }, { status: 400 });
+      }
+      const fssaiExpiryRaw = String(body.expiryDate || "").trim();
+      const todayIst = new Date().toISOString().slice(0, 10);
+      if (fssaiExpiryRaw && fssaiExpiryRaw < todayIst) {
+        return NextResponse.json({ error: "This FSSAI certificate has expired." }, { status: 400 });
       }
       for (const [imgFile, imgLabel] of [
         [shopImage, "Shop image"],
@@ -640,7 +643,7 @@ export async function POST(request: Request) {
           p_contact_name: body.contactName,
           p_contact_phone: body.contactPhone,
           p_whatsapp_number: body.whatsappNumber,
-          p_fssai_required: body.fssaiRequired === true || body.fssaiRequired === "true",
+          p_fssai_required: true,
           p_logo_url: logoUrl,
           p_operating_hours: { duration_hours: durationHours },
           p_banner_url: bannerUrl,
@@ -991,7 +994,7 @@ export async function POST(request: Request) {
           .from("vendor_documents")
           .select("id,document_type,document_status,verification_status,storage_path,document_number,expiry_date,created_at")
           .eq("vendor_id", vendorId)
-          .in("document_type", ["government_id", "bank_details", "address_proof", "food_certificate"])
+          .in("document_type", ["government_id", "address_proof", "food_certificate"])
           .order("created_at", { ascending: false });
         if (vDocsErr) throw vDocsErr;
         const latestByType = new Map<string, NonNullable<typeof vDocs>[number]>();
@@ -1000,7 +1003,6 @@ export async function POST(request: Request) {
         }
         const mandatoryTypes = [
           "government_id",
-          "bank_details",
           "address_proof",
           ...(vInfo.p0_fssai_required ? ["food_certificate"] : []),
         ];

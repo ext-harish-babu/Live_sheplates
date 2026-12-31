@@ -128,7 +128,7 @@ export function P0VendorLocationPicker({
     : null);
   const radius = Number(radiusKm);
 
-  return <section className="space-y-3 rounded-2xl border border-stone-200 bg-stone-50 p-3 sm:col-span-2" aria-label="Set vendor location">
+  return <section className="col-span-full min-w-0 space-y-3 rounded-2xl border border-stone-200 bg-stone-50 p-3" aria-label="Set vendor location">
     <div>
       <h3 className="text-sm font-black text-stone-900">Set vendor location</h3>
       <p className="mt-1 text-xs leading-5 text-stone-500">Search for the full business address or use GPS. Confirm the pin before creating this P0 vendor.</p>
