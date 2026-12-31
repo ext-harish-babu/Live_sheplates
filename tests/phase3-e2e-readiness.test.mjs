@@ -121,6 +121,17 @@ function createMockSupabase(initialState) {
         limitCount = n;
         return api;
       },
+      async single() {
+        const rows = applyFilters(state[table] || []).slice(0, limitCount);
+        if (pendingUpdate) {
+          for (const row of rows) Object.assign(row, pendingUpdate);
+          pendingUpdate = null;
+        }
+        if (!rows.length) {
+          return { data: null, error: { code: "PGRST116", message: "Row not found" } };
+        }
+        return { data: rows[0], error: null };
+      },
       async maybeSingle() {
         const rows = applyFilters(state[table] || []).slice(0, limitCount);
         if (pendingUpdate) {

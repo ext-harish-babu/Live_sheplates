@@ -36,7 +36,7 @@ test('paid orders are the source of truth for My Schedule', () => {
   assert.match(app, /const paidDeliveries = customerOrders\.filter\(\(order\) => order\.payment === "Paid"\)/);
   assert.match(app, /const syntheticSchedules/);
   assert.match(app, /const ordersByDate = new Map<string, Order\[]>/);
-  assert.match(app, /onPaid=\{\(\) => navigate\(paying\?\.scheduleId \? "My schedule" : "Orders"\)\}/);
+  assert.match(app, /onPaid=\{\(\) => \{[\s\S]*?const hadSchedule = payingBatch \? payingBatch\.every\(\(o\) => Boolean\(o\.scheduleId\)\) : Boolean\(paying\?\.scheduleId\);[\s\S]*?navigate\(hadSchedule \? "My schedule" : "Orders"\);/);
   assert.match(app, /Only paid, active schedules appear here/);
 });
 

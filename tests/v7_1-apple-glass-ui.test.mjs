@@ -12,7 +12,7 @@ test('v7.1 is the adaptive glass visual release', () => {
 });
 
 test('She Agent uses a modern orbital visual mark without changing agent flow', () => {
-  assert.match(app, /<Activity className=\"size-5\" \/>/);
+  assert.match(app, /<DesignIcon name="sheagent" className="size-6" \/>/);
   assert.match(app, /sp-agent-orb/);
   assert.doesNotMatch(app, /Ask naturally · grounded in your marketplace/);
   assert.doesNotMatch(app, /Ask your commerce copilot/);
