@@ -99,9 +99,7 @@ export function CampaignManager({ campaigns, categories, vendors, products, crea
             <CampaignBanner campaigns={preview} onView={() => undefined} onCta={() => undefined} fallback={<div className="grid h-28 place-items-center rounded-[22px] border border-dashed border-stone-300 text-sm text-stone-400">Write a headline to see the banner</div>} /></div>}
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Preferred Channel
-              <select disabled className={`${inputClass} mt-1.5 normal-case tracking-normal`} aria-label="Preferred Channel">
-                <option>{CAMPAIGN_CHANNEL}</option>
-              </select>
+              <input type="text" readOnly value={CAMPAIGN_CHANNEL} className={`${inputClass} mt-1.5 cursor-default normal-case tracking-normal`} aria-label="Preferred Channel" />
             </label>
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Campaign name (internal)<input value={form.name} onChange={(e) => set("name", e.target.value)} className={`${inputClass} mt-1.5 normal-case tracking-normal`} placeholder="Weekend breakfast push" aria-label="Campaign name" /></label>
             <label className="block text-xs font-black uppercase tracking-[.12em] text-stone-500 sm:col-span-2">Headline <span className="font-normal normal-case text-stone-400">({form.headline.length}/{HEADLINE_MAX})</span><input value={form.headline} maxLength={HEADLINE_MAX + 10} onChange={(e) => set("headline", e.target.value)} className={`${inputClass} mt-1.5 normal-case tracking-normal`} placeholder="Fresh breakfasts from kitchens near you" aria-label="Headline" /></label>

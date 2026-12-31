@@ -8672,9 +8672,7 @@ function VendorCampaignRequest({ vendor, session, state, setState }: { vendor: V
             />
           </Field>
           <Field label="Preferred Channel">
-            <select disabled aria-label="Preferred Channel" className={inputClass}>
-              <option>{CAMPAIGN_CHANNEL}</option>
-            </select>
+            <input type="text" readOnly value={CAMPAIGN_CHANNEL} aria-label="Preferred Channel" className={`${inputClass} cursor-default`} />
           </Field>
           <Field label="Notes for Admin">
             <Textarea
