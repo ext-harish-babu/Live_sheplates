@@ -225,11 +225,10 @@ test("calculates independent pricing and savings without hardcoded discounts", (
   assert.equal(y.savingsInr, 0);
   assert.equal(y.savingsPercent, 0);
 
-  // Default configurable fallback also derives 3x/6x/12x without inventing fake discounts
-  const resolvedDefault = resolvePlanCyclePrices("thrive", null);
-  assert.equal(resolvedDefault.quarterly, resolvedDefault.monthly * 3);
-  assert.equal(resolvedDefault.half_yearly, resolvedDefault.monthly * 6);
-  assert.equal(resolvedDefault.yearly, resolvedDefault.monthly * 12);
+  const partial = resolvePlanCyclePrices("thrive", { monthly_price: 850 });
+  assert.equal(partial.quarterly, 2099);
+  assert.equal(partial.half_yearly, 3799);
+  assert.equal(partial.yearly, 6699);
 
   const plans = getConfigurablePlans(18, customRows);
   const crave = plans.find((p) => p.code === "crave");
@@ -239,24 +238,23 @@ test("calculates independent pricing and savings without hardcoded discounts", (
   assert.equal(computeCyclePricing("crave", "quarterly", 18, customRows).savingsInr, 300);
 });
 
-test("H5: lib/billing.ts calculates all 12 plan x billing-cycle combinations (Monthly, Quarterly, Yearly) plus Half-Yearly accurately", () => {
+test("all 16 configured prices match across the frontend and Razorpay amounts", () => {
   assert.equal(SUBSCRIPTION_GST_RATE, 18);
   assert.equal(roundCurrency(100.005), 100.01);
   assert.equal(roundCurrency(143.814), 143.81);
   assert.equal(inrToPaise(588.82), 58882);
 
-  // Founder-approved baseline plan prices (Taster: 499, Crave: 699, Thrive: 799, Crown: 999) without unapproved discounts
-  const expectedMonthlyBase = { taster: 499, crave: 699, thrive: 799, crown: 999 };
-  const requiredCycles = [
-    ["monthly", 1],
-    ["quarterly", 3],
-    ["yearly", 12],
-  ];
-
-  // 4 plans × 3 required cycles = 12 combinations
-  for (const [planCode, monthlyBase] of Object.entries(expectedMonthlyBase)) {
-    for (const [cycle, months] of requiredCycles) {
-      const expectedBase = roundCurrency(monthlyBase * months);
+  const prices = {
+    taster: [499, 1349, 2399, 3999],
+    crave: [699, 1799, 3299, 5799],
+    thrive: [799, 2099, 3799, 6699],
+    crown: [999, 2599, 4699, 8299],
+  };
+  const cycles = [["monthly", 1], ["quarterly", 3], ["half_yearly", 6], ["yearly", 12]];
+  const plans = getConfigurablePlans(18);
+  for (const [planCode, amounts] of Object.entries(prices)) {
+    for (const [index, [cycle, months]] of cycles.entries()) {
+      const expectedBase = amounts[index];
       const expectedGst = roundCurrency(expectedBase * 0.18);
       const expectedTotal = roundCurrency(expectedBase + expectedGst);
       const expectedPaise = inrToPaise(expectedTotal);
@@ -272,19 +270,12 @@ test("H5: lib/billing.ts calculates all 12 plan x billing-cycle combinations (Mo
       assert.equal(calc.totalPayablePaise, expectedPaise);
 
       // Frontend wrapper must match backend lib/billing.ts calculation 1:1
-      const frontendCalc = calculatePlanBilling(planCode, undefined, cycle);
+      const frontendCalc = calculatePlanBilling(planCode, undefined, cycle, plans);
       assert.equal(frontendCalc.baseInr, calc.baseAmountInr);
       assert.equal(frontendCalc.gstInr, calc.gstAmountInr);
       assert.equal(frontendCalc.totalInr, calc.totalPayableInr);
       assert.equal(frontendCalc.totalPaise, calc.totalPayablePaise);
     }
-
-    // Half-Yearly preservation check across all 4 plans
-    const halfYearly = calculateSubscriptionPrice({ planCode, billingCycle: "half_yearly" });
-    assert.equal(halfYearly.baseAmountInr, roundCurrency(monthlyBase * 6));
-    assert.equal(halfYearly.gstAmountInr, roundCurrency(halfYearly.baseAmountInr * 0.18));
-    assert.equal(halfYearly.totalPayableInr, roundCurrency(halfYearly.baseAmountInr + halfYearly.gstAmountInr));
-    assert.equal(halfYearly.totalPayablePaise, inrToPaise(halfYearly.totalPayableInr));
   }
 });
 
@@ -774,9 +765,9 @@ test("H7: plan upgrades, downgrades, and billing-cycle changes calculate full up
   assert.equal(upgPreview.changeType, "upgrade");
   assert.equal(upgPreview.isImmediate, false);
   assert.equal(upgPreview.adjustmentAmountInr, 0);
-  assert.equal(upgPreview.baseAmountInr, 999 * 12);
-  assert.equal(upgPreview.gstAmountInr, roundCurrency(999 * 12 * 0.18));
-  assert.equal(upgPreview.additionalPayableInr, roundCurrency(999 * 12 * 1.18));
+  assert.equal(upgPreview.baseAmountInr, 8299);
+  assert.equal(upgPreview.gstAmountInr, roundCurrency(8299 * 0.18));
+  assert.equal(upgPreview.additionalPayableInr, roundCurrency(8299 * 1.18));
   assert.equal(upgPreview.effectiveDate, currentPeriodEnd);
   assert.equal(upgPreview.revisedPeriodEnd, "2027-06-25T06:00:00.000Z");
   assert.equal(upgPreview.remainingPeriodLabel, "15 days remaining");
@@ -793,7 +784,7 @@ test("H7: plan upgrades, downgrades, and billing-cycle changes calculate full up
   assert.equal(cyclePreview.changeType, "cycle_change");
   assert.equal(cyclePreview.isImmediate, false);
   assert.equal(cyclePreview.adjustmentAmountInr, 0);
-  assert.equal(cyclePreview.additionalPayableInr, roundCurrency(799 * 3 * 1.18));
+  assert.equal(cyclePreview.additionalPayableInr, roundCurrency(2099 * 1.18));
   assert.equal(cyclePreview.effectiveDate, currentPeriodEnd);
   assert.equal(cyclePreview.revisedPeriodEnd, "2026-09-25T06:00:00.000Z");
 

@@ -385,10 +385,14 @@ function validNonNegativeNumber(value: unknown): number | null {
   return Number.isFinite(n) && n >= 0 ? roundCurrency(n) : null;
 }
 
-/**
- * Resolves cycle prices from configured `vendor_plans` rows without introducing unapproved discounts.
- * If a multi-month DB cycle price is omitted, falls back cleanly to `monthly * months`.
- */
+// Independent pre-GST defaults for missing or partial vendor_plans rows.
+const cycleDefaults = {
+  taster: { quarterly: 1349, half_yearly: 2399, yearly: 3999 },
+  crave: { quarterly: 1799, half_yearly: 3299, yearly: 5799 },
+  thrive: { quarterly: 2099, half_yearly: 3799, yearly: 6699 },
+  crown: { quarterly: 2599, half_yearly: 4699, yearly: 8299 },
+};
+
 export function resolveSubscriptionCyclePrices(
   planCode: string,
   row?: PlanPriceRowInput | PlanPriceRowInput[] | null,
@@ -406,13 +410,13 @@ export function resolveSubscriptionCyclePrices(
     plan.monthlyPrice;
   const quarterly =
     validNonNegativeNumber(matched?.quarterly_price ?? matched?.quarterlyPrice) ??
-    roundCurrency(monthly * 3);
+    cycleDefaults[code].quarterly;
   const half_yearly =
     validNonNegativeNumber(matched?.half_yearly_price ?? matched?.halfYearlyPrice) ??
-    roundCurrency(monthly * 6);
+    cycleDefaults[code].half_yearly;
   const yearly =
     validNonNegativeNumber(matched?.yearly_price ?? matched?.annual_price ?? matched?.yearlyPrice) ??
-    roundCurrency(monthly * 12);
+    cycleDefaults[code].yearly;
   const gstPercent = validNonNegativeNumber(matched?.gst_percent ?? matched?.gstPercent) ?? undefined;
 
   return { monthly, quarterly, half_yearly, yearly, gstPercent };

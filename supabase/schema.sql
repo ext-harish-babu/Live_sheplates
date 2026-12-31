@@ -24,6 +24,9 @@ create table public.vendor_plans (
   code text unique not null,
   name text not null,
   monthly_price numeric(12,2),
+  quarterly_price numeric(12,2),
+  half_yearly_price numeric(12,2),
+  yearly_price numeric(12,2),
   annual_price numeric(12,2),
   gst_percent numeric(5,2) not null default 18,
   trial_days integer not null default 0,
@@ -872,11 +875,11 @@ using (bucket_id='vendor-certificates' and (
 ));
 create policy requirement_file_owner on storage.objects for all to authenticated using (bucket_id='customer-requirements' and ((storage.foldername(name))[1]=auth.uid()::text or public.current_app_role() in ('operations','admin'))) with check (bucket_id='customer-requirements' and ((storage.foldername(name))[1]=auth.uid()::text or public.current_app_role() in ('operations','admin')));
 
-insert into public.vendor_plans(code,name,monthly_price,annual_price,entitlements) values
-('taster','Taster',499,null,'{"catalogue":true,"inventory":true,"scheduled_orders":false,"ordering":false,"whatsapp_leads":true,"food_stories":false,"food_drops":false,"rfq_access":false,"ai_quotes":false}'),
-('crave','Crave',699,null,'{"catalogue":true,"inventory":true,"scheduled_orders":true,"ordering":true,"whatsapp_leads":false,"food_stories":true,"food_drops":false,"rfq_access":false,"ai_quotes":false}'),
-('thrive','Thrive',799,null,'{"catalogue":true,"inventory":true,"scheduled_orders":true,"ordering":true,"whatsapp_leads":false,"food_stories":true,"food_drops":true,"rfq_access":false,"ai_quotes":false}'),
-('crown','Crown',999,null,'{"catalogue":true,"inventory":true,"scheduled_orders":true,"ordering":true,"whatsapp_leads":false,"food_stories":true,"food_drops":true,"rfq_access":true,"ai_quotes":true,"priority_alerts":true}')
+insert into public.vendor_plans(code,name,monthly_price,quarterly_price,half_yearly_price,yearly_price,annual_price,entitlements) values
+('taster','Taster',499,1349,2399,3999,3999,'{"catalogue":true,"inventory":true,"scheduled_orders":false,"ordering":false,"whatsapp_leads":true,"food_stories":false,"food_drops":false,"rfq_access":false,"ai_quotes":false}'),
+('crave','Crave',699,1799,3299,5799,5799,'{"catalogue":true,"inventory":true,"scheduled_orders":true,"ordering":true,"whatsapp_leads":false,"food_stories":true,"food_drops":false,"rfq_access":false,"ai_quotes":false}'),
+('thrive','Thrive',799,2099,3799,6699,6699,'{"catalogue":true,"inventory":true,"scheduled_orders":true,"ordering":true,"whatsapp_leads":false,"food_stories":true,"food_drops":true,"rfq_access":false,"ai_quotes":false}'),
+('crown','Crown',999,2599,4699,8299,8299,'{"catalogue":true,"inventory":true,"scheduled_orders":true,"ordering":true,"whatsapp_leads":false,"food_stories":true,"food_drops":true,"rfq_access":true,"ai_quotes":true,"priority_alerts":true}')
 on conflict(code) do nothing;
 
 -- Create Operations and Admin accounts in Supabase Authentication, then update their profile roles manually.
