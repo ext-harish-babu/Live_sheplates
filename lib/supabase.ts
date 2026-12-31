@@ -1960,17 +1960,29 @@ export async function markLiveNotificationsRead() {
 }
 
 export async function deleteLiveNotification(notificationId: string) {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) return;
-  await supabase.from("notifications").delete().eq("id", notificationId);
+  const token = await getAccessToken();
+  if (!token) throw new Error("Sign in again to remove notifications.");
+  const res = await fetch(`/api/notifications?id=${encodeURIComponent(notificationId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || "Notification could not be removed.");
+  }
 }
 
 export async function clearLiveNotifications() {
-  const supabase = getSupabaseBrowserClient();
-  if (!supabase) return;
-  const { data } = await supabase.auth.getUser();
-  if (!data?.user?.id) return;
-  await supabase.from("notifications").delete().eq("recipient_id", data.user.id);
+  const token = await getAccessToken();
+  if (!token) throw new Error("Sign in again to clear notifications.");
+  const res = await fetch("/api/notifications?clearAll=true", {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || "Notifications could not be cleared.");
+  }
 }
 
 export async function saveLiveTourCompleted(userId: string, toursCompleted: string[]) {

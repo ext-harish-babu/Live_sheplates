@@ -18693,26 +18693,48 @@ function NotificationDrawerV4({ page = false, open, setOpen, session, state, set
 }
 
   async function removeOne(notificationId: string) {
+    const removed = state.notifications.find((item) => item.id === notificationId);
     setState((s) => ({
       ...s,
       notifications: s.notifications.filter((item) => item.id !== notificationId),
     }));
-    if (isLiveSupabaseMode()) {
-      void deleteLiveNotification(notificationId).catch(() => {});
+    try {
+      if (isLiveSupabaseMode()) {
+        await deleteLiveNotification(notificationId);
+      }
+      toast.success("Notification removed");
+    } catch (error) {
+      if (removed) {
+        setState((s) => ({
+          ...s,
+          notifications: s.notifications.some((item) => item.id === removed.id)
+            ? s.notifications
+            : [removed, ...s.notifications],
+        }));
+      }
+      toast.error(errorMessage(error, "Notification could not be removed"));
     }
-    toast.success("Notification removed");
   }
 
   async function clearAll() {
     if (!items.length) return;
+    const previous = items;
     setState((s) => ({
       ...s,
       notifications: s.notifications.filter((item) => !notificationBelongsToSession(item, session)),
     }));
-    if (isLiveSupabaseMode()) {
-      void clearLiveNotifications().catch(() => {});
+    try {
+      if (isLiveSupabaseMode()) {
+        await clearLiveNotifications();
+      }
+      toast.success("All notifications cleared");
+    } catch (error) {
+      setState((s) => ({
+        ...s,
+        notifications: [...previous, ...s.notifications.filter((item) => !previous.some((p) => p.id === item.id))],
+      }));
+      toast.error(errorMessage(error, "Notifications could not be cleared"));
     }
-    toast.success("All notifications cleared");
   }
 
   async function handleNotificationClick(item: Notification) {
