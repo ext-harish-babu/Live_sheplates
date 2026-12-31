@@ -2462,4 +2462,195 @@ html.theme-customer .k-head .k-actions .k-find {
   html.theme-customer .st-page .st-band-in:has(> [data-testid="status-rail"]) {
     display: block;
   }
+
+  /* Store profile modal header card on phones: prevent overlap, keep QR badge on avatar rim, wrap tags, pad tabs */
+  html.theme-customer .st-page:has(.st-actions) .st-band-in:not(#_) {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    column-gap: 12px;
+    row-gap: 0;
+    align-items: start;
+    padding: 0 14px 14px;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-logo:not(#_) {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    width: 72px;
+    height: 72px;
+    margin: -18px 0 0;
+    align-self: start;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-logo > :first-child:not(#_) {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: 2px solid #FFF9F1;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-qr:not(#_) {
+    right: -2px;
+    bottom: -2px;
+    width: 26px;
+    height: 26px;
+    border: 2px solid #FFF9F1;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-qr svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-info:not(#_) {
+    display: contents;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-name:not(#_) {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 10px 0 0;
+    font-size: 18px;
+    line-height: 22px;
+    gap: 6px;
+    word-break: break-word;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-tick:not(#_) {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-meta:not(#_) {
+    grid-column: 2;
+    grid-row: 2;
+    margin: 4px 0 0;
+    font-size: 11.5px;
+    line-height: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-meta > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-meta .st-ico {
+    width: 13px;
+    height: 13px;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions:not(#_) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    width: 100%;
+    margin-top: 12px;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions [data-testid="shop-status-board"] {
+    align-items: flex-start;
+    max-width: calc(100% - 110px);
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions [data-testid="shop-status-board"] > span,
+  html.theme-customer .st-page:has(.st-actions) .st-actions [data-testid="shop-status-board"] > svg {
+    display: none;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions [data-testid="shop-status-board"] > div {
+    margin-top: 0;
+    padding: 5px 10px;
+    text-align: left;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions [data-testid="shop-status-board"] > div > div:first-child {
+    justify-content: flex-start;
+    font-size: 10px;
+    letter-spacing: .08em;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions [data-testid="shop-status-board"] > div > div:last-child {
+    font-size: 9.5px;
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-actions .st-follow:not(#_) {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 20px;
+    margin: 0;
+    font-size: 13px;
+    flex: none;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-chips:not(#_) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    display: flex;
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 6px;
+    margin: 12px 0 0;
+    padding: 0;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-chip:not(#_) {
+    flex: 0 1 auto;
+    min-height: 0;
+    padding: 4px 10px;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-chip .st-ico {
+    width: 13px;
+    height: 13px;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-wrap .st-tabs:not(#_) {
+    display: flex;
+    align-items: center;
+    gap: 16px !important;
+    padding: 2px 14px !important;
+    margin: 0 !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-bottom: 1px solid #E5E7E5;
+    background: #FFFFFF !important;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-wrap .st-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-wrap .st-tabs [role="tab"]:not(#_) {
+    flex: none;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    white-space: nowrap;
+  }
+
+  html.theme-customer .st-page:has(.st-actions) .st-wrap .st-tabs [role="tab"][aria-selected="true"]:not(#_) {
+    color: #174C3C !important;
+    font-weight: 700 !important;
+    border-bottom: 2px solid #174C3C;
+    border-radius: 0;
+  }
 }
