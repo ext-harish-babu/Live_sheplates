@@ -40,20 +40,10 @@ export async function POST(request: Request) {
 
   const fileBytes = new Uint8Array(await file.arrayBuffer());
   const expectedSubType = String(form.get("expectedSubType") || "").trim() || null;
-  const aiValidation = await validateVendorDocumentWithAi({
-    bytes: fileBytes,
-    mimeType: file.type || "application/pdf",
-    fileName: file.name,
-    expectedType: requestedType,
-    expectedSubType,
-  });
-  if (aiValidation.status === "invalid_document") {
-    return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
-  }
 
   const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: vendor, error: vendorError } = await admin.from("vendors")
-    .select("id,vendor_kind")
+    .select("id,name,address,vendor_kind,p0_contact_name")
     .eq("id", vendorId)
     .maybeSingle();
   if (vendorError) return NextResponse.json({ error: "Vendor record could not be verified." }, { status: 500 });
@@ -76,6 +66,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Operations certificate upload is limited to authorized Taster vendors." }, { status: 403 });
   } else if (isOwnerProof) {
     return NextResponse.json({ error: "Owner documents for a subscription vendor are uploaded by the vendor from Verification." }, { status: 403 });
+  }
+
+  const aiValidation = await validateVendorDocumentWithAi({
+    bytes: fileBytes,
+    mimeType: file.type || "application/pdf",
+    fileName: file.name,
+    expectedType: requestedType,
+    expectedSubType,
+    expectedDetails: {
+      businessName: vendor.name ? String(vendor.name) : null,
+      ownerName: vendor.p0_contact_name ? String(vendor.p0_contact_name) : null,
+      documentNumber: documentNumber || null,
+      fssaiNumber: requestedType === "food_certificate" ? (documentNumber || null) : null,
+      address: vendor.address ? String(vendor.address) : null,
+      expiryDate: expiryDate || null,
+    },
+  });
+  if (aiValidation.status === "invalid_document") {
+    return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
   }
 
   const buckets = await admin.storage.listBuckets();

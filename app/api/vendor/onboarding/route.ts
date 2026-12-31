@@ -395,6 +395,22 @@ export async function POST(request: Request) {
     }
 
     const validationByKey = new Map<string, { status: string; statusLabel: string; detectedLabel: string; evaluatedAt: string }>();
+    const vendorOwnerName = body.ownerName ? String(body.ownerName).trim() : null;
+    const baseExpectedDetails = {
+      businessName: businessName || null,
+      legalBusinessName: legalBusinessName || null,
+      tradeName: tradeName || null,
+      ownerName: vendorOwnerName,
+      representativeName: vendorOwnerName,
+      fssaiNumber: fssaiNumber || null,
+      fssaiBusinessName: body.fssaiBusinessName ? String(body.fssaiBusinessName).trim() : null,
+      fssaiPremisesAddress: body.fssaiPremisesAddress ? String(body.fssaiPremisesAddress).trim() : null,
+      panNumber: supplierPanVal || null,
+      gstin: gstin || null,
+      address: address || null,
+      premisesOwnerName: body.premisesOwnerName ? String(body.premisesOwnerName).trim() : null,
+      expiryDate: expiryDate || null,
+    };
 
     if (certificateStoragePath && certificateStoragePath !== "pending-upload") {
       const fssaiCheck = await validateStorageDocumentWithAi({
@@ -403,6 +419,10 @@ export async function POST(request: Request) {
         storagePath: certificateStoragePath,
         expectedType: "food_certificate",
         expectedSubType: body.fssaiLicenceType ? String(body.fssaiLicenceType) : null,
+        expectedDetails: {
+          ...baseExpectedDetails,
+          documentNumber: fssaiNumber || null,
+        },
       });
       if (fssaiCheck.status === "invalid_document") {
         return NextResponse.json({ error: fssaiCheck.reason, validation: fssaiCheck, invalidDocumentType: "food_certificate" }, { status: 422 });
@@ -421,12 +441,23 @@ export async function POST(request: Request) {
       if (!sp || sp === "pending-upload") continue;
       const meta = (doc.metadata as Record<string, unknown>) || {};
       const expectedSubType = String(meta.idType || meta.proofType || meta.regType || "") || null;
+      const docNumber = doc.documentNumber ? String(doc.documentNumber).trim() : null;
       const check = await validateStorageDocumentWithAi({
         admin: c.admin,
         bucket: "vendor-certificates",
         storagePath: sp,
         expectedType: docType,
         expectedSubType,
+        expectedDetails: {
+          ...baseExpectedDetails,
+          documentNumber: docNumber,
+          panNumber: docType === "pan" ? (docNumber || baseExpectedDetails.panNumber) : baseExpectedDetails.panNumber,
+          gstin: docType === "business_details" || docType === "gst_certificate" ? (docNumber || baseExpectedDetails.gstin) : baseExpectedDetails.gstin,
+          bankName: meta.bankName ? String(meta.bankName) : null,
+          bankAccountNumber: meta.accountNumber ? String(meta.accountNumber) : (docType === "bank_details" ? docNumber : null),
+          bankIfsc: meta.ifsc ? String(meta.ifsc) : null,
+          premisesOwnerName: meta.premisesOwnerName ? String(meta.premisesOwnerName) : baseExpectedDetails.premisesOwnerName,
+        },
         fileName: doc.fileName ? String(doc.fileName) : null,
       });
       if (check.status === "invalid_document") {

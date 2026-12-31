@@ -415,7 +415,20 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     }
     onAccepted?.(null);
     setDocValidations((prev) => ({ ...prev, [key]: { status: "validating" } }));
-    const res = await requestDocumentValidation({ file, expectedType });
+    const res = await requestDocumentValidation({
+      file,
+      expectedType,
+      expectedDetails: {
+        businessName: form.name || null,
+        legalBusinessName: form.name || null,
+        ownerName: form.contactName || null,
+        representativeName: form.contactName || null,
+        fssaiNumber: expectedType === "food_certificate" ? (form.fssaiNumber || null) : null,
+        documentNumber: expectedType === "food_certificate" ? (form.fssaiNumber || null) : null,
+        address: form.address || form.locality || null,
+        expiryDate: expectedType === "food_certificate" ? (form.expiryDate || null) : null,
+      },
+    });
     if (res.status === "invalid_document") {
       const reason = /re-?upload|upload again/i.test(res.reason)
         ? res.reason
@@ -750,7 +763,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     setOwnerDocUploading(key);
     setError("");
     try {
-      const aiRes = await requestDocumentValidation({ file, expectedType: docType });
+      const vendorRecord = vendors.find((v) => v.id === vendorId);
+      const aiRes = await requestDocumentValidation({
+        file,
+        expectedType: docType,
+        expectedDetails: vendorRecord ? {
+          businessName: vendorRecord.name || null,
+          legalBusinessName: vendorRecord.name || null,
+          ownerName: vendorRecord.p0_contact_name || null,
+          representativeName: vendorRecord.p0_contact_name || null,
+          address: vendorRecord.locality || null,
+        } : null,
+      });
       if (aiRes.status === "invalid_document") {
         toast.error(aiRes.reason || `Please re-upload a valid ${TASTER_DOC_TITLE[docType]}.`);
         return;
@@ -1274,7 +1298,20 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
                     event.target.value = "";
                     setCertificateInputs((current) => ({ ...current, [vendor.id]: { ...certificateValue, file: null } }));
                     setCertCardValidations((c) => ({ ...c, [vendor.id]: { status: "validating" } }));
-                    void requestDocumentValidation({ file: f, expectedType: "food_certificate" }).then((res) => {
+                    void requestDocumentValidation({
+                      file: f,
+                      expectedType: "food_certificate",
+                      expectedDetails: {
+                        businessName: vendor.name || null,
+                        legalBusinessName: vendor.name || null,
+                        ownerName: vendor.p0_contact_name || null,
+                        representativeName: vendor.p0_contact_name || null,
+                        fssaiNumber: certificateValue.number || null,
+                        documentNumber: certificateValue.number || null,
+                        address: vendor.locality || null,
+                        expiryDate: certificateValue.expiry || null,
+                      },
+                    }).then((res) => {
                       if (res.status === "invalid_document") {
                         const reason = /re-?upload|upload again/i.test(res.reason)
                           ? res.reason

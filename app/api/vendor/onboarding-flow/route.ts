@@ -1061,13 +1061,13 @@ export async function POST(request: Request) {
     const documentId = String(body.documentId || "");
     const vendorId = String(body.vendorId || ctx.profile.vendor_id || "");
     if (!documentId || !vendorId) return NextResponse.json({ error: "Document and vendor ID are required." }, { status: 400 });
-    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,onboarding_status").eq("id", vendorId).maybeSingle();
+    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,address,onboarding_status").eq("id", vendorId).maybeSingle();
     if (!vRec || (ctx.profile.role === "vendor" && vRec.owner_id !== ctx.user.id)) {
       return NextResponse.json({ error: "Not authorized to update this document." }, { status: 403 });
     }
     const { data: existingDoc } = await ctx.admin
       .from("vendor_documents")
-      .select("id,document_type,metadata")
+      .select("id,document_type,document_number,expiry_date,metadata")
       .eq("id", documentId)
       .eq("vendor_id", vendorId)
       .maybeSingle();
@@ -1085,12 +1085,38 @@ export async function POST(request: Request) {
       }
       const existingMeta = (existingDoc?.metadata as Record<string, unknown>) || {};
       const expectedSubType = String(existingMeta.idType || existingMeta.proofType || existingMeta.regType || "") || null;
+      const { data: compProfile } = await ctx.admin
+        .from("vendor_compliance_profiles")
+        .select("legal_business_name,trade_name,authorised_rep_name,gstin,fssai_business_name,fssai_premises_address,principal_address,premises_owner_name")
+        .eq("vendor_id", vendorId)
+        .maybeSingle();
+      const docType = String(existingDoc?.document_type || "compliance_document");
+      const docNum = body.documentNumber !== undefined
+        ? (body.documentNumber ? String(body.documentNumber).trim() : null)
+        : (existingDoc?.document_number ? String(existingDoc.document_number).trim() : null);
       const aiValidation = await validateStorageDocumentWithAi({
         admin: ctx.admin,
         bucket: "vendor-certificates",
         storagePath: sp,
-        expectedType: String(existingDoc?.document_type || "compliance_document"),
+        expectedType: docType,
         expectedSubType,
+        expectedDetails: {
+          businessName: vRec.name ? String(vRec.name) : null,
+          legalBusinessName: compProfile?.legal_business_name ? String(compProfile.legal_business_name) : null,
+          tradeName: compProfile?.trade_name ? String(compProfile.trade_name) : null,
+          ownerName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
+          representativeName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
+          fssaiBusinessName: compProfile?.fssai_business_name ? String(compProfile.fssai_business_name) : null,
+          fssaiPremisesAddress: compProfile?.fssai_premises_address ? String(compProfile.fssai_premises_address) : null,
+          gstin: compProfile?.gstin ? String(compProfile.gstin) : null,
+          address: (compProfile?.principal_address || vRec.address) ? String(compProfile?.principal_address || vRec.address) : null,
+          premisesOwnerName: compProfile?.premises_owner_name ? String(compProfile.premises_owner_name) : null,
+          documentNumber: docNum,
+          panNumber: docType === "pan" ? docNum : null,
+          fssaiNumber: docType === "food_certificate" ? docNum : null,
+          bankAccountNumber: docType === "bank_details" ? docNum : null,
+          expiryDate: body.expiryDate ? String(body.expiryDate) : (existingDoc?.expiry_date ? String(existingDoc.expiry_date) : null),
+        },
         fileName: body.fileName ? String(body.fileName) : null,
       });
       if (aiValidation.status === "invalid_document") {
