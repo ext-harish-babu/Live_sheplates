@@ -2,7 +2,7 @@ import { offerAction, onboardingOffer } from "@/lib/subscription-offers-server";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { fssaiFieldProblem, maskNumber, normalizeIndianMobile, phoneFieldProblem } from "@/lib/vendor-compliance";
+import { certificationExpiryProblem, maskAadhaarForStorage, fssaiFieldProblem, maskNumber, normalizeIndianMobile, phoneFieldProblem } from "@/lib/vendor-compliance";
 import { isCityWideBrandsVendor, validateFixedDeliveryCharge } from "@/lib/city-wide-brands";
 import {
   computeGracePeriodEndIso,
@@ -488,6 +488,7 @@ export async function GET(request: Request) {
     seenDocTypes.add(dt);
     const enriched = {
       ...d,
+      isHistory,
       masked_number: d.document_number ? maskNumber(String(d.document_number)) : undefined,
     };
     return sanitizeDocumentRowForRole(enriched, ctx.profile.role, { isHistory });
@@ -1061,109 +1062,103 @@ export async function POST(request: Request) {
     const documentId = String(body.documentId || "");
     const vendorId = String(body.vendorId || ctx.profile.vendor_id || "");
     if (!documentId || !vendorId) return NextResponse.json({ error: "Document and vendor ID are required." }, { status: 400 });
-    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,address,onboarding_status").eq("id", vendorId).maybeSingle();
-    if (!vRec || (ctx.profile.role === "vendor" && vRec.owner_id !== ctx.user.id)) {
+    const { data: vRec } = await ctx.admin.from("vendors").select("id,owner_id,name,address,onboarding_status,verification_status").eq("id", vendorId).maybeSingle();
+    if (!vRec || ctx.profile.role !== "vendor" || vRec.owner_id !== ctx.user.id || ctx.profile.vendor_id !== vendorId) {
       return NextResponse.json({ error: "Not authorized to update this document." }, { status: 403 });
     }
-    const { data: existingDoc } = await ctx.admin
-      .from("vendor_documents")
-      .select("id,document_type,document_number,expiry_date,metadata")
-      .eq("id", documentId)
+    const { data: doc } = await ctx.admin.from("vendor_documents")
+      .select("document_type,document_status,metadata,document_number,expiry_date,reviewed_at")
+      .eq("id", documentId).eq("vendor_id", vendorId)
+      .neq("document_type", "category_change_request").maybeSingle();
+    const vendorRequestsChanges = vRec.onboarding_status === "correction_required" || vRec.verification_status === "changes_required";
+    const docCanBeReplaced = Boolean(doc && (doc.document_status === "rejected" || (vendorRequestsChanges && doc.document_status !== "verified")));
+    if (!doc || !docCanBeReplaced) return NextResponse.json({ error: "Only documents requiring changes can be replaced." }, { status: 409 });
+
+    const storagePath = String(body.storagePath || "");
+    const fileName = String(body.fileName || "");
+    if (!storagePath.startsWith(ctx.user.id + "/") || !/^[\da-f-]{36}\/[\w.-]+\.pdf$/i.test(storagePath) || !/\.pdf$/i.test(fileName)) {
+      return NextResponse.json({ error: "Upload a new PDF for this document." }, { status: 400 });
+    }
+    const metadata = { ...doc.metadata };
+    const expectedSubType = String(metadata.idType || metadata.proofType || metadata.regType || "") || null;
+    const certificate = ["food_certificate", "fssai"].includes(doc.document_type);
+    let number = String(body.documentNumber ?? doc.document_number ?? "").trim();
+    if (doc.document_type === "address_proof" && !doc.document_number) number = "";
+    const expiry = certificate ? String(body.expiryDate || "") : doc.expiry_date;
+    const invalid = (error: string) => NextResponse.json({ error }, { status: 400 });
+    if (certificate) {
+      const problem = fssaiFieldProblem(number, true) || certificationExpiryProblem(expiry, nowIso.slice(0, 10));
+      if (problem) return invalid(problem);
+    } else if (doc.document_type === "pan") {
+      number = number.toUpperCase();
+      if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(number)) return invalid("Enter a valid PAN.");
+    } else if (doc.document_type === "bank_details") {
+      const ifsc = String(body.ifsc || "").trim().toUpperCase();
+      if (!/^\d{9,18}$/.test(number) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) return invalid("Check the account number and IFSC.");
+      metadata.ifsc = ifsc;
+      metadata.bankName = String(body.bankName || "").trim() || null;
+      number = 'A/C ' + number + ' ? ' + ifsc;
+    } else if (metadata.maskedAadhaar || /aadhaar/i.test(expectedSubType || "")) {
+      if (number !== doc.document_number && number) {
+        if (!/^\d{12}$/.test(number)) return invalid("Enter a valid Aadhaar number.");
+        number = maskAadhaarForStorage(number);
+      }
+    }
+    const { data: compProfile } = await ctx.admin
+      .from("vendor_compliance_profiles")
+      .select("legal_business_name,trade_name,authorised_rep_name,gstin,fssai_business_name,fssai_premises_address,principal_address,premises_owner_name")
       .eq("vendor_id", vendorId)
       .maybeSingle();
-
-    const updatePayload: Record<string, unknown> = {
-      document_status: "uploaded",
-      verification_status: "submitted",
-      review_remark: null,
-      updated_at: nowIso,
+    const expectedType = certificate ? "food_certificate" : doc.document_type;
+    const validation = await validateStorageDocumentWithAi({
+      admin: ctx.admin, bucket: "vendor-certificates", storagePath, fileName,
+      expectedType, expectedSubType,
+      expectedDetails: {
+        businessName: vRec.name ? String(vRec.name) : null,
+        legalBusinessName: compProfile?.legal_business_name ? String(compProfile.legal_business_name) : null,
+        tradeName: compProfile?.trade_name ? String(compProfile.trade_name) : null,
+        ownerName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
+        representativeName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
+        fssaiBusinessName: compProfile?.fssai_business_name ? String(compProfile.fssai_business_name) : null,
+        fssaiPremisesAddress: compProfile?.fssai_premises_address ? String(compProfile.fssai_premises_address) : null,
+        gstin: compProfile?.gstin ? String(compProfile.gstin) : null,
+        address: (compProfile?.principal_address || vRec.address) ? String(compProfile?.principal_address || vRec.address) : null,
+        premisesOwnerName: compProfile?.premises_owner_name ? String(compProfile.premises_owner_name) : null,
+        documentNumber: number || null,
+        panNumber: expectedType === "pan" ? (number || null) : null,
+        fssaiNumber: expectedType === "food_certificate" ? (number || null) : null,
+        bankAccountNumber: expectedType === "bank_details" ? (number || null) : null,
+        expiryDate: expiry || null,
+      },
+    });
+    if (validation.status === "invalid_document") {
+      await ctx.admin.storage.from("vendor-certificates").remove([storagePath]).catch(() => null);
+      return NextResponse.json({ error: validation.reason, validation }, { status: 422 });
+    }
+    metadata.ai_validation = {
+      status: validation.status, statusLabel: validation.statusLabel,
+      detectedLabel: validation.detectedLabel, evaluatedAt: nowIso,
     };
-    if (body.storagePath) {
-      const sp = String(body.storagePath);
-      if (!sp.startsWith(`${vRec.owner_id}/`)) {
-        return NextResponse.json({ error: "Uploaded file path is invalid for this vendor." }, { status: 400 });
-      }
-      const existingMeta = (existingDoc?.metadata as Record<string, unknown>) || {};
-      const expectedSubType = String(existingMeta.idType || existingMeta.proofType || existingMeta.regType || "") || null;
-      const { data: compProfile } = await ctx.admin
-        .from("vendor_compliance_profiles")
-        .select("legal_business_name,trade_name,authorised_rep_name,gstin,fssai_business_name,fssai_premises_address,principal_address,premises_owner_name")
+    metadata.resubmittedAt = nowIso;
+    if (vendorRequestsChanges) {
+      await ctx.admin
+        .from("vendor_documents")
+        .update({ document_status: "rejected" })
         .eq("vendor_id", vendorId)
-        .maybeSingle();
-      const docType = String(existingDoc?.document_type || "compliance_document");
-      const docNum = body.documentNumber !== undefined
-        ? (body.documentNumber ? String(body.documentNumber).trim() : null)
-        : (existingDoc?.document_number ? String(existingDoc.document_number).trim() : null);
-      const aiValidation = await validateStorageDocumentWithAi({
-        admin: ctx.admin,
-        bucket: "vendor-certificates",
-        storagePath: sp,
-        expectedType: docType,
-        expectedSubType,
-        expectedDetails: {
-          businessName: vRec.name ? String(vRec.name) : null,
-          legalBusinessName: compProfile?.legal_business_name ? String(compProfile.legal_business_name) : null,
-          tradeName: compProfile?.trade_name ? String(compProfile.trade_name) : null,
-          ownerName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
-          representativeName: compProfile?.authorised_rep_name ? String(compProfile.authorised_rep_name) : null,
-          fssaiBusinessName: compProfile?.fssai_business_name ? String(compProfile.fssai_business_name) : null,
-          fssaiPremisesAddress: compProfile?.fssai_premises_address ? String(compProfile.fssai_premises_address) : null,
-          gstin: compProfile?.gstin ? String(compProfile.gstin) : null,
-          address: (compProfile?.principal_address || vRec.address) ? String(compProfile?.principal_address || vRec.address) : null,
-          premisesOwnerName: compProfile?.premises_owner_name ? String(compProfile.premises_owner_name) : null,
-          documentNumber: docNum,
-          panNumber: docType === "pan" ? docNum : null,
-          fssaiNumber: docType === "food_certificate" ? docNum : null,
-          bankAccountNumber: docType === "bank_details" ? docNum : null,
-          expiryDate: body.expiryDate ? String(body.expiryDate) : (existingDoc?.expiry_date ? String(existingDoc.expiry_date) : null),
-        },
-        fileName: body.fileName ? String(body.fileName) : null,
-      });
-      if (aiValidation.status === "invalid_document") {
-        await ctx.admin.storage.from("vendor-certificates").remove([sp]).catch(() => null);
-        return NextResponse.json({ error: aiValidation.reason, validation: aiValidation }, { status: 422 });
-      }
-      updatePayload.storage_path = sp;
-      updatePayload.metadata = {
-        ...existingMeta,
-        ai_validation: {
-          status: aiValidation.status,
-          statusLabel: aiValidation.statusLabel,
-          detectedLabel: aiValidation.detectedLabel,
-          evaluatedAt: nowIso,
-        },
-      };
+        .neq("id", documentId)
+        .neq("document_type", "category_change_request")
+        .not("document_status", "in", '("verified","rejected","superseded")');
     }
-    if (body.fileName) updatePayload.file_name = String(body.fileName);
-    if (body.documentNumber !== undefined) updatePayload.document_number = body.documentNumber ? String(body.documentNumber).trim() : null;
-    if (body.expiryDate !== undefined) updatePayload.expiry_date = body.expiryDate ? String(body.expiryDate) : null;
-
-    let { error: updErr } = await ctx.admin.from("vendor_documents").update(updatePayload).eq("id", documentId).eq("vendor_id", vendorId);
-    if (updErr && /updated_at/i.test(updErr.message || "")) {
-      const { updated_at: _omit, ...withoutUpdatedAt } = updatePayload;
-      ({ error: updErr } = await ctx.admin.from("vendor_documents").update(withoutUpdatedAt).eq("id", documentId).eq("vendor_id", vendorId));
+    if (doc.document_status !== "rejected") {
+      await ctx.admin.from("vendor_documents").update({ document_status: "rejected" }).eq("id", documentId).eq("vendor_id", vendorId);
     }
-    if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
-
-    if (vRec.onboarding_status === "correction_required") {
-      await ctx.admin.from("vendors").update({ verification_status: "submitted", onboarding_status: "submitted_for_verification", updated_at: nowIso }).eq("id", vendorId);
-    }
-
-    const { data: opsStaff } = await ctx.admin.from("profiles").select("id").in("role", ["operations", "admin"]);
-    if (opsStaff?.length) {
-      await ctx.admin.from("notifications").insert(
-        opsStaff.map((s) => ({
-          recipient_id: s.id,
-          kind: "vendor_onboarding",
-          title: "Vendor resubmitted corrected document",
-          body: `${vRec.name} resubmitted a corrected compliance document for review.`,
-          entity_type: "vendor",
-          entity_id: vendorId,
-        })),
-      ).then(() => null, () => null);
-    }
-
-    return NextResponse.json({ ok: true });
+    const { data, error } = await ctx.admin.rpc("resubmit_vendor_document", {
+      p_vendor: vendorId, p_owner: ctx.user.id, p_document: documentId, p_path: storagePath,
+      p_filename: fileName, p_number: number || null, p_expiry: expiry || null,
+      p_metadata: metadata, p_reviewed_at: doc.reviewed_at,
+    });
+    if (error) return NextResponse.json({ error: "Unable to save this correction. Refresh and try again." }, { status: 409 });
+    return NextResponse.json({ ok: true, documentId: data, validation });
   }
 
   // Super Admin ONLY: Complete special-case review (Vendor Type = Other or Shared/Third-party premises)

@@ -2,6 +2,18 @@
 // and a ticket Operations resolves shows as resolved for everyone. Row-level security decides who can see and change which ticket.
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
+export const REQUEST_SOURCES = ["Email", "WhatsApp", "Phone Call", "In-Person", "Other (specify)"] as const;
+export type TicketVendor = { id: string; vendor_name: string; business_name: string };
+
+export async function searchTicketVendors(query: string): Promise<TicketVendor[] | null> {
+  const { supabase } = await me();
+  const { data, error } = await supabase.rpc("search_ticket_vendors", { p_query: query.trim() });
+  // A missing RPC is different from an authorized search with zero matches.
+  if (error?.code === "PGRST202") return null;
+  if (error) throw error;
+  return data || [];
+}
+
 export type TicketStatus = "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved";
 export type CommunicationMethod = "standard" | "chat";
 export type TicketChatMessage = {
@@ -14,6 +26,7 @@ export type TicketChatMessage = {
   rawCreatedAt: string;
 };
 export type LiveTicket = {
+  requestSource?: string; ticketVendorName?: string;
   id: string; number: string; creatorEmail: string; creatorRole: "customer" | "vendor" | "operations" | "admin"; vendorId?: string;
   subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: TicketStatus; description: string;
   communicationMethod: CommunicationMethod;
@@ -53,6 +66,7 @@ type RawTicketMessage = {
 };
 
 type Row = {
+  request_source?: string | null; ticket_vendor_name?: string | null;
   id: string; ticket_number: string; created_by: string; creator_role: LiveTicket["creatorRole"]; vendor_id: string | null; subject: string; category: string; priority: string;
   status: string; is_sensitive: boolean; created_via: string; created_at: string;
   communication_method?: string | null; chat_requested?: boolean | null; chat_enabled_at?: string | null;
@@ -87,12 +101,12 @@ function mapRow(
   const first = messages.find((m) => m.message_kind === "description") || messages[0];
   const status = feedback?.rejection_remarks?.trim() ? "Rejected" : STATUS_FROM_DB[row.status] || "Open";
   const communicationMethod: CommunicationMethod = row.communication_method === "chat" ? "chat" : "standard";
-  // The resolution note is the explicit resolution message, or the latest message written by someone other than the creator when resolved.
+  // Older resolution RPCs append a description. Operations may also resolve their own vendor ticket.
   const explicitResolution = status === "Resolved"
     ? [...messages].reverse().find((m) => m.message_kind === "resolution")
     : undefined;
   const fallbackNote = status === "Resolved"
-    ? [...messages.slice(1)].reverse().find((m) => m.message_kind !== "chat" && m.author_id && m.author_id !== row.created_by)
+    ? [...messages.slice(1)].reverse().find((m) => m.message_kind !== "chat" && m.author_id && (m.author_id !== row.created_by || (row.creator_role === "operations" && row.request_source)))
     : undefined;
   const note = explicitResolution || fallbackNote;
 
@@ -120,6 +134,7 @@ function mapRow(
 
   return {
     id: row.id, number: row.ticket_number,
+    requestSource: row.request_source || undefined, ticketVendorName: row.ticket_vendor_name || undefined,
     creatorEmail: row.created_by === myId ? myEmail : (creator?.full_name || row.creator_role),
     creatorRole: row.creator_role, vendorId: row.vendor_id || undefined, subject: row.subject, category: row.category,
     priority: PRIORITY_FROM_DB[row.priority] || "Normal", status, description: first?.body || "",
@@ -164,15 +179,19 @@ export async function loadLiveTickets(): Promise<LiveTicket[]> {
   };
   let rows: Row[];
   try {
-    rows = await loadAllRows(fullWithChat);
+    rows = await loadAllRows(fullWithChat + ",request_source,ticket_vendor_name");
   } catch {
     try {
-      rows = await loadAllRows(fullWithChat.replace(",creator:profiles!support_tickets_created_by_fkey(full_name)", ""));
+      rows = await loadAllRows(fullWithChat);
     } catch {
       try {
-        rows = await loadAllRows(legacyFull);
+        rows = await loadAllRows(fullWithChat.replace(",creator:profiles!support_tickets_created_by_fkey(full_name)", ""));
       } catch {
-        rows = await loadAllRows(legacyFull.replace(",creator:profiles!support_tickets_created_by_fkey(full_name)", ""));
+        try {
+          rows = await loadAllRows(legacyFull);
+        } catch {
+          rows = await loadAllRows(legacyFull.replace(",creator:profiles!support_tickets_created_by_fkey(full_name)", ""));
+        }
       }
     }
   }
@@ -219,6 +238,8 @@ export async function createLiveTicket(input: {
   category: string;
   role: LiveTicket["creatorRole"];
   vendorId?: string;
+  requestSource?: string;
+  otherSource?: string;
   attachment?: File;
   createdVia?: LiveTicket["createdVia"];
   priority?: LiveTicket["priority"];
@@ -226,7 +247,10 @@ export async function createLiveTicket(input: {
 }): Promise<LiveTicket> {
   const { supabase, id, email } = await me();
   const method: CommunicationMethod = input.communicationMethod === "chat" ? "chat" : "standard";
-  // The file goes first, into the creator's own folder (storage rules allow only the creator and staff to read it).
+  const onBehalf = input.role === "operations" && input.createdVia !== "She Agent";
+  if (onBehalf && (!input.vendorId || !input.requestSource || (input.requestSource === "Other (specify)" && !input.otherSource?.trim()))) {
+    throw new Error("Select a vendor and specify the request source.");
+  }
   let attachmentName: string | null = null, attachmentPath: string | null = null;
   if (input.attachment) {
     const problem = ticketAttachmentProblem(input.attachment);
@@ -236,6 +260,25 @@ export async function createLiveTicket(input: {
     const uploaded = await supabase.storage.from(ATTACHMENT_BUCKET).upload(attachmentPath, input.attachment, { contentType: input.attachment.type || undefined, upsert: false });
     if (uploaded.error) throw new Error("The attachment could not be uploaded. Please try again.");
     attachmentName = input.attachment.name.slice(0, 200);
+  }
+  if (onBehalf) {
+    const { data, error } = await supabase.rpc("create_operations_vendor_ticket", {
+      p_vendor: input.vendorId, p_source: input.requestSource, p_other: input.otherSource?.trim() || null,
+      p_category: input.category, p_subject: input.subject, p_details: input.description, p_method: method,
+      p_attachment_name: attachmentName, p_attachment_path: attachmentPath,
+    }).single();
+    if (error?.code === "PGRST202") {
+      throw new Error("Vendor ticket creation needs the Operations vendor tickets database migration. Contact Admin.");
+    }
+    if (error) throw error;
+    const row = data as unknown as Row;
+    return mapRow({
+      ...row,
+      support_ticket_messages: [{
+        body: input.description.trim().slice(0, 4000), attachment_name: attachmentName, attachment_path: attachmentPath,
+        author_id: id, sender_role: input.role, message_kind: "description", created_at: row.created_at,
+      }],
+    }, undefined, undefined, undefined, id, email);
   }
   const basePayload = {
     created_by: id,
@@ -363,7 +406,7 @@ export function subscribeLiveTicketChat(onChange: () => void): () => void {
   };
 }
 
-/** A short-lived link to a ticket's attachment. Only the creator and staff are allowed to make one. */
+/** A short-lived link to a ticket's attachment. Storage policies authorize staff, the creator and the represented vendor. */
 export async function ticketAttachmentUrl(path: string): Promise<string> {
   const { supabase } = await me();
   const signed = await supabase.storage.from(ATTACHMENT_BUCKET).createSignedUrl(path, 600);

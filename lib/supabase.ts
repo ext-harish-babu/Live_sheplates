@@ -2188,22 +2188,17 @@ export async function reviewLiveVendorDocument(documentId: string, status: "uplo
   return callVendorOnboardingFlowApi("review_document", { documentId, status, remark });
 }
 
-export async function resubmitLiveVendorDocument(input: { vendorId: string; documentId: string; userId: string; file?: File | null; documentNumber?: string; expiryDate?: string }) {
+export async function resubmitLiveVendorDocument(input: { vendorId: string; documentId: string; userId: string; file: File; bankName?: string; ifsc?: string; documentNumber?: string; expiryDate?: string }) {
   const supabase = getSupabaseBrowserClient();
-  let storagePath: string | undefined;
-  let fileName: string | undefined;
-  if (input.file && supabase) {
-    if (!isPdfUpload(input.file)) throw new Error(`Document "${input.file.name}" must be in PDF format (.pdf) only.`);
-    const path = `${input.userId}/${crypto.randomUUID()}-${input.file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-    const up = await supabase.storage.from("vendor-certificates").upload(path, input.file, { upsert: false, contentType: "application/pdf" });
-    if (up.error) throw up.error;
-    storagePath = path;
-    fileName = input.file.name;
-  }
+  if (!supabase) throw new Error("Sign in again.");
+  if (!isPdfUpload(input.file)) throw new Error(`Document "${input.file.name}" must be in PDF format (.pdf) only.`);
+  const path = `${input.userId}/${crypto.randomUUID()}-${input.file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+  const up = await supabase.storage.from("vendor-certificates").upload(path, input.file, { upsert: false, contentType: "application/pdf" });
+  if (up.error) throw up.error;
   return callVendorOnboardingFlowApi("resubmit_document", {
     vendorId: input.vendorId,
     documentId: input.documentId,
-    ...(storagePath ? { storagePath, fileName } : {}),
+    storagePath: path, fileName: input.file.name, bankName: input.bankName, ifsc: input.ifsc,
     ...(input.documentNumber !== undefined ? { documentNumber: input.documentNumber } : {}),
     ...(input.expiryDate !== undefined ? { expiryDate: input.expiryDate } : {}),
   });

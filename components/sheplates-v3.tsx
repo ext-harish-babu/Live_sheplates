@@ -239,7 +239,7 @@ import {
   loadLiveTickets, createLiveTicket, resolveLiveTicket, markLiveTicketSensitive,
   submitLiveTicketForApproval, approveLiveSensitiveTicket, rejectLiveSensitiveTicket, ticketAttachmentProblem, ticketAttachmentUrl,
   requestLiveTicketChat, enableLiveTicketChat, sendLiveTicketChatMessage, markLiveTicketChatRead, subscribeLiveTicketChat,
-  type CommunicationMethod, type TicketChatMessage,
+  REQUEST_SOURCES, searchTicketVendors, type TicketVendor, type CommunicationMethod, type TicketChatMessage,
 } from "@/lib/tickets";
 import { PosterField, PosterPreview } from "@/components/campaign-poster";
 import { uploadCampaignPoster } from "@/lib/supabase";
@@ -463,6 +463,7 @@ type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
 type CampaignRequest = { posterPath?: string; id: string; vendorId: string; vendorName: string; vendorEmail: string; campaignName: string; audience: string; offer: string; channel: string; notes?: string; status: "Pending" | "Approved" | "Rejected"; adminNote?: string; createdAt: string; reviewedBy?: string; reviewedAt?: string };
 type Ticket = {
+  ticketVendorName?: string; requestSource?: string;
   id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string;
   priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Awaiting Approval" | "Rejected" | "Resolved";
   description: string; isSensitive?: boolean; proposedResolutionRemarks?: string; rejectionRemarks?: string;
@@ -11201,6 +11202,91 @@ function unreadCountForTicket(ticket: Ticket, session: DemoSession): number {
   ).length;
 }
 
+function TicketVendorPicker({ vendors, selected, onChange }: {
+  vendors: Vendor[]; selected: TicketVendor | null; onChange: (vendor: TicketVendor | null) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState<TicketVendor[]>([]);
+  const [message, setMessage] = useState("");
+  const [missingSearch, setMissingSearch] = useState(false);
+  const [index, setIndex] = useState(0);
+  const label = (v: TicketVendor) => v.vendor_name + " — " + v.business_name;
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setResults([]);
+    setIndex(0);
+    setMessage("Searching…");
+    const timer = window.setTimeout(async () => {
+      try {
+        const live = isLiveSupabaseMode();
+        const matches = live ? await searchTicketVendors(query) : null;
+        if (cancelled) return;
+        setMissingSearch(live && matches === null);
+        const rows = matches ?? vendors
+          .filter((v) => !live || (v.vendorKind !== "p0_connect" && /^[a-f0-9-]{36}$/i.test(v.id)))
+          .map((v) => ({ id: v.id, vendor_name: v.ownerName || "Vendor", business_name: v.businessName }))
+          .filter((v) => (label(v) + " " + v.id).toLowerCase().includes(query.trim().toLowerCase()));
+        setResults(rows);
+        setMessage(rows.length ? "" : "No vendors found.");
+      } catch {
+        if (!cancelled) setMessage("Could not load vendors. Try searching again.");
+      }
+    }, 200);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [open, query, vendors]);
+
+  function choose(v: TicketVendor) {
+    onChange(v);
+    setQuery("");
+    setOpen(false);
+  }
+
+  return <div className="relative min-w-0">
+    <Field label="Select Vendor *" hint="Raise on behalf of a vendor">
+      <input className={inputClass} required autoComplete="off" role="combobox" aria-label="Select Vendor"
+        aria-expanded={open} aria-controls="ticket-vendors" aria-autocomplete="list"
+        aria-activedescendant={open && results[index] ? "ticket-vendor-" + index : undefined}
+        placeholder="Search vendor or business name" value={selected ? label(selected) : query}
+        onFocus={(e) => { e.target.select(); setOpen(true); }}
+        onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onChange={(e) => { onChange(null); setQuery(e.target.value); setOpen(true); }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setOpen(false);
+          if (e.key === "Enter" && open && results[index]) { e.preventDefault(); choose(results[index]); }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+            const next = Math.max(0, Math.min(results.length - 1, index + (e.key === "ArrowDown" ? 1 : -1)));
+            setIndex(next);
+            document.getElementById("ticket-vendor-" + next)?.scrollIntoView({ block: "nearest" });
+          }
+        }} />
+    </Field>
+    {missingSearch && <p role="status" className="mt-1 text-xs text-amber-800">
+      Showing vendors from your Operations workspace. Ask Admin to apply the vendor ticket database update before creating a ticket.
+    </p>}
+    {open && <div id="ticket-vendors" role="listbox" aria-label="Vendors" className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-2xl border bg-white p-1 shadow-lg">
+      {message && <div className="p-3 text-xs text-stone-500">{message}</div>}
+      {results.map((v, i) => <button type="button" role="option" aria-selected={v.id === selected?.id}
+        key={v.id} id={"ticket-vendor-" + i} tabIndex={-1} onMouseDown={(e) => e.preventDefault()}
+        onClick={() => choose(v)} onMouseEnter={() => setIndex(i)}
+        className={"block w-full break-words rounded-xl p-2 text-left text-sm " + (i === index ? "bg-emerald-50 text-[#174C3C]" : "")}>
+        <b>{v.vendor_name}</b><span className="block text-xs">{v.business_name} · {v.id.slice(-8)}</span>
+      </button>)}
+    </div>}
+  </div>;
+}
+
+function TicketOrigin({ ticket }: { ticket: Ticket }) {
+  if (!ticket.requestSource) return null;
+  return <span className="mt-1 block break-words text-xs text-stone-600">
+    <b>{ticket.ticketVendorName}</b> · Request received via {ticket.requestSource}
+  </span>;
+}
+
 function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; vendor?: Vendor; mode?: "manage" | "oversight" }) {
   const isCustomerView = session.role === "customer";
   const visible = session.role === "operations" || session.role === "admin" ? state.tickets : state.tickets.filter((x) => x.creatorEmail === session.email || (vendor && x.vendorId === vendor.id));
@@ -11215,6 +11301,9 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
   const [showAttachmentPreview, setShowAttachmentPreview] = useState(false);
   const canResolve = session.role === "operations" || session.role === "admin";
   const isOperations = session.role === "operations";
+  const [ticketVendor, setTicketVendor] = useState<TicketVendor | null>(null);
+  const [source, setSource] = useState("");
+  const [otherSource, setOtherSource] = useState("");
   const isAdmin = session.role === "admin";
   const open = visible.filter((x) => x.status !== "Resolved" && x.status !== "Rejected").length;
   const ticketCounts = useMemo(() => ({
@@ -11456,18 +11545,28 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
   }
 
   async function create() {
+    if (isOperations && !ticketVendor) return toast.error("Select a vendor from the list.");
+    if (isOperations && !source) return toast.error("Select how the request was received.");
+    if (isOperations && source === "Other (specify)" && !otherSource.trim()) return toast.error("Specify how the request was received.");
     if (!subject.trim() || !description.trim()) return toast.error("Add a subject and details");
     if (readingFile) return toast.error("Please wait for the attachment to finish loading");
     setSavingTicket(true);
     try {
       let ticket: Ticket = {
-        id: id("TKT"), number: nextLocalTicketNumber(state.tickets), creatorEmail: session.email, creatorRole: session.role, vendorId: vendor?.id, subject, description, category, priority: "Normal", status: "Open",
+        id: id("TKT"), number: nextLocalTicketNumber(state.tickets), creatorEmail: session.email, creatorRole: session.role, vendorId: ticketVendor?.id || vendor?.id,
+        ticketVendorName: ticketVendor ? ticketVendor.vendor_name + " — " + ticketVendor.business_name : undefined,
+        requestSource: source === "Other (specify)" ? "Other — " + otherSource.trim() : source || undefined,
+        subject, description, category, priority: "Normal", status: "Open",
         communicationMethod, chatMessages: [], chatEnabledAt: communicationMethod === "chat" ? now() : undefined,
         attachmentName: file?.name, attachmentDataUrl: fileDataUrl || undefined, attachmentMimeType: file?.type || undefined, createdVia: "Portal", at: now(),
       };
-      if (isLiveSupabaseMode()) ticket = { ...ticket, attachmentDataUrl: undefined, ...(await createLiveTicket({ subject, description, category, role: session.role, vendorId: vendor?.id, attachment: file || undefined, communicationMethod })) };
+      if (isLiveSupabaseMode()) ticket = { ...ticket, attachmentDataUrl: undefined, ...(await createLiveTicket({ subject, description, category, role: session.role, vendorId: ticket.vendorId, requestSource: source, otherSource, attachment: file || undefined, communicationMethod })) };
       const created = ticket;
-      setState((s) => ({ ...s, tickets: [created, ...s.tickets], notifications: [notice(session.email, session.role, "Ticket created", `${created.number || created.id} is open.`), ...s.notifications] }));
+      const recipient = ticketVendor && !isLiveSupabaseMode() ? state.vendors.find((v) => v.id === ticketVendor.id) : null;
+      setState((s) => ({ ...s, tickets: [created, ...s.tickets.filter((item) => item.id !== created.id)], notifications: [
+        ...(recipient ? [notice(recipient.ownerEmail, "vendor", "Operations opened a ticket on your behalf", (created.number || created.id) + " — " + created.subject)] : []),
+        notice(session.email, session.role, "Ticket created", `${created.number || created.id} is open.`), ...s.notifications] }));
+      setTicketVendor(null); setSource(""); setOtherSource("");
       setSubject(""); setDescription(""); setCommunicationMethod("standard"); setFile(null); setFileDataUrl("");
       toast.success(`${created.number || created.id} created`);
     } catch (error) {
@@ -11645,6 +11744,19 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
             </div>}
             <div id="tk-form" className="surface-card tk-form space-y-3 rounded-[28px] p-5">
               {isCustomerView && <div className="tk-fhead"><h3>Create a ticket</h3><p>Tell us what you need help with.</p></div>}
+              {isOperations && <>
+                <TicketVendorPicker vendors={state.vendors} selected={ticketVendor} onChange={setTicketVendor} />
+                <Field label="Request Received Via *">
+                  <select required aria-label="Request Received Via" value={source} className={inputClass}
+                    onChange={(e) => { setSource(e.target.value); setOtherSource(""); }}>
+                    <option value="" disabled>Select request source</option>
+                    {REQUEST_SOURCES.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                </Field>
+                {source === "Other (specify)" && <Field label="Specify request source *">
+                  <input required maxLength={120} className={inputClass} value={otherSource} onChange={(e) => setOtherSource(e.target.value)} />
+                </Field>}
+              </>}
               <Field label="Category">
                 <Select value={category} onValueChange={setCategory}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -11741,6 +11853,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 <div className="mt-3 text-xs text-stone-400">
                   {ticket.creatorEmail} · {ticket.category} · {ticket.createdVia} · {ticket.attachmentName || "No attachment"} · {ticket.at}
                 </div>
+                <TicketOrigin ticket={ticket} />
                 {ticket.proposedResolutionRemarks && isAdmin && (
                   <div className="mt-3 rounded-2xl border border-violet-200 bg-violet-50 p-3 text-sm text-violet-950">
                     <div className="text-xs font-black uppercase tracking-wider text-violet-800">Operations’ proposed resolution</div>
@@ -11914,6 +12027,7 @@ function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { s
                 <DialogTitle className="pt-1 text-xl font-black text-[var(--s-1e1f1a,#202923)]">{selectedTicket.subject}</DialogTitle>
                 <DialogDescription className="text-xs text-stone-500">
                   Raised by <b>{selectedTicket.creatorEmail}</b> ({selectedTicket.creatorRole}) · {selectedTicket.category} · {selectedTicket.createdVia} · {selectedTicket.at}
+                  <TicketOrigin ticket={selectedTicket} />
                 </DialogDescription>
               </DialogHeader>
 
@@ -13233,6 +13347,28 @@ export function EditVendorProfileDialog({
           );
 }
 
+type CorrectionDocument = {
+  id: string; document_type: string; file_name?: string; document_number?: string; expiry_date?: string;
+  document_status?: string; verification_status?: string; review_remark?: string;
+  metadata?: Record<string, unknown>; isHistory?: boolean;
+};
+
+const correctionLabels: Record<string, string> = {
+  food_certificate: "FSSAI licence number", fssai: "FSSAI licence number", pan: "PAN",
+  government_id: "ID number", address_proof: "Address proof reference", premises_supporting_proof: "Proof reference",
+  bank_details: "Account number", business_details: "Registration number", entity_proof: "Entity proof reference",
+  entity_incorporation: "Corporate identity number (CIN)", rep_authorisation: "Authorisation reference",
+  product_information: "Product catalogue title",
+};
+
+function correctionStatus(doc: CorrectionDocument, vendorRequestsChanges = false) {
+  const status = String(doc.document_status || doc.verification_status || "").toLowerCase();
+  if (status === "verified") return "Verified";
+  if (status === "rejected" || status === "changes_required") return "Changes Required";
+  if (vendorRequestsChanges && !doc.metadata?.resubmittedAt) return "Changes Required";
+  return "Under Review";
+}
+
 function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { vendor: Vendor; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession; onOpenVendorProfile?: () => void }) {
   const [editing, setEditing] = useState(false);
   const [certificate, setCertificate] = useState(vendor.fssaiNumber || "");
@@ -13517,7 +13653,7 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     activePaymentLink?: { offer_code?: string | null; payment_link_id?: string; payment_link_url?: string; payment_reference?: string; plan_code?: string; billing_cycle?: string; base_amount_inr?: number; gst_percent?: number; gst_amount_inr?: number; total_amount_inr?: number; expires_at?: string } | null;
     expiredPaymentLink?: { payment_link_id?: string; payment_reference?: string; expires_at?: string; status?: string } | null;
     paidPayment?: { offer_code?: string | null; period_end?: string | null; razorpay_payment_id?: string; paid_at?: string; total_amount_inr?: number; payment_reference?: string; billing_cycle?: string } | null;
-    documents?: Array<{ id: string; document_type: string; file_name?: string; document_number?: string; document_status?: string; review_remark?: string }>;
+    documents?: CorrectionDocument[];
   } | null>(null);
   const onboardingOffer = useSubscriptionOffer(vendor.id, flowSnapshot?.activePaymentLink?.billing_cycle || "monthly", flowSnapshot?.activePaymentLink?.payment_reference, flowSnapshot?.activePaymentLink?.offer_code);
   const [payBusy, setPayBusy] = useState(false);
@@ -13538,7 +13674,17 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
       setFlowSnapshot(json);
       if (json?.plans?.length) setDbPlans(json.plans);
       if (json?.subscriptionSummary?.billingCycle) setUpgradeCycle(normalizeBillingCycle(json.subscriptionSummary.billingCycle));
-      if (json?.paidPayment && vendor.onboardingStatus !== "active" && vendor.onboardingStatus !== "live" && vendor.onboardingStatus !== "payment_confirmed_awaiting_activation") {
+      if (json.vendor?.id === vendor.id && json.vendor.verification_status) {
+        setState((state) => ({
+          ...state,
+          vendors: state.vendors.map((v) => v.id === vendor.id ? {
+            ...v, verification: verificationFromLive(json.vendor.verification_status),
+            onboardingStatus: json.paidPayment && json.vendor.onboarding_status !== "correction_required"
+              ? v.onboardingStatus : json.vendor.onboarding_status || v.onboardingStatus,
+          } : v),
+        }));
+      }
+      if (json?.paidPayment && json.vendor?.onboarding_status !== "correction_required" && vendor.onboardingStatus !== "active" && vendor.onboardingStatus !== "live" && vendor.onboardingStatus !== "payment_confirmed_awaiting_activation") {
         setState((s) => ({
           ...s,
           vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, onboardingStatus: "payment_confirmed_awaiting_activation", operational: "Inactive" } : x),
@@ -13552,11 +13698,11 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
   }, [loadFlowState]);
 
   useEffect(() => {
-    if (!flowSnapshot?.activePaymentLink || flowSnapshot?.paidPayment || typeof window === "undefined") return;
+    if (!isLiveSupabaseMode() || typeof window === "undefined") return;
     const onFocus = () => { void loadFlowState(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [flowSnapshot?.activePaymentLink, flowSnapshot?.paidPayment, loadFlowState]);
+  }, [loadFlowState]);
 
   async function handleCheckPaymentStatus() {
     const link = flowSnapshot?.activePaymentLink;
@@ -13632,20 +13778,34 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
     }
   }
 
-  async function handleResubmitRejectedDoc(doc: { id: string; document_type: string; metadata?: Record<string, unknown> }, file: File | null) {
-    if (!file || !session.userId) return;
-    const problem = await validatePdfDocument(file, documentTitle(doc.document_type));
+  const [selectedId, setSelectedId] = useState("");
+  const vendorRequestsChanges = vendor.verification === "Changes required" || vendor.onboardingStatus === "correction_required";
+  const documents = (flowSnapshot?.documents || []).filter((doc) => !doc.isHistory && doc.document_type !== "category_change_request");
+  const selected = documents.find((doc) => doc.id === selectedId) || documents.find((doc) => correctionStatus(doc, vendorRequestsChanges) === "Changes Required") || documents[0];
+  const editable = Boolean(selected && correctionStatus(selected, vendorRequestsChanges) === "Changes Required");
+  const isCertificate = selected && ["food_certificate", "fssai"].includes(selected.document_type);
+  const isBank = selected?.document_type === "bank_details";
+  const numberLabel = selected && (selected.document_type !== "address_proof" || selected.document_number)
+    ? correctionLabels[selected.document_type] : undefined;
+
+  async function handleResubmitRejectedDoc(doc: CorrectionDocument, fields: FormData) {
+    const file = fields.get("pdf");
+    if (!(file instanceof File) || !session.userId || !editable || resubmitDocBusy) return;
+    const documentNumber = fields.get("number")?.toString();
+    const expiryDate = fields.get("expiry")?.toString();
+    setResubmitDocBusy(doc.id);
+    const problem = await validatePdfDocument(file, documentTitle(doc.document_type, doc.metadata));
     if (problem) {
+      setResubmitDocBusy("");
       setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: "invalid_document" } }));
       return toast.error(problem);
     }
-    setResubmitDocBusy(doc.id);
     setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: "validating" } }));
     try {
       const subType = String(doc.metadata?.idType || doc.metadata?.proofType || doc.metadata?.regType || "") || null;
       const aiRes = await requestDocumentValidation({
         file,
-        expectedType: doc.document_type,
+        expectedType: isCertificate ? "food_certificate" : doc.document_type,
         expectedSubType: subType,
         expectedDetails: {
           businessName: vendor.businessName || null,
@@ -13654,16 +13814,28 @@ function VerificationView({ vendor, setState, session, onOpenVendorProfile }: { 
           ownerName: vendor.ownerName || null,
           representativeName: vendor.ownerName || null,
           address: vendor.address || null,
-          fssaiNumber: doc.document_type === "food_certificate" ? (vendor.fssaiNumber || null) : null,
-          documentNumber: doc.document_type === "food_certificate" ? (vendor.fssaiNumber || null) : null,
+          fssaiNumber: isCertificate ? (vendor.fssaiNumber || null) : null,
+          documentNumber: isCertificate ? (vendor.fssaiNumber || null) : null,
         },
       });
       setResubmitValidations((prev) => ({ ...prev, [doc.id]: { status: aiRes.status, result: aiRes } }));
       if (aiRes.status === "invalid_document") {
         return toast.error(aiRes.reason);
       }
-      await resubmitLiveVendorDocument({ vendorId: vendor.id, documentId: doc.id, userId: session.userId, file });
-      toast.success(aiRes.status === "manual_verification_required" ? "Document uploaded and flagged for Manual Verification Required by Operations." : "Corrected document validated and resubmitted to Operations.");
+      const result = await resubmitLiveVendorDocument({
+        vendorId: vendor.id, documentId: doc.id, userId: session.userId, file, documentNumber, expiryDate,
+        bankName: fields.get("bankName")?.toString(), ifsc: fields.get("ifsc")?.toString(),
+      });
+      setSelectedId(String(result.documentId));
+      setFlowSnapshot((prev) => prev && ({ ...prev, documents: prev.documents?.map((item) =>
+        item.id === doc.id ? { ...item, id: String(result.documentId), document_status: "under_review", verification_status: "under_review", review_remark: undefined, file_name: file.name, metadata: { ...(item.metadata || {}), resubmittedAt: new Date().toISOString() } } : item) }));
+      if (isCertificate) {
+        setState((state) => ({ ...state, vendors: state.vendors.map((v) => v.id === vendor.id
+          ? { ...v, fssaiNumber: documentNumber || "", certificateName: file.name, expiryDate: expiryDate || "" } : v) }));
+      }
+      const validation = result.validation as DocumentValidationEntry["result"];
+      toast.success(validation?.status === "manual_verification_required"
+        ? "Document submitted for manual review by Operations." : "Document resubmitted for review.");
       await loadFlowState();
     } catch (e) {
       toast.error(errorMessage(e, "Document resubmission failed"));
@@ -13783,13 +13955,13 @@ setCertError(certProblem); return toast.error(certProblem);
       !fileError &&
       (certificateFile || fileName.trim())
           );
-    return <div className="space-y-6"><Heading eyebrow="TRUST & COMPLIANCE" title="Vendor verification" body="Track onboarding verification, payment link status, and certification details. Operations activates your store after verification and subscription payment." action={<div className="flex flex-wrap items-center gap-2">{onOpenVendorProfile && <Button variant="outline" onClick={onOpenVendorProfile} className="rounded-xl font-bold"><Eye className="size-4 text-[var(--s-a33f27,#174C3C)]" />Preview Public Store</Button>}<Button variant="outline" onClick={() => setEditing((v) => !v)} className="rounded-xl"><Pencil className="size-4" />{editing ? "Close editor" : "Edit certification"}</Button></div>} />
+    return <div className="space-y-6"><Heading eyebrow="TRUST & COMPLIANCE" title="Vendor verification" body="Track onboarding verification, payment link status, and certification details. Operations activates your store after verification and subscription payment." action={<div className="flex flex-wrap items-center gap-2">{onOpenVendorProfile && <Button variant="outline" onClick={onOpenVendorProfile} className="rounded-xl font-bold"><Eye className="size-4 text-[var(--s-a33f27,#174C3C)]" />Preview Public Store</Button>}{!documents.length && (!isLiveSupabaseMode() || flowSnapshot?.documents) && <Button variant="outline" onClick={() => setEditing((v) => !v)} className="rounded-xl"><Pencil className="size-4" />{editing ? "Close editor" : "Edit certification"}</Button>}</div>} />
       {(() => {
         const currentStage = flowSnapshot?.lifecycleStage || formatLifecycleStage({ onboardingStatus: vendor.onboardingStatus, verificationStatus: vendor.verification, operationalStatus: vendor.operational, paymentStatus: flowSnapshot?.paidPayment ? "paid" : undefined });
         const link = flowSnapshot?.activePaymentLink;
         const expiredLink = flowSnapshot?.expiredPaymentLink;
         const paid = flowSnapshot?.paidPayment;
-        const rejectedDocs = (flowSnapshot?.documents || []).filter((d) => d.document_status === "rejected");
+
         return (
           <div className="space-y-4">
             <div className="surface-card rounded-[28px] p-5 space-y-3">
@@ -13870,34 +14042,68 @@ setCertError(certProblem); return toast.error(certProblem);
                   {paid.paid_at && <span>Paid at: <b>{new Date(paid.paid_at).toLocaleString("en-IN")}</b></span>}
                 </div>
               )}
-              {rejectedDocs.length > 0 && (
-                <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 space-y-2.5">
-                  <b className="text-sm text-rose-900">Action Required: Replace Rejected Document(s)</b>
-                  {rejectedDocs.map((d) => (
-                    <div key={d.id} className="space-y-2 rounded-xl bg-white p-3 text-xs border border-rose-200">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <b className="text-stone-900">{documentTitle(d.document_type)}</b>
-                          {d.review_remark && <p className="text-rose-700 font-semibold mt-0.5">Operations remark: {d.review_remark}</p>}
-                        </div>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--s-cc3a1e,#174C3C)] px-3 py-1.5 font-bold text-white">
-                          <input type="file" accept=".pdf,application/pdf" className="hidden" disabled={resubmitDocBusy === d.id} onChange={(e) => { void handleResubmitRejectedDoc(d, e.target.files?.[0] || null); e.target.value = ""; }} />
-                          <Upload className="size-3.5" />
-                          {resubmitDocBusy === d.id ? "Validating & uploading…" : "Upload Corrected PDF"}
-                        </label>
-                      </div>
-                      <DocumentValidationBadge entry={resubmitValidations[d.id]} />
-                    </div>
-                  ))}
-                </div>
-              )}
+
             </div>
           </div>
         );
       })()}
       <AgreementPanel vendor={{ id: vendor.id, businessName: vendor.businessName, ownerName: vendor.ownerName, ownerRole: vendor.ownerRole, termsAccepted: vendor.termsAccepted }} live={isLiveSupabaseMode()} onStatusChange={setAgreementStatus} onSigned={() => { setAgreementStatus((prev) => ({ signed: true, state: "signed_online", version: prev?.version || "1.1" })); setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, termsAccepted: true, agreementSigned: true, termsVersion: "1.1", termsAcceptedAt: new Date().toISOString() } : x), audit: [audit(session, "Signed the Partnership Agreement online", vendor.businessName), ...s.audit] })); void loadFlowState(); }} />
       <div className="surface-card rounded-[28px] p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex items-start gap-4"><div className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[var(--s-fcf1c8,#EAEAEA)] text-[var(--s-a33f27,#174C3C)]"><FileCheck2 /></div><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-black text-lg">{vendor.businessName}</h3><span className="rounded-full bg-[var(--s-fcf1c8,#EAEAEA)] border border-[var(--s-ebd596,#E8EDE8)] px-2.5 py-0.5 text-xs font-bold text-[var(--s-a33f27,#174C3C)]">{vendor.ownerName || "Representative"} ({vendor.ownerRole || "Proprietor"})</span><span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-600">{vendor.category}</span></div><p className="text-sm text-stone-500 mt-1">{vendor.address} · {vendor.radiusKm} km radius</p>{vendor.phone && <p className="text-xs text-stone-600 mt-0.5">📞 {vendor.phone}</p>}{vendor.bio && <p className="text-xs text-stone-500 italic mt-1 max-w-xl">&ldquo;{vendor.bio}&rdquo;</p>}</div></div><div className="flex flex-wrap items-center gap-2"><Status>{vendor.verification}</Status><Status className="border-stone-200 bg-stone-50 text-stone-700 font-bold">{vendor.plan} plan</Status></div></div>
-        {editing ? <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Certification / licence number"><input value={certificate} maxLength={14} inputMode="numeric" placeholder="14-digit FSSAI licence number" onChange={(e) => { setCertificate(e.target.value); if (certError) setCertError(""); }} onBlur={() => setCertError(fssaiFieldProblem(certificate, true) || "")} className={`${inputClass} ${certError ? "border-[#b42332]" : ""}`} />{certError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{certError}</p>}</Field><Field label="Expiry date"><input type="date" min={new Date().toISOString().slice(0, 10)} value={expiry} onChange={(e) => { const val = e.target.value; setExpiry(val); if (expiryError) setExpiryError(""); }} onBlur={() => { const today = new Date().toISOString().slice(0, 10); if (!expiry) setExpiryError("Please choose the FSSAI certificate expiry date."); else if (expiry < today) setExpiryError("Expiry date cannot be in the past."); else setExpiryError(""); }} className={`${inputClass} ${expiryError ? "border-[#b42332]" : ""}`} />{expiryError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{expiryError}</p>}</Field><Field label="Certificate file"><label className={`flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold ${fileError ? "border-[#b42332]" : ""}`}><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={async (e) => { const next = e.target.files?.[0] || null; e.target.value = ""; if (!next) return; const problem = await validatePdfDocument(next, "The Food Safety Certificate"); if (problem) { setFileError(problem); toast.error(problem); return; } setFileError(""); setEditCertValidation({ status: "validating" }); const res = await requestDocumentValidation({ file: next, expectedType: "food_certificate" }); if (res.status === "invalid_document") { const reason = /re-?upload|upload again/i.test(res.reason) ? res.reason : `${res.reason} Please re-upload a valid FSSAI certificate.`; setEditCertValidation({ status: "invalid_document", result: { ...res, reason } }); setCertificateFile(null); setFileName(vendor.certificateName || ""); setFileError(reason); toast.error(reason); return; } setEditCertValidation({ status: res.status, result: res }); setCertificateFile(next); setFileName(next.name); }} /><Upload className="mr-2 size-4" />{editCertValidation?.status === "validating" ? "Validating PDF…" : fileName || "Choose file"}</label>{fileError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{fileError}</p>}<DocumentValidationBadge entry={editCertValidation} compact /></Field><div className="flex items-end gap-2"><Button onClick={() => void save(false)} disabled={editCertValidation?.status === "validating" || editCertValidation?.status === "invalid_document"} variant="outline" className="h-11 rounded-xl">Save only</Button><Button onClick={() => void save(true)} disabled={!canResubmit || editCertValidation?.status === "validating" || editCertValidation?.status === "invalid_document"} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]">Resubmit for review</Button></div></div> : <div className="mt-6 space-y-0 divide-y divide-stone-100">
+        {documents.length > 0 && (
+          <section className="mt-6 space-y-4">
+            <h4 className="font-bold">Verification documents</h4>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {documents.map((doc) => {
+                const status = correctionStatus(doc, vendorRequestsChanges);
+                return <button key={doc.id} type="button" disabled={!!resubmitDocBusy} onClick={() => setSelectedId(doc.id)}
+                  className={`min-w-0 rounded-2xl border p-3 text-left text-sm ${status === "Changes Required" ? "border-rose-300 bg-rose-50 text-rose-800" : status === "Verified" ? "border-emerald-100 bg-emerald-50 text-emerald-900" : "border-sky-100 bg-sky-50 text-sky-900"} ${selected?.id === doc.id ? "ring-2 ring-[#174C3C]" : ""}`}>
+                  <span className="block font-bold">{documentTitle(doc.document_type, doc.metadata)}</span>
+                  <span className={`text-xs font-semibold ${status === "Changes Required" ? "text-rose-700" : ""}`}>{status}</span>
+                  {status === "Changes Required" && doc.review_remark && <span className="mt-1 block break-words text-xs">Reviewer remarks: {doc.review_remark}</span>}
+                </button>;
+              })}
+            </div>
+            <Field label="Select Document to Update">
+              <select aria-label="Select Document to Update" className={inputClass} disabled={!!resubmitDocBusy} value={selected?.id || ""} onChange={(e) => setSelectedId(e.target.value)}>
+                <option value="" disabled>Select document</option>
+                {documents.map((doc) => <option key={doc.id} value={doc.id}>{documentTitle(doc.document_type, doc.metadata)} : {correctionStatus(doc, vendorRequestsChanges)}</option>)}
+              </select>
+            </Field>
+            {selected && <form key={selected.id} onSubmit={(event) => {
+              event.preventDefault();
+              void handleResubmitRejectedDoc(selected, new FormData(event.currentTarget));
+            }}>
+              <fieldset disabled={!editable || !!resubmitDocBusy} className="grid min-w-0 gap-4 sm:grid-cols-2">
+                {numberLabel && <Field label={numberLabel}><input className={inputClass} name="number" maxLength={isCertificate ? 14 : 120}
+                  required={isCertificate || ["pan", "bank_details", "government_id"].includes(selected.document_type)}
+                  defaultValue={isBank ? selected.document_number?.match(/\d{9,18}/)?.[0] : selected.document_number || ""} /></Field>}
+                {isCertificate && <Field label="Expiry date"><input className={inputClass} required type="date" name="expiry" min={todayIso} defaultValue={selected.expiry_date} /></Field>}
+                {isBank && <>
+                  <Field label="Bank name"><input className={inputClass} name="bankName" defaultValue={String(selected.metadata?.bankName || "")} /></Field>
+                  <Field label="IFSC"><input className={inputClass} required name="ifsc" defaultValue={String(selected.metadata?.ifsc || "")} /></Field>
+                </>}
+                <p className="break-all text-xs text-stone-600 sm:col-span-2">{selected.file_name} : {correctionStatus(selected, vendorRequestsChanges)}</p>
+                {editable && <>
+                  <Field label="Replacement PDF">
+                    <input
+                      className={`${inputClass} flex h-11 items-center py-1.5 text-sm file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-[var(--s-f3ebda,#EAEAEA)] file:px-3 file:py-1 file:text-xs file:font-bold file:text-[var(--s-1e1f1a,#202923)]`}
+                      required
+                      name="pdf"
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      onChange={() => setResubmitValidations({})}
+                    />
+                  </Field>
+                  <Button type="submit" className="h-11 self-end rounded-xl bg-[#174C3C]">{resubmitDocBusy ? "Validating & uploading…" : "Resubmit for Review"}</Button>
+                  <div className="sm:col-span-2">
+                    <DocumentValidationBadge entry={resubmitValidations[selected.id]} />
+                  </div>
+                </>}
+              </fieldset>
+            </form>}
+          </section>
+        )}
+        {editing && !documents.length ? <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Certification / licence number"><input value={certificate} maxLength={14} inputMode="numeric" placeholder="14-digit FSSAI licence number" onChange={(e) => { setCertificate(e.target.value); if (certError) setCertError(""); }} onBlur={() => setCertError(fssaiFieldProblem(certificate, true) || "")} className={`${inputClass} ${certError ? "border-[#b42332]" : ""}`} />{certError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{certError}</p>}</Field><Field label="Expiry date"><input type="date" min={new Date().toISOString().slice(0, 10)} value={expiry} onChange={(e) => { const val = e.target.value; setExpiry(val); if (expiryError) setExpiryError(""); }} onBlur={() => { const today = new Date().toISOString().slice(0, 10); if (!expiry) setExpiryError("Please choose the FSSAI certificate expiry date."); else if (expiry < today) setExpiryError("Expiry date cannot be in the past."); else setExpiryError(""); }} className={`${inputClass} ${expiryError ? "border-[#b42332]" : ""}`} />{expiryError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{expiryError}</p>}</Field><Field label="Certificate file"><label className={`flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold ${fileError ? "border-[#b42332]" : ""}`}><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={async (e) => { const next = e.target.files?.[0] || null; e.target.value = ""; if (!next) return; const problem = await validatePdfDocument(next, "The Food Safety Certificate"); if (problem) { setFileError(problem); toast.error(problem); return; } setFileError(""); setEditCertValidation({ status: "validating" }); const res = await requestDocumentValidation({ file: next, expectedType: "food_certificate" }); if (res.status === "invalid_document") { const reason = /re-?upload|upload again/i.test(res.reason) ? res.reason : `${res.reason} Please re-upload a valid FSSAI certificate.`; setEditCertValidation({ status: "invalid_document", result: { ...res, reason } }); setCertificateFile(null); setFileName(vendor.certificateName || ""); setFileError(reason); toast.error(reason); return; } setEditCertValidation({ status: res.status, result: res }); setCertificateFile(next); setFileName(next.name); }} /><Upload className="mr-2 size-4" />{editCertValidation?.status === "validating" ? "Validating PDF…" : fileName || "Choose file"}</label>{fileError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{fileError}</p>}<DocumentValidationBadge entry={editCertValidation} compact /></Field><div className="flex items-end gap-2"><Button onClick={() => void save(false)} disabled={editCertValidation?.status === "validating" || editCertValidation?.status === "invalid_document"} variant="outline" className="h-11 rounded-xl">Save only</Button><Button onClick={() => void save(true)} disabled={!canResubmit || editCertValidation?.status === "validating" || editCertValidation?.status === "invalid_document"} className="h-11 rounded-xl bg-[var(--s-cc3a1e,#174C3C)]">Resubmit for review</Button></div></div> : <div className="mt-6 space-y-0 divide-y divide-stone-100">
             <div className="grid grid-cols-2 gap-x-6 gap-y-0 py-3 sm:grid-cols-4">
               <span className="text-xs font-semibold text-stone-500 uppercase tracking-wide">Certificate No.</span>
               <span className="text-sm font-bold text-stone-800 sm:col-span-3">{vendor.fssaiNumber || <span className="font-normal text-stone-400 italic">Not added</span>}</span>
@@ -16512,33 +16718,50 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     void reloadData();
   }, [reloadData]);
 
+  const vendorsRef = useRef(vendors);
+  vendorsRef.current = vendors;
+  const stageFilterRef = useRef(stageFilter);
+  stageFilterRef.current = stageFilter;
+
+  const selectVendor = useCallback((nextId: string) => {
+    setPickedId(nextId);
+    if (typeof window === "undefined") return;
+    try {
+      const url = new URL(window.location.href);
+      if (nextId) url.searchParams.set("vendorId", nextId);
+      else url.searchParams.delete("vendorId");
+      window.history.replaceState(null, "", url.toString());
+    } catch { /* ignore history errors */ }
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const checkDeepLink = (vendorId?: string | null) => {
       const idToFind = vendorId || new URLSearchParams(window.location.search).get("vendorId");
       if (idToFind) {
         setPickedId(idToFind);
-        const match = vendors.find((v) => v.id === idToFind);
-        if (match && stageFilter !== "All" && formatLifecycleStage({ onboardingStatus: match.onboardingStatus, verificationStatus: match.verification, operationalStatus: match.operational }) !== stageFilter) {
+        const match = vendorsRef.current.find((v) => v.id === idToFind);
+        if (match && stageFilterRef.current !== "All" && formatLifecycleStage({ onboardingStatus: match.onboardingStatus, verificationStatus: match.verification, operationalStatus: match.operational }) !== stageFilterRef.current) {
           setStageFilter("All");
         }
-}
-};
+      }
+    };
     checkDeepLink();
 
+    const handlePopState = () => checkDeepLink();
     const handleCustomNav = (e: Event) => {
       const customEvent = e as CustomEvent<{ queryParams?: { vendorId?: string } }>;
       const vId = customEvent.detail?.queryParams?.vendorId;
       if (vId) checkDeepLink(vId);
-};
+    };
 
-    window.addEventListener("popstate", () => checkDeepLink());
+    window.addEventListener("popstate", handlePopState);
     window.addEventListener("sheplates:navigation", handleCustomNav);
     return () => {
-      window.removeEventListener("popstate", () => checkDeepLink());
+      window.removeEventListener("popstate", handlePopState);
       window.removeEventListener("sheplates:navigation", handleCustomNav);
-};
-  }, [vendors, stageFilter]);
+    };
+  }, []);
 
   const [approvingOutletId, setApprovingOutletId] = useState("");
   const [premisesActivityPermitted, setPremisesActivityPermitted] = useState(false);
@@ -16611,13 +16834,23 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
     }
 
     const stageTabs = ["All", ...VENDOR_LIFECYCLE_STAGES] as const;
-    const vendorStageOf = (v: Vendor) => formatLifecycleStage({ onboardingStatus: v.onboardingStatus, verificationStatus: v.verification, operationalStatus: v.operational });
-    const filtered = stageFilter === "All" ? vendors : vendors.filter((vendor) => vendorStageOf(vendor) === stageFilter);
-    const shown = [...filtered].sort((a, b) => {
-      const aPriority = (a.pendingCategory ? 4 : 0) + ((a.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(a.verification) ? 1 : 0);
-      const bPriority = (b.pendingCategory ? 4 : 0) + ((b.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(b.verification) ? 1 : 0);
-      return bPriority - aPriority;
-    });
+    const vendorStageOf = useCallback((v: Vendor) => formatLifecycleStage({ onboardingStatus: v.onboardingStatus, verificationStatus: v.verification, operationalStatus: v.operational }), []);
+    const stageCounts = useMemo(() => {
+      const counts: Record<string, number> = { All: vendors.length };
+      for (const v of vendors) {
+        const st = vendorStageOf(v);
+        counts[st] = (counts[st] || 0) + 1;
+      }
+      return counts;
+    }, [vendors, vendorStageOf]);
+    const shown = useMemo(() => {
+      const filtered = stageFilter === "All" ? vendors : vendors.filter((vendor) => vendorStageOf(vendor) === stageFilter);
+      return [...filtered].sort((a, b) => {
+        const aPriority = (a.pendingCategory ? 4 : 0) + ((a.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(a.verification) ? 1 : 0);
+        const bPriority = (b.pendingCategory ? 4 : 0) + ((b.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(b.verification) ? 1 : 0);
+        return bPriority - aPriority;
+      });
+    }, [vendors, stageFilter, vendorStageOf]);
     const picked = shown.find((vendor) => vendor.id === pickedId) || shown[0];
     const agreementDone = picked && agreement?.vendorId === picked.id ? agreement.done : null; // for the vendor shown now; null until it is known
 
@@ -16836,8 +17069,8 @@ function OperationsVerification({ session, state, setState, onOpenVendorProfile 
       </button>
     </div>
     {opsViewMode === "migration" ? <OperationsSubscriptionMigration session={session} state={state} setState={setState} /> : opsViewMode === "subscriptions" ? <AdminVendors session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} readOnlyPlanEdit /> : vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-      <div className="space-y-3"><div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Onboarding status">{stageTabs.map((name) => { const count = name === "All" ? vendors.length : vendors.filter((vendor) => vendorStageOf(vendor) === name).length; return <button key={name} type="button" role="tab" aria-selected={stageFilter === name} onClick={() => { setStageFilter(name); setPickedId(""); }} className={`h-9 rounded-full px-3 text-xs font-semibold ${stageFilter === name ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white text-[var(--s-33362f,#202923)]"}`}>{name} · {count}</button>; })}</div>
-          {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[var(--s-cc3a1e,#174C3C)]" : "ring-1 ring-[var(--s-e4dac6,#E8EDE8)]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[var(--s-fcf1c8,#EAEAEA)] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[var(--s-a33f27,#174C3C)]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.upgradedFromP0VendorId && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">Taster upgrade</span>}{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : stageLabel === "Correction Required" ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[var(--s-edf3fd,#EAEAEA)] text-[#285fba]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[var(--s-565b50,#69756E)]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[var(--s-565b50,#69756E)]">No vendors in this status.</p>}</div>
+      <div className="space-y-3"><div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Onboarding status">{stageTabs.map((name) => { const count = stageCounts[name] ?? 0; return <button key={name} type="button" role="tab" aria-selected={stageFilter === name} onClick={() => { setStageFilter(name); selectVendor(""); }} className={`h-9 rounded-full px-3 text-xs font-semibold ${stageFilter === name ? "bg-[var(--s-202923,#174C3C)] text-white" : "bg-white text-[var(--s-33362f,#202923)]"}`}>{name} · {count}</button>; })}</div>
+          <div className="max-h-[calc(100vh-260px)] space-y-2.5 overflow-y-auto pr-1">{shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; const stageLabel = vendorStageOf(vendor); return <button key={vendor.id} type="button" onClick={() => selectVendor(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[var(--s-cc3a1e,#174C3C)]" : "ring-1 ring-[var(--s-e4dac6,#E8EDE8)]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[var(--s-fcf1c8,#EAEAEA)] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[var(--s-a33f27,#174C3C)]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{vendor.upgradedFromP0VendorId && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">Taster upgrade</span>}{vendor.adminReviewRequired && vendor.adminReviewStatus === "pending" && <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">Admin review</span>}{vendor.pendingCategory && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">Category change</span>}{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${stageLabel === "Active" ? "bg-[var(--s-eaf5ec,#EAEAEA)] text-[var(--s-21683b,#174C3C)]" : stageLabel === "Correction Required" ? "bg-[var(--s-fdecef,#EAEAEA)] text-[#b42332]" : stageLabel.includes("Payment") ? "bg-[#FFF4CF] text-[#795900]" : "bg-[var(--s-edf3fd,#EAEAEA)] text-[#285fba]"}`}>{stageLabel}</span></div></div><div className="mt-1 truncate text-xs text-[var(--s-565b50,#69756E)]">{vendor.vendorType || vendor.category}{vendor.businessEntity ? ` · ${vendor.businessEntity}` : ""} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[var(--s-565b50,#69756E)]">No vendors in this status.</p>}</div></div>
       {picked && (() => {
         const fssaiDoc = picked.documents?.find((d) => d.documentType === "food_certificate" || (d.documentType as string) === "fssai");
         const effectiveFssaiNumber = (fssaiDoc?.documentNumber && !/^(verified|submitted)$/i.test(fssaiDoc.documentNumber)) ? fssaiDoc.documentNumber : picked.fssaiNumber;
