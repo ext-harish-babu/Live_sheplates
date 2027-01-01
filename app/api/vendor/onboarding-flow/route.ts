@@ -48,6 +48,7 @@ import {
   isPaymentLinkExpired,
 } from "@/lib/payment-link-expiry";
 import { staffGuard } from "@/lib/staff-guard";
+import { mustChangePassword } from "@/lib/password-rules";
 import { canRoleInspectAgreement, sanitizeDocumentRowForRole } from "@/lib/document-privacy";
 import { loadActiveP0UpgradeContextForUser } from "@/lib/p0-upgrade-onboarding";
 import { getTransport } from "@/lib/email/transport";
@@ -102,7 +103,7 @@ async function getAuthContext(request: Request) {
   });
 
   const { data: authData } = await caller.auth.getUser(token);
-  if (!authData.user) return null;
+  if (!authData.user || mustChangePassword(authData.user)) return null;
 
   const { data: profile } = await admin
     .from("profiles")

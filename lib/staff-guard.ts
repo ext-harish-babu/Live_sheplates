@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccessLevel, StaffAccess, StaffModule } from "@/lib/staff-access";
+import { FIRST_PASSWORD_REQUIRED_ERROR, mustChangePassword } from "@/lib/password-rules";
 
 /**
  * Server-side check for routes that act with the service key on behalf of a signed-in staff member.
@@ -14,6 +15,12 @@ export async function staffGuard(
   caller: SupabaseClient,
   rule: { module: StaffModule; need: "read" | "write" } | { unscopedOnly: true },
 ): Promise<NextResponse | null> {
+  if (typeof caller.auth?.getUser === "function") {
+    const authRes = await caller.auth.getUser().catch(() => null);
+    if (authRes && mustChangePassword(authRes.data?.user)) {
+      return NextResponse.json({ error: FIRST_PASSWORD_REQUIRED_ERROR }, { status: 403 });
+    }
+  }
   const { data, error } = await caller.rpc("my_staff_access");
   if (error) {
     // Before the access-level SQL has been applied the function does not exist: keep the previous behaviour instead of locking everyone out.

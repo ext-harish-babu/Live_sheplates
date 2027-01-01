@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { FIRST_PASSWORD_REQUIRED_ERROR, mustChangePassword } from "@/lib/password-rules";
 
 function getClients(request: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -28,6 +29,9 @@ export async function POST(request: Request) {
   const { data: authData, error: authError } = await c.caller.auth.getUser(c.token);
   if (authError || !authData.user) {
     return NextResponse.json({ error: "Invalid or expired session. Please sign in again." }, { status: 401 });
+  }
+  if (mustChangePassword(authData.user)) {
+    return NextResponse.json({ error: FIRST_PASSWORD_REQUIRED_ERROR }, { status: 403 });
   }
 
   const user = authData.user;

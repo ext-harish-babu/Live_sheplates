@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
+import { mustChangePassword } from "@/lib/password-rules";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   buildP0PayLandingUrl,
@@ -96,7 +97,7 @@ async function context(request: Request): Promise<P0Context | null> {
   const c = clients(request);
   if (!c) return null;
   const { data: authData, error: authError } = await c.caller.auth.getUser(c.token);
-  if (authError || !authData.user?.email) return null;
+  if (authError || !authData.user?.email || mustChangePassword(authData.user)) return null;
 
   const { data: profile, error: profileError } = await c.admin
     .from("profiles")

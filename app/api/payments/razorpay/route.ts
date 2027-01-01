@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
+import { mustChangePassword } from "@/lib/password-rules";
 import { insertOrderWithBilling, priceExistingSchedule, updateOrderWithBilling } from "@/lib/schedule-billing";
 import { createClient } from "@supabase/supabase-js";
 import crypto from "node:crypto";
@@ -46,7 +47,7 @@ async function identity(request: Request) {
   const c = clients(request);
   if (!c) return null;
   const { data: authData } = await c.caller.auth.getUser(c.token);
-  if (!authData.user) return null;
+  if (!authData.user || mustChangePassword(authData.user)) return null;
   const { data: profile } = await c.caller.from("profiles").select("id,full_name,role,vendor_id").eq("id", authData.user.id).maybeSingle();
   if (!profile) return null;
   return { ...c, user: authData.user, profile: profile as { id: string; full_name: string; role: Role; vendor_id: string | null } };

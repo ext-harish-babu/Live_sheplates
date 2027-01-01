@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { staffGuard } from "@/lib/staff-guard";
+import { FIRST_PASSWORD_REQUIRED_ERROR, mustChangePassword } from "@/lib/password-rules";
 import { createClient } from "@supabase/supabase-js";
 import {
   allowedBusinessEntitiesForVendorType,
@@ -54,6 +55,9 @@ export async function POST(request: Request) {
   const { data: authData } = await c.caller.auth.getUser(c.token);
   if (!authData.user) {
     return NextResponse.json({ error: "Sign in again." }, { status: 401 });
+  }
+  if (mustChangePassword(authData.user)) {
+    return NextResponse.json({ error: FIRST_PASSWORD_REQUIRED_ERROR }, { status: 403 });
   }
 
   const { data: profile } = await c.caller

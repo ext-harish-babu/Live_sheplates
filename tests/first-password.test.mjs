@@ -88,3 +88,47 @@ test("preserved staging fixes in next.config.ts, staff shell, and create-vendor 
   const customerShell = read("components/customer-v2/shell.tsx");
   assert.match(customerShell, /label:\s*"Marketplace"[\s\S]{0,120}label:\s*"Map"[\s\S]{0,120}label:\s*"Food Drop"/);
 });
+
+test("mustChangePassword helper and backend route guards block flagged accounts server-side", async () => {
+  const { mustChangePassword, FIRST_PASSWORD_REQUIRED_ERROR } = await import("../lib/password-rules.ts");
+  assert.equal(mustChangePassword(null), false);
+  assert.equal(mustChangePassword({}), false);
+  assert.equal(mustChangePassword({ app_metadata: { must_change_password: false } }), false);
+  assert.equal(mustChangePassword({ app_metadata: { must_change_password: "true" } }), false);
+  assert.equal(mustChangePassword({ app_metadata: { must_change_password: true } }), true);
+  assert.ok(FIRST_PASSWORD_REQUIRED_ERROR.length > 0);
+
+  // staffGuard must reject flagged accounts BEFORE role === 'admin' or unscoped shortcuts
+  const staffGuard = read("lib/staff-guard.ts");
+  const checkIdx = staffGuard.indexOf("mustChangePassword(");
+  const adminBypassIdx = staffGuard.indexOf('access.role === "admin"');
+  assert.ok(checkIdx > 0 && checkIdx < adminBypassIdx, "staffGuard must block must_change_password before admin bypass");
+
+  for (const route of [
+    "app/api/admin/create-user/route.ts",
+    "app/api/commerce/route.ts",
+    "app/api/payments/razorpay/route.ts",
+    "app/api/p0/vendors/route.ts",
+    "app/api/vendor/onboarding-flow/route.ts",
+    "app/api/vendor/onboarding/route.ts",
+    "app/api/auth/profile/route.ts",
+  ]) {
+    assert.match(read(route), /mustChangePassword\(authData\.user\)/, `${route} must enforce must_change_password`);
+  }
+
+  // The password-change endpoint itself must remain accessible to flagged users
+  const fpRoute = read("app/api/auth/first-password/route.ts");
+  assert.doesNotMatch(fpRoute, /staffGuard\(/);
+});
+
+test("preserved staging fixes for batched delivery requests and HTTP 413 message are intact", () => {
+  const commerce = read("app/api/commerce/route.ts");
+  assert.match(commerce, /third_party_delivery_requests/);
+  assert.match(commerce, /Math\.ceil\(orderIds\.length \/ 100\)/);
+  assert.match(commerce, /Promise\.all\(idBatches\.map\(deliveryBatch\)\)/);
+
+  const supa = read("lib/supabase.ts");
+  assert.match(supa, /response\.status === 413/);
+  assert.match(supa, /Keep them under 50 MB in total\./);
+});
+

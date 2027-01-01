@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { STAFF_LEVELS, STAFF_TEAMS, type StaffLevel, type StaffTeam } from "@/lib/staff-access";
+import { FIRST_PASSWORD_REQUIRED_ERROR, mustChangePassword } from "@/lib/password-rules";
 
 type CreateUserBody = {
   name?: string;
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
   });
   const { data: authData, error: authError } = await caller.auth.getUser(token);
   if (authError || !authData.user) return NextResponse.json({ error: "Unauthorised." }, { status: 401 });
+  if (mustChangePassword(authData.user)) return NextResponse.json({ error: FIRST_PASSWORD_REQUIRED_ERROR }, { status: 403 });
 
   const { data: callerProfile, error: callerProfileError } = await caller
     .from("profiles")
