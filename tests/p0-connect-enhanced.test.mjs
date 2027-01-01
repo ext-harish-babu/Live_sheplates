@@ -150,7 +150,7 @@ test("Taster Vendors document inspection, per-doc review actions, custom modal p
   assert.doesNotMatch(sheplatesV3, /"P0 Connect vendors"/);
   assert.match(sheplatesV3, /if \(active === "Taster Vendors"\) return <P0VendorManagement role="operations"/);
   assert.match(sheplatesV3, /if \(active === "Taster Vendors"\) return <P0VendorManagement role="admin"/);
-  assert.match(ui, />Taster Vendors</);
+  assert.match(ui, /<TwoTone text="Taster Vendors" \/>/);
   assert.match(ui, />Add a Taster Vendor</);
   assert.match(ui, /Create pending Taster vendor/);
   assert.match(paymentHelper, /Taster vendor payment confirmed — Ready for activation/);

@@ -338,7 +338,7 @@ test("Shared: server route validates phone, WhatsApp and FSSAI", async () => {
   const routeSrc = await readFile(path.join(root, "app/api/p0/vendors/route.ts"), "utf8");
   assert.ok(routeSrc.includes("[6-9]\\d{9}"), "server checks 10-digit phone starting 6–9");
   assert.ok(routeSrc.includes("\\+91[6-9]\\d{9}"), "server checks +91 WhatsApp format");
-  assert.ok(routeSrc.includes("FSSAI number must be exactly 14 digits"), "server checks FSSAI length");
+  assert.ok(routeSrc.includes("\\d{14}") && routeSrc.includes("14-digit FSSAI number is required"), "server checks mandatory 14-digit FSSAI");
 });
 
 test("Shared: certificate-upload route enforces PDF-only real MIME type", async () => {

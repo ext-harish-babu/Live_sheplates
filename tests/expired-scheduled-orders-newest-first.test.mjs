@@ -29,7 +29,8 @@ test("Newest first sorting and Cancel (X) for expired scheduled orders", async (
 
   await t.test("4. Expired schedules in SchedulesV4 show Cancel (X) button", () => {
     assert.match(uiSource, /isExpiredSchedule/);
-    assert.match(uiSource, /handleCancelSchedule/);
+    assert.match(uiSource, /removePastSchedule/);
+    assert.match(uiSource, /usePastScheduleDismissals/);
     assert.match(uiSource, /cancelScheduledDelivery/);
   });
 

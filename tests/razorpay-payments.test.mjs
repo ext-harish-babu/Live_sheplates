@@ -106,10 +106,10 @@ test("Frontend PaymentDialog integrates Razorpay Checkout and preserves demo mod
   assert.match(ui, /function loadRazorpayScript\(\): Promise<boolean>/);
   assert.match(ui, /https:\/\/checkout\.razorpay\.com\/v1\/checkout\.js/);
 
-  // Live Razorpay Checkout flow
-  assert.match(ui, /const rzpOrder = await createLiveRazorpayOrder\(order\.id\)/);
+  // Live Razorpay Checkout flow (supports single and batch checkout)
+  assert.match(ui, /createLiveRazorpayOrder\(primaryOrder\.id\)/);
   assert.match(ui, /await verifyLiveRazorpayPayment\(\{/);
-  assert.match(ui, /toast\.success\("Payment confirmed! Your delivery schedule is active\."\)/);
+  assert.match(ui, /"Payment confirmed! Your delivery schedule is active\."/);
 
   // Dismissal and failure handling
   assert.match(ui, /ondismiss: \(\) =>/);

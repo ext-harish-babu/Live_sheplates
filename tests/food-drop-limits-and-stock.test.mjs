@@ -112,11 +112,13 @@ test("Preorder, cart mutations, and unpaid checkout never decrement food_drops.r
   assert.doesNotMatch(createScheduleBlock, /\.from\("food_drops"\)\s*\.update\(\{\s*remaining_quantity/);
   assert.doesNotMatch(commerce.slice(checkoutCartIdx, createScheduleIdx), /rpc\("claim_food_drops"/);
 
-  // 3. Payment initiation revalidates before Razorpay order creation
-  assert.match(razorpay, /action === "create_order"[\s\S]*validateFoodDropPurchaseBeforePayment/);
+  // 3. Payment initiation revalidates before Razorpay order creation (via shared preparePendingOrder helper)
+  assert.match(razorpay, /const preparePendingOrder = async[\s\S]*validateFoodDropPurchaseBeforePayment/);
+  assert.match(razorpay, /action === "create_order"[\s\S]*await preparePendingOrder\(orderId\)/);
 
   // 4. All payment confirmation paths call atomic finalization + handle race conflicts + idempotency
-  assert.match(razorpay, /action === "verify_payment"[\s\S]*finalizeFoodDropOrderPayment/);
+  assert.match(razorpay, /const finalizeVerifiedOrder = async[\s\S]*finalizeFoodDropOrderPayment/);
+  assert.match(razorpay, /action === "verify_payment"[\s\S]*await finalizeVerifiedOrder\(orderId, razorpayPaymentId\)/);
   assert.match(webhookConfirm, /finalizeFoodDropOrderPayment/);
   assert.match(commerce, /action === "mark_paid"[\s\S]*finalizeFoodDropOrderPayment/);
   assert.match(dropServer, /markFoodDropConflictAndRefund/);

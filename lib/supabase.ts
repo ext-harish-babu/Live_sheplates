@@ -2928,6 +2928,7 @@ export async function createVendorAsOperations(input: {
   form.append("documents", JSON.stringify(input.documents.map((doc) => ({ documentType: doc.documentType, documentNumber: doc.documentNumber, expiryDate: doc.expiryDate, metadata: doc.metadata }))));
   for (const doc of input.documents) form.append(`doc_${doc.documentType}`, doc.file);
   const response = await fetch("/api/admin/create-vendor", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  if (response.status === 413) throw new Error("The documents together are too large to send. Keep them under 50 MB in total.");
   const result = await response.json().catch(() => ({})) as { vendorId?: string; email?: string; documents?: number; error?: string };
   if (!response.ok || !result.vendorId) throw new Error(result.error || "The vendor could not be created.");
   return { vendorId: result.vendorId, email: result.email || input.ownerEmail, documents: result.documents || 0 };

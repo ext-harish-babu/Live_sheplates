@@ -75,8 +75,11 @@ test("source colours come from the palette: no retired plum, terracotta, gold or
 });
 
 test("brand colours used in components are only the approved palette values", async () => {
-  const allowed = new Set(["#174C3C", "#123C2F", "#3DBE74", "#D9F5E7", "#FFFFFF", "#FFFFFF", "#EEF2F2", "#E3E9E9", "#E3EEE9", "#C9DDD4", "#DDE3E4",
-    "#202827", "#2F3C3F", "#55656A", "#5F6F74", "#B6C0C2", "#E3EEE9", "#247343",
+  const allowed = new Set(["#174C3C", "#123C2F", "#3DBE74", "#D9F5E7", "#FFFFFF", "#EEF2F2", "#E3E9E9", "#E3EEE9", "#C9DDD4", "#DDE3E4",
+    "#202827", "#2F3C3F", "#55656A", "#5F6F74", "#B6C0C2", "#247343",
+    // Approved new-design neutral and green surface tokens used as CSS var fallbacks in components
+    "#EAEAEA", "#202923", "#69756E", "#E8EDE8", "#2F8F5B", "#1E1F1A", "#F2F6F3", "#F6F8F6",
+    "#F8FAF9", "#EFF8F3", "#DDE4DD", "#5C6B63", "#565B50", "#33362F", "#828181", "#CDBF9F",
     // the Sheplates wordmark coral and the five opening-animation colours (components/brand.tsx)
     "#F15B5A", "#FFF4E6", "#F4B942", "#8AC43F", "#A78BFA"]);
   const status = /^(#(?:b42332|795900|fff4cf|eaf5ec|21683b|edf3fd|285fba|fdecef|f0c3c9|26834a|e3a008|f5a524|c98a00|a67c00|d63a4a))$/i;

@@ -21,6 +21,7 @@ import { validateSkuSelection } from "@/lib/sku-master";
 import { LIMITS, nameProblem, phoneProblem } from "@/lib/field-rules";
 import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
 import { staffGuard } from "@/lib/staff-guard";
+import { mustChangePassword } from "@/lib/password-rules";
 import { outletCertificationProblem } from "@/lib/vendor-compliance";
 import {
   extractOrderFoodDropQuantities,
@@ -88,7 +89,7 @@ async function identity(request: Request) {
   const c = clients(request);
   if (!c) return null;
   const { data: authData } = await c.caller.auth.getUser(c.token);
-  if (!authData.user) return null;
+  if (!authData.user || mustChangePassword(authData.user)) return null;
   let profileResult = await c.caller.from("profiles").select("id,full_name,role,vendor_id,staff_team,staff_level,staff_active").eq("id", authData.user.id).maybeSingle();
   // A database that has not had the staff-access update yet has no such columns: fall back to the plain row.
   if (profileResult.error && /staff_(team|level|active)/i.test(profileResult.error.message || "")) profileResult = await c.caller.from("profiles").select("id,full_name,role,vendor_id").eq("id", authData.user.id).maybeSingle() as typeof profileResult;
@@ -252,9 +253,18 @@ async function commerceSnapshot(ctx: Awaited<ReturnType<typeof identity>>) {
   if (orders.error) throw orders.error;
   if (schedules.error) throw schedules.error;
   const orderIds = (orders.data || []).map((order) => String(order.id));
-  const deliveryRequests = await admin.from("third_party_delivery_requests")
+  // Asked in batches: a long list of order ids makes the request too large once there are a few hundred orders.
+  const deliveryBatch = (ids: string[]) => admin.from("third_party_delivery_requests")
     .select("order_id,customer_id,vendor_id,customer_notes,status,accepted_at,code_expires_at,code_issued_count,delivered_at,created_at,updated_at")
-    .in("order_id", orderIds);
+    .in("order_id", ids);
+  const idBatches = orderIds.length
+    ? Array.from({ length: Math.ceil(orderIds.length / 100) }, (_, i) => orderIds.slice(i * 100, (i + 1) * 100))
+    : [];
+  const batchResults = idBatches.length ? await Promise.all(idBatches.map(deliveryBatch)) : [];
+  const deliveryRequests = {
+    data: batchResults.flatMap((result) => result.data || []),
+    error: batchResults.find((result) => result.error)?.error || null,
+  };
   const deliveryMigrationMissing = Boolean(deliveryRequests.error && (
     deliveryRequests.error.code === "42P01" ||
     deliveryRequests.error.code === "PGRST205" ||

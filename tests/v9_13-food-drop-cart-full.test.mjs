@@ -51,7 +51,8 @@ test("CartView allows same-day delivery for Food Drops and routes checkout to sp
 });
 
 test("Payment fallback allows live mode order confirmation when Razorpay gateway is not configured", () => {
-  assert.match(customer, /const saved = await markLiveOrderPaid\(\{ orderId: order\.id/);
+  assert.match(customer, /markLiveOrderPaid\(\{ orderId: primaryOrder\.id/);
+  assert.match(customer, /markLiveOrdersPaidBatch\(\{ orderIds/);
   assert.match(customer, /Your order has been sent to the vendor/);
   assert.match(commerce, /action === "mark_paid"/);
   assert.match(commerce, /process\.env\.RAZORPAY_KEY_ID/);
