@@ -27,13 +27,13 @@ const MENU_GROUPS: Record<string, [string, string[]][]> = {
   ],
   operations: [
     ["Today", ["Command centre", "Orders", "Order SLA dashboard", "Cancellations", "Notifications"]],
-    ["Vendors", ["P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing"]],
+    ["Vendors", ["Taster Vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing"]],
     ["Desk", ["RFQ desk", "Stories monitor", "Ticket centre", "AI insights"]],
     ["Money", ["Vendor payments", "Reports"]],
   ],
   admin: [
     ["Overview", ["Executive view", "AI insights", "Notifications"]],
-    ["People & vendors", ["Users", "P0 Connect vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans"]],
+    ["People & vendors", ["Users", "Taster Vendors", "Vendor verification", "Vendor onboarding", "Store & radius", "Vendors and Plans"]],
     ["Money & pricing", ["Item pricing", "Pricing policies", "Vendor payments", "Reports"]],
     ["Operations", ["Orders", "Order SLA dashboard", "Cancellations", "RFQ desk", "Stories monitor", "Ticket centre", "Homepage & campaigns", "Audit log"]],
   ],

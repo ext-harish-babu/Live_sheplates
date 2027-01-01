@@ -13,6 +13,7 @@ import "./pages.css";
 import "./ui-scale.css";
 import { TableLabels } from "@/components/table-labels";
 import { BrandSplash } from "@/components/brand";
+import { FirstPasswordGate } from "@/components/first-password-gate";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -48,7 +49,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="antialiased"><BrandSplash />{children}<TableLabels /></body>
+      <body className="antialiased"><BrandSplash /><FirstPasswordGate>{children}</FirstPasswordGate><TableLabels /></body>
     </html>
   );
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { staffGuard } from "@/lib/staff-guard";
-import { REQUIRED_COMPLIANCE_KEYS, fssaiFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
+import { MAX_COMPLIANCE_PDF_BYTES, REQUIRED_COMPLIANCE_KEYS, fssaiFieldProblem, normalizeIndianMobile, type OptionalComplianceKey } from "@/lib/vendor-compliance";
 import { isFoodBrandVendor } from "@/lib/city-wide-brands";
 
 /**
@@ -12,14 +12,19 @@ import { isFoodBrandVendor } from "@/lib/city-wide-brands";
  * The store is created exactly as a vendor's own application would be (submitted, inactive, hidden), so Operations still verifies it
  * and the owner still signs the Partnership Agreement. If any step fails, everything made so far is removed, so nothing is half-created.
  */
-const MAX_BYTES = 10 * 1024 * 1024;
-const DOC_TYPES = ["pan", "government_id", "address_proof", "bank_details", "business_details", "product_information"] as const;
+const MAX_CERTIFICATE_BYTES = 10 * 1024 * 1024;
+// Every document the onboarding form can send, apart from the FSSAI certificate. Typed against the form's own list, so a
+// document added there cannot be left out here without the build failing.
+const DOC_TYPES: Record<OptionalComplianceKey, true> = {
+  pan: true, government_id: true, address_proof: true, premises_supporting_proof: true, bank_details: true, business_details: true,
+  entity_proof: true, entity_incorporation: true, entity_moa: true, entity_aoa: true, rep_authorisation: true, product_information: true,
+};
 type DocMeta = { documentType: string; documentNumber?: string; expiryDate?: string; metadata?: Record<string, unknown> };
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-async function pdfProblem(file: File, label: string): Promise<string | null> {
-  if (file.size > MAX_BYTES) return `${label} must be under 10 MB.`;
+async function pdfProblem(file: File, label: string, maxBytes: number): Promise<string | null> {
+  if (file.size > maxBytes) return `${label} must be under ${maxBytes / 1024 / 1024} MB.`;
   if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) return `${label} must be a PDF.`;
   // Empty PDFs are accepted across all modules (the team's rule in lib/vendor-compliance.ts), so no blank check here.
   return null;
@@ -74,17 +79,17 @@ export async function POST(request: Request) {
 
   const certificate = form.get("certificate");
   if (!(certificate instanceof File)) return fail("Upload the FSSAI certificate (PDF).");
-  const certificateProblem = await pdfProblem(certificate, "The FSSAI certificate");
+  const certificateProblem = await pdfProblem(certificate, "The FSSAI certificate", MAX_CERTIFICATE_BYTES);
   if (certificateProblem) return fail(certificateProblem);
 
   let metas: DocMeta[] = [];
   try { metas = JSON.parse(text("documents") || "[]") as DocMeta[]; } catch { return fail("The document details could not be read."); }
   const docs: Array<{ meta: DocMeta; file: File }> = [];
   for (const meta of metas) {
-    if (!(DOC_TYPES as readonly string[]).includes(meta.documentType)) return fail(`Unknown document type: ${meta.documentType}.`);
+    if (!Object.hasOwn(DOC_TYPES, meta.documentType)) return fail(`Unknown document type: ${meta.documentType}.`);
     const file = form.get(`doc_${meta.documentType}`);
     if (!(file instanceof File)) continue;
-    const problem = await pdfProblem(file, `The ${meta.documentType.replace(/_/g, " ")} document`);
+    const problem = await pdfProblem(file, `The ${meta.documentType.replace(/_/g, " ")} document`, MAX_COMPLIANCE_PDF_BYTES);
     if (problem) return fail(problem);
     docs.push({ meta, file });
   }
@@ -113,7 +118,7 @@ export async function POST(request: Request) {
     if (profile.error) throw profile.error;
 
     const buckets = await admin.storage.listBuckets();
-    if (!buckets.data?.some((bucket) => bucket.name === "vendor-certificates")) await admin.storage.createBucket("vendor-certificates", { public: false, fileSizeLimit: "10MB", allowedMimeTypes: ["application/pdf"] });
+    if (!buckets.data?.some((bucket) => bucket.name === "vendor-certificates")) await admin.storage.createBucket("vendor-certificates", { public: false, fileSizeLimit: "15MB", allowedMimeTypes: ["application/pdf"] });
     const store = async (file: File) => {
       const path = `${created.userId}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
       const up = await admin.storage.from("vendor-certificates").upload(path, Buffer.from(await file.arrayBuffer()), { upsert: false, contentType: "application/pdf" });
